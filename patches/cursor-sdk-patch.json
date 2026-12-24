@@ -1,0 +1,409 @@
+{
+  "package": "@cursor/sdk",
+  "version": "1.5.5",
+  "integrity": "sha512-V2lMLr9RJYcOoes94o7w00b52fO8EZJVJDs4vb22nNjizQVt1Dgj93qMdYLUy2ING4Ls5UAtTUWkxREhssjvJA==",
+  "patchSha256": "555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9",
+  "files": [
+    {
+      "path": "dist/bundled/index.js",
+      "index": "index 6ebc72e1b693234dcbb911b6406239ccda4dafe9..f5870d64b20471836b732dba169df9ebf04de770 100644",
+      "originalSha256": "2add6f3e5f4c999639cf09eac59887991e4a563b735c64d4f453c6629fa56d1c",
+      "patchedSha256": "468d676278f405b1027cad96e191ecff82dd19d8091ef38eabc7e3cb3348dbac",
+      "edits": [
+        {
+          "at": 5393210,
+          "remove": 0,
+          "insert": "const __t3b=globalThis[Symbol.for(\"@cursor/sdk.backgroundShell\")];if(typeof __t3b===\"function\")try{__t3b({conversationId:e.conversationId,toolCallId:e.toolCallId,command:e.command,description:e.description,shell:r})===!0&&(r.__t3kept=!0)}catch{}"
+        },
+        {
+          "at": 5393644,
+          "remove": 0,
+          "insert": "const __t3b=globalThis[Symbol.for(\"@cursor/sdk.backgroundShell\")];if(typeof __t3b===\"function\")try{__t3b({conversationId:e.conversationId,toolCallId:e.toolCallId,command:e.command,description:e.description,shell:t})===!0&&(t.__t3kept=!0)}catch{}"
+        },
+        {
+          "at": 5394557,
+          "remove": 0,
+          "insert": "__t3kept||t."
+        },
+        {
+          "at": 6288801,
+          "remove": 0,
+          "insert": ",allowParentRules:e.includeParentRules!==false"
+        },
+        {
+          "at": 6292226,
+          "remove": 7,
+          "insert": "__t3ParentRules(roots) {\n  const windows = process.platform === \"win32\";\n  const parents = new Map();\n  const addParents = (root) => {\n    for (let dir = wLt(root); dir !== root; root = dir, dir = wLt(root)) {\n      parents.set(A4(dir, windows), dir);\n    }\n  };\n  roots.forEach(root => addParents(oWr(root)));\n  const ready = Promise.all(roots.map(root => Rgt(root, windows))).then(resolved => {\n    resolved.forEach(root => { if (root) addParents(oWr(root)); });\n  });\n  return async (file) => {\n    await ready;\n    const path = A4(oWr(file), windows);\n    for (const [parent, directory] of parents) {\n      const prefix = parent + \"/\";\n      if (!path.startsWith(prefix)) continue;\n      const rule = path.slice(prefix.length);\n      if (rule !== \"AGENTS.md\" && rule !== \"CLAUDE.md\" && rule !== \"CLAUDE.local.md\" &&\n          !rule.startsWith(\".cursor/rules/\")) continue;\n      // Resolve the ancestor directory, then require the file to stay at its declared location.\n      const [actual, ancestor] = await Promise.all([Rgt(file, windows), Rgt(directory, windows)]);\n      return ancestor !== undefined && actual === ancestor + \"/\" + rule;\n    }\n    return false;\n  };\n}\nfunction cWr(e){const parentRules=e.allowParentRules?__t3ParentRules(e.allowedRoots):null;"
+        },
+        {
+          "at": 6292471,
+          "remove": 0,
+          "insert": "||!!(parentRules&&await parentRules(i.fullPath))"
+        },
+        {
+          "at": 6296115,
+          "remove": 0,
+          "insert": ",sparsePluginClones:!0"
+        },
+        {
+          "at": 6297023,
+          "remove": 0,
+          "insert": ",sparsePluginClones:!0"
+        },
+        {
+          "at": 6303969,
+          "remove": 0,
+          "insert": "const __t3phase=e=>{try{globalThis[Symbol.for(\"@cursor/sdk.startupPhase\")]?.(e)}catch{}};"
+        },
+        {
+          "at": 6304166,
+          "remove": 0,
+          "insert": "(e.plugins||e.pluginBootstrap)&&__t3phase(\"plugins\");"
+        },
+        {
+          "at": 6304463,
+          "remove": 5,
+          "insert": "(e.mcp&&__t3phase(\"mcp\"),e.mcp)"
+        },
+        {
+          "at": 6304520,
+          "remove": 7,
+          "insert": "(e.hooks&&__t3phase(\"hooks\"),e.hooks)"
+        },
+        {
+          "at": 6304573,
+          "remove": 0,
+          "insert": "(e.localExtensibility&&__t3phase(\"skills\"),"
+        },
+        {
+          "at": 6304621,
+          "remove": 0,
+          "insert": ")"
+        },
+        {
+          "at": 6304962,
+          "remove": 0,
+          "insert": "__t3phase(\"connecting\");"
+        },
+        {
+          "at": 6558035,
+          "remove": 0,
+          "insert": "&&t.resume==null&&t.latestCheckpointRef&&t.latestCheckpointRef.blobId!==t.startCheckpointRef?.blobId)return await this.sendImpl({resume:!0},{...e,local:e.local&&{...e.local,force:void 0}},()=>{},t.turnNumber);if(t"
+        },
+        {
+          "at": 6572663,
+          "remove": 0,
+          "insert": ",__t3read={cached:false}"
+        },
+        {
+          "at": 6572756,
+          "remove": 0,
+          "insert": ",__t3read"
+        },
+        {
+          "at": 6573291,
+          "remove": 0,
+          "insert": ",__t3read"
+        },
+        {
+          "at": 6574365,
+          "remove": 0,
+          "insert": "!r)__t3read.cached=c!==void 0;if("
+        },
+        {
+          "at": 6574445,
+          "remove": 0,
+          "insert": "(r&&__t3read.cached&&a.failures===0||"
+        },
+        {
+          "at": 6574482,
+          "remove": 0,
+          "insert": ")"
+        }
+      ],
+      "hunks": [
+        {
+          "range": "@@ -2221,7 +2221,7 @@",
+          "ops": "   -+   ",
+          "section": [2219, 4]
+        },
+        {
+          "range": "@@ -2749,9 +2749,37 @@",
+          "ops": "   -+ -+++++++++++++++++++++++++++++   ",
+          "section": [2747, 80]
+        },
+        {
+          "range": "@@ -2773,7 +2801,7 @@",
+          "ops": "   -+   ",
+          "section": [2755, 27]
+        }
+      ]
+    },
+    {
+      "path": "dist/cjs/977.js",
+      "index": "index f5cdddc0753d8996e393ab488a75711c9ec5e583..71a1a0b2135913576e00e186bf30263051d6ffb6 100644",
+      "originalSha256": "eb0be7c5923a00911e69aa276cf74c36572c97716d231cab6f5102bb933178d3",
+      "patchedSha256": "7564617670034b6fb3aa6b43fff057ea956c61d207983badb0314590e87b2674",
+      "edits": [
+        {
+          "at": 1003610,
+          "remove": 0,
+          "insert": ",allowParentRules:e.includeParentRules!==false"
+        },
+        {
+          "at": 1007289,
+          "remove": 6,
+          "insert": "__t3ParentRules(roots) {\n  const windows = process.platform === \"win32\";\n  const parents = new Map();\n  const addParents = (root) => {\n    for (let dir = i.dirname(root); dir !== root; root = dir, dir = i.dirname(root)) {\n      parents.set(xF(dir, windows), dir);\n    }\n  };\n  roots.forEach(root => addParents(i.resolve(root)));\n  const ready = Promise.all(roots.map(root => PF(root, windows))).then(resolved => {\n    resolved.forEach(root => { if (root) addParents(i.resolve(root)); });\n  });\n  return async (file) => {\n    await ready;\n    const path = xF(i.resolve(file), windows);\n    for (const [parent, directory] of parents) {\n      const prefix = parent + \"/\";\n      if (!path.startsWith(prefix)) continue;\n      const rule = path.slice(prefix.length);\n      if (rule !== \"AGENTS.md\" && rule !== \"CLAUDE.md\" && rule !== \"CLAUDE.local.md\" &&\n          !rule.startsWith(\".cursor/rules/\")) continue;\n      // Resolve the ancestor directory, then require the file to stay at its declared location.\n      const [actual, ancestor] = await Promise.all([PF(file, windows), PF(directory, windows)]);\n      return ancestor !== undefined && actual === ancestor + \"/\" + rule;\n    }\n    return false;\n  };\n}\nfunction SF(e){const parentRules=e.allowParentRules?__t3ParentRules(e.allowedRoots):null;"
+        },
+        {
+          "at": 1007490,
+          "remove": 17,
+          "insert": "(o.some((e=>CF(n,e)))||!!(parentRules&&await parentRules(e.fullPath"
+        },
+        {
+          "at": 1043278,
+          "remove": 0,
+          "insert": ",sparsePluginClones:!0"
+        },
+        {
+          "at": 1044212,
+          "remove": 0,
+          "insert": ",sparsePluginClones:!0"
+        },
+        {
+          "at": 1051682,
+          "remove": 0,
+          "insert": "const __t3phase=e=>{try{globalThis[Symbol.for(\"@cursor/sdk.startupPhase\")]?.(e)}catch{}};"
+        },
+        {
+          "at": 1051880,
+          "remove": 0,
+          "insert": "(e.plugins||e.pluginBootstrap)&&__t3phase(\"plugins\");"
+        },
+        {
+          "at": 1052176,
+          "remove": 5,
+          "insert": "(e.mcp&&__t3phase(\"mcp\"),e.mcp)"
+        },
+        {
+          "at": 1052233,
+          "remove": 7,
+          "insert": "(e.hooks&&__t3phase(\"hooks\"),e.hooks)"
+        },
+        {
+          "at": 1052286,
+          "remove": 0,
+          "insert": "(e.localExtensibility&&__t3phase(\"skills\"),"
+        },
+        {
+          "at": 1052333,
+          "remove": 0,
+          "insert": ")"
+        },
+        {
+          "at": 1052677,
+          "remove": 0,
+          "insert": "__t3phase(\"connecting\");"
+        },
+        {
+          "at": 1196581,
+          "remove": 0,
+          "insert": "const __t3b=globalThis[Symbol.for(\"@cursor/sdk.backgroundShell\")];if(typeof __t3b===\"function\")try{__t3b({conversationId:e.conversationId,toolCallId:e.toolCallId,command:e.command,description:e.description,shell:r})===!0&&(r.__t3kept=!0)}catch{}"
+        },
+        {
+          "at": 1197019,
+          "remove": 0,
+          "insert": "const __t3b=globalThis[Symbol.for(\"@cursor/sdk.backgroundShell\")];if(typeof __t3b===\"function\")try{__t3b({conversationId:e.conversationId,toolCallId:e.toolCallId,command:e.command,description:e.description,shell:t})===!0&&(t.__t3kept=!0)}catch{}"
+        },
+        {
+          "at": 1197937,
+          "remove": 0,
+          "insert": "__t3kept||t."
+        }
+      ],
+      "hunks": [
+        {
+          "range": "@@ -1,4 +1,32 @@",
+          "ops": "-+++++++++++++++++++++++++++++   "
+        }
+      ]
+    },
+    {
+      "path": "dist/cjs/index.js",
+      "index": "index 22bc95209bd57cb01557bc00314b92376f3dcdf0..7e9e612b072edaf95946d542c016484f4a6ba870 100644",
+      "originalSha256": "37154476cf85a93b551652be873dd309a490ff098b419165f09fbef71708407f",
+      "patchedSha256": "962eacbdfd4b0c1d0a8dc3540ce3e7de53ed6f0ee267de518296b59aadbd7911",
+      "edits": [
+        {
+          "at": 2796138,
+          "remove": 0,
+          "insert": "r&&r.resume==null&&r.latestCheckpointRef&&r.latestCheckpointRef.blobId!==r.startCheckpointRef?.blobId)return await this.sendImpl({resume:!0},{...t,local:t.local&&{...t.local,force:void 0}},()=>{},r.turnNumber);if("
+        },
+        {
+          "at": 2813457,
+          "remove": 0,
+          "insert": ",__t3read={cached:false}"
+        },
+        {
+          "at": 2814202,
+          "remove": 0,
+          "insert": ",__t3read"
+        },
+        {
+          "at": 2814749,
+          "remove": 0,
+          "insert": ",__t3read"
+        },
+        {
+          "at": 2816853,
+          "remove": 0,
+          "insert": "!e)__t3read.cached=void 0!==c;if("
+        },
+        {
+          "at": 2816939,
+          "remove": 0,
+          "insert": "!(e&&__t3read.cached&&a.failures===0)&&"
+        }
+      ],
+      "hunks": [
+        {
+          "range": "@@ -1 +1 @@",
+          "ops": "-\\+\\"
+        }
+      ]
+    },
+    {
+      "path": "dist/esm/977.js",
+      "index": "index e191bfe7fc0e8948c87ebeefdf5ccb8b78235be3..a3f1a681325ef504cfdbd05522e862fc6a8afe02 100644",
+      "originalSha256": "4f492bd5661a2e4e71d4d9ad162d84fb3e41a5c1e1e1a1fa43252e9fcda1a784",
+      "patchedSha256": "655b07ebd03013a8cda15e2151cde36ecc183d1554c5988dd3532401f9164372",
+      "edits": [
+        {
+          "at": 1004277,
+          "remove": 0,
+          "insert": ",allowParentRules:e.includeParentRules!==false"
+        },
+        {
+          "at": 1007956,
+          "remove": 6,
+          "insert": "__t3ParentRules(roots) {\n  const windows = process.platform === \"win32\";\n  const parents = new Map();\n  const addParents = (root) => {\n    for (let dir = i.dirname(root); dir !== root; root = dir, dir = i.dirname(root)) {\n      parents.set(SF(dir, windows), dir);\n    }\n  };\n  roots.forEach(root => addParents(i.resolve(root)));\n  const ready = Promise.all(roots.map(root => CF(root, windows))).then(resolved => {\n    resolved.forEach(root => { if (root) addParents(i.resolve(root)); });\n  });\n  return async (file) => {\n    await ready;\n    const path = SF(i.resolve(file), windows);\n    for (const [parent, directory] of parents) {\n      const prefix = parent + \"/\";\n      if (!path.startsWith(prefix)) continue;\n      const rule = path.slice(prefix.length);\n      if (rule !== \"AGENTS.md\" && rule !== \"CLAUDE.md\" && rule !== \"CLAUDE.local.md\" &&\n          !rule.startsWith(\".cursor/rules/\")) continue;\n      // Resolve the ancestor directory, then require the file to stay at its declared location.\n      const [actual, ancestor] = await Promise.all([CF(file, windows), CF(directory, windows)]);\n      return ancestor !== undefined && actual === ancestor + \"/\" + rule;\n    }\n    return false;\n  };\n}\nfunction yF(e){const parentRules=e.allowParentRules?__t3ParentRules(e.allowedRoots):null;"
+        },
+        {
+          "at": 1008157,
+          "remove": 17,
+          "insert": "(o.some((e=>_F(n,e)))||!!(parentRules&&await parentRules(e.fullPath"
+        },
+        {
+          "at": 1043945,
+          "remove": 0,
+          "insert": ",sparsePluginClones:!0"
+        },
+        {
+          "at": 1044879,
+          "remove": 0,
+          "insert": ",sparsePluginClones:!0"
+        },
+        {
+          "at": 1052349,
+          "remove": 0,
+          "insert": "const __t3phase=e=>{try{globalThis[Symbol.for(\"@cursor/sdk.startupPhase\")]?.(e)}catch{}};"
+        },
+        {
+          "at": 1052547,
+          "remove": 0,
+          "insert": "(e.plugins||e.pluginBootstrap)&&__t3phase(\"plugins\");"
+        },
+        {
+          "at": 1052843,
+          "remove": 5,
+          "insert": "(e.mcp&&__t3phase(\"mcp\"),e.mcp)"
+        },
+        {
+          "at": 1052900,
+          "remove": 7,
+          "insert": "(e.hooks&&__t3phase(\"hooks\"),e.hooks)"
+        },
+        {
+          "at": 1052953,
+          "remove": 0,
+          "insert": "(e.localExtensibility&&__t3phase(\"skills\"),"
+        },
+        {
+          "at": 1053000,
+          "remove": 0,
+          "insert": ")"
+        },
+        {
+          "at": 1053344,
+          "remove": 0,
+          "insert": "__t3phase(\"connecting\");"
+        },
+        {
+          "at": 1197148,
+          "remove": 0,
+          "insert": "const __t3b=globalThis[Symbol.for(\"@cursor/sdk.backgroundShell\")];if(typeof __t3b===\"function\")try{__t3b({conversationId:e.conversationId,toolCallId:e.toolCallId,command:e.command,description:e.description,shell:r})===!0&&(r.__t3kept=!0)}catch{}"
+        },
+        {
+          "at": 1197586,
+          "remove": 0,
+          "insert": "const __t3b=globalThis[Symbol.for(\"@cursor/sdk.backgroundShell\")];if(typeof __t3b===\"function\")try{__t3b({conversationId:e.conversationId,toolCallId:e.toolCallId,command:e.command,description:e.description,shell:t})===!0&&(t.__t3kept=!0)}catch{}"
+        },
+        {
+          "at": 1198504,
+          "remove": 0,
+          "insert": "__t3kept||t."
+        }
+      ],
+      "hunks": [
+        {
+          "range": "@@ -1,4 +1,32 @@",
+          "ops": "-+++++++++++++++++++++++++++++   "
+        }
+      ]
+    },
+    {
+      "path": "dist/esm/index.js",
+      "index": "index 4d0f8a28062723c22b71679e043ea20b9610c4ff..9b0ae2418690e5293b22760f44e5ef7a8b09634e 100644",
+      "originalSha256": "de20b3b418c56aa4d06fb5e0d4f2c1972091f726957fb7752cd228911a6e5436",
+      "patchedSha256": "a3ae65b934bc8cc18c511ff17ea1b2b8fc69888842698fb4008f908d30db70b2",
+      "edits": [
+        {
+          "at": 2799664,
+          "remove": 0,
+          "insert": "r&&r.resume==null&&r.latestCheckpointRef&&r.latestCheckpointRef.blobId!==r.startCheckpointRef?.blobId)return await this.sendImpl({resume:!0},{...t,local:t.local&&{...t.local,force:void 0}},()=>{},r.turnNumber);if("
+        },
+        {
+          "at": 2816992,
+          "remove": 0,
+          "insert": ",__t3read={cached:false}"
+        },
+        {
+          "at": 2817737,
+          "remove": 0,
+          "insert": ",__t3read"
+        },
+        {
+          "at": 2818284,
+          "remove": 0,
+          "insert": ",__t3read"
+        },
+        {
+          "at": 2820388,
+          "remove": 0,
+          "insert": "!e)__t3read.cached=void 0!==u;if("
+        },
+        {
+          "at": 2820474,
+          "remove": 0,
+          "insert": "!(e&&__t3read.cached&&a.failures===0)&&"
+        }
+      ],
+      "hunks": [
+        {
+          "range": "@@ -1 +1 @@",
+          "ops": "-\\+\\"
+        }
+      ]
+    }
+  ]
+}

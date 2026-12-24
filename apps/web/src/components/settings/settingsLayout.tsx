@@ -1,0 +1,994 @@
+import { SettingsGroup } from "./SettingsGroup";
+import { textDirection } from "../../textDirection";
+import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
+import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import { useServerConfigs } from "../../state/entities";
+import { ChevronLeftIcon, InfoIcon, MonitorIcon, Undo2Icon } from "lucide-react";
+import {
+  PROJECT_FILE_BACKED_SETTINGS,
+  isManagedSettingPath,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { msg, useGT, useMessages, T } from "gt-react";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  createContext,
+  type ComponentPropsWithoutRef,
+  type ReactElement,
+  type ReactNode,
+  useContext,
+  useId,
+} from "react";
+
+import {
+  PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
+  usePrimarySettingsAvailable,
+} from "../../hooks/useSettings";
+import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
+import { SettingsScopeBar } from "./SettingsScopeBar";
+import { AlpineArt } from "./AlpineArt";
+import { RestorePageDefaultsButton, useRestorablePageChanges } from "./SettingsPageDefaults";
+import {
+  isProjectScopedSettingKey,
+  listProjectOverrides,
+  overrideChangesField,
+  type ProjectOverrideEntry,
+  type ScopedSettingsTarget,
+  scopedSettingsAreMixed,
+  scopedSettingsSource,
+  type SettingField,
+} from "./scopedSettings";
+import {
+  activeSettingsNavEntry,
+  SETTINGS_PAGE_DESCRIPTIONS,
+  SETTINGS_SECTION_LABELS,
+} from "./settingsSearch";
+import { isSettingsPath, useSettingsPathname } from "./useSettingsPathname";
+import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
+import {
+  isEnvironmentSettingCustomized,
+  SettingInheritance,
+  settingInheritanceLayers,
+  type SettingInheritanceState,
+  type SettingOverridingProject,
+} from "./SettingInheritance";
+
+const EMPTY_SETTING_KEYS: readonly (keyof ServerSettings)[] = [];
+const EMPTY_MANAGED_PATHS: readonly string[] = [];
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    settingsTargetHighlight?: boolean;
+    settingsSectionTarget?: string;
+    settingsEditShortcut?: boolean;
+  }
+}
+
+interface SettingsSearchTargetContextValue {
+  readonly targetId: string | null;
+  readonly highlightTarget: boolean;
+  readonly onTargetHandled: () => void;
+}
+
+const noop = () => undefined;
+export const SettingsResultsContext = createContext(false);
+const SettingsSearchTargetContext = createContext<SettingsSearchTargetContextValue>({
+  targetId: null,
+  highlightTarget: true,
+  onTargetHandled: noop,
+});
+
+function SettingsSearchTargetProvider({
+  targetId,
+  highlightTarget = true,
+  onTargetHandled = noop,
+  children,
+}: {
+  targetId: string | null;
+  highlightTarget?: boolean;
+  onTargetHandled?: () => void;
+  children: ReactNode;
+}) {
+  const value = { targetId, highlightTarget, onTargetHandled };
+  return <SettingsSearchTargetContext value={value}>{children}</SettingsSearchTargetContext>;
+}
+
+let pendingTargetScroll: AbortController | undefined;
+
+function settingsFocusControl(target: HTMLElement) {
+  const preferred = target.querySelector<HTMLElement>("[data-settings-search-control]");
+  for (let node = (preferred ?? target).parentElement; node; node = node.parentElement) {
+    if (node instanceof HTMLDetailsElement) node.open = true;
+  }
+
+  const selector =
+    'button, input:not([type="hidden"]), select, textarea, a[href], [tabindex="0"], [contenteditable="true"], [data-settings-search-control]';
+  if (target.matches(selector)) return target;
+  const candidates = target.querySelectorAll<HTMLElement>(selector);
+  const available = [...candidates].filter(
+    (node) =>
+      node.tabIndex >= 0 &&
+      !node.matches(":disabled") &&
+      !node.closest(
+        '[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"], .mh-set-row-title',
+      ) &&
+      (node.checkVisibility
+        ? node.checkVisibility({ visibilityProperty: true })
+        : node.getClientRects().length > 0),
+  );
+  return (
+    available.find((node) => node.hasAttribute("data-settings-search-control")) ??
+    available.find((node) => node.closest(".mh-set-row-control")) ??
+    available[0] ??
+    target
+  );
+}
+
+function scrollAndFocusSettingsTarget(target: HTMLElement, highlight = true): void {
+  pendingTargetScroll?.abort();
+  const control = settingsFocusControl(target);
+  const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const markedScrollTarget =
+    typeof target.querySelector === "function"
+      ? target.querySelector<HTMLElement>(":scope > [data-settings-scroll-target]")
+      : null;
+  const scrollTarget =
+    control !== target
+      ? control
+      : (markedScrollTarget ??
+        (target.tagName === "SECTION" && target.firstElementChild
+          ? (target.firstElementChild as HTMLElement)
+          : target));
+
+  const scroll = () =>
+    scrollTarget.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "center",
+    });
+  scroll();
+  const panel = target.parentElement?.closest<HTMLElement>(
+    '[data-slot="collapsible-panel"][data-open]',
+  );
+  const heightTransition = () =>
+    panel
+      ?.getAnimations()
+      .find(
+        (animation) =>
+          animation instanceof CSSTransition && animation.transitionProperty === "height",
+      );
+  if (panel && (panel.hasAttribute("data-starting-style") || heightTransition())) {
+    const controller = new AbortController();
+    pendingTargetScroll = controller;
+    const { signal } = controller;
+    const finishScroll = () => {
+      if (signal.aborted) return;
+      controller.abort();
+      if (
+        panel.hasAttribute("data-open") &&
+        target.isConnected &&
+        document.activeElement === control
+      ) {
+        scroll();
+      }
+    };
+    const waitForHeight = () => {
+      const transition = heightTransition();
+      if (transition) {
+        void transition.finished.then(finishScroll, () => controller.abort());
+      } else {
+        finishScroll();
+      }
+    };
+    // Base UI clears the starting style before the height transition finishes.
+    if (panel.hasAttribute("data-starting-style")) {
+      const observer = new MutationObserver(() => {
+        if (!panel.hasAttribute("data-starting-style")) {
+          observer.disconnect();
+          waitForHeight();
+        }
+      });
+      observer.observe(panel, { attributes: true, attributeFilter: ["data-starting-style"] });
+      signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+    } else {
+      waitForHeight();
+    }
+    control.addEventListener("blur", () => controller.abort(), { once: true, signal });
+  }
+  control.focus({ preventScroll: true });
+  if (!target.contains(document.activeElement)) target.focus({ preventScroll: true });
+  target.classList.remove("settings-search-target-pulse");
+  if (!highlight || prefersReducedMotion) return;
+  void target.offsetWidth;
+  target.classList.add("settings-search-target-pulse");
+  control.addEventListener("blur", () => target.classList.remove("settings-search-target-pulse"), {
+    once: true,
+  });
+}
+
+export function useSettingsSearchTargetId(): string | null {
+  return useContext(SettingsSearchTargetContext).targetId;
+}
+
+export function useSettingsSearchTarget<T extends HTMLElement>(id: string | undefined) {
+  const { targetId, highlightTarget, onTargetHandled } = useContext(SettingsSearchTargetContext);
+  const isSearchTarget = id !== undefined && id === targetId;
+  const targetRef = (target: T | null) => {
+    if (target && isSearchTarget) {
+      scrollAndFocusSettingsTarget(target, highlightTarget);
+      onTargetHandled();
+    }
+  };
+
+  return targetRef;
+}
+
+export function SettingsSearchTarget({
+  children,
+  // `searchableSetting` names the target for search; as an HTML title it shows a native tooltip.
+  title: _searchTitle,
+  ...targetProps
+}: ComponentPropsWithoutRef<"div">) {
+  const targetRef = useSettingsSearchTarget<HTMLDivElement>(targetProps.id);
+  return (
+    <div {...targetProps} ref={targetRef} tabIndex={targetProps.id ? -1 : targetProps.tabIndex}>
+      {children}
+    </div>
+  );
+}
+
+// Settings pickers reuse composer controls but read as a value, like the selects beside them.
+export const SETTINGS_PICKER_TRIGGER_CLASSNAME =
+  "min-w-0 max-w-full border-transparent bg-transparent font-normal text-foreground hover:bg-muted data-popup-open:bg-muted [&_svg[data-composer-control-chevron]]:stroke-[1.75] [&_svg[data-composer-control-chevron]]:opacity-70";
+
+export function PolicyTooltip({ children }: { readonly children: string }) {
+  const gt = useGT();
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        delay={200}
+        render={
+          <Button
+            size="icon-micro"
+            variant="ghost-muted"
+            aria-label={gt`Background policy details`}
+          >
+            <InfoIcon className="size-3.5" />
+          </Button>
+        }
+      />
+      <TooltipPopup side="top">{children}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+export function SettingsSection({
+  title,
+  hideTitle = false,
+  description,
+  icon,
+  titleAction,
+  headerAction,
+  variant = "grouped",
+  children,
+  className,
+  ...sectionProps
+}: Omit<ComponentPropsWithoutRef<"section">, "title"> & {
+  title: ReactNode;
+  hideTitle?: boolean;
+  /** A sentence or two about the whole section, under its heading. */
+  description?: ReactNode;
+  icon?: ReactNode;
+  titleAction?: ReactNode;
+  headerAction?: ReactNode;
+  variant?: "grouped" | "plain";
+  children: ReactNode;
+}) {
+  const targetRef = useSettingsSearchTarget<HTMLElement>(sectionProps.id);
+
+  return (
+    <section
+      {...sectionProps}
+      ref={targetRef}
+      tabIndex={sectionProps.id ? -1 : sectionProps.tabIndex}
+      className={cn("mh-set-section", className)}
+    >
+      {hideTitle ? (
+        <h2 className="sr-only">{title}</h2>
+      ) : (
+        <div data-settings-scroll-target className="mh-set-section-head">
+          <div>
+            <h2>
+              {icon}
+              <span dir={typeof title === "string" ? textDirection(title) : undefined}>
+                {title}
+              </span>
+            </h2>
+            {titleAction}
+          </div>
+          {headerAction ? <div>{headerAction}</div> : null}
+          {description ? <p className="mh-set-section-note">{description}</p> : null}
+        </div>
+      )}
+      <SettingsGroup
+        data-settings-scroll-target={hideTitle ? "" : undefined}
+        data-alone={hideTitle ? "" : undefined}
+        variant={variant}
+      >
+        {children}
+      </SettingsGroup>
+    </section>
+  );
+}
+
+export function SettingsUnavailableGroup({
+  children,
+  message,
+}: {
+  children: ReactNode;
+  message?: ReactNode;
+}) {
+  if (message === undefined) return children;
+
+  return (
+    <div className="mh-set-unavailable">
+      <p className="mh-set-hint">
+        <InfoIcon aria-hidden />
+        {message}
+      </p>
+      <div>{children}</div>
+    </div>
+  );
+}
+
+function projectOverrides(
+  context: ReturnType<typeof useOptionalSettingsScope>,
+  scopedKeys: ReadonlyArray<keyof ServerSettings>,
+  field: SettingField | undefined,
+): SettingOverridingProject[] {
+  if (context === null || scopedKeys.length === 0) return [];
+  return listProjectOverrides(context.connectedEnvironments, scopedKeys, field).flatMap((entry) => {
+    const group = context.groups.find((candidate) =>
+      candidate.memberProjects.some(
+        (member) => member.environmentId === entry.environmentId && member.id === entry.projectId,
+      ),
+    );
+    if (!group) return [];
+    return [
+      {
+        ...entry,
+        label: group.displayName,
+        open: () =>
+          context.selectScope({
+            project: group.projectKey,
+            ...(context.search.machine ? { machine: context.search.machine } : {}),
+          }),
+      },
+    ];
+  });
+}
+
+/** Set where a titled part of a section holds the rows, so its title stands above theirs. */
+export const SettingsRowHeadingLevel = createContext<"h3" | "h4">("h3");
+
+export function SettingsRow({
+  title,
+  description,
+  status,
+  resetAction,
+  onResetOverride,
+  control,
+  serverScoped = false,
+  devicePreference = false,
+  settingKeys = EMPTY_SETTING_KEYS,
+  managedPaths = EMPTY_MANAGED_PATHS,
+  settingField,
+  mixed: mixedOverride,
+  managed,
+  children,
+  className,
+  ...rowProps
+}: Omit<ComponentPropsWithoutRef<"div">, "title"> & {
+  title: ReactNode;
+  description?: ReactNode;
+  status?: ReactNode;
+  resetAction?: ReactNode;
+  onResetOverride?: () => void;
+  control?: ReactNode;
+  serverScoped?: boolean;
+  /** Saved on this device, so a project cannot override it and the row is read-only there. */
+  devicePreference?: boolean;
+  settingKeys?: readonly (keyof ServerSettings)[];
+  /** Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock. */
+  managedPaths?: readonly string[];
+  /** The fields of an object setting this row edits, shown in the value source popover. */
+  settingField?: SettingField;
+  mixed?: boolean;
+  /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
+  managed?: string | undefined;
+  children?: ReactNode;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const headingLevel = useContext(SettingsRowHeadingLevel);
+  const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
+  const titleId = useId();
+  const {
+    reason: inertReason,
+    unavailable,
+    writable,
+    context,
+    canWriteSettings,
+    isProjectScope,
+    scopedKeys,
+  } = useSettingsControlLock({
+    serverScoped,
+    devicePreference,
+    settingKeys,
+    managedPaths,
+    managed,
+  });
+  const clearOverrides = useClearScopedSettings();
+  const clearProjectOverrides = useClearProjectOverrides();
+  const rowScope = serverScoped
+    ? context !== null && isProjectScope && scopedKeys.length > 0
+      ? context.scope.kind === "checkout"
+        ? gt`Checkout`
+        : gt`Project`
+      : context?.scope.kind === "all" && context.connectedEnvironments.length > 1
+        ? gt`All machines`
+        : gt`Machine`
+    : devicePreference || (context?.deviceOnly && rowProps.id && control)
+      ? gt`This device`
+      : null;
+  const mixed =
+    mixedOverride ?? (context !== null && scopedSettingsAreMixed(context.targets, settingKeys));
+  const environmentSettingsById = new Map(
+    (context?.connectedEnvironments ?? []).flatMap((environment) =>
+      environment.serverConfig
+        ? [[environment.environmentId, environment.serverConfig.settings] as const]
+        : [],
+    ),
+  );
+  // A project override that leaves this row's fields alone is inherited for this row.
+  const source =
+    context && isProjectScope
+      ? scopedSettingsSource(
+          context.targets.map((target) => ({
+            sources: Object.fromEntries(
+              scopedKeys.map((key) => [
+                key,
+                target.sources[key] === "project" &&
+                !overrideChangesField(
+                  target.settings[key],
+                  environmentSettingsById.get(target.environmentId)?.[key],
+                  settingField,
+                )
+                  ? "environment"
+                  : target.sources[key],
+              ]),
+            ) as ScopedSettingsTarget["sources"],
+          })),
+          scopedKeys,
+        )
+      : null;
+  const inheritedFrom =
+    source === "environment" && context?.scope.environmentIds.length === 1
+      ? (context.environments.find(
+          (environment) => environment.environmentId === context.scope.environmentIds[0],
+        )?.label ?? null)
+      : null;
+  const overridingProjects = isProjectScope
+    ? []
+    : projectOverrides(context, scopedKeys, settingField);
+  const renderedReset = !writable ? null : isProjectScope && scopedKeys.length > 0 ? (
+    source === "project" || source === "mixed" ? (
+      <SettingResetButton
+        ariaLabel={
+          typeof title === "string"
+            ? gt`Reset ${{ title }} to default`
+            : gt`Reset override to default`
+        }
+        tooltip={gt`Reset to inherited value`}
+        onClick={() =>
+          onResetOverride ? onResetOverride() : clearOverrides(scopedKeys, settingField)
+        }
+      />
+    ) : null
+  ) : (
+    resetAction
+  );
+  const renderedControl =
+    inertReason !== undefined && control ? (
+      <SettingsInertControl
+        reason={inertReason}
+        labelledBy={titleId}
+        className="w-full @min-[32rem]/settings-row:w-auto"
+      >
+        {control}
+      </SettingsInertControl>
+    ) : (
+      control
+    );
+  const customized =
+    context !== null &&
+    settingKeys.some((key) =>
+      context.targets.some((candidate) => {
+        const environmentSettings = environmentSettingsById.get(candidate.environmentId);
+        return (
+          environmentSettings !== undefined &&
+          isEnvironmentSettingCustomized(environmentSettings, key, settingField)
+        );
+      }),
+    );
+  const inheritance: { state: SettingInheritanceState; summary: string } = mixed
+    ? { state: "mixed", summary: gt`Mixed across selected environments` }
+    : source === "project"
+      ? { state: "overridden", summary: gt`Overridden for this project` }
+      : source === "t3.json"
+        ? { state: "inherited", summary: gt`Inherited from the repository's t3.json` }
+        : source === "environment" && scopedKeys.length > 0
+          ? {
+              state: "inherited",
+              summary:
+                inheritedFrom === null
+                  ? gt`Inherited from environment`
+                  : gt`Inherited from ${{ environment: inheritedFrom }}`,
+            }
+          : customized
+            ? { state: "environment", summary: gt`Set on the environment` }
+            : { state: "default", summary: gt`Built-in default` };
+  const renderedInheritance =
+    context && serverScoped && settingKeys.length > 0 ? (
+      <SettingInheritance
+        state={inheritance.state}
+        summary={inheritance.summary}
+        targets={context.targets}
+        environments={context.connectedEnvironments}
+        keys={settingKeys}
+        field={settingField}
+        overridingProjects={overridingProjects}
+        {...(canWriteSettings
+          ? {
+              onClearOverrides: (entries: readonly ProjectOverrideEntry[]) =>
+                clearProjectOverrides(entries, scopedKeys, settingField),
+            }
+          : {})}
+      />
+    ) : null;
+  const inherited =
+    context !== null && renderedReset && isProjectScope && scopedKeys.length > 0
+      ? context.targets
+          .flatMap((target) => {
+            const machine = environmentSettingsById.get(target.environmentId);
+            if (!machine || target.projectId === null) return [];
+            const member = context.scope.members.find(
+              (candidate) =>
+                candidate.environmentId === target.environmentId &&
+                candidate.id === target.projectId,
+            );
+            const file = member ? context.projectFiles?.get(member.physicalProjectKey) : undefined;
+            const parent = resolveProjectSettings(machine, null, null, file ?? null);
+            const values = scopedKeys.flatMap((key) => {
+              if (target.sources[key] !== "project") return [];
+              if (
+                file === undefined &&
+                machine[key] === null &&
+                Object.hasOwn(PROJECT_FILE_BACKED_SETTINGS, key)
+              ) {
+                return [gt`Checking repository defaults…`];
+              }
+              const layer = settingInheritanceLayers(
+                { ...target, ...parent },
+                machine,
+                key,
+                m,
+              ).find((candidate) => candidate.effective);
+              return layer ? [layer.value] : [];
+            });
+            if (values.length === 0) return [];
+            return [
+              context.targets.length === 1
+                ? values.join(", ")
+                : `${target.label} · ${values.join(", ")}`,
+            ];
+          })
+          .join(" · ")
+      : null;
+
+  return (
+    <div
+      {...rowProps}
+      ref={targetRef}
+      tabIndex={rowProps.tabIndex ?? -1}
+      data-slot="settings-row"
+      data-nested={children ? "" : undefined}
+      className={cn("mh-set-row group/settings-row @container/settings-row", className)}
+    >
+      <div className="mh-set-row-line">
+        <div className="min-w-0 flex-1">
+          <div className="mh-set-row-title">
+            {headingLevel === "h4" ? <h4 id={titleId}>{title}</h4> : <h3 id={titleId}>{title}</h3>}
+            {rowScope ? <span className="mh-set-row-scope">{rowScope}</span> : null}
+            {renderedReset ? (
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
+                {renderedReset}
+              </span>
+            ) : null}
+            {renderedInheritance ? (
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
+                {renderedInheritance}
+              </span>
+            ) : null}
+          </div>
+          {description ? <p className="mh-set-row-note">{description}</p> : null}
+          {inherited ? (
+            <p className="mh-set-row-inherited">{gt`Reset to ${{ value: inherited }}`}</p>
+          ) : null}
+          {status ? <div className="mh-set-row-status">{status}</div> : null}
+        </div>
+        {renderedControl ? <div className="mh-set-row-control">{renderedControl}</div> : null}
+      </div>
+      {unavailable && children ? (
+        <div inert className="opacity-50">
+          {children}
+        </div>
+      ) : (
+        children
+      )}
+    </div>
+  );
+}
+
+/** Why a settings control can't act right now, or undefined when it can; shared with controls outside a `SettingsRow`. */
+export function useSettingsControlLock({
+  serverScoped = false,
+  devicePreference = false,
+  settingKeys = EMPTY_SETTING_KEYS,
+  managedPaths = EMPTY_MANAGED_PATHS,
+  managed,
+}: {
+  serverScoped?: boolean | undefined;
+  devicePreference?: boolean | undefined;
+  settingKeys?: readonly (keyof ServerSettings)[] | undefined;
+  managedPaths?: readonly string[] | undefined;
+  managed?: string | undefined;
+}) {
+  const gt = useGT();
+  const primarySettingsAvailable = usePrimarySettingsAvailable();
+  const context = useOptionalSettingsScope();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primaryEnvironment = usePrimaryEnvironment();
+  const primaryCanWrite = useEnvironmentScope(primaryEnvironmentId, AuthSettingsWriteScope);
+  const writableIds = useEnvironmentsWithScope(
+    context?.connectedEnvironments ?? [],
+    AuthSettingsWriteScope,
+  );
+  const canWriteSettings = context
+    ? context.connectedEnvironments.length > 0 &&
+      context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))
+    : primaryCanWrite;
+  const serverConfigs = useServerConfigs();
+  // An administrator's lock on any target wins over every other reason a control is inert.
+  const lockablePaths = [...settingKeys, ...managedPaths];
+  const managedBy =
+    lockablePaths.length === 0
+      ? undefined
+      : (context
+          ? context.connectedEnvironments.map((environment) => environment.serverConfig)
+          : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
+        )
+          .map((config) => config?.managedPolicy)
+          .find(
+            (policy) =>
+              policy !== undefined &&
+              lockablePaths.some((path) => isManagedSettingPath(policy, path)),
+          )?.organization;
+  const isProjectScope =
+    context !== null && (context.scope.kind === "project" || context.scope.kind === "checkout");
+  const scopedKeys = settingKeys.filter(isProjectScopedSettingKey);
+  const environmentWide = isProjectScope && serverScoped && scopedKeys.length === 0;
+  const deviceReadOnly = isProjectScope && devicePreference && !context.deviceOnly;
+  const unavailable =
+    serverScoped &&
+    (!canWriteSettings ||
+      !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable));
+  const lackingPermissionMessage = () => {
+    const environments = context
+      ? context.connectedEnvironments
+          .filter((target) => !writableIds.has(target.environmentId))
+          .map((target) => target.label)
+          .join(", ")
+      : primaryEnvironment?.label;
+    return environments
+      ? gt`This connection lacks permission to change settings on ${{ environments }}.`
+      : context
+        ? gt`This connection lacks permission to change settings on the selected environment.`
+        : gt`This connection lacks permission to change settings on the primary environment.`;
+  };
+  const reason =
+    managed ??
+    (managedBy !== undefined
+      ? gt`Managed by ${{ organization: managedBy }}.`
+      : unavailable
+        ? !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable)
+          ? context?.configPending
+            ? gt`Loading…`
+            : context && (context.environments.length > 0 || primarySettingsAvailable)
+              ? gt`Reconnect the selected environment to change this setting.`
+              : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
+          : lackingPermissionMessage()
+        : environmentWide
+          ? gt`Environment-wide setting. Select All projects to change it.`
+          : deviceReadOnly
+            ? gt`Saved on this device. Select All projects to change it.`
+            : undefined);
+  return {
+    reason,
+    unavailable,
+    writable:
+      !unavailable &&
+      !environmentWide &&
+      !deviceReadOnly &&
+      managedBy === undefined &&
+      managed === undefined,
+    context,
+    canWriteSettings,
+    isProjectScope,
+    scopedKeys,
+  };
+}
+
+/** Makes a locked settings control inert and shows why on hover and keyboard focus. */
+export function SettingsInertControl({
+  reason,
+  labelledBy,
+  className,
+  children,
+}: {
+  reason: string;
+  labelledBy?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span
+          tabIndex={0}
+          role="group"
+          aria-disabled="true"
+          aria-labelledby={labelledBy}
+          aria-description={reason}
+          className={cn(
+            "flex cursor-not-allowed items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            className,
+          )}
+        />
+      }
+      label={reason}
+    >
+      <div inert className={cn("flex items-center gap-2 opacity-50", className)}>
+        {children}
+      </div>
+    </SharedTooltipTrigger>
+  );
+}
+
+export function SettingResetButton({
+  ariaLabel,
+  tooltip,
+  disabled = false,
+  onClick,
+}: {
+  ariaLabel: string;
+  tooltip?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            size="icon-micro"
+            variant="ghost-muted"
+            aria-label={ariaLabel}
+            disabled={disabled}
+            onClick={(event) => {
+              event.stopPropagation();
+              // A reset usually unmounts this button. Keep focus beside the setting, or focus
+              // recovery sends it to the area's default control and scrolls that into view.
+              event.currentTarget.parentElement
+                ?.closest<HTMLElement>("[tabindex]")
+                ?.focus({ preventScroll: true });
+              onClick();
+            }}
+          >
+            <Undo2Icon className="size-3" />
+          </Button>
+        }
+      />
+      <TooltipPopup side="top">{tooltip ?? gt`Reset to default`}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+const SETTINGS_LABEL = msg("Settings");
+
+/** The encoded name of the settings page at `pathname`. */
+export function settingsPageLabel(pathname: string): string {
+  const path = pathname.replace(/\/+$/, "");
+  return isSettingsPath(path) ? SETTINGS_SECTION_LABELS[path] : SETTINGS_LABEL;
+}
+
+function SettingsPageHead({
+  eyebrow,
+  title,
+  description,
+  actions,
+}: {
+  eyebrow: ReactElement | undefined;
+  title: ReactNode;
+  description: ReactNode;
+  actions: ReactNode;
+}) {
+  const m = useMessages();
+  const gt = useGT();
+  const results = useContext(SettingsResultsContext);
+  const pathname = useSettingsPathname();
+  const view = useLocation({ select: (location) => location.search.view });
+  const providerPage = pathname === "/settings/providers";
+  const restorePage = providerPage && view === "limits" ? "/settings/limits" : pathname;
+  const changes = useRestorablePageChanges(restorePage);
+  const anchor = useLocation({
+    select: (location) => location.hash || location.state.settingsSectionTarget,
+  });
+  const owner = activeSettingsNavEntry(pathname, anchor)?.to;
+  const parent = eyebrow ?? (!results && owner !== pathname ? owner : undefined);
+  const restorable = results || (providerPage && view === "usage") ? [] : changes;
+  const appearance = !results && pathname === "/settings/appearance";
+  const shortcuts = !results && pathname === "/settings/keybindings";
+  const lede =
+    description ??
+    (shortcuts
+      ? gt`Change a shortcut for one project or all of them.`
+      : !results && !appearance && isSettingsPath(pathname)
+        ? m(SETTINGS_PAGE_DESCRIPTIONS[pathname])
+        : null);
+  return (
+    <div className="mh-set-head" data-illustrated={results || shortcuts || undefined}>
+      <div className="mh-set-title">
+        {typeof parent === "string" ? (
+          <Link to={parent} replace className="mh-set-eyebrow">
+            <ChevronLeftIcon aria-hidden />
+            {m(SETTINGS_SECTION_LABELS[parent])}
+          </Link>
+        ) : (
+          parent
+        )}
+        <div className="mh-set-heading">
+          <h1 tabIndex={-1}>{title ?? m(settingsPageLabel(pathname))}</h1>
+          {appearance ? (
+            <span className="mh-set-device">
+              <MonitorIcon aria-hidden />
+              {gt`This device`}
+            </span>
+          ) : null}
+        </div>
+        {lede ? <p className="mh-set-lede">{lede}</p> : null}
+      </div>
+      {results || shortcuts ? (
+        <div className="mh-set-ridge">
+          <AlpineArt kind="header" scene={shortcuts ? "gold" : undefined} />
+        </div>
+      ) : null}
+      {actions || restorable.length > 0 ? (
+        <div className="mh-set-actions">
+          {restorable.length > 0 ? (
+            <RestorePageDefaultsButton
+              page={restorePage}
+              pageLabel={m(settingsPageLabel(restorePage))}
+              changes={restorable}
+            />
+          ) : null}
+          {actions}
+        </div>
+      ) : null}
+      {results ? null : <SettingsScopeBar />}
+    </div>
+  );
+}
+
+/** Shown while the selected environment is connecting or its server config is still arriving. */
+export function SettingsLoadingNotice() {
+  return (
+    <p role="status" className="mh-set-hint">
+      <Spinner size="sm" tone="muted" aria-hidden />
+      <T>Loading…</T>
+    </p>
+  );
+}
+
+/** One settings page: its title, what it applies to, and its sections. */
+export function SettingsPageContainer({
+  banner,
+  children,
+  className,
+  width = "readable",
+  eyebrow,
+  title,
+  description,
+  actions,
+  searchTargetFallbacks,
+}: {
+  /** Goes between the page's head and its sections. */
+  banner?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  /** `wide` and `full` are for pages that show a table or two columns. */
+  width?: "readable" | "wide" | "full";
+  /** A link back, in place of the one to the page this one is listed under. */
+  eyebrow?: ReactElement | undefined;
+  title?: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  searchTargetFallbacks?: Readonly<Record<string, string | undefined>>;
+}) {
+  const navigate = useNavigate();
+  const hash = useLocation({
+    select: (location) => (location.pathname.startsWith("/settings/") ? location.hash : ""),
+  });
+  const highlightTarget = useLocation({
+    select: (location) => location.state.settingsTargetHighlight !== false,
+  });
+  const targetId = useContext(SettingsResultsContext) ? null : hash.replace(/^#/, "") || null;
+  const clearTargetHash = () => {
+    void navigate({
+      hash: "",
+      replace: true,
+      resetScroll: false,
+      hashScrollIntoView: false,
+      search: true,
+      state: { settingsTargetHighlight: true, settingsSectionTarget: hash },
+    });
+  };
+
+  return (
+    <SettingsSearchTargetProvider
+      targetId={targetId === null ? null : (searchTargetFallbacks?.[targetId] ?? targetId)}
+      highlightTarget={highlightTarget}
+      onTargetHandled={clearTargetHash}
+    >
+      <div className="mh-set-scroll" data-settings-page-scroll>
+        <div className={cn("mh-set-page", className)} data-width={width}>
+          <SettingsPageHead
+            eyebrow={eyebrow}
+            title={title}
+            description={description}
+            actions={actions}
+          />
+          {banner}
+          {children}
+        </div>
+      </div>
+    </SettingsSearchTargetProvider>
+  );
+}
+
+export function scrollToSettingsTarget(
+  targetId: string,
+  { highlight = true }: { readonly highlight?: boolean } = {},
+): boolean {
+  const target = document.getElementById(targetId);
+  if (!target) return false;
+  scrollAndFocusSettingsTarget(target, highlight);
+  return true;
+}

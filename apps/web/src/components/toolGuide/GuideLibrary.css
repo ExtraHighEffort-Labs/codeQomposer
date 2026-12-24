@@ -1,0 +1,277 @@
+[data-library] {
+  --ap-paper: var(--background);
+  --ap-card: var(--card);
+  --ap-ink: var(--foreground);
+  --ap-mute: var(--muted-foreground);
+  --ap-teal: var(--primary);
+  --ap-oat: var(--muted);
+  --ap-rust: var(--destructive);
+  container: library / inline-size;
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  font:
+    500 14px/1.42 Figtree,
+    system-ui,
+    sans-serif;
+  color: var(--foreground);
+  background: var(--background);
+}
+[data-library-content] {
+  --library-gutter: clamp(16px, 4cqi, 48px);
+  margin-inline: auto;
+  max-inline-size: 1280px;
+  padding: 24px var(--library-gutter) 48px;
+}
+[data-library-content] > header {
+  padding-inline-end: max(
+    0px,
+    var(--workspace-native-controls-inset) - var(--library-gutter) - max(0px, (100cqi - 1280px) / 2)
+  );
+}
+[data-library-content] > :is(header, nav, footer),
+[data-library-source] > header,
+[data-library] :is(h1, article footer) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+[data-library] h1,
+[data-library-empty] h2 {
+  font:
+    600 25px/1.2 Newsreader,
+    Georgia,
+    serif;
+}
+[data-library] h1 {
+  margin-inline-end: auto;
+  gap: 12px;
+}
+[data-library] :is(p, article footer),
+[data-library-content] > footer {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+[data-library] :where(button, summary, select, a),
+[data-library-return],
+[data-guide-options] a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  min-block-size: 32px;
+  font:
+    600 13px/1.3 Figtree,
+    system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+[data-library] select {
+  background: var(--card);
+  max-inline-size: min(100%, 350px);
+  min-inline-size: 0;
+  border: 1px solid var(--border);
+  text-overflow: ellipsis;
+}
+[data-library] :is(button, summary, a):hover,
+[data-library] [data-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+[data-library] [data-selected="true"] {
+  box-shadow: inset 0 -2px var(--primary);
+}
+[data-library] :focus-visible,
+[data-tool-guide] a:focus-visible,
+[data-guide-empty] a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+[data-library-content] > nav {
+  margin-block-start: 20px;
+  gap: 4px;
+  padding-block-end: 12px;
+}
+[data-library-source],
+[data-library-content] > footer {
+  border-block-start: 1px solid var(--border);
+  padding-block: 20px;
+}
+[data-library-source] > header > div {
+  flex: 1 1 240px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+[data-library-source] h2 {
+  font:
+    600 21px/1.25 Newsreader,
+    Georgia,
+    serif;
+}
+[data-library-source] > p {
+  margin-block-start: 12px;
+}
+[data-library-source] details {
+  position: relative;
+}
+[data-library-source] summary {
+  list-style: none;
+}
+[data-library-source] summary::-webkit-details-marker {
+  display: none;
+}
+[data-library-source] details[open] svg {
+  transform: rotate(180deg);
+}
+[data-library-source] details > div {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: 0;
+  display: grid;
+  padding: 4px;
+  min-inline-size: 148px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+[data-library-grid] {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 238px), 1fr));
+  margin-block-start: 16px;
+}
+[data-library-grid] article {
+  min-inline-size: 0;
+  position: relative;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+[data-library-grid] article:hover {
+  border-color: var(--primary);
+}
+[data-library-media] {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16/9;
+  overflow: clip;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  border-radius: 11px 11px 0 0;
+  border-block-end: 1px solid var(--border);
+}
+[data-library-media] [data-guide-thumb] {
+  position: absolute;
+  inset: 0;
+}
+[data-library-media] [data-guide-thumb-note] {
+  font:
+    500 12px/20px Figtree,
+    system-ui,
+    sans-serif;
+  gap: 0;
+  padding: 16px 16px 12px 24px;
+  background: var(--muted);
+}
+[data-library-kind="note"] [data-guide-thumb-note] {
+  background: repeating-linear-gradient(transparent 0 19px, var(--border) 19px 20px) var(--card);
+}
+[data-library-media] [data-guide-thumb-note]::before {
+  inset-inline-start: 16px;
+}
+[data-library-media] [data-guide-thumb-note] > :first-child {
+  font-weight: 700;
+  font-size: 14px;
+}
+[data-library-grid] h3 {
+  padding-inline: 14px;
+  margin-block-start: 8px;
+}
+[data-library-grid] h3 a {
+  display: block;
+  min-block-size: 0;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 24px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+[data-library-grid] h3 a:hover {
+  background: transparent;
+  color: inherit;
+}
+[data-library-grid] h3 a::after {
+  position: absolute;
+  content: "";
+  inset: 0;
+  border-radius: 12px;
+}
+[data-library-grid] article:has(a:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+[data-library-grid] h3 a:focus-visible {
+  outline: none;
+}
+[data-library-grid] article footer {
+  padding: 4px 14px 12px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+[data-library-grid] time {
+  margin-inline-start: auto;
+}
+[data-library-content] > footer > span {
+  margin-inline-end: auto;
+}
+[data-library-empty] {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin: 12dvh auto 0;
+  text-align: center;
+  max-inline-size: 42ch;
+}
+[data-library-empty] button {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+[data-library-return] {
+  padding: 8px 16px;
+  background: var(--ap-tab);
+  color: var(--ap-teal);
+  border-radius: 0;
+}
+[data-library-return]:hover,
+[data-guide-options] a:hover {
+  text-decoration: underline;
+}
+@container library (inline-size < 650px) {
+  [data-library-content] > header {
+    padding-inline-end: 0;
+  }
+  [data-library] h1 {
+    flex-basis: 100%;
+    margin-block-end: 8px;
+  }
+  [data-library] select {
+    flex: 1 1 160px;
+  }
+  [data-library-source] > header > div {
+    flex-basis: 100%;
+  }
+}
+@media (pointer: coarse) {
+  [data-library] :is(button, summary, select, nav a, header a, footer a),
+  [data-library-return] {
+    min-block-size: 44px;
+  }
+}

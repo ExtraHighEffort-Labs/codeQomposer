@@ -1,0 +1,60 @@
+[data-cq-reply-origin] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+  & > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    padding: 0.14rem 0.45rem;
+    border-radius: 0.35rem;
+    max-width: 100%;
+    background: color-mix(in srgb, var(--foreground) 6%, transparent);
+    font-size: 0.77rem;
+  }
+}
+[data-cq-reply-card] + [data-finished-preview] {
+  margin-top: 0.4rem;
+  padding: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
+[data-cq-reply-card] {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  box-shadow: 0 4px 10px rgb(0 0 0 / 5%);
+
+  &[data-active="true"] {
+    border-color: #f79555;
+    box-shadow:
+      0 0 0 3px rgb(247 149 85 / 13%),
+      0 6px 15px rgb(0 0 0 / 8%);
+  }
+
+  &[data-picked="true"] {
+    border-color: var(--foreground);
+  }
+}
+
+[data-cq-reply-markdown] {
+  font-size: 13px;
+  & > * + * {
+    margin-top: 0.65em;
+  }
+  & :is(h1, h2, h3, h4, h5, h6) {
+    font-weight: 650;
+  }
+  & :is(ol, ul) {
+    padding-inline-start: 1.5em;
+    list-style: revert;
+  }
+  & pre {
+    overflow-x: auto;
+    background: var(--muted);
+    border-radius: 0.4rem;
+    padding: 0.5rem;
+  }
+}

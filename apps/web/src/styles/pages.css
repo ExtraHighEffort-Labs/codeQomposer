@@ -1,0 +1,400 @@
+/* Pages: the project overview, and usage and timing. */
+
+/* A page of quiet sections, in one centred column. */
+@layer components {
+  .mh-page-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--mh-space-lg) var(--mh-space-2xl);
+    min-width: 0;
+    padding-top: var(--mh-space-lg);
+  }
+  .mh-page-title {
+    min-width: 0;
+  }
+  .mh-page-eyebrow {
+    display: block;
+    margin: 0 0 4px;
+    font-size: 0.78125rem;
+    font-weight: 550;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-page-title h1,
+  .mh-page-heading {
+    display: block;
+    min-width: 0;
+    margin: 0 0 4px;
+    font-size: 1.625rem;
+    line-height: 1.2;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    overflow-wrap: anywhere;
+    color: var(--contrast-foreground);
+  }
+
+  /* One section: a quiet heading on a rule, with its count beside it. */
+  .mh-page-section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    min-width: 0;
+    margin-inline: 0;
+    max-width: none;
+    padding-inline: 0;
+  }
+  .mh-lane-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    margin: 0;
+    padding-bottom: var(--mh-space-xs);
+    border-bottom: 1px solid var(--mh-line);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-lane-count {
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--contrast-muted-foreground);
+  }
+}
+
+/* Usage and timing: one report, in its own page-sized dialog and inside Plans. It follows the width
+   it is given. Wide tables scroll inside their own box; the report never widens its panel. */
+@layer components {
+  .mh-usage {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    padding-top: var(--mh-space-md);
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-usage > summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.78125rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mh-usage-body {
+    container: usage / inline-size;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-3xl);
+    min-width: 0;
+  }
+  .mh-usage > .mh-usage-body {
+    gap: var(--mh-space-xl);
+    margin-top: var(--mh-space-sm);
+  }
+  .mh-usage-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--mh-space-sm) var(--mh-space-2xl);
+    min-width: 0;
+  }
+  .mh-usage-lede {
+    flex: 1 1 360px;
+    min-width: 0;
+    max-width: 82ch;
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.6;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-usage-dialog-head {
+    padding: 0 32px 0 0;
+  }
+  .mh-usage-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .mh-usage-note {
+    max-width: 96ch;
+    margin: 0;
+    padding: var(--mh-space-sm) 2px 0;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-usage-sections {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-3xl);
+    min-width: 0;
+  }
+  .mh-unreported {
+    color: var(--contrast-muted-foreground);
+    font-weight: 500;
+  }
+
+  .mh-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    margin: 0;
+    border-bottom: 1px solid var(--mh-line);
+  }
+  .mh-stats > div {
+    display: grid;
+    align-content: start;
+    gap: 2px;
+    min-width: 0;
+    padding: var(--mh-space-md) var(--mh-space-lg) var(--mh-space-md) 0;
+  }
+  .mh-stats dt {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-stats dd {
+    margin: 0;
+    min-width: 0;
+    font-size: 1.125rem;
+    line-height: 1.35;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  /* Words take less room than a figure, on the same line as the figures beside them. */
+  .mh-stats dd:has(> .mh-unreported) {
+    font-size: 0.875rem;
+    letter-spacing: 0;
+    padding-top: 4px;
+  }
+  .mh-stats[data-size="tight"] {
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    border-bottom: 0;
+  }
+  .mh-stats[data-size="tight"] > div {
+    padding: 6px 12px 6px 0;
+  }
+  .mh-stats[data-size="tight"] dd {
+    font-size: 0.9375rem;
+  }
+  .mh-stats[data-size="tight"] dd:has(> .mh-unreported) {
+    font-size: 0.84375rem;
+    padding-top: 1px;
+  }
+
+  .mh-usage-sides {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--mh-space-xl) 32px;
+    padding-top: var(--mh-space-lg);
+  }
+  .mh-usage-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 8px;
+    min-width: 0;
+  }
+  .mh-usage-side h4 {
+    margin: 0;
+    font-size: 0.84375rem;
+    font-weight: 600;
+  }
+  .mh-usage-agents {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+  .mh-usage-split {
+    display: flex;
+    gap: 2px;
+    height: 6px;
+    margin-top: var(--mh-space-sm);
+  }
+  .mh-usage-split > span {
+    min-width: 2px;
+    border-radius: 3px;
+    background: var(--contrast-foreground);
+  }
+  .mh-usage-split > span + span {
+    background: var(--contrast-input);
+  }
+
+  .mh-usage-table {
+    min-width: 0;
+    overflow-x: auto;
+  }
+  .mh-usage-table table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8125rem;
+  }
+  .mh-usage-table th,
+  .mh-usage-table td {
+    padding: var(--mh-space-xs) var(--mh-space-xl) var(--mh-space-xs) 0;
+    border-top: 1px solid var(--mh-line);
+    text-align: start;
+    vertical-align: top;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .mh-usage-table thead th {
+    border-top: 0;
+    font-weight: 550;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-usage-table tbody th {
+    font-weight: 600;
+  }
+  /* What each task was sent can say a full plan followed a compaction; let it wrap. */
+  .mh-usage-table .mh-usage-plan {
+    min-width: 14em;
+    white-space: normal;
+  }
+  .mh-usage-table th.mh-usage-plan {
+    overflow-wrap: anywhere;
+  }
+
+  /* Every request, newest first; each opens to what started it, its model, timing and plan. */
+  .mh-usage-requests ul {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    margin: 0;
+    padding: 4px 0 0;
+    list-style: none;
+  }
+  .mh-usage-requests li {
+    min-width: 0;
+    font-size: 0.8125rem;
+  }
+  .mh-usage-requests li[data-mh-focus],
+  .mh-usage-table tr[data-mh-focus] {
+    background: color-mix(in srgb, var(--contrast-foreground) 6%, transparent);
+  }
+  .mh-usage-requests summary {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) auto 14px;
+    align-items: center;
+    column-gap: 10px;
+    min-height: 30px;
+    padding: 4px 2px;
+    border-radius: 6px;
+    list-style: none;
+    cursor: pointer;
+  }
+  .mh-usage-requests summary::-webkit-details-marker {
+    display: none;
+  }
+  .mh-usage-requests summary:hover {
+    background: var(--mh-sunken);
+  }
+  .mh-usage-requests summary:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  .mh-usage-request-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .mh-usage-request-text b {
+    font-weight: 600;
+  }
+  .mh-usage-meta {
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-usage-meta code {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+  .mh-usage-request-fact {
+    font-size: 0.78125rem;
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+    white-space: nowrap;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-usage-chevron {
+    width: 14px;
+    height: 14px;
+    color: var(--contrast-muted-foreground);
+  }
+  details[open] > summary > .mh-usage-chevron {
+    rotate: 90deg;
+  }
+  .mh-usage-detail {
+    display: grid;
+    grid-template-columns: 150px minmax(0, 1fr);
+    gap: 4px 16px;
+    margin: 4px 0 var(--mh-space-md);
+    padding-inline-start: 30px;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .mh-usage-detail dt {
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-usage-detail dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .mh-usage-more {
+    padding-top: 6px;
+  }
+
+  @container usage (max-width: 760px) {
+    .mh-usage-sides {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .mh-stats {
+      grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+    }
+    .mh-stats > div {
+      padding: var(--mh-space-xs) var(--mh-space-lg) var(--mh-space-xs) 0;
+    }
+    .mh-stats dd {
+      font-size: 0.9375rem;
+    }
+    .mh-stats dd:has(> .mh-unreported) {
+      font-size: 0.84375rem;
+      padding-top: 1px;
+    }
+    .mh-usage-sections {
+      gap: 18px;
+    }
+    .mh-usage-lede {
+      font-size: 0.8125rem;
+    }
+  }
+  @container usage (max-width: 460px) {
+    .mh-usage-requests summary {
+      grid-template-columns: 18px minmax(0, 1fr) 14px;
+    }
+    .mh-usage-request-fact {
+      grid-column: 2;
+      grid-row: 2;
+      text-align: start;
+    }
+    .mh-usage-detail {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+    .mh-usage-detail dd + dt {
+      margin-top: 6px;
+    }
+  }
+
+  .mh-filters {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .mh-filters button span:last-child {
+    font-variant-numeric: tabular-nums;
+    color: var(--contrast-muted-foreground);
+  }
+}

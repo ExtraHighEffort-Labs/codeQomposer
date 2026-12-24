@@ -1,0 +1,45 @@
+@layer components {
+  .mc-art {
+    --mc-art-rim: var(--mc-accent, #146652);
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .mc-art[data-tone="invite"] {
+    --mc-art-rim: var(--mc-amber, #aa4b20);
+  }
+
+  .mc-art[data-tone="ssh"] {
+    --mc-art-rim: var(--mc-violet, #69568c);
+  }
+
+  .mc-art[data-tone="offline"] {
+    --mc-art-rim: var(--mc-muted, #576665);
+    opacity: 0.65;
+  }
+
+  .mc-art-img,
+  .mc-art-rim {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .mc-art-img {
+    object-fit: contain;
+  }
+
+  .mc-art-rim path {
+    fill: none;
+    stroke: var(--mc-art-rim);
+    stroke-width: 1.35;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+}

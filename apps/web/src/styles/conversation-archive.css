@@ -1,0 +1,146 @@
+.cq-archive button {
+  cursor: pointer;
+}
+
+.cq-archive button:focus-visible,
+.cq-conversation-details > button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.cq-archive-status,
+.cq-archive-more {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 6px var(--mh-space-sm) 32px;
+  font-size: 13px;
+  color: var(--cq-text);
+}
+
+.cq-archive-status button {
+  min-height: 28px;
+  color: var(--cq-green);
+}
+
+.cq-conversation-details {
+  padding: var(--mh-space-xl);
+  display: grid;
+  gap: var(--mh-space-lg);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--foreground);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.cq-conversation-details header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding-inline-end: 29px;
+}
+
+.cq-conversation-details [data-slot="dialog-title"] {
+  font:
+    600 25px/1.12 "Newsreader",
+    Georgia,
+    serif;
+  letter-spacing: -0.035em;
+}
+
+.cq-conversation-details dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--mh-space-sm) var(--mh-space-xl);
+}
+
+.cq-conversation-details dt,
+.cq-conversation-excerpt small,
+.cq-conversation-details [role="status"] {
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.cq-conversation-excerpt {
+  display: grid;
+  gap: var(--mh-space-xs);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: var(--mh-space-lg);
+}
+
+.cq-conversation-details > button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 39px;
+  background: var(--foreground);
+  color: var(--background);
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-weight: 610;
+  cursor: pointer;
+}
+
+.cq-conversation-details > button:disabled {
+  cursor: default;
+  opacity: 0.48;
+}
+
+.cq-thread-usage {
+  display: grid;
+  gap: var(--mh-space-md);
+  font-variant-numeric: tabular-nums;
+}
+.cq-usage-number {
+  font:
+    610 40px/1.12 "Newsreader",
+    Georgia,
+    serif;
+  letter-spacing: -0.04em;
+}
+.cq-usage-number small {
+  font:
+    500 16px/1.25 "Figtree",
+    sans-serif;
+  letter-spacing: 0;
+}
+.cq-usage-bar {
+  height: 9px;
+  margin-bottom: 6px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #e9b83f;
+}
+.cq-usage-bar > div {
+  height: 100%;
+  background: var(--ok);
+}
+.cq-thread-usage dl {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--mh-space-sm);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: var(--mh-space-lg);
+}
+.cq-thread-usage dl > div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 3px;
+}
+.cq-thread-usage dd {
+  font-size: 21px;
+  font-weight: 610;
+  line-height: 1.25;
+}
+.cq-thread-usage :is(.mh-unreported, p) {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 450;
+}

@@ -1,0 +1,102 @@
+.ap-p1 button.ap-btn {
+  font-family: inherit;
+  cursor: pointer;
+  appearance: none;
+}
+
+.ap-p1 button.ap-pri {
+  border: 0;
+}
+
+.ap-p1 button.ap-mini {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+  appearance: none;
+}
+
+.ap-p1 button.ap-btn:focus-visible,
+.ap-p1 button.ap-mini:focus-visible {
+  outline: 2px solid var(--ap-sea);
+  outline-offset: 2px;
+}
+
+.ap-p1 button.ap-btn:disabled,
+.ap-p1 button.ap-mini:disabled {
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.ap-p1 button.ap-ghost:disabled,
+.ap-p1 button.ap-mini:disabled {
+  opacity: 0.55;
+}
+
+.ap-p1 button.ap-pri:disabled {
+  background: color-mix(in srgb, var(--ap-ink) 14%, transparent);
+  color: color-mix(in srgb, var(--ap-ink) 62%, transparent);
+}
+
+.ap-p1 .ap-field .ap-mono {
+  overflow-wrap: anywhere;
+}
+
+.ap-p1 .ap-opt {
+  position: relative;
+  cursor: pointer;
+}
+
+.ap-p1 .ap-opt.ap-p1-opt-disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.ap-p1 .ap-p1-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.ap-p1 .ap-p1-cb:focus-visible + .ap-check {
+  outline: 2px solid var(--ap-sea);
+  outline-offset: 2px;
+}
+
+.ap-p1 .ap-p1-bad {
+  color: var(--ap-terra);
+}
+
+.ap-p1 .ap-p1-space-warn {
+  color: var(--ap-terra);
+  font-weight: 500;
+}
+
+.ap-p1 .ap-p1-hash-empty {
+  font-family: inherit;
+  font-size: max(12px, 0.75rem);
+  line-height: 1.45;
+  color: var(--ap-mute);
+}
+
+.ap-p1 .ap-p1-stamp-warn {
+  border-color: color-mix(in srgb, var(--ap-terra) 70%, transparent);
+  outline-color: color-mix(in srgb, var(--ap-terra) 30%, transparent);
+  color: var(--ap-terra);
+}
+
+.ap-p1 .ap-p1-hint {
+  max-width: 390px;
+  text-align: right;
+  line-height: 1.35;
+  color: var(--ap-terra);
+}
+
+.ap-p1 .ap-p1-hint-icon {
+  flex-shrink: 0;
+}

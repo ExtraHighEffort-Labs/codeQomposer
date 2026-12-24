@@ -1,0 +1,225 @@
+:root [data-chat-page]:is([data-cq-requests], [data-cq-live]) {
+  --cq-paper: var(--rq-paper);
+  --cq-line: var(--rq-edge);
+  --cq-bar-height: clamp(50px, 3.9vw, 61px);
+}
+
+[data-chat-page]:is([data-cq-requests], [data-cq-live]) {
+  .messages-timeline-scroll {
+    --workspace-titlebar-scroll-fade-height: 12px;
+  }
+
+  :is(.cq-request-landscape, .cq-live-valley) {
+    --rq-art-sky: #a1d7ed;
+    --rq-art-horizon: #fff2d1;
+    --rq-art-ice: #fffef6;
+    --rq-art-distant: #91b9b3;
+    --rq-art-hill: #60998b;
+    --rq-art-field: #afcfbd;
+    --rq-art-lake: #8dcedc;
+    --rq-art-forest: #4f8875;
+    --rq-art-trees: #346e60;
+    --rq-art-pine: #1a4f46;
+    --rq-art-wire: #20453e;
+    --rq-art-dark-metal: #224f48;
+    --rq-art-sun: #ffd342;
+    --rq-art-hull: #183e38;
+    --rq-art-sail: #fffbea;
+    --rq-art-cottage: #fffcdf;
+    --rq-art-brick: #ecb074;
+    --rq-art-roof: #e77c48;
+    --rq-art-eaves: #1e5147;
+    --rq-art-door: #19433c;
+    --rq-art-frame: #172f2c;
+    --rq-art-car: #ffc62a;
+    --rq-art-window: #23473f;
+    --rq-art-canopy: #f9fbec;
+    --rq-art-stripe: #f8efcc;
+    --rq-art-reflection: #db8441;
+    color: #d3ae73;
+    width: min(48%, 425px);
+    max-height: 14dvh;
+    flex: none;
+    pointer-events: none;
+    overflow: visible;
+  }
+
+  [data-message-role="assistant"] .chat-markdown.mh-prose {
+    color: var(--rq-ink);
+    letter-spacing: -0.012em;
+  }
+
+  [data-timeline-row-kind="turn-fold"] .mh-turn-head {
+    padding-block: 0;
+  }
+
+  [data-timeline-row-kind="turn-fold"]:has(.mh-worked[aria-expanded="false"]),
+  [data-latest-reply]:has([data-reply-actions]) {
+    padding-bottom: 0;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    [data-latest-reply] [data-reply-actions] {
+      min-height: 24px;
+      margin-top: 0;
+    }
+
+    /* Hidden actions would leave a gap between the reply and the cards after it. */
+    [data-timeline-root]:not(:has(> [data-turn-cards]:not(:empty)))
+      [data-latest-reply]:not(:hover, :focus-within)
+      [data-reply-actions]:not(:has(.mh-message-mark)) {
+      opacity: 0;
+    }
+  }
+
+  @container cq-conversation (width < 850px) {
+    [data-chat-canvas] {
+      --cq-chat-inset: clamp(17px, 3.9cqw, 32px);
+    }
+
+    .messages-timeline-scroll {
+      --workspace-titlebar-scroll-fade-height: 9px;
+    }
+
+    [data-timeline-row-kind] {
+      --cq-prose-size: 0.96875rem;
+    }
+  }
+
+  @container cq-conversation (width < 620px) {
+    [data-timeline-row-kind] {
+      --cq-prose-size: 0.9375rem;
+    }
+
+    .mh-bubble.bg-message {
+      max-width: 92%;
+    }
+  }
+
+  @container cq-conversation (width < 470px) {
+    [data-chat-canvas] {
+      --cq-chat-inset: 14px;
+    }
+
+    .mh-bubble.bg-message {
+      font-size: 0.90625rem;
+    }
+  }
+}
+
+:root:is([data-chat-width="wide"], [data-chat-width="full"])
+  [data-chat-page]:is([data-cq-requests], [data-cq-live])
+  > [data-chat-column] {
+  --chat-content-max-width: inherit;
+}
+
+.dark [data-chat-page]:is([data-cq-requests], [data-cq-live]) {
+  :is(.cq-request-landscape, .cq-live-valley) {
+    --rq-art-sky: #23344f;
+    --rq-art-horizon: #788c9a;
+    --rq-art-ice: #e5ede6;
+    --rq-art-distant: #40677a;
+    --rq-art-hill: #355664;
+    --rq-art-field: #497079;
+    --rq-art-lake: #497e94;
+    --rq-art-forest: #295450;
+    --rq-art-trees: #17423c;
+    --rq-art-pine: #10332f;
+    --rq-art-wire: #91c4b2;
+    --rq-art-dark-metal: #7aab9f;
+  }
+}
+
+/* Answers stay in the timeline after the request has closed. */
+[data-chat-page] .cq-rq-receipt {
+  margin-block: 4px var(--mh-space-sm);
+  padding-block: 4px;
+  border-block: 1px solid var(--rq-edge);
+  font-size: 14px;
+  line-height: 1.53;
+  letter-spacing: -0.012em;
+  color: var(--rq-ink);
+  overflow-wrap: anywhere;
+
+  > button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    padding: 10px 4px;
+    text-align: start;
+    color: var(--rq-accent);
+    cursor: pointer;
+    border-radius: 8px;
+  }
+
+  > button:hover {
+    background: var(--rq-hover);
+  }
+
+  > button:focus-visible {
+    outline: 2px solid var(--rq-accent);
+    outline-offset: -2px;
+  }
+
+  > button svg {
+    flex: none;
+    stroke-width: 1.8;
+  }
+
+  > button[aria-expanded="true"] svg:last-child {
+    rotate: 180deg;
+  }
+
+  > button > span {
+    margin-inline: auto 0;
+    color: var(--rq-sub);
+    font-size: 12.5px;
+    font-weight: 460;
+  }
+
+  .mh-act-body {
+    margin: 0;
+    border: 0;
+    padding-block: 2px 7px;
+    padding-inline-start: 29px;
+  }
+
+  .mh-act-body > div {
+    margin-block: 3px 9px;
+  }
+
+  .mh-act-body p {
+    margin: 2px 0 0;
+    color: inherit;
+  }
+
+  .mh-act-body [data-question] {
+    color: var(--rq-sub);
+    font-size: 12px;
+    font-weight: 650;
+  }
+
+  .mh-act-body a {
+    max-width: 100%;
+    background: var(--rq-tray);
+    color: var(--rq-ink);
+    border: 1px solid var(--rq-edge);
+    border-radius: 9px;
+    font-size: 13px;
+    padding: 5px 8px;
+    margin-top: 5px;
+    text-underline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    > button svg:last-child {
+      transition: rotate 0.2s ease;
+    }
+
+    .mh-act-body {
+      animation: cq-rq-reveal 0.24s cubic-bezier(0.2, 0.76, 0.2, 1);
+    }
+  }
+}

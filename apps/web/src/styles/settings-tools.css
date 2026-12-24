@@ -1,0 +1,455 @@
+/* Scheduled tasks and keyboard shortcuts. */
+@layer components {
+  /* Fields, on the page, in dialogs and in popovers: the label above, its help and its error under. */
+  .mh-set-tools-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    justify-items: stretch;
+    gap: 6px;
+    min-width: 0;
+  }
+  .mh-set-tools-label {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    font-weight: 550;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-tools-help {
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-tools-error,
+  .mh-set-tools-warn {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--bad);
+  }
+  .mh-set-tools-warn {
+    color: var(--contrast-foreground);
+  }
+  .mh-set-tools-warn > svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    margin-top: 2px;
+    color: var(--you);
+  }
+
+  /* Keyboard shortcuts: a reference sheet. The search stays at hand while the sheet scrolls. */
+  .mh-set-tools-sheet {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-3xl);
+  }
+  .mh-set-tools-search {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: -8px 0 -14px;
+    padding-block: 8px;
+    background: var(--background);
+    outline: none;
+  }
+  .mh-set-tools-search > p {
+    flex: none;
+    font-size: 0.78125rem;
+    color: var(--contrast-secondary-label);
+    font-variant-numeric: tabular-nums;
+  }
+  .mh-set-tools-sheet > .mh-set-hint {
+    padding-block: 0;
+  }
+  .mh-set-tools-when {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    min-height: 28px;
+    border-radius: 6px;
+    text-align: start;
+    cursor: pointer;
+  }
+  .mh-set-tools-key [data-slot="kbd"] {
+    --contrast-muted-foreground: var(--contrast-foreground);
+  }
+  .mh-set-tools-when {
+    margin-inline-start: -6px;
+    padding: 3px 6px;
+    font-size: 0.78125rem;
+    line-height: 1.4;
+  }
+  .mh-set-tools-when > svg {
+    width: 12px;
+    height: 12px;
+    flex: none;
+    opacity: 0;
+    color: var(--contrast-icon-muted);
+  }
+  .mh-set-tools-when[data-variant="field"] {
+    justify-content: space-between;
+    width: 100%;
+    margin-inline-start: 0;
+    min-height: 30px;
+    padding: 3px 10px;
+    border: 1px solid var(--input);
+    border-radius: var(--control-radius);
+    background: var(--popover);
+    font-size: 0.875rem;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-tools-when[data-variant="field"] > svg,
+  .mh-set-tools-when:is(:hover, :focus-visible, [data-popup-open]) > svg {
+    opacity: 1;
+  }
+  :is(.mh-set-tools-key, .mh-set-tools-when):is(:hover, [data-popup-open]) {
+    background: var(--muted);
+    color: var(--contrast-foreground);
+  }
+  :is(.mh-set-tools-key, .mh-set-tools-when):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+  .mh-set-tools-words {
+    display: inline-block;
+    min-width: 0;
+  }
+  .mh-set-tools-words::first-letter {
+    text-transform: uppercase;
+  }
+  .mh-set-tools-when code {
+    min-width: 0;
+    font-size: 0.71875rem;
+    overflow-wrap: anywhere;
+  }
+  @media (hover: none) {
+    .mh-set-tools-when > svg {
+      opacity: 1;
+    }
+  }
+
+  /* A shortcut that does not exist yet. */
+  .mh-set-tools-new {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: var(--mh-space-lg);
+    padding-block: var(--mh-space-lg) 4px;
+  }
+  .mh-set-tools-new-foot {
+    display: flex;
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px 16px;
+  }
+  .mh-set-tools-new-foot > p {
+    flex: 1 1 18rem;
+    min-width: 0;
+  }
+  .mh-set-tools-new-foot > div {
+    display: flex;
+    gap: 8px;
+  }
+
+  /* When a shortcut applies. Groups step in on a hairline instead of sitting in boxes. */
+  .mh-set-tools-when-editor {
+    display: grid;
+    gap: var(--mh-space-lg);
+    width: min(26rem, calc(100vw - 4rem));
+  }
+  .mh-set-tools-when-editor h3 {
+    font-size: 0.875rem;
+    line-height: 1.4;
+    font-weight: 600;
+  }
+  .mh-set-tools-when-nodes {
+    display: grid;
+    gap: 8px;
+  }
+  .mh-set-tools-when-nodes[inert] {
+    opacity: 0.5;
+  }
+  .mh-set-tools-nest {
+    display: grid;
+    gap: 8px;
+    margin-inline-start: 2px;
+    padding-inline-start: 12px;
+    border-inline-start: 1px solid var(--mh-line);
+  }
+  .mh-set-tools-condition {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 8px;
+    min-width: 0;
+  }
+  .mh-set-tools-condition > code {
+    font-size: 0.6875rem;
+    color: var(--contrast-secondary-label);
+  }
+
+  /* Scheduled tasks: what runs, when next, where, and whether it is on. */
+  .mh-set-tools-tasks {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-3xl);
+    border-radius: 2px;
+    outline: none;
+  }
+  .mh-set-tools-tasks:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 8px;
+  }
+  .mh-set-tools-tasks > .mh-set-notice {
+    margin-block: 0 -8px;
+  }
+  .mh-set-tools-tasks > .mh-set-hint {
+    padding-block: 0;
+  }
+  .mh-set-tools-task {
+    align-items: flex-start;
+    gap: 6px 24px;
+    padding-block: var(--mh-space-md);
+  }
+  .mh-set-tools-task > .mh-set-item-body {
+    gap: 2px;
+  }
+  .mh-set-tools-task-open {
+    min-width: 0;
+    min-height: 24px;
+    border-radius: 3px;
+    text-align: start;
+    font-weight: 550;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .mh-set-tools-task-open:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--contrast-secondary-label);
+    text-underline-offset: 3px;
+  }
+  .mh-set-tools-task-link {
+    border-radius: 3px;
+    text-decoration: underline;
+    text-decoration-color: var(--contrast-secondary-label);
+    text-underline-offset: 3px;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-tools-task-link:hover {
+    color: var(--contrast-foreground);
+  }
+  :is(.mh-set-tools-task-open, .mh-set-tools-task-link):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .mh-set-tools-task-prompt {
+    display: -webkit-box;
+    overflow: hidden;
+    max-width: 72ch;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    color: var(--contrast-muted-foreground);
+    overflow-wrap: anywhere;
+  }
+  .mh-set-tools-task-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1px 16px;
+    margin-top: 3px;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-tools-task-facts > span:first-child {
+    color: var(--contrast-foreground);
+  }
+  .mh-set-tools-task-facts > [data-tone="bad"],
+  .mh-set-tools-outcome[data-tone="bad"] {
+    color: var(--bad);
+  }
+  .mh-set-tools-outcome {
+    font-weight: 550;
+  }
+  @container settings-scroll (max-width: 560px) {
+    .mh-set-tools-task {
+      flex-wrap: wrap;
+    }
+    .mh-set-tools-task > .mh-set-item-body {
+      flex-basis: 100%;
+    }
+    .mh-set-tools-task > .mh-set-item-end {
+      width: 100%;
+    }
+    .mh-set-tools-task > .mh-set-item-end > span:first-child {
+      margin-inline-end: auto;
+    }
+  }
+
+  /* The task form. */
+  .mh-set-tools-form,
+  .mh-set-tools-form-section,
+  .mh-set-tools-advanced,
+  .mh-set-tools-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+  .mh-set-tools-form {
+    gap: 18px;
+  }
+  .mh-set-tools-form-section {
+    gap: var(--mh-space-lg);
+  }
+  .mh-set-tools-form-section ~ .mh-set-tools-form-section {
+    padding-top: var(--mh-space-xl);
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-tools-form-section > h3 {
+    font-size: 0.90625rem;
+    line-height: 1.4;
+    font-weight: 600;
+  }
+  .mh-set-tools-form-section > h3 > .mh-set-fold {
+    min-height: 28px;
+    cursor: pointer;
+  }
+  .mh-set-tools-form-section > h3 > .mh-set-fold:focus-visible,
+  .mh-set-tools-request:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  .mh-set-tools-advanced {
+    gap: 14px;
+  }
+  .mh-set-tools-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: var(--mh-space-md);
+  }
+  .mh-set-tools-inline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .mh-set-tools-switch {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .mh-set-tools-switch > div {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .mh-set-tools-model {
+    display: flex;
+    min-width: 0;
+    border: 1px solid var(--input);
+    border-radius: var(--control-radius);
+    background: var(--background);
+  }
+  .mh-set-tools-model > * {
+    min-height: 30px;
+  }
+  /* The shared base branch picker is a small control; this form's are full height. */
+  .mh-set-tools-form [data-slot="combobox-trigger"] {
+    min-height: 2rem;
+  }
+  .mh-set-tools-kinds {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: 8px;
+  }
+  .mh-set-tools-kind {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+    padding: 7px var(--mh-space-md) var(--mh-space-sm);
+    border: 1px solid var(--mh-line);
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .mh-set-tools-kind:hover {
+    background: var(--mh-sunken);
+  }
+  .mh-set-tools-kind:has([data-checked]) {
+    border-color: var(--contrast-foreground);
+  }
+  .mh-set-tools-kind[data-disabled] {
+    cursor: not-allowed;
+    color: var(--contrast-secondary-label);
+    background: none;
+  }
+  .mh-set-tools-kind > span:last-child {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+  }
+  .mh-set-tools-kind b {
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    font-weight: 550;
+  }
+  .mh-set-tools-kind small {
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-tools-filters {
+    gap: var(--mh-space-md);
+  }
+  .mh-set-tools-filter {
+    display: grid;
+    gap: var(--mh-space-sm);
+    padding-inline-start: 12px;
+    border-inline-start: 1px solid var(--mh-line);
+  }
+
+  /* What called a task, and what came of it. */
+  .mh-set-tools-requests > li + li {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-tools-request-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-lg);
+  }
+  .mh-set-tools-request-detail > .mh-set-facts {
+    padding-block: 0;
+  }
+  .mh-set-tools-request-detail dd > p {
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-tools-request-detail pre {
+    max-height: 16rem;
+    overflow: auto;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--mh-sunken);
+    font-size: 0.75rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-tools-request-detail pre:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+}

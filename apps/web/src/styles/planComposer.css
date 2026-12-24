@@ -1,0 +1,119 @@
+/* Conversation composer. The home and request composers have their own layouts. */
+.cq-pcf {
+  --pcf-h: 32px;
+  --pcf-radius: 20px;
+  --pcf-label: 0.8125rem;
+  --pcf-go: 0.84375rem;
+  --pcf-ink: var(--ink, var(--foreground));
+  --pcf-sub: var(--sub, var(--contrast-muted-foreground));
+  --pcf-soft: var(--soft, var(--accent));
+  --pcf-gold: var(--gold, var(--you-text));
+  --pcf-tint: var(--tint, var(--you-soft));
+  --pcf-halo: var(--halo, color-mix(in srgb, var(--you) 24%, transparent));
+}
+/* Only while Settings has no separate prompt size; phones keep their 16px floor either way. */
+.cq-pcf[data-prompt-size="default"] {
+  --font-size-prompt: 1rem;
+}
+@media (min-width: 761px) {
+  .cq-pcf {
+    --pcf-radius: 18px;
+    --pcf-label: 0.78125rem;
+    --pcf-go: 0.78125rem;
+  }
+}
+@media (min-width: 761px) and (pointer: fine) {
+  .cq-pcf {
+    --pcf-h: 30px;
+  }
+  .cq-pcf[data-prompt-size="default"] {
+    --font-size-prompt: 0.875rem;
+  }
+}
+@media (pointer: coarse) {
+  .cq-pcf {
+    --pcf-h: 44px;
+  }
+}
+
+.cq-pcf [data-chat-composer-main-surface].mh-composer-card:not(.cq-rq-answer) {
+  border-radius: var(--pcf-radius);
+  transition: border-color 0.2s;
+}
+.cq-pcf .mh-composer-card:not(.cq-rq-answer)::after,
+.cq-pcf .mh-composer-card:not(.cq-rq-answer) > .mh-composer-fill {
+  border-radius: calc(var(--pcf-radius) - 1px);
+}
+.cq-pcf [data-chat-composer-main-surface].mh-composer-card:not(.cq-rq-answer):focus-within {
+  border-color: light-dark(#38736c, #8db9ad);
+  outline: 2px solid light-dark(#38736c, #8db9ad);
+  outline-offset: -2px;
+}
+.cq-pcf [data-chat-composer-body="true"] {
+  padding: var(--mh-space-md) var(--mh-space-lg) var(--mh-space-xs) var(--mh-space-xl);
+}
+.cq-pcf .mh-composer-footer {
+  gap: 5px;
+  padding: 0 12px 8px 11px;
+}
+@media (min-width: 761px) {
+  .cq-pcf [data-chat-composer-body="true"] {
+    padding-inline: 17px 14px;
+  }
+  .cq-pcf .mh-composer-footer {
+    padding-inline: 12px 14px;
+  }
+}
+
+.cq-pcf .mh-composer-footer .mh-send:not(.cq-live-send-tools *) {
+  min-width: var(--pcf-h);
+  height: var(--pcf-h);
+  border-radius: calc(var(--pcf-h) / 2);
+}
+.cq-pcf .mh-composer-footer .mh-send.cq-live-stop:not(.cq-live-send-tools *) {
+  width: var(--pcf-h);
+}
+.cq-pcf
+  .mh-send:not([data-stop], [data-resume], [data-plan], :disabled):not(.cq-live-send-tools *) {
+  background: var(--you);
+  color: var(--you-ink);
+}
+.cq-pcf .mh-send.cq-live-stop:not(.cq-live-send-tools *) {
+  background: var(--pcf-ink);
+  color: var(--card);
+}
+@media (hover: hover) {
+  .cq-pcf
+    .mh-send:not([data-stop], [data-resume], [data-art]:not([data-chat-page] *), :disabled):not(
+      .cq-live-send-tools *
+    ):hover {
+    background: color-mix(in oklab, var(--you), #fff 24%);
+  }
+  .cq-pcf .mh-send.cq-live-stop:not(.cq-live-send-tools *):enabled:hover {
+    background: color-mix(in srgb, var(--pcf-ink) 84%, var(--card));
+    color: var(--card);
+    box-shadow: none;
+  }
+}
+
+@container composer-surface (max-width: 480px) {
+  .cq-pcf {
+    --pcf-radius: 17px;
+  }
+  .cq-pcf [data-chat-composer-body="true"] {
+    padding: var(--mh-space-sm) var(--mh-space-md) 4px 13px;
+  }
+  .cq-pcf .mh-composer-footer {
+    gap: 4px 6px;
+    padding: 0 10px 7px 8px;
+  }
+}
+@media (forced-colors: active) {
+  .cq-pcf [data-chat-composer-main-surface].mh-composer-card:not(.cq-rq-answer):focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .cq-pcf .mh-send {
+    border: 1px solid ButtonText;
+  }
+}

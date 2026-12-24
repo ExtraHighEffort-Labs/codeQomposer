@@ -1,0 +1,213 @@
+[data-delivery-preview] {
+  display: grid;
+  justify-items: end;
+  gap: 0.4rem;
+  padding-block: 0.8rem;
+}
+
+[data-delivery-preview] > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-inline-size: min(90%, 46rem);
+  gap: 0.5rem 0.85rem;
+  padding: 0.7rem 1rem;
+  border-radius: 1.15rem 1.15rem 0.4rem 1.15rem;
+  border: 1px dashed light-dark(#a6c1bb, #66857f);
+  background: light-dark(#edf3f1, #223936);
+  color: light-dark(#193532, #e3f1ef);
+  overflow-wrap: anywhere;
+}
+
+[data-delivery-preview] > div > span {
+  max-block-size: 6lh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+[data-delivery-preview] :is(small, p) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.89rem;
+}
+
+[data-delivery-preview] small {
+  min-inline-size: 0;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.5rem;
+  background: var(--card);
+  color: var(--foreground);
+}
+
+[data-delivery-preview] small[data-missing] {
+  border: 1px dashed light-dark(#c88946, #b98245);
+}
+
+[data-delivery-preview] small[data-missing] > em {
+  font-style: normal;
+  color: light-dark(#854208, #ffcd91);
+}
+
+[data-delivery-preview] p {
+  color: light-dark(#854208, #ffcd91);
+}
+
+/* An undelivered message's panel behind the composer. Sizes follow LiveComposerDock.css. */
+[data-delivery-dock] {
+  --dock-from: light-dark(#fff0cf, #3a2d19);
+  --dock-to: light-dark(#fff7e8, #2d261a);
+  --dock-edge: light-dark(#edd6ad, #685037);
+  --dock-tile: light-dark(#fff, #4b3a22);
+  --dock-icon: light-dark(#935d18, #f3c88c);
+  --dock-ink: light-dark(#744618, #f7dcb5);
+  --dock-text: light-dark(#76501e, #e3c698);
+  --dock-action: light-dark(#163f3c, #aaddcf);
+  --dock-action-ink: light-dark(#fff, #162c29);
+  container: delivery-dock / inline-size;
+  /* The composer covers the last 16px. */
+  padding: 0.714rem 1.143rem max(26px, 1.857rem);
+  border: 1px solid var(--dock-edge);
+  border-block-end: 0;
+  border-radius: 1.214rem 1.214rem 0 0;
+  background: linear-gradient(115deg, var(--dock-from), var(--dock-to));
+  box-shadow: 0 1px 16px -10px #0e3b3126;
+  color: var(--dock-ink);
+  line-height: 1.4;
+}
+html[data-theme-id]:not([data-theme-id="t3-chat"]) [data-delivery-dock] {
+  --dock-from: color-mix(in srgb, var(--warning) 16%, var(--card));
+  --dock-to: color-mix(in srgb, var(--warning) 7%, var(--card));
+  --dock-edge: color-mix(in srgb, var(--warning) 45%, var(--card));
+  --dock-tile: var(--card);
+  --dock-icon: var(--warning-foreground);
+  --dock-ink: var(--foreground);
+  --dock-text: var(--contrast-muted-foreground);
+  --dock-action: var(--primary);
+  --dock-action-ink: var(--primary-foreground);
+}
+
+[data-delivery-body] {
+  display: grid;
+  grid-template-areas:
+    "symbol title title"
+    "hint hint hint"
+    "primary primary actions";
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 0.357rem 0.714rem;
+}
+[data-delivery-symbol] {
+  grid-area: symbol;
+  display: grid;
+  place-items: center;
+  inline-size: 2.143rem;
+  block-size: 2.143rem;
+  border: 1px solid transparent;
+  border-radius: 0.714rem;
+  background: var(--dock-tile);
+  background-clip: padding-box;
+  color: var(--dock-icon);
+  box-shadow: 0 1px 3px #1b4c4010;
+}
+[data-delivery-title] {
+  grid-area: title;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.429rem;
+  min-inline-size: 0;
+  font-size: 1.014rem;
+}
+[data-delivery-title] > strong {
+  font-weight: 665;
+}
+[data-delivery-title] > span {
+  color: var(--dock-text);
+  font-size: 0.886rem;
+}
+[data-delivery-hint] {
+  grid-area: hint;
+  padding-inline-start: 3px;
+  color: var(--dock-text);
+  font-size: 0.979rem;
+  overflow-wrap: anywhere;
+}
+[data-delivery-actions] {
+  grid-area: actions;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 0 1rem;
+}
+
+[data-delivery-dock] button {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+[data-delivery-dock] button > svg {
+  flex: none;
+}
+[data-delivery-dock] button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+[data-delivery-dock] button[aria-disabled="true"] {
+  opacity: 0.62;
+  cursor: default;
+}
+[data-delivery-primary] {
+  grid-area: primary;
+  justify-self: start;
+  gap: 0.5rem;
+  min-block-size: 2.357rem;
+  padding-inline: 0.857rem;
+  border-radius: 0.643rem;
+  background: var(--dock-action);
+  color: var(--dock-action-ink);
+  font-size: 0.929rem;
+  font-weight: 625;
+}
+[data-delivery-primary]:not([aria-disabled="true"]):hover {
+  background: color-mix(in srgb, var(--dock-action) 88%, var(--dock-action-ink));
+}
+/* The padding makes a full-size target. The margin gives the space back to the row. */
+[data-delivery-actions] > button {
+  gap: 0.429rem;
+  min-block-size: 1.857rem;
+  margin-inline: -0.36rem;
+  padding-inline: 0.36rem;
+  border-radius: 0.5rem;
+  color: var(--dock-text);
+  font-size: 0.979rem;
+}
+[data-delivery-actions] > button:not([aria-disabled="true"]):hover {
+  background: color-mix(in srgb, var(--dock-ink) 8%, transparent);
+  color: var(--dock-ink);
+}
+
+/* Wide: each action sits at the end of the line it belongs to. */
+@container delivery-dock (width >= 36rem) {
+  [data-delivery-body] {
+    grid-template-areas:
+      "symbol title primary"
+      "hint hint actions";
+    row-gap: 0.214rem;
+  }
+  [data-delivery-symbol],
+  [data-delivery-title] {
+    margin-block: 0.214rem;
+  }
+  [data-delivery-primary] {
+    justify-self: end;
+  }
+}
+@media (pointer: coarse) {
+  [data-delivery-dock] button {
+    min-block-size: 2.5rem;
+  }
+}

@@ -1,0 +1,362 @@
+[data-live-dock] {
+  --dock-line: var(--contrast-border);
+  --dock-tile: var(--card);
+  --dock-ink: var(--foreground);
+  --dock-muted: var(--contrast-muted-foreground);
+  --dock-good: var(--success-foreground);
+  --dock-bad: var(--error-foreground);
+  --dock-tint: color-mix(in srgb, var(--primary) 9%, var(--card));
+  container: live-dock / inline-size;
+  display: flex;
+  flex-direction: column;
+  max-block-size: inherit;
+  color: var(--dock-ink);
+  font-size: 0.93rem;
+  line-height: 1.4;
+}
+[data-live-dock]:has([data-agent-runs="dock"], [data-live-queue]) [data-live-dock-log] {
+  min-block-size: 2.86rem;
+}
+[data-live-dock-body="queue"]:not(:empty, [hidden]) {
+  min-block-size: 2.86rem;
+}
+[data-live-dock-head],
+[data-live-task],
+[data-live-controls],
+[data-live-queue],
+[data-live-links],
+[data-live-earlier],
+[data-live-dock-toggle],
+[data-live-action] > summary,
+div[data-live-action] {
+  display: flex;
+  align-items: center;
+  gap: 0.57rem;
+  min-inline-size: 0;
+}
+[data-live-dock-head] {
+  flex: none;
+  position: sticky;
+  inset-block-end: 0;
+  background: var(--dock-tint);
+  border: 1px solid color-mix(in srgb, var(--primary) 15%, var(--border));
+  border-block-end: 0;
+  border-radius: 1.14rem 1.14rem 0 0;
+  /* The composer overlaps its dock by 16px. */
+  padding: 0.57rem 0.86rem calc(16px + 0.57rem) 1.14rem;
+}
+[data-live-task] {
+  flex: 1;
+  color: var(--dock-ink);
+  white-space: nowrap;
+}
+[data-live-task]::before {
+  content: "";
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--dock-good);
+  outline: 4px solid color-mix(in srgb, var(--dock-good) 12%, transparent);
+}
+[data-live-task]:is([data-status="waiting"], [data-status="offline"])::before {
+  background: var(--warning-foreground);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Stepped, like .mh-glyph-spin: twelve repaints a cycle instead of a continuous animation. */
+  [data-live-task]:is([data-status="working"], [data-status="preparing"])::before {
+    animation: live-dot-pulse 2s steps(6) infinite;
+    animation-play-state: var(--visible-animation-state, paused);
+  }
+}
+@keyframes live-dot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+[data-live-task] > b {
+  font-size: 1rem;
+  font-weight: 645;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-live-task] time,
+[data-live-action] time {
+  font: 475 0.86rem/1.3 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted);
+  letter-spacing: -0.035em;
+}
+[data-live-dock-steps] {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+[data-live-dock-steps] > span {
+  display: flex;
+  gap: 2px;
+}
+[data-live-dock-steps] i {
+  height: 3px;
+  border-radius: 4px;
+  background: var(--dock-line);
+}
+[data-live-dock-steps] i[data-step="done"] {
+  background: var(--dock-good);
+}
+[data-live-dock-steps] i[data-step="now"] {
+  background: color-mix(in srgb, var(--dock-good) 55%, var(--card));
+}
+[data-live-controls] {
+  gap: 0.29rem;
+}
+[data-live-dock-stop]:empty,
+[data-live-links]:empty,
+[data-live-dock-body="queue"]:empty,
+[data-live-dock-log]:has(> :empty) {
+  display: none;
+}
+[data-live-dock-toggle] {
+  min-block-size: 2.14rem;
+  border-radius: 0.57rem;
+  padding: 0.29rem 0.57rem;
+  gap: 0.43rem;
+  font-weight: 555;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+[data-live-dock-toggle] b {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+[data-live-dock-toggle][aria-pressed="true"] {
+  background: var(--dock-tile);
+  box-shadow: 0 0 0 1px var(--dock-line);
+}
+[data-live-dock-toggle][data-failed] {
+  color: var(--dock-bad);
+}
+[data-live-queue] {
+  flex: none;
+  color: var(--dock-muted);
+  font-size: 0.89rem;
+}
+[data-live-queue] [aria-expanded="true"] > svg:last-child,
+[data-live-failures][aria-expanded="true"] > svg {
+  rotate: 180deg;
+}
+[data-live-dock-body="queue"],
+[data-live-dock-log] {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: var(--background);
+}
+[data-live-dock-log] {
+  display: flex;
+  flex-direction: column-reverse;
+  padding: 0.29rem 0.36rem;
+  max-block-size: 16rem;
+  overflow-wrap: anywhere;
+}
+[data-live-earlier],
+[data-live-links],
+[data-live-dock-log] > div > p {
+  color: var(--dock-muted);
+  font-size: 0.89rem;
+  flex-wrap: wrap;
+}
+[data-live-dock-log] > div {
+  display: flex;
+  flex-direction: column;
+}
+[data-live-action] ~ [data-live-action] {
+  border-block-start: 1px solid var(--border);
+}
+[data-live-dock-log] > div > p {
+  padding: 0.57rem;
+}
+[data-live-earlier] {
+  flex: none;
+  padding: 0 0.36rem 0.29rem;
+  background: var(--background);
+  /* The size of the action rows above it. */
+  font-size: 0.86rem;
+}
+[data-live-links] {
+  position: sticky;
+  inset-block-start: 0;
+  justify-content: flex-end;
+  background: var(--background);
+}
+[data-live-action] > summary,
+div[data-live-action] {
+  gap: 0.5rem;
+  padding: 0.36rem 0.5rem;
+  min-block-size: 2.14rem;
+  list-style: none;
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+[data-live-action] > summary {
+  cursor: pointer;
+}
+[data-live-action] > summary::-webkit-details-marker {
+  display: none;
+}
+[data-live-action] > summary > svg {
+  flex: none;
+  color: var(--dock-muted);
+}
+[data-live-action][open] > summary > svg {
+  rotate: 90deg;
+}
+[data-live-action] [data-action-icon] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--dock-muted);
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+[data-live-action="failed"] > summary > :is([data-action-icon], small),
+div[data-live-action="failed"] > :is([data-action-icon], small) {
+  color: var(--dock-bad);
+}
+[data-action-label] {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-action-label] code {
+  font: 475 0.82rem/1.4 var(--font-mono);
+}
+[data-live-action] small {
+  flex: none;
+  display: inline-flex;
+  gap: 0.21rem;
+  align-items: center;
+  font-size: 0.82rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+[data-live-action] [data-added] {
+  color: var(--dock-good);
+}
+[data-live-action] [data-removed] {
+  color: var(--dock-bad);
+}
+[data-live-action] time {
+  flex: none;
+  margin-inline-start: auto;
+  font-size: 0.8rem;
+}
+[data-action-output] {
+  margin: 0.14rem 0.43rem 0.43rem 2.25rem;
+  background: var(--dock-tile);
+  border: 1px solid var(--border);
+  border-radius: 0.57rem;
+  padding: 0.57rem;
+  overflow: auto;
+  user-select: text;
+}
+[data-action-output] > p {
+  margin-block-start: 0.57rem;
+  color: var(--dock-muted);
+}
+[data-live-dock-toggle]:focus-visible,
+[data-live-action] > summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  [data-live-dock-toggle]:hover {
+    box-shadow: inset 0 0 0 1px var(--dock-line);
+  }
+  [data-live-action] > summary:hover {
+    background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  }
+  /* The rows above the header stay plain text under the pointer too. */
+  [data-live-earlier] > [data-live-dock-toggle]:hover {
+    box-shadow: none;
+    color: var(--foreground);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-live-action] > summary > svg,
+  [data-live-failures] > svg,
+  [data-live-queue] [aria-expanded] > svg:last-child {
+    transition: rotate 160ms ease;
+  }
+}
+@media (pointer: coarse) {
+  [data-live-dock-toggle],
+  [data-live-action] > summary {
+    min-block-size: 40px;
+  }
+}
+@media (forced-colors: active) {
+  [data-live-dock-toggle][aria-pressed="true"] {
+    outline: 1px solid Highlight;
+  }
+}
+@container live-dock (width < 52rem) {
+  [data-live-dock-steps] > span {
+    display: none;
+  }
+  [data-live-dock-toggle] {
+    padding-inline: 0.36rem;
+    gap: 0.29rem;
+  }
+}
+@container live-dock (width < 46rem) {
+  [data-live-dock-steps] {
+    position: absolute;
+    clip-path: inset(50%);
+    inline-size: 1px;
+    overflow: hidden;
+  }
+  [data-live-controls] [data-live-dock-toggle]:not([data-failed]) svg {
+    display: none;
+  }
+}
+@container live-dock (width < 36rem) {
+  [data-live-dock-head] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.29rem 0.57rem;
+    padding-inline: 0.86rem;
+  }
+  [data-live-controls] {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+  }
+  [data-live-dock-stop] {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  [data-live-controls] [data-live-dock-toggle]:not([data-failed]) svg {
+    display: block;
+  }
+  [data-action-output] {
+    margin-inline: 0;
+  }
+}
+@container live-dock (width < 23rem) {
+  [data-live-controls] [data-live-dock-toggle]:not([data-failed]) svg {
+    display: none;
+  }
+  [data-live-controls] {
+    flex-wrap: wrap;
+    gap: 0;
+  }
+  [data-live-dock-toggle] {
+    padding-inline: 0.29rem;
+    font-size: 0.86rem;
+  }
+}

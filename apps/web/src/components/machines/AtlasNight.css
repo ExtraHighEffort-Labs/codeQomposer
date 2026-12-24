@@ -1,0 +1,28 @@
+/* Day colors stay local to the illustrated pages. The invite dialog is portaled outside Machines. */
+.dark :is([data-machines], .mc-inv-portal, .alm-layout, [data-pocket]) {
+  --atlas-night-ink: #f0f6f2;
+  --atlas-night-body: #d2e3df;
+  --atlas-night-muted: #b1c6c4;
+  --atlas-night-faint: #8faea9;
+  --atlas-night-paper: #162626;
+  --atlas-night-card: #203433;
+  --atlas-night-panel: #102020;
+  --atlas-night-hover: #2a4240;
+  --atlas-night-line: #384e4b;
+  --atlas-night-sea: #87e3c7;
+  --atlas-night-active: #a9f0da;
+  --atlas-night-soft: #1d423b;
+  --atlas-night-gold: #ffd08a;
+  --atlas-night-warm: #46351e;
+  --atlas-night-terra: #ffad92;
+  --atlas-night-error: #492d29;
+  --atlas-night-violet: #cdb9ff;
+  --atlas-night-blue: #9fcfff;
+  --atlas-night-on: #0c2622;
+  --atlas-night-wash: #f0f6f213;
+  --atlas-night-selected: #87e3c722;
+  --atlas-night-rule: #f0f6f226;
+  --atlas-night-strong: #f0f6f24d;
+  --atlas-night-overlay: #203433f5;
+  --atlas-night-texture: multiply;
+}

@@ -1,0 +1,142 @@
+/* Under a shortcut recorder: who already has the keys, a free variant of them, and both on a keyboard.
+   Sizes are the design's at the default compact interface, whose root is 14px. */
+[data-shortcut-conflict] {
+  container: shortcut-conflict / inline-size;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+/* Nothing to say yet: the empty status line stays out of sight and out of the layout, so the next
+   words in it are announced. */
+[data-shortcut-conflict][data-state="idle"] {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+[data-shortcut-conflict] > [data-part="layout"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  column-gap: 2.286rem;
+}
+[data-shortcut-conflict] [data-part="feedback"] {
+  display: grid;
+  justify-items: start;
+  gap: 1.214rem;
+  min-inline-size: 0;
+}
+
+[data-shortcut-conflict] [data-part="message"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  border-radius: 4px;
+  color: var(--bad);
+  font-size: 0.964rem;
+  font-weight: 595;
+  line-height: 1.4;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+[data-shortcut-conflict][data-state="free"] [data-part="message"] {
+  color: var(--ok);
+}
+[data-shortcut-conflict] [data-part="message"] > svg {
+  flex: none;
+  inline-size: 1.071rem;
+  block-size: 1.071rem;
+  margin-block-start: 0.143rem;
+}
+[data-shortcut-conflict] [data-part="message"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+[data-shortcut-conflict] [data-part="use"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  color: var(--contrast-muted-foreground);
+  font-size: 0.929rem;
+  line-height: 1.35;
+}
+
+[data-shortcut-conflict] [data-part="keyboard"] {
+  display: none;
+  gap: 0.286rem;
+  padding: 0.643rem;
+  border: 1px solid var(--mh-line, var(--border));
+  border-radius: 10px;
+  background: light-dark(
+    color-mix(in oklab, var(--foreground) 6%, var(--background)),
+    color-mix(in oklab, var(--foreground) 3%, var(--background))
+  );
+}
+@container shortcut-conflict (inline-size >= 49rem) {
+  [data-shortcut-conflict] > [data-part="layout"] {
+    grid-template-columns: minmax(0, 1fr) 29.071rem;
+  }
+  [data-shortcut-conflict] [data-part="keyboard"] {
+    display: grid;
+  }
+}
+[data-shortcut-conflict] [data-part="keyboard"] > div {
+  display: flex;
+  gap: 0.286rem;
+}
+/* Each key's width share comes from the layout, as its flex-grow. */
+[data-shortcut-conflict] [data-part="keyboard"] kbd {
+  display: grid;
+  flex: 1 1 0;
+  place-content: center;
+  min-inline-size: 0;
+  block-size: 1.4rem;
+  border-radius: 4px;
+  /* The key's edge in forced colors, where its fill and shadow are dropped. Takes no width. */
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+  background: light-dark(
+    var(--card),
+    color-mix(in oklab, var(--foreground) 10%, var(--background))
+  );
+  box-shadow: 0 1.3px 0
+    light-dark(
+      color-mix(in oklab, var(--foreground) 20%, var(--background)),
+      color-mix(in oklab, #000 45%, var(--background))
+    );
+  color: var(--contrast-muted-foreground);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 570;
+  line-height: 1;
+  letter-spacing: -0.13px;
+  white-space: nowrap;
+}
+[data-shortcut-conflict] [data-part="keyboard"] kbd[data-mark="pressed"] {
+  background: var(--primary);
+  box-shadow: 0 1.3px 0 color-mix(in oklab, var(--primary) 60%, #000);
+  color: var(--primary-foreground);
+}
+[data-shortcut-conflict] [data-part="keyboard"] kbd[data-mark="candidate"] {
+  background: var(--you);
+  box-shadow: 0 1.3px 0 var(--you-line);
+  color: var(--you-ink);
+}
+
+@media (forced-colors: active) {
+  [data-shortcut-conflict] [data-part="keyboard"] kbd[data-mark] {
+    forced-color-adjust: none;
+    outline-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+  [data-shortcut-conflict] [data-part="keyboard"] kbd[data-mark="candidate"] {
+    outline: 2px dashed Highlight;
+    outline-offset: -2px;
+    background: Canvas;
+    color: CanvasText;
+  }
+}

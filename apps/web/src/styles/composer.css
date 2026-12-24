@@ -1,0 +1,671 @@
+/* The composer: what is being written, who receives it, and what an agent asks. */
+:root {
+  /* The message text, scaled with the interface size. A separate prompt size in Settings wins. */
+  --font-size-composer: 0.9375rem;
+}
+@media (min-width: 1500px) {
+  :root {
+    --font-size-composer: 0.96875rem;
+  }
+}
+
+/* Unlayered, so the card keeps one hairline and its own shadow over the older focus ring. */
+[data-chat-composer-main-surface].mh-composer-card,
+[data-slot="composer-host"]:not(:has([data-chat-composer-main-surface])) {
+  border: 1px solid var(--chat-composer-outline, var(--contrast-border));
+  border-radius: 22px;
+  box-shadow: var(--shadow-float);
+}
+[data-chat-composer-main-surface].mh-composer-card:focus-within {
+  border-color: var(--contrast-input);
+}
+
+@layer components {
+  .mh-composer-card,
+  [data-slot="composer-host"] {
+    isolation: isolate;
+  }
+  /* After, since the ultrathink frame draws itself with the card's before. */
+  .mh-composer-card::after,
+  [data-slot="composer-host"]:not(:has([data-chat-composer-main-surface]))::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 21px;
+    background: color-mix(
+      in srgb,
+      var(--chat-composer-glass-surface, var(--card)) var(--glass-opacity),
+      transparent
+    );
+    backdrop-filter: var(
+      --glass-backdrop-filter,
+      blur(var(--glass-blur)) saturate(var(--glass-saturation))
+    );
+    pointer-events: none;
+  }
+  .mh-composer-fill {
+    border-radius: 21px;
+  }
+  .mh-composer-popup::before {
+    box-shadow: var(--shadow-pop);
+  }
+
+  /* The page behind the hint line, so the conversation does not show through beside the card. */
+  .mh-composer-form {
+    position: relative;
+  }
+  [data-chat-composer-overlay="true"]:not(:has([data-draft-hero])) .mh-composer-form::before {
+    content: "";
+    position: absolute;
+    inset: auto -16px 0;
+    height: 48px;
+    z-index: -1;
+    background: var(--background);
+    /* Reaches the window's edge as a shadow, which the column cannot scroll to. */
+    box-shadow: 0 40px 0 var(--background);
+    pointer-events: none;
+  }
+
+  /* What the next message will do. */
+  .mh-next-action {
+    margin: 6px 0 0;
+    padding: 0 12px;
+    min-height: 18px;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--contrast-secondary-label);
+    overflow-wrap: anywhere;
+  }
+  .mh-next-action b {
+    font-weight: 550;
+    color: var(--contrast-muted-foreground);
+  }
+
+  /* The row under the message: what to send on the left, who receives it on the right. */
+  .mh-composer-footer {
+    gap: 4px;
+    padding: 2px 8px 8px 10px;
+  }
+  .mh-mode-switch {
+    display: flex;
+    flex: none;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 15px;
+    box-shadow: inset 0 0 0 1px var(--contrast-border);
+  }
+  .mh-mode-switch > button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 12px;
+    font-size: 0.78125rem;
+    font-weight: 550;
+    color: var(--contrast-muted-foreground);
+    cursor: pointer;
+  }
+  .mh-mode-switch > button:hover {
+    color: var(--contrast-foreground);
+  }
+  .mh-mode-switch > button[data-pressed] {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+  @media (forced-colors: active) {
+    .mh-mode-switch > button[data-pressed] {
+      forced-color-adjust: none;
+      background: Highlight;
+      color: HighlightText;
+    }
+  }
+  .mh-mode-switch > button:is(:disabled, [aria-disabled="true"]) {
+    opacity: 0.64;
+    cursor: default;
+  }
+  .mh-mode-switch svg {
+    width: 13px;
+    height: 13px;
+  }
+  @container composer-surface (max-width: 460px) {
+    .mh-mode-switch > button {
+      padding: 0 8px;
+    }
+    .mh-mode-switch svg {
+      display: none;
+    }
+  }
+
+  /* Agent, model and effort read as one quiet control. */
+  .mh-model-agent {
+    display: none;
+    flex: none;
+    max-width: 160px;
+    font-weight: 400;
+    color: var(--contrast-muted-foreground);
+    text-box: trim-both cap alphabetic;
+    padding-block: 6px;
+  }
+  @container composer-surface (min-width: 600px) {
+    .mh-model-agent {
+      display: block;
+    }
+  }
+  .mh-model-label {
+    font-weight: 600;
+    color: var(--contrast-foreground);
+  }
+
+  .mh-send {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .mh-send svg {
+    pointer-events: none;
+  }
+  .mh-send:hover:enabled {
+    background: color-mix(in srgb, var(--primary) 86%, var(--background));
+  }
+  .mh-send:disabled {
+    background: var(--accent);
+    color: var(--contrast-secondary-label);
+    cursor: default;
+  }
+  .mh-send[data-wide] {
+    padding: 0 15px;
+  }
+  /* A channel's artwork, where one is chosen. */
+  .mh-send[data-art] {
+    isolation: isolate;
+    overflow: hidden;
+    background: transparent;
+    color: #ffffff;
+  }
+  .mh-send[data-art]:disabled {
+    opacity: 0.64;
+  }
+  .mh-send-art {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+  @media (max-width: 639px) {
+    .mh-send {
+      min-width: 36px;
+      height: 36px;
+      border-radius: 18px;
+    }
+  }
+  @container composer-surface (max-width: 460px) {
+    .mh-send[data-wide]:has(> svg) {
+      padding: 0;
+    }
+    .mh-send[data-wide]:has(> svg) > .mh-send-word {
+      display: none;
+    }
+  }
+
+  /* The planning command in front of a message: the switch already says Plan. */
+  .mh-plan-command {
+    color: var(--contrast-secondary-label);
+  }
+
+  /* Queued messages: dashed, at the end of the conversation, not sent yet. */
+  .mh-queue-bubble {
+    max-width: 82%;
+    border: 1px dashed var(--contrast-input);
+    border-radius: 18px 18px 6px 18px;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-queue-bubble[data-editing="true"] {
+    border-color: var(--primary);
+    color: var(--contrast-foreground);
+  }
+
+  /* A new conversation: the greeting, the card, and what else can be started from here. */
+  .mh-hero-title {
+    font-size: 2.125rem;
+    font-weight: 400;
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+  }
+  @media (max-width: 860px) {
+    .mh-hero-title {
+      font-size: 1.6875rem;
+    }
+  }
+  /* Beside the sentence the project name takes its size; under it, it is a line of its own. */
+  .mh-hero-name {
+    font-size: 1rem;
+    letter-spacing: normal;
+  }
+  @media (min-width: 64rem) {
+    [data-inline="true"] > .mh-hero-title > .mh-hero-name {
+      font-size: inherit;
+      letter-spacing: inherit;
+    }
+  }
+  /* The only decoration: a soft light behind a conversation that has not started. */
+  [data-chat-composer-overlay="true"]:has([data-draft-hero])::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      46% 38% at 50% 46%,
+      color-mix(in srgb, var(--you) 13%, transparent),
+      transparent 72%
+    );
+    pointer-events: none;
+  }
+
+  /* Where the new conversation works, as quiet chips at the top of the card. */
+  [data-slot="composer-context-slot"] {
+    padding: 11px 12px 0;
+  }
+  /* What the chosen agent reports in this conversation. */
+  .mh-reports-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 1.75rem;
+    padding: 0 0.375rem;
+    color: var(--contrast-muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 550;
+    list-style: none;
+    cursor: pointer;
+    border-radius: 0.5rem;
+  }
+  .mh-reports-title::-webkit-details-marker {
+    display: none;
+  }
+  .mh-reports-title:hover {
+    color: var(--foreground);
+    background: var(--accent);
+  }
+  .mh-reports[open] > .mh-reports-title svg {
+    rotate: 90deg;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .mh-reports-title svg {
+      transition: rotate var(--motion-quick);
+    }
+  }
+  .mh-reports-content {
+    max-height: 28dvh;
+    padding: 0 0.375rem 0.375rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .mh-reports-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px 12px;
+    margin: 6px 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.78125rem;
+  }
+  .mh-reports-list > li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .mh-reports-list svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    color: var(--ok);
+  }
+  .mh-reports-list > li[data-reported="false"],
+  .mh-reports-list > li[data-reported="false"] svg {
+    color: var(--contrast-secondary-label);
+  }
+  @media (max-width: 639px) {
+    .mh-reports-list {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}
+
+[data-slot="composer-context-slot"]:not(:empty) ~ [data-chat-composer-body="true"] {
+  padding-top: 8px;
+}
+[data-slot="composer-context-strip"][data-in-card] {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+[data-slot="composer-context-strip"][data-in-card] > * {
+  flex: 0 1 auto;
+  margin-inline: 0;
+}
+[data-slot="composer-context-strip"][data-in-card] [data-slot="separator"] {
+  display: none;
+}
+[data-slot="composer-context-strip"][data-in-card]
+  :is(button, span[data-composer-context-control]) {
+  height: 24px;
+  border-radius: 6px;
+  padding-inline: 8px;
+  background: var(--muted);
+  font-size: 0.78125rem;
+  font-weight: 500;
+  color: var(--contrast-muted-foreground);
+}
+[data-slot="composer-context-strip"][data-in-card] button:hover:enabled {
+  background: var(--accent);
+  color: var(--contrast-foreground);
+}
+@media (pointer: coarse) {
+  [data-slot="composer-context-strip"][data-in-card] button {
+    height: 28px;
+  }
+}
+.mh-control-chevron {
+  display: inline-block;
+  flex: none;
+  width: 13px !important;
+  height: 13px !important;
+  margin-inline: 4px 0;
+  vertical-align: -2px;
+  opacity: 0.7;
+}
+[data-chat-provider-model-picker] > .mh-control-chevron {
+  margin-inline: -2px;
+}
+@container composer-surface (min-width: 600px) {
+  [data-chat-provider-model-picker-icon]:not([data-keep]):has(+ .mh-model-agent) {
+    display: none;
+  }
+}
+@container composer-surface (max-width: 599px) {
+  .mh-control-chevron {
+    display: none;
+  }
+}
+@media (max-height: 640px) {
+  .mh-reports {
+    display: none;
+  }
+}
+/* A conversation's message box starts as one line where its longest placeholder fits on one. */
+@container composer-surface (min-width: 600px) {
+  [data-chat-composer-overlay="true"]:not(:has([data-draft-hero])) .composer-tiptap {
+    min-height: calc(1lh + 8px);
+  }
+}
+
+/* B11 · What Send does: the "Send details" disclosure under the composer, the explicit send to
+   several models, and what the chosen agent reports. Product tokens only. */
+
+/* Reserve room for the compact picker, voice and send controls before wrapping the shared footer. */
+.mh-composer-footer > [data-chat-composer-actions="right"] {
+  flex-basis: 11rem;
+}
+.mh-composer-form[data-mode="plan"] .mh-composer-footer > [data-chat-composer-actions="right"] {
+  flex-basis: 14.5rem;
+}
+@media (pointer: coarse) {
+  .mh-composer-footer > [data-chat-composer-actions="right"] {
+    flex-basis: 13.5rem;
+  }
+  .mh-composer-form[data-mode="plan"] .mh-composer-footer > [data-chat-composer-actions="right"] {
+    flex-basis: 16rem;
+  }
+}
+.mh-delivery-info {
+  display: inline-grid;
+  flex: none;
+  width: 1.625rem;
+  height: 1.75rem;
+  place-items: center;
+  color: var(--contrast-muted-foreground);
+  border-radius: var(--control-radius);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-quick),
+    color var(--motion-quick),
+    scale var(--motion-quick) var(--ease-out);
+}
+.mh-delivery-info:hover,
+.mh-delivery-info[aria-expanded="true"] {
+  color: var(--foreground);
+  background: var(--accent);
+}
+.mh-delivery-info:active {
+  scale: var(--motion-press);
+}
+.mh-delivery-info:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.mh-next-action-body {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 2px;
+  padding: 2px 4px 0;
+}
+.mh-next-action-body p {
+  margin: 0;
+  text-wrap: pretty;
+}
+.mh-next-action-body b {
+  font-weight: 550;
+  color: var(--contrast-muted-foreground);
+}
+/* Why Send cannot go yet, ahead of who would receive it. */
+.mh-next-action-body [data-tone="blocked"] {
+  color: var(--foreground);
+  font-weight: 550;
+}
+@media (pointer: coarse) {
+  .mh-delivery-info {
+    width: 2rem;
+    height: 2.75rem;
+  }
+}
+
+/* One send to several models keeps its words even on a narrow composer. */
+@container composer-surface (max-width: 460px) {
+  .mh-send[data-models][data-wide] {
+    padding: 0 12px;
+  }
+  .mh-send[data-models][data-wide] > .mh-send-word {
+    display: inline;
+  }
+}
+
+/* Reports describe the agent; a capability it lacks and one switched off here read differently. */
+.mh-reports-scope {
+  margin: 2px 0 0;
+  font-size: 0.71875rem;
+  line-height: 1.4;
+  color: var(--contrast-secondary-label);
+}
+.mh-reports-list > li[data-state="off"] svg {
+  color: var(--warning);
+}
+
+@media (forced-colors: active) {
+  .mh-delivery-info:focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+/* B12 · Switching agents and restarting a session: what a pending handoff transfers, and the
+   agent session card for restart, reconnect and help. Product tokens only; status is always an
+   icon plus words. */
+
+.mh-handoff {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.mh-handoff-details {
+  width: min(100%, 36rem);
+  font-size: 0.78125rem;
+  line-height: 1.45;
+  color: var(--contrast-secondary-label);
+}
+.mh-handoff-details > summary {
+  width: max-content;
+  margin-inline: auto;
+  padding: 2px 4px;
+  border-radius: var(--control-radius);
+  font-weight: 550;
+  cursor: pointer;
+}
+.mh-handoff-details > summary:hover {
+  color: var(--foreground);
+}
+.mh-handoff-details > summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.mh-handoff-facts {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--card);
+  list-style: none;
+  text-align: start;
+}
+.mh-handoff-facts > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  text-wrap: pretty;
+}
+.mh-handoff-facts svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 0.15em;
+  color: var(--contrast-muted-foreground);
+}
+.mh-handoff-facts > li[data-fact="kept"] svg {
+  color: var(--success);
+}
+.mh-handoff-actions {
+  display: flex;
+  justify-content: center;
+}
+
+.mh-session {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--control-radius) + 2px);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  container: agent-session / inline-size;
+}
+.mh-session[data-session="unavailable"] {
+  border-color: color-mix(in srgb, var(--warning) 36%, var(--border));
+}
+.mh-session-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 620;
+}
+.mh-session-title svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--warning);
+}
+.mh-session-note,
+.mh-session-hint {
+  margin: 0;
+  text-wrap: pretty;
+}
+.mh-session-note[data-tone="armed"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-inline-start: 3px solid var(--info);
+  border-radius: var(--control-radius);
+  background: color-mix(in srgb, var(--info) 8%, transparent);
+}
+.mh-session-note[data-tone="armed"] svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 0.15em;
+  color: var(--info);
+}
+.mh-session-hint {
+  color: var(--contrast-secondary-label);
+  font-size: 0.75rem;
+}
+.mh-session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+@container agent-session (max-width: 360px) {
+  .mh-session-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+@media (pointer: coarse) {
+  .mh-handoff-details > summary {
+    padding-block: 10px;
+  }
+}
+@media (forced-colors: active) {
+  .mh-session,
+  .mh-handoff-facts {
+    border-color: CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.mh-composer-footer, .cq-chat-actions) button:enabled:not([aria-disabled="true"]) {
+    transition:
+      scale var(--motion-quick) var(--ease-out),
+      background-color var(--motion-quick),
+      color var(--motion-quick);
+    &:active {
+      scale: var(--motion-press);
+    }
+  }
+}

@@ -1,0 +1,374 @@
+.cq-cmp-row,
+.cq-cmp-link,
+.cq-cmp-row button {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.cq-cmp-row svg,
+.cq-cmp-link svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  stroke-width: 1.75;
+}
+.cq-cmp-row {
+  margin: 0.25rem 0.375rem;
+  list-style: none;
+  color: var(--sidebar-foreground);
+  border-radius: 0.6rem;
+}
+.cq-cmp-row button,
+.cq-cmp-link {
+  padding: 0.42rem 0.6rem;
+  cursor: pointer;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 560;
+}
+.cq-cmp-row button:first-child {
+  flex: 1;
+  text-align: start;
+}
+.cq-cmp-row span,
+.cq-cmp-row small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cq-cmp-row small {
+  font-size: 0.75rem;
+  color: var(--contrast-muted-foreground);
+  font-weight: 450;
+}
+.cq-cmp-link {
+  margin: 0.3rem auto;
+  background: var(--card);
+  border: 1px solid var(--contrast-border);
+}
+.cq-cmp-row button:hover,
+.cq-cmp-link:hover {
+  background: var(--accent);
+}
+dialog.cq-cmp {
+  --cmp-edge: var(--cq-line, var(--contrast-border));
+  --cmp-sub: var(--contrast-muted-foreground);
+  --cmp-rail: var(--sidebar-width-icon, 46px);
+  position: fixed;
+  inset: 0 0 0 var(--cmp-rail);
+  margin: 0;
+  width: calc(100dvw - var(--cmp-rail));
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  background: var(--background);
+  /* The app header's drag strip lies underneath and would take the clicks. */
+  -webkit-app-region: no-drag;
+}
+dialog.cq-cmp:focus {
+  outline: none;
+}
+/* A number typed into a field is text, so the shortcuts step aside meanwhile. */
+.cq-cmp:has(
+    :is(textarea, select, input:not([type="range"], [type="checkbox"]), [contenteditable]):focus
+  )
+  [data-model-switch]
+  kbd {
+  visibility: hidden;
+}
+.cq-cmp::backdrop {
+  background: transparent;
+}
+[data-cmp-waiting] {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 2rem;
+  height: 100%;
+  gap: 1.25rem;
+  text-align: center;
+}
+[data-cmp-workspace] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+}
+[data-cmp-side] {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  width: var(--resizable-width);
+  min-width: 0;
+  min-height: 0;
+}
+[data-cmp-side] > [role="separator"] {
+  left: auto;
+  right: -6px;
+  width: 12px;
+}
+[data-cmp-side] > [role="separator"] > span {
+  left: 50%;
+}
+[data-cmp-side] > [role="separator"]::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: 3px;
+  height: 34px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--foreground) 34%, var(--border));
+}
+[data-cmp-side] > [role="separator"]:is(:hover, :focus-visible, :active)::before {
+  background: var(--ok);
+}
+@media (any-pointer: coarse) {
+  [data-cmp-side] > [role="separator"] {
+    right: -12px;
+    width: 24px;
+  }
+}
+[data-cmp-chat],
+[data-cmp-surface] {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+[data-cmp-chat] {
+  background: color-mix(in srgb, var(--background) 95%, #ffbb79);
+  flex-direction: column;
+}
+[data-cmp-surface] {
+  background: #1b1c22;
+}
+[data-cmp-title],
+[data-cmp-title] h2,
+[data-cmp-footer],
+[data-cmp-footer] > span,
+[data-cmp-status],
+[data-cmp-decision] header,
+[data-cmp-decision] > button {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+[data-cmp-title] {
+  padding: 0.45rem 0.65rem 0.45rem 1rem;
+  min-height: 3.35rem;
+  border-bottom: 1px solid var(--cmp-edge);
+  font-size: 0.875rem;
+}
+[data-cmp-title] h2 {
+  flex: 1;
+  font-weight: 500;
+}
+[data-cmp-title] :is(span, strong),
+[data-cmp-footer] bdi {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+[data-cmp-title] h2 span {
+  color: var(--cmp-sub);
+  max-width: 43%;
+}
+[data-cmp-title] h2 strong {
+  font-weight: 610;
+}
+[data-cmp-title] > span {
+  max-width: 39%;
+  border-radius: 2rem;
+  border: 1px solid var(--cmp-edge);
+  font-size: 0.78rem;
+  font-weight: 550;
+  padding: 0.2rem 0.6rem;
+  background: var(--card);
+}
+[data-cmp-title] h2 svg,
+[data-cmp-footer] > span svg,
+[data-cmp-status] svg,
+[data-cmp-decision] > button svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+[data-cmp-replies] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1.25rem 1.3rem;
+}
+[data-cmp-replies] > * {
+  flex: none;
+}
+[data-cmp-replies] > :first-child {
+  margin-top: auto;
+}
+[data-cmp-follow] {
+  margin: 0 1rem;
+  padding: 0.65rem 0.8rem;
+  background: var(--card);
+  border: 1px solid var(--cmp-edge);
+  box-shadow: 0 3px 12px #00000008;
+  border-radius: 1rem;
+  font-size: 0.88rem;
+}
+[data-cmp-follow]:focus-within {
+  border-color: var(--ring);
+}
+[data-cmp-follow]:has(textarea:focus) {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+[data-cmp-follow] textarea {
+  display: block;
+  width: 100%;
+  resize: none;
+  outline: none;
+  line-height: 1.4;
+}
+[data-cmp-follow] > div {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+[data-cmp-follow] select {
+  max-width: 52%;
+  font-size: 0.8rem;
+  text-overflow: ellipsis;
+}
+[data-cmp-follow] option {
+  color: var(--foreground);
+  background: var(--card);
+}
+[data-cmp-decision] {
+  margin-top: 1.2rem;
+  border: 1px solid var(--cmp-edge);
+  background: var(--card);
+  border-radius: 1rem;
+  box-shadow: 0 4px 12px #00000009;
+  padding: 0.2rem 0.9rem;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+[data-cmp-decision] header {
+  justify-content: space-between;
+  padding: 0.65rem 0;
+}
+[data-cmp-decision] header strong {
+  font-size: 1rem;
+  font-weight: 620;
+}
+[data-cmp-decision] > button {
+  width: 100%;
+  padding: 0.74rem 0;
+  text-align: start;
+  border-top: 1px solid var(--cmp-edge);
+  gap: 0.75rem;
+  cursor: pointer;
+  font-weight: 590;
+}
+[data-cmp-decision] > button span {
+  flex: 1;
+}
+[data-cmp-decision] > button:hover span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+[data-cmp-decision] > button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+[data-cmp-decision] small,
+[data-cmp-decision] p,
+[data-cmp-footer] > span {
+  display: block;
+  color: var(--cmp-sub);
+  font-size: 0.8125rem;
+  font-weight: 450;
+}
+[data-cmp-decision] p {
+  padding-bottom: 0.7rem;
+}
+[data-cmp-footer] {
+  justify-content: space-between;
+  border-top: 1px solid var(--cmp-edge);
+  padding: 0.7rem 1.25rem;
+}
+[data-cmp-footer] > span {
+  display: flex;
+}
+[data-cmp-status] {
+  margin-block: 1rem;
+  font-size: 0.87rem;
+}
+[data-cmp-combine] {
+  margin: 0.35rem 0.85rem 0.85rem;
+  min-height: 0;
+  max-height: 58%;
+  flex: none;
+}
+[data-cmp-combine]:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+@media (width < 790px) {
+  dialog.cq-cmp {
+    --cmp-rail: 0px;
+  }
+  [data-cmp-workspace] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  [data-cmp-workspace][data-reviewing] {
+    grid-template-rows: 3.35rem minmax(0, 1fr);
+  }
+  [data-cmp-side] {
+    width: auto;
+  }
+  [data-cmp-side] > :is([role="separator"], [data-pane-width-reset]) {
+    display: none;
+  }
+  [data-cmp-title] {
+    padding-inline-end: max(0.65rem, var(--workspace-native-controls-inset));
+  }
+  [data-cmp-workspace][data-reviewing] :is([data-cmp-footer], [data-cmp-replies]) {
+    display: none;
+  }
+  [data-cmp-follow] textarea {
+    height: 1.5rem;
+  }
+  [data-cmp-replies] {
+    padding: 0.75rem;
+  }
+  [data-cmp-workspace][data-combining="true"] [data-cmp-replies] {
+    display: none;
+  }
+  [data-cmp-combine] {
+    max-height: none;
+    flex: 1;
+  }
+  [data-cmp-workspace] [data-feedback-line] {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  [data-cmp-chat] button {
+    min-height: 44px;
+  }
+}

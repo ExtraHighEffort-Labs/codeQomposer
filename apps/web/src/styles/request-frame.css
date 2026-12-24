@@ -1,0 +1,295 @@
+:root {
+  --rq-paper: #fcfbf8;
+  --rq-sheet: #fff;
+  --rq-tray: #f6f5f1;
+  --rq-ink: #191e1c;
+  --rq-sub: #606467;
+  --rq-edge: #e4e3dc;
+  --rq-green: #124940;
+  --rq-on-green: white;
+  --rq-tint: #edf7f1;
+  --rq-accent: #137358;
+  --rq-hover: #eeeee8;
+  --rq-gold: #ffd444;
+  --rq-serif: Newsreader, Georgia, serif;
+  --rq-mono: var(--font-mono);
+  --rq-pad: clamp(16px, 2.6cqw, 26px);
+}
+.dark {
+  --rq-paper: #191b1e;
+  --rq-sheet: #212428;
+  --rq-tray: #151719;
+  --rq-ink: #f8f6ef;
+  --rq-sub: #b4bcc1;
+  --rq-edge: #33383d;
+  --rq-green: #8be0bf;
+  --rq-on-green: #102b24;
+  --rq-tint: #1b352f;
+  --rq-accent: #8bdbba;
+  --rq-hover: #292d31;
+}
+.cq-rq-card {
+  --rq-pad: clamp(16px, 2.6cqw, 26px);
+  font: normal 15px/1.42 var(--font-sans);
+  color: var(--rq-ink);
+  letter-spacing: -0.015em;
+  background: var(--rq-sheet);
+  border: 1px solid color-mix(in srgb, var(--rq-edge) 80%, var(--rq-sub));
+  border-radius: 20px;
+  box-shadow:
+    0 2px 4px #2b251707,
+    0 12px 33px -15px #141e1e20;
+  position: relative;
+  container: request / inline-size;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.dark .cq-rq-card {
+  box-shadow: 0 9px 28px -11px #0003;
+}
+.cq-rq-card:focus-within {
+  border-color: color-mix(in srgb, var(--rq-accent) 42%, var(--rq-edge));
+}
+.cq-rq-header,
+.cq-rq-label,
+.cq-rq-mini,
+.cq-rq-actions,
+.cq-rq-primary,
+.cq-rq-secondary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cq-rq-header {
+  padding: var(--mh-space-sm) calc(var(--rq-pad) - 8px) var(--mh-space-sm) var(--rq-pad);
+  min-height: 48px;
+  gap: 17px;
+  border-bottom: 1px solid var(--rq-edge);
+  color: var(--rq-ink);
+}
+.cq-rq-label {
+  font-size: 13.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  letter-spacing: -0.017em;
+}
+.cq-rq-glyph {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  flex: none;
+  background: #ffeaa0;
+  color: #795003;
+}
+.cq-rq-glyph svg {
+  stroke-width: 1.8;
+}
+.cq-rq-label .cq-rq-glyph {
+  width: 27px;
+  height: 27px;
+  border-radius: 9px;
+}
+.cq-rq-label .cq-rq-glyph[data-tone="question"] {
+  background: var(--rq-gold);
+  color: #2a321a;
+}
+.cq-rq-glyph[data-tone="approval"] {
+  background: #ffe2ca;
+  color: #a0431c;
+}
+.cq-rq-glyph[data-tone="async"] {
+  background: #dce9fe;
+  color: #2358a8;
+}
+.cq-rq-glyph[data-tone="child"] {
+  background: #ebe4fd;
+  color: #674da4;
+}
+.cq-rq-glyph[data-tone="secret"] {
+  background: #d8eee3;
+  color: #215e4a;
+}
+.cq-rq-glyph[data-tone="link"] {
+  background: #d5eef3;
+  color: #146477;
+}
+.dark .cq-rq-glyph[data-tone="approval"] {
+  background: #4a3325;
+  color: #ffc090;
+}
+.dark .cq-rq-glyph[data-tone="async"] {
+  background: #223554;
+  color: #9ec5ff;
+}
+.dark .cq-rq-glyph[data-tone="child"] {
+  background: #39304f;
+  color: #ccb6ff;
+}
+.dark .cq-rq-glyph[data-tone="secret"] {
+  background: #26473e;
+  color: #8ee3c3;
+}
+.dark .cq-rq-glyph[data-tone="link"] {
+  background: #204147;
+  color: #9adce6;
+}
+.dark :not(.cq-rq-label) > .cq-rq-glyph[data-tone="question"] {
+  background: #4e4022;
+  color: #ffdb70;
+}
+.cq-rq-fold {
+  display: grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  flex: none;
+  color: var(--rq-sub);
+  border-radius: 9px;
+  margin-inline-start: auto;
+}
+.cq-rq-mini {
+  width: 100%;
+  background: var(--rq-sheet);
+  color: var(--rq-ink);
+  padding: 9px 13px;
+  border-radius: 14px;
+  box-shadow: 0 2px 5px #241a0c06;
+  border: 1px solid var(--rq-edge);
+  font-weight: 580;
+  font-size: 14px;
+  text-align: start;
+}
+.cq-rq-mini-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.cq-rq-mini > svg {
+  flex: none;
+}
+.cq-rq-page {
+  padding: var(--mh-space-xl) var(--rq-pad) var(--mh-space-lg);
+}
+.cq-rq-title {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  font: 610 clamp(30px, 4.85cqw, 39px)/1.085 var(--rq-serif);
+  letter-spacing: -0.044em;
+  color: var(--rq-ink);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.cq-rq-copy {
+  font-size: 14.5px;
+  max-width: 65ch;
+  color: var(--rq-sub);
+  margin: 6px 0 0;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cq-rq-actions {
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: var(--mh-space-lg);
+}
+.cq-rq-primary,
+.cq-rq-secondary {
+  display: inline-flex;
+  min-height: 35px;
+  font: 560 13.5px/1.22 var(--font-sans);
+  color: var(--rq-sub);
+  border-radius: 10px;
+  padding: 6px 10px;
+  justify-content: center;
+}
+.cq-rq-primary {
+  background: var(--rq-green);
+  color: var(--rq-on-green);
+  font-weight: 640;
+  padding-inline: 16px;
+}
+.cq-rq-primary:enabled:hover {
+  background: color-mix(in srgb, var(--rq-green) 91%, var(--rq-ink));
+}
+.cq-rq-primary:disabled {
+  background: var(--rq-hover);
+  color: var(--rq-sub);
+}
+.cq-rq-secondary:disabled {
+  opacity: 0.56;
+}
+.cq-rq-fold:hover,
+.cq-rq-secondary:enabled:hover,
+.cq-rq-mini:hover {
+  background: var(--rq-hover);
+  color: var(--rq-ink);
+}
+:is(.cq-rq-primary, .cq-rq-secondary, .cq-rq-fold, .cq-rq-mini):focus-visible {
+  outline: 2px solid var(--rq-accent);
+  outline-offset: 2px;
+}
+@container request (width < 635px) {
+  .cq-rq-page {
+    --rq-pad: 17px;
+    padding-block: var(--mh-space-lg) var(--mh-space-md);
+  }
+  .cq-rq-header {
+    --rq-pad: 17px;
+    gap: 8px;
+    padding-block: var(--mh-space-xs);
+  }
+  .cq-rq-label {
+    font-size: 13px;
+    gap: 6px;
+  }
+}
+@container request (width < 431px) {
+  .cq-rq-page,
+  .cq-rq-header {
+    --rq-pad: 13px;
+  }
+  .cq-rq-title {
+    font-size: clamp(24px, 7.5cqw, 29px);
+  }
+  .cq-rq-header {
+    gap: 4px;
+  }
+  .cq-rq-copy {
+    font-size: 14px;
+  }
+  .cq-rq-actions {
+    gap: 5px;
+  }
+  .cq-rq-primary,
+  .cq-rq-secondary {
+    font-size: 13px;
+    padding-inline: 9px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cq-rq-mini,
+  .cq-rq-fold,
+  .cq-rq-primary,
+  .cq-rq-secondary {
+    transition:
+      background-color 0.17s,
+      color 0.16s,
+      border-color 0.15s;
+  }
+  .cq-rq-mini {
+    animation: cq-rq-reveal 0.21s cubic-bezier(0.2, 0.76, 0.2, 1);
+  }
+  @keyframes cq-rq-reveal {
+    from {
+      opacity: 0.3;
+      translate: 0 4px;
+    }
+  }
+}

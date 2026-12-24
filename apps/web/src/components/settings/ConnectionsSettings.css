@@ -1,0 +1,130 @@
+[data-connection-start] {
+  container: connection-start / inline-size;
+}
+
+[data-connection-options] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+[data-connection-options] > :is(a, button) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  color: var(--foreground);
+  background: var(--card);
+  border: 1px solid var(--mh-line);
+  border-radius: 10px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+[data-connection-options] strong {
+  font-size: 0.9375rem;
+  font-weight: 640;
+}
+
+[data-connection-options] span {
+  grid-column: 1 / -1;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+[data-connection-options] svg,
+[data-connection-links] a,
+[data-host-actions] a,
+[data-client-manager] summary {
+  color: var(--primary);
+}
+
+[data-connection-options] > :is(a, button):hover,
+[data-host-row][data-selected] {
+  background: color-mix(in oklab, var(--primary) 7%, var(--background));
+  border-color: color-mix(in oklab, var(--primary) 42%, var(--mh-line));
+}
+
+[data-host-row][data-selected] {
+  box-shadow: inset 3px 0 var(--primary);
+  border-radius: 8px;
+}
+
+[data-connection-links],
+[data-host-actions] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  padding-block-start: 8px;
+}
+
+[data-host-actions] {
+  padding: 0 8px 8px 28px;
+}
+
+[data-host-row] {
+  padding-inline: 12px;
+}
+
+[data-connection-links] a,
+[data-host-actions] a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+[data-connection-links] a,
+[data-host-actions] a,
+[data-client-manager] summary {
+  min-block-size: 30px;
+  cursor: pointer;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+:is([data-connection-links], [data-host-actions]) a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+:is([data-connection-start], [data-host-actions], [data-client-manager])
+  :is(a, button, summary):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+[data-client-online="true"] .mh-set-item-title::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+
+@container connection-start (width < 38rem) {
+  [data-connection-options] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  [data-connection-options] > :is(a, button) {
+    padding: 12px;
+    gap: 4px 8px;
+  }
+  [data-connection-options] span {
+    grid-column: 2;
+  }
+}
+
+@media (pointer: coarse) {
+  [data-connection-links] a,
+  [data-host-actions] a,
+  [data-client-manager] summary,
+  [data-client-manager] .ma-row-action {
+    min-block-size: 44px;
+  }
+}

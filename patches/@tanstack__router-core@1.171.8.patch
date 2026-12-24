@@ -1,0 +1,52 @@
+diff --git a/dist/cjs/router.cjs b/dist/cjs/router.cjs
+index 559f47b..fdd2b1f 100644
+--- a/dist/cjs/router.cjs
++++ b/dist/cjs/router.cjs
+@@ -537,6 +537,7 @@ var RouterCore = class {
+ 			let redirect;
+ 			let notFound;
+ 			let loadPromise;
++			let settled = false;
+ 			const previousLocation = this.stores.resolvedLocation.get() ?? this.stores.location.get();
+ 			loadPromise = new Promise((resolve) => {
+ 				this.startTransition(async () => {
+@@ -627,10 +628,12 @@ var RouterCore = class {
+ 						this.latestLoadPromise = void 0;
+ 						this.commitLocationPromise = void 0;
+ 					}
++					settled = true;
+ 					resolve();
+ 				});
+ 			});
+-			this.latestLoadPromise = loadPromise;
++			// A load that failed before its first await is over; an earlier one would await it forever.
++			if (!settled) this.latestLoadPromise = loadPromise;
+ 			await loadPromise;
+ 			while (this.latestLoadPromise && loadPromise !== this.latestLoadPromise) await this.latestLoadPromise;
+ 			let newStatusCode = void 0;
+diff --git a/dist/esm/router.js b/dist/esm/router.js
+index 0185846..5fb7e50 100644
+--- a/dist/esm/router.js
++++ b/dist/esm/router.js
+@@ -537,6 +537,7 @@ var RouterCore = class {
+ 			let redirect;
+ 			let notFound;
+ 			let loadPromise;
++			let settled = false;
+ 			const previousLocation = this.stores.resolvedLocation.get() ?? this.stores.location.get();
+ 			loadPromise = new Promise((resolve) => {
+ 				this.startTransition(async () => {
+@@ -627,10 +628,12 @@ var RouterCore = class {
+ 						this.latestLoadPromise = void 0;
+ 						this.commitLocationPromise = void 0;
+ 					}
++					settled = true;
+ 					resolve();
+ 				});
+ 			});
+-			this.latestLoadPromise = loadPromise;
++			// A load that failed before its first await is over; an earlier one would await it forever.
++			if (!settled) this.latestLoadPromise = loadPromise;
+ 			await loadPromise;
+ 			while (this.latestLoadPromise && loadPromise !== this.latestLoadPromise) await this.latestLoadPromise;
+ 			let newStatusCode = void 0;

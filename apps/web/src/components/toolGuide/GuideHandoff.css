@@ -1,0 +1,520 @@
+/* Scoped overrides on top of ToolGuide.css for real interactive handoff controls and dark/light theme compatibility. */
+
+[data-guide-handoff-index] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+[data-guide-handoff-index] .ax-h button {
+  font: inherit;
+  cursor: pointer;
+}
+
+[data-guide-handoff-index] .ax-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ap-teal, #0d615c);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+[data-guide-handoff-index] .ax-new-btn:hover {
+  background: color-mix(in srgb, var(--ap-teal, #0d615c) 8%, transparent);
+}
+
+[data-guide-handoff-index] .ax-filt button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 0 7px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+[data-guide-handoff-index] .ax-filt button.ax-fon {
+  color: var(--ap-ink, #192f32);
+  font-weight: 600;
+  border-bottom-color: var(--ap-teal, #0d615c);
+}
+
+[data-guide-handoff-index] .ax-filt button.ax-fon em {
+  color: var(--ap-teal, #0d615c);
+}
+
+[data-guide-handoff-index] .ax-env-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+[data-guide-handoff-index] .ax-env {
+  padding-right: 36px;
+}
+
+[data-guide-handoff-index] .ax-env-trigger {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+[data-guide-handoff-index] .ax-env-trigger:focus-visible,
+[data-guide-handoff-index] button:focus-visible,
+[data-guide-handoff] button:focus-visible,
+[data-guide-handoff] select:focus-visible,
+[data-guide-handoff] textarea:focus-visible,
+[data-guide-handoff] input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--ap-teal, #0d615c);
+  outline-offset: 2px;
+}
+
+[data-guide-handoff-index] .ax-slips {
+  flex-wrap: wrap;
+}
+
+[data-guide-handoff-index] .ax-sthumb,
+[data-guide-handoff] .ap-thumb {
+  overflow: hidden;
+  display: block;
+}
+
+[data-guide-handoff-index] .ax-sthumb > *,
+[data-guide-handoff] .ap-thumb > * {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+[data-guide-handoff-index] .ax-sent-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ap-teal, #0d615c);
+}
+
+[data-guide-handoff-index] .ax-link,
+[data-guide-handoff] .ap-lnk,
+[data-guide-handoff] .ap-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--ap-teal, #0d615c) 38%, transparent);
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+[data-guide-handoff-index] .ax-env-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+[data-guide-handoff-index] .ax-src .ax-srcc {
+  min-width: 0;
+}
+
+[data-guide-handoff-index] .ax-src b,
+[data-guide-handoff-index] .ax-src .ax-actsub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-guide-handoff-index] .ax-envtop {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+[data-guide-handoff-index] .ax-envtop b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 160px;
+}
+
+[data-guide-handoff-index] .ax-empty {
+  flex-wrap: wrap;
+}
+
+[data-guide-handoff-index] .ax-empty-cta {
+  margin-left: auto;
+}
+
+[data-guide-handoff-index] .ax-instr-empty {
+  color: var(--ap-mute, #5c6a66);
+}
+
+[data-guide-handoff-index] .ax-env-foot-gap {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+/* Right pane */
+[data-guide-handoff] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+[data-guide-handoff] .ap-handoff-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+
+[data-guide-handoff] .ap-empty-stage {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 36px 30px;
+  max-width: 560px;
+}
+
+[data-guide-handoff] .ap-empty-stage p {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ap-mute, #5c6a66);
+}
+
+[data-guide-handoff] .ap-addr {
+  flex-wrap: wrap;
+}
+
+[data-guide-handoff] .ap-addr > div {
+  min-width: 210px;
+  overflow-wrap: anywhere;
+}
+
+[data-guide-handoff] .ap-addr-to-row select {
+  min-width: 0;
+}
+
+@container (min-width: 690px) {
+  [data-guide-handoff] .ap-handoff-form .ap-addr-meta {
+    display: none;
+  }
+
+  [data-guide-handoff] .ap-handoff-form .ap-hd5 {
+    padding-bottom: 12px;
+  }
+
+  [data-guide-handoff] .ap-handoff-form .ap-instr,
+  [data-guide-handoff] .ap-handoff-form .ap-pack,
+  [data-guide-handoff] .ap-handoff-form .ap-keep {
+    padding-top: 10px;
+  }
+
+  [data-guide-handoff] .ap-handoff-form .ap-text {
+    display: block;
+    padding-block: 6px;
+    min-height: 66px;
+  }
+
+  [data-guide-handoff] .ap-handoff-form .ap-excerpt-input {
+    margin-top: 2px;
+    min-height: 46px;
+    padding-block: 4px;
+  }
+}
+
+[data-guide-handoff] .ap-addr-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+[data-guide-handoff] .ap-addr-select {
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--ap-teal, #0d615c) 45%, transparent);
+  border-radius: 4px;
+  background: var(--ap-paper, #fffdf6);
+  color: var(--ap-ink, #192f32);
+  font:
+    600 15px/1.25 "Newsreader",
+    Georgia,
+    serif;
+}
+
+[data-guide-handoff] .ap-addr-to-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+[data-guide-handoff] .ap-addr-note {
+  font-size: 12px;
+  color: var(--ap-rust, #b3512a);
+}
+
+[data-guide-handoff] textarea.ap-text {
+  width: 100%;
+  min-height: 76px;
+  resize: vertical;
+  color: var(--ap-ink, #192f32);
+}
+
+[data-guide-handoff] .ap-item {
+  align-items: flex-start;
+}
+
+[data-guide-handoff] .ap-cb-label {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  min-height: 28px;
+  margin: -4px 0 -4px -5px;
+  cursor: pointer;
+  flex: none;
+}
+
+[data-guide-handoff] .ap-cb-input {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1.5px solid var(--ap-mute, #5c6a66);
+  border-radius: 3px;
+  background: var(--ap-paper, #fffdf6);
+  cursor: pointer;
+}
+
+[data-guide-handoff] .ap-cb-input::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background-color: var(--ap-on-accent);
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'/></svg>")
+    no-repeat center / contain;
+  scale: 0;
+}
+
+[data-guide-handoff] .ap-cb-input:checked {
+  border-color: var(--ap-teal, #0d615c);
+  background: var(--ap-teal, #0d615c);
+}
+
+[data-guide-handoff] .ap-cb-input:checked::before {
+  scale: 1;
+}
+
+[data-guide-handoff] .ap-cb-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+[data-guide-handoff] .ap-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+[data-guide-handoff] .ap-item-title {
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+[data-guide-handoff] .ap-item-selects {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+[data-guide-handoff] .ap-inline-select {
+  min-height: 28px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border: 1px solid var(--ap-rule, #e3dccb);
+  border-radius: 4px;
+  background: var(--ap-paper, #fffdf6);
+  color: var(--ap-ink, #192f32);
+  font:
+    500 12.5px/1.2 "Figtree",
+    sans-serif;
+}
+
+[data-guide-handoff] .ap-itext {
+  flex: 1 1 auto;
+}
+
+[data-guide-handoff] .ap-excerpt-input {
+  width: 100%;
+  min-height: 62px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ap-rule, #e3dccb);
+  border-radius: 4px;
+  background: var(--ap-paper, #fffdf6);
+  color: var(--ap-ink, #192f32);
+  font:
+    italic 500 13.5px/1.45 "Newsreader",
+    Georgia,
+    serif;
+  resize: vertical;
+}
+
+[data-guide-handoff] .ap-item-excluded {
+  opacity: 0.72;
+}
+
+[data-guide-handoff] .ap-item-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ap-mute, #5c6a66);
+}
+
+[data-guide-handoff] .ap-warn {
+  color: var(--ap-rust, #b3512a);
+  font-weight: 600;
+}
+
+[data-guide-handoff] .ap-keep ul {
+  flex-wrap: wrap;
+  gap: 8px 22px;
+}
+
+[data-guide-handoff] .ap-send {
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  height: auto;
+  min-height: 70px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+[data-guide-handoff] .ap-send .ap-btn {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+[data-guide-handoff] .ap-send .ap-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+[data-guide-handoff] .ap-send .ap-btn-danger {
+  border-color: color-mix(in srgb, var(--ap-rust, #b3512a) 55%, transparent);
+  background: var(--ap-rust, #b3512a);
+  color: var(--ap-on-accent);
+}
+
+[data-guide-handoff] .ap-save-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+[data-guide-handoff] .ap-saved-dirty {
+  color: var(--ap-rust, #b3512a);
+  font-weight: 600;
+}
+
+[data-guide-handoff] .ap-send-note {
+  font-size: 12px;
+  color: var(--ap-mute, #5c6a66);
+}
+
+[data-guide-handoff] .ap-confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+[data-guide-handoff] .ap-confirm-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ap-ink, #192f32);
+}
+
+[data-guide-handoff] .ap-sent-label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+[data-guide-handoff] .ap-sent-label > span {
+  font:
+    500 20px/1.2 "Newsreader",
+    Georgia,
+    serif;
+}
+
+[data-guide-handoff] .ap-sent-label > small {
+  font-size: 12.5px;
+  color: var(--ap-mute, #5c6a66);
+}
+
+[data-guide-handoff] .ap-sent-text {
+  min-height: 54px;
+  background-image: none;
+  border-color: var(--ap-rule, #e3dccb);
+  box-shadow: none;
+  white-space: pre-wrap;
+}
+
+[data-guide-handoff] .ap-sent-icon {
+  color: var(--ap-teal, #0d615c);
+}
+
+@media (max-width: 680px) {
+  [data-guide-handoff] .ap-route {
+    display: none;
+  }
+
+  [data-guide-handoff] .ap-hd5,
+  [data-guide-handoff] .ap-instr,
+  [data-guide-handoff] .ap-pack,
+  [data-guide-handoff] .ap-keep,
+  [data-guide-handoff] .ap-send {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}

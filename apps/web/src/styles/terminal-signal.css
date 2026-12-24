@@ -1,0 +1,196 @@
+.signal-art {
+  --sa-sky: #a0d6ea;
+  --sa-haze: #fff0cb;
+  --sa-wind: #d39a59;
+  --sa-glow: #ffcf4a;
+  --sa-sun: #ffce35;
+  --sa-star: #fff2b2;
+  --sa-cloud: #fffef8;
+  --sa-far: #89b9b8;
+  --sa-snow: #fffef8;
+  --sa-mid: #5a978e;
+  --sa-sea-1: #9fd8d0;
+  --sa-sea-2: #6fbfbd;
+  --sa-sea-3: #4ca2a6;
+  --sa-sea-4: #337f88;
+  --sa-glint: #fff4c8;
+  --sa-foam: #fffef8;
+  --sa-slope: #70a491;
+  --sa-trees: #417b6b;
+  --sa-pine: #164a43;
+  --sa-grass: #aecaa3;
+  --sa-rock: #f5d9a3;
+  --sa-rock-mid: #e3ab6c;
+  --sa-rock-low: #c98652;
+  --sa-rock-shade: #a35f3d;
+  --sa-wall: #fff7e2;
+  --sa-wall-shade: #ecdfbf;
+  --sa-roof: #28504e;
+  --sa-door: #d24b3c;
+  --sa-window: #ffc93e;
+  --sa-stone: #d8cdb2;
+  --sa-red: #e2503f;
+  --sa-white: #fffaf0;
+  --sa-steel: #21464a;
+  --sa-gold: #eda514;
+  --sa-lamp: #ffd23f;
+  --sa-ghost: #86a3a0;
+  --sa-off: #a9b5b2;
+  --sa-sail: #ffbd36;
+  --sa-wing: #31585a;
+}
+.dark .signal-art {
+  --sa-sky: #253b61;
+  --sa-haze: #668e9e;
+  --sa-wind: #8ba9bc;
+  --sa-glow: #ffd25e;
+  --sa-sun: #ffe08a;
+  --sa-star: #fff2b2;
+  --sa-cloud: #7d98b2;
+  --sa-far: #7396a6;
+  --sa-snow: #e4f0ef;
+  --sa-mid: #386576;
+  --sa-sea-1: #4e8e9b;
+  --sa-sea-2: #3d7a8b;
+  --sa-sea-3: #2d6377;
+  --sa-sea-4: #1f4c60;
+  --sa-glint: #cfe3e2;
+  --sa-foam: #a7cdd2;
+  --sa-slope: #32756b;
+  --sa-trees: #307067;
+  --sa-pine: #123e3c;
+  --sa-grass: #5d9181;
+  --sa-rock: #b49c88;
+  --sa-rock-mid: #8a7262;
+  --sa-rock-low: #715c51;
+  --sa-rock-shade: #4f3f3c;
+  --sa-wall: #c9c1a6;
+  --sa-wall-shade: #a49c84;
+  --sa-roof: #10272f;
+  --sa-door: #b8483b;
+  --sa-window: #ffd862;
+  --sa-stone: #8d8a7c;
+  --sa-red: #dc5a4a;
+  --sa-white: #ece4d2;
+  --sa-steel: #0f2a30;
+  --sa-gold: #ffc943;
+  --sa-lamp: #ffe27a;
+  --sa-ghost: #6e8b9a;
+  --sa-off: #5b7480;
+  --sa-sail: #e9ab3c;
+  --sa-wing: #d0e3e6;
+}
+.signal-art
+  :is(.signal-art-night, .signal-art-ghost, .signal-art-far, .signal-art-wave, .signal-art-flare) {
+  opacity: 0;
+}
+.signal-art .signal-art-halo {
+  opacity: 0.5;
+}
+.signal-art .signal-art-lamp {
+  fill: var(--sa-lamp);
+}
+.signal-art
+  :is(
+    .signal-art-night,
+    .signal-art-day,
+    .signal-art-ghost,
+    .signal-art-arcs,
+    .signal-art-far,
+    .signal-art-halo
+  ) {
+  transition: opacity 0.45s ease;
+}
+.signal-art .signal-art-lamp {
+  transition: fill 0.45s ease;
+}
+.dark .signal-art .signal-art-night {
+  opacity: 1;
+}
+.dark .signal-art .signal-art-day {
+  opacity: 0;
+}
+.signal-art[data-state="busy"] :is(.signal-art-far, .signal-art-halo) {
+  opacity: 1;
+}
+.signal-art[data-state="offline"] :is(.signal-art-arcs, .signal-art-halo) {
+  opacity: 0;
+}
+.signal-art[data-state="offline"] .signal-art-ghost {
+  opacity: 1;
+}
+.signal-art[data-state="offline"] .signal-art-lamp {
+  fill: var(--sa-off);
+}
+.signal-art :is(.signal-art-arc, .signal-art-wave, .signal-art-flare) {
+  transform-box: view-box;
+  transform-origin: 0 0;
+}
+/* Finite on purpose: busy runs three ripples (<4s), each pulse sends one wave; reduced motion keeps the static busy/offline states only. */
+.signal-art[data-state="busy"] .signal-art-arc {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: signal-art-ripple 1.2s cubic-bezier(0.22, 0.8, 0.3, 1) calc(var(--sa-i, 0) * 0.13s) 3
+      both;
+  }
+}
+.signal-art[data-state="busy"] .signal-art-halo {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: signal-art-breathe 1.2s ease-in-out 3 both;
+  }
+}
+.signal-art .signal-art-wave {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: signal-art-wave 1.35s cubic-bezier(0.2, 0.7, 0.25, 1) both;
+  }
+}
+.signal-art .signal-art-flare {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: signal-art-flare 0.95s ease-out both;
+  }
+}
+@keyframes signal-art-ripple {
+  0% {
+    opacity: 0.18;
+    scale: 0.84;
+  }
+  45% {
+    opacity: 1;
+    scale: 1.05;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+@keyframes signal-art-breathe {
+  0%,
+  to {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes signal-art-wave {
+  0% {
+    opacity: 0;
+    scale: 0.42;
+  }
+  16% {
+    opacity: 0.95;
+  }
+  to {
+    opacity: 0;
+    scale: 1.6;
+  }
+}
+@keyframes signal-art-flare {
+  0% {
+    opacity: 0.95;
+    scale: 0.4;
+  }
+  to {
+    opacity: 0;
+    scale: 1.8;
+  }
+}

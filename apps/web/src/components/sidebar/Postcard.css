@@ -1,0 +1,275 @@
+/* Project folders as postcards. A scene file holds only the drawing, anchored to the right edge.
+   The wash is the header's own color: a wide sidebar adds sky, a narrow one crops the quiet side. */
+[data-postcard] {
+  --postcard-ink: #192e31;
+  --postcard-text: #384c4f;
+  --postcard-attention: #8e5308;
+  --postcard-unread: #345fa5;
+  --postcard-working: #126550;
+  --postcard-failed: #b3322b;
+  --postcard-fade: linear-gradient(90deg, var(--postcard-wash) 7%, transparent max(67%, 12.5rem));
+  /* Concentric with the project panel around it, inside that panel's hairline. */
+  --postcard-corner: calc(0.94rem - 1px);
+  --postcard-button: 28px;
+  /* How many of the three corner buttons show. The name leaves room for that many. */
+  --postcard-shown: 1;
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--postcard-corner) var(--postcard-corner) 0 0;
+  background-color: var(--postcard-wash);
+  background-position:
+    0 0,
+    100% 100%;
+  background-repeat: no-repeat;
+  background-size:
+    100% 100%,
+    auto 100%;
+  color: var(--postcard-text);
+}
+/* Closed or empty, the header ends the panel. A closed folder still lists the open thread below. */
+li:last-child > [data-postcard]:last-child {
+  border-radius: var(--postcard-corner);
+}
+.dark [data-postcard] {
+  --postcard-ink: #fff3df;
+  --postcard-text: #f0eadd;
+  --postcard-attention: #ffcd72;
+  --postcard-unread: #9ec2ff;
+  --postcard-working: #8bd2bd;
+  --postcard-failed: #ffb3a8;
+}
+
+[data-postcard]:has(> [data-postcard-art]) {
+  --postcard-wash: #e5f0dc;
+  --art-sky: #cee6e3;
+  --art-paper: #fffae6;
+  --art-sun: #ffc34c;
+  --art-glow: #fff2ab;
+  --art-ink: #173639;
+  --art-shade: #295958;
+  --art-leaf: #578d72;
+  --art-water: #78b4b3;
+  --art-mist: #a5ccba;
+  --art-clay: #ed9658;
+  --art-brick: #bf5138;
+  overflow: hidden;
+}
+[data-postcard="apricot"]:has(> [data-postcard-art]) {
+  --postcard-wash: #fbe8cf;
+  --art-sky: #ffdcba;
+  --art-mist: #ecb891;
+  --art-shade: #674244;
+  --art-ink: #352e3a;
+  --art-water: #b38077;
+  --art-leaf: #9e6152;
+}
+[data-postcard="harbor"]:has(> [data-postcard-art]) {
+  --postcard-wash: #deedf5;
+  --art-sky: #c7e3ed;
+  --art-ink: #193450;
+  --art-shade: #315c79;
+  --art-mist: #9ebfce;
+  --art-water: #6cabc9;
+  --art-leaf: #478c9b;
+}
+[data-postcard="lilac"]:has(> [data-postcard-art]) {
+  --postcard-wash: #f5e5ec;
+  --art-sky: #e9cee1;
+  --art-ink: #332d50;
+  --art-shade: #624566;
+  --art-mist: #d5a5b6;
+  --art-water: #9987ae;
+  --art-leaf: #917096;
+}
+[data-postcard-art] {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: auto;
+  height: 100%;
+  pointer-events: none;
+  z-index: -2;
+  mask-image: linear-gradient(90deg, transparent, #000 47%);
+}
+[data-art-night] {
+  display: none;
+}
+.dark [data-art-night] {
+  display: inline;
+}
+.dark [data-postcard]:has(> [data-postcard-art]) {
+  --postcard-wash: #243f45;
+  --art-sky: #254951;
+  --art-paper: #e5e3c7;
+  --art-sun: #ffe7a2;
+  --art-glow: #ffca55;
+  --art-ink: #091f29;
+  --art-shade: #173a3c;
+  --art-leaf: #245651;
+  --art-water: #508e95;
+  --art-mist: #457077;
+  --art-clay: #d17a4c;
+  --art-brick: #a34d3f;
+}
+.dark [data-postcard="apricot"]:has(> [data-postcard-art]) {
+  --postcard-wash: #52383c;
+  --art-sky: #634455;
+  --art-shade: #482e37;
+  --art-leaf: #75404a;
+  --art-mist: #996866;
+}
+.dark [data-postcard="harbor"]:has(> [data-postcard-art]) {
+  --postcard-wash: #233b52;
+  --art-sky: #264669;
+  --art-shade: #143250;
+  --art-mist: #496d91;
+}
+.dark [data-postcard="lilac"]:has(> [data-postcard-art]) {
+  --postcard-wash: #41334e;
+  --art-sky: #533e63;
+  --art-leaf: #694c71;
+  --art-shade: #382949;
+  --art-mist: #866685;
+}
+[data-postcard][data-art-preview] {
+  display: flex;
+  align-items: center;
+  height: 84px;
+  max-width: 100%;
+  width: 320px;
+  margin-inline: auto;
+  padding-inline: 16px;
+  border-radius: var(--postcard-corner);
+}
+[data-art-preview] [data-postcard-line="name"] {
+  max-width: min(60%, calc(100% - 72px));
+}
+@media (forced-colors: active) {
+  [data-postcard-art] {
+    display: none;
+  }
+}
+
+[data-postcard="shop"] {
+  --postcard-wash: #ffeccc;
+  background-image: var(--postcard-fade), url("./PostcardShopDay.svg");
+}
+.dark [data-postcard="shop"] {
+  --postcard-wash: #354d53;
+  background-image: var(--postcard-fade), url("./PostcardShopNight.svg");
+}
+[data-postcard="glasshouse"] {
+  --postcard-wash: #fff1d7;
+  background-image: var(--postcard-fade), url("./PostcardGlasshouseDay.svg");
+}
+.dark [data-postcard="glasshouse"] {
+  --postcard-wash: #3d4c58;
+  background-image: var(--postcard-fade), url("./PostcardGlasshouseNight.svg");
+}
+[data-postcard="pottery"] {
+  --postcard-wash: #f9e3c7;
+  background-image: var(--postcard-fade), url("./PostcardPotteryDay.svg");
+}
+.dark [data-postcard="pottery"] {
+  --postcard-wash: #684236;
+  background-image: var(--postcard-fade), url("./PostcardPotteryNight.svg");
+}
+[data-postcard="fjord"] {
+  --postcard-wash: #cae6de;
+  background-image: var(--postcard-fade), url("./PostcardFjordDay.svg");
+}
+.dark [data-postcard="fjord"] {
+  --postcard-wash: #2d4d57;
+  background-image: var(--postcard-fade), url("./PostcardFjordNight.svg");
+}
+[data-postcard] [data-postcard-line] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  white-space: nowrap;
+}
+/* A soft patch of wash as long as the words: text stays readable where it runs over the drawing. */
+[data-postcard] [data-postcard-line]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 4px 0 2px -4px;
+  border-radius: 6px;
+  background: var(--postcard-wash);
+  box-shadow: 0 0 7px 4px var(--postcard-wash);
+}
+[data-postcard] [data-postcard-line="name"] {
+  gap: 4px;
+  max-width: calc(100% - var(--postcard-shown) * (var(--postcard-button) + 1px) + 4px);
+  font:
+    575 1.125rem/1.25 "Newsreader",
+    Georgia,
+    serif;
+  letter-spacing: -0.028em;
+  color: var(--postcard-ink);
+}
+[data-postcard] [data-postcard-line="name"] > svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -3px;
+}
+[data-postcard] [data-postcard-line="about"] {
+  gap: 6px;
+  margin-top: 1px;
+  font-size: 0.738rem;
+  font-weight: 490;
+  line-height: 1.35;
+  letter-spacing: -0.012em;
+}
+[data-postcard] [data-postcard-status] {
+  font-weight: 590;
+}
+[data-postcard] [data-postcard-status="attention"] {
+  color: var(--postcard-attention);
+}
+[data-postcard] [data-postcard-status="unread"] {
+  color: var(--postcard-unread);
+}
+[data-postcard] [data-postcard-status="working"] {
+  color: var(--postcard-working);
+}
+[data-postcard] [data-postcard-status="failed"] {
+  color: var(--postcard-failed);
+}
+[data-postcard]:has(:focus-visible) {
+  --postcard-shown: 3;
+}
+@media (hover: hover) {
+  [data-postcard]:hover {
+    --postcard-shown: 3;
+  }
+}
+@media (pointer: coarse) {
+  [data-postcard] {
+    --postcard-button: 40px;
+  }
+}
+@media (forced-colors: active) {
+  [data-postcard] {
+    background-image: none !important;
+  }
+}
+
+[data-postcard-empty] {
+  display: block;
+  width: 136px;
+  max-width: 100%;
+  aspect-ratio: 170 / 112;
+  background: center / contain no-repeat;
+}
+[data-postcard-empty="attention"] {
+  background-image: url("./PostcardVase.svg");
+}
+[data-postcard-empty="working"] {
+  background-image: url("./PostcardPeaksDay.svg");
+}
+.dark [data-postcard-empty="working"] {
+  background-image: url("./PostcardPeaksNight.svg");
+}

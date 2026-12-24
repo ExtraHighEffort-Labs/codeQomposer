@@ -1,0 +1,27 @@
+[data-feedback-line] {
+  position: fixed;
+  inset: 0;
+  inline-size: 100vw;
+  block-size: 100dvh;
+  pointer-events: none;
+  z-index: 36;
+  overflow: hidden;
+}
+[data-feedback-line] path {
+  stroke: #4d261f;
+  stroke-width: 3;
+  stroke-opacity: 0.35;
+  fill: none;
+}
+[data-feedback-line] path + path {
+  stroke: #ffc093;
+  stroke-opacity: 1;
+  stroke-width: 1.6;
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+}
+@media (forced-colors: active) {
+  [data-feedback-line] {
+    display: none;
+  }
+}

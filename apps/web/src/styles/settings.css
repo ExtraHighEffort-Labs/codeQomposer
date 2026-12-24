@@ -1,0 +1,961 @@
+/* Settings: the whole window, one quiet page at a time. Pages are titled, sections sit on a rule,
+   rows are separated by hairlines, and nothing is boxed for its own sake. */
+@layer components {
+  .mh-set {
+    --set-display: Newsreader, Georgia, serif;
+    --set-heading: var(--contrast-foreground);
+    --set-edge: var(--mh-line);
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    font-family: var(--font-sans);
+    color: var(--contrast-foreground);
+    background: var(--background);
+  }
+  /* Navigation: the sidebar's ground and rows, so Settings reads as the same app. */
+  .mh-set-nav {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    width: 17.25rem;
+    min-height: 0;
+    border-inline-end: 1px solid var(--sidebar-border);
+    background: var(--sidebar);
+    color: var(--sidebar-foreground);
+  }
+  .mh-set-nav-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: var(--workspace-topbar-height);
+    padding-inline: var(--workspace-controls-left) 0.5rem;
+  }
+  .mh-set-nav-head > button {
+    min-width: 0;
+    margin-inline-start: -0.25rem;
+  }
+  /* Some themes tint the sidebar, and a key cap more so, close to their muted text. */
+  .mh-set-nav-head > * {
+    --contrast-muted-foreground: color-mix(
+      in oklab,
+      var(--muted-foreground) 70%,
+      var(--contrast-foreground)
+    );
+  }
+  .mh-set-nav-head > [data-slot="kbd"] {
+    flex: none;
+    --contrast-muted-foreground: var(--contrast-foreground);
+  }
+  /* The page beside it. */
+  .mh-set-main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .mh-set-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    height: var(--workspace-topbar-height);
+    padding-inline: var(--workspace-gutter-start) var(--workspace-gutter-end);
+  }
+  .mh-set-bar-open {
+    display: none;
+    min-width: 0;
+  }
+  .mh-set-bar-open:empty {
+    display: none;
+  }
+  .mh-set-bar-close {
+    display: flex;
+    margin-inline-start: auto;
+  }
+  @media (width >= 620px) {
+    :root:not(.wco) .mh-set-bar {
+      height: 2.5rem;
+    }
+    .wco .mh-set-bar-close {
+      display: none;
+    }
+  }
+  .mh-set-body,
+  .mh-set-results-host {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .mh-set-results-host:empty,
+  .mh-set-results-host:not(:empty) ~ * {
+    display: none;
+  }
+  .mh-set-scroll {
+    container: settings-scroll / inline-size;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* Short and long pages keep the same centre when moving between them. */
+    scrollbar-gutter: stable;
+  }
+  .mh-set-page {
+    display: flex;
+    flex-direction: column;
+    gap: 1.75rem;
+    width: 100%;
+    max-width: 71rem;
+    margin-inline: auto;
+    padding: 0.35rem clamp(1.25rem, 5.6cqi, 4rem) 4rem;
+  }
+  .mh-set-page[data-width="wide"] {
+    max-width: 77rem;
+  }
+  .mh-set-page[data-width="full"] {
+    max-width: 88rem;
+  }
+  .mh-set-page > * {
+    flex: none;
+    min-width: 0;
+  }
+
+  .mh-set-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--mh-space-lg) var(--mh-space-2xl);
+    padding-bottom: 2px;
+  }
+  .mh-set-title {
+    min-width: 0;
+    flex: 1 1 16rem;
+  }
+  .mh-set-heading,
+  .mh-set-device {
+    display: flex;
+    align-items: center;
+  }
+  .mh-set-heading {
+    flex-wrap: wrap;
+    gap: 0.45rem 1.2rem;
+  }
+  .mh-set-device {
+    gap: 0.55rem;
+    border-inline-start: 1px solid var(--set-edge);
+    padding-inline-start: 1.2rem;
+    color: var(--contrast-secondary-label);
+    font-size: 0.94rem;
+  }
+  .mh-set-device > svg {
+    width: 1.07rem;
+    height: 1.07rem;
+  }
+  .mh-set-head[data-illustrated] {
+    align-items: center;
+    column-gap: 1rem;
+    row-gap: 0;
+    border-bottom: 1px solid var(--set-edge);
+    padding-bottom: 0;
+  }
+  .mh-set-head[data-illustrated] .mh-set-title {
+    flex-basis: 51%;
+    padding-block: 0.75rem 1rem;
+  }
+  .mh-set-ridge {
+    align-self: end;
+    width: min(44%, 27.5rem);
+    aspect-ratio: 386 / 124;
+    margin-top: -1rem;
+    pointer-events: none;
+  }
+  .mh-set-head[data-illustrated] .mh-set-actions {
+    margin-block: 0.5rem;
+  }
+  .mh-set-head[data-illustrated] .mh-set-scope {
+    order: 1;
+    flex: 1 1 max-content;
+    padding-block: 0.5rem;
+  }
+  @container settings-scroll (width < 42rem) {
+    .mh-set-ridge {
+      display: none;
+    }
+    .mh-set-head[data-illustrated] .mh-set-title {
+      flex-basis: 100%;
+      padding-top: 0;
+    }
+    .mh-set-device {
+      border: none;
+      padding: 0;
+    }
+  }
+  .mh-set-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 0 4px -2px;
+    padding: 0 2px;
+    border-radius: 4px;
+    font-size: 0.78125rem;
+    font-weight: 550;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-eyebrow:hover {
+    color: var(--contrast-foreground);
+  }
+  .mh-set-eyebrow > svg {
+    width: 13px;
+    height: 13px;
+  }
+  .mh-set-title h1 {
+    margin: 0;
+    color: var(--set-heading);
+    font-family: var(--set-display);
+    font-size: 2.5rem;
+    line-height: 1.12;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-lede {
+    max-width: 64ch;
+    margin: 4px 0 0;
+    font-size: 1rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+  /* A page's actions sit level with its title. Under a link back, they keep to the last line. */
+  .mh-set-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding-top: 3px;
+  }
+  .mh-set-title:has(> .mh-set-eyebrow) + .mh-set-actions {
+    align-self: flex-end;
+    padding-top: 0;
+  }
+  /* What the page's settings apply to. One line of quiet choices under the title. */
+  .mh-set-scope {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    flex-basis: 100%;
+    min-width: 0;
+    font-size: 0.78125rem;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-scope > span {
+    margin-inline-end: 2px;
+  }
+  .mh-set :is(a, button).mh-set-item:focus-visible,
+  .mh-set :is(.mh-set-fold, .mh-set-fold-title, .mh-set-eyebrow):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  /* Sections */
+  .mh-set-section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    min-width: 0;
+    outline: none;
+  }
+  .mh-set-section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 16px;
+    min-height: 32px;
+    padding-bottom: var(--mh-space-xs);
+    border-bottom: 1px solid var(--mh-line);
+  }
+  .mh-set-section-head > div {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .mh-set-section-head h2 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-family: var(--set-display);
+    font-size: 1.45rem;
+    color: var(--set-heading);
+    line-height: 1.35;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+  }
+  .mh-set-section-head h2 > svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    color: var(--contrast-icon-muted);
+  }
+  .mh-set-section-note {
+    flex-basis: 100%;
+    padding-inline-end: max(0px, calc(100% - 72ch));
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-group {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+  .mh-set-group[data-divided] > :not(:first-child) {
+    border-top: 1px solid var(--mh-line);
+  }
+  /* A group that names itself has no heading rule above it. */
+  .mh-set-section > .mh-set-group[data-alone] {
+    border-top: 1px solid var(--mh-line);
+  }
+
+  /* Rows: what it is on the left, the choice on the right. */
+  .mh-set-row {
+    min-width: 0;
+    padding-block: var(--mh-space-lg);
+    border-radius: 2px;
+  }
+  .mh-set :is(.mh-set-row, .mh-set-section):focus {
+    outline: none;
+  }
+  .mh-set :is(.mh-set-row, .mh-set-section):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 8px;
+    border-radius: 4px;
+  }
+  .mh-set-row[data-nested] {
+    padding-bottom: 6px;
+  }
+  .mh-set-row-line {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mh-space-sm);
+  }
+  /* A switch, with the hidden input it keeps, is small enough to stay beside what it switches. */
+  @container settings-row (max-width: 31.99rem) {
+    .mh-set-row-line:has(
+      > .mh-set-row-control > [role="switch"]:first-child:nth-last-child(-n + 2),
+      > .mh-set-row-control
+        > .mh-set-storage-rule
+        > [role="switch"]:first-child:nth-last-child(-n + 2)
+    ) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 1rem;
+    }
+  }
+  .mh-set-row-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-height: 20px;
+  }
+  .mh-set-row-scope,
+  .mh-set-row-inherited {
+    color: var(--contrast-muted-foreground);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+  .mh-set-row-scope {
+    font-weight: 500;
+  }
+  .mh-set-row-inherited {
+    margin-top: 4px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .mh-set-row-title :is(h3, h4) {
+    font-size: 0.975rem;
+    line-height: 1.4;
+    font-weight: 550;
+  }
+  .mh-set-row-note {
+    max-width: 62ch;
+    margin-top: 2px;
+    font-size: 0.905rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-row-control {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  @container settings-row (min-width: 32rem) {
+    .mh-set-row-line {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 2rem;
+    }
+    .mh-set-row-control {
+      flex-wrap: nowrap;
+      justify-content: flex-end;
+      width: auto;
+      max-width: 26rem;
+    }
+  }
+  .mh-set-row-status {
+    margin-top: 4px;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-row[aria-disabled="true"] :is(h3, h4) {
+    color: var(--contrast-secondary-label);
+  }
+  /* Rows that depend on the row above them step in under it. */
+  .mh-set-indent {
+    margin-inline-start: 2px;
+    padding-inline-start: 16px;
+    border-inline-start: 1px solid var(--mh-line);
+  }
+
+  /* Why something is out of reach here, in one line. */
+  .mh-set-hint {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding-block: var(--mh-space-md);
+    padding-inline-end: max(0px, calc(100% - 72ch));
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-hint > svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    margin-top: 2px;
+    color: var(--contrast-icon-muted);
+  }
+  .mh-set-hint[data-tone="bad"] {
+    color: var(--bad);
+  }
+  .mh-set-unavailable :is(h3, h4, .mh-set-row-note) {
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-unavailable > div > :not(:first-child),
+  .mh-set-unavailable > div > :first-child {
+    border-top: 1px solid var(--mh-line);
+  }
+  /* A page that first needs to know where it applies. */
+  .mh-set-choose {
+    display: grid;
+    gap: var(--mh-space-lg);
+    font-size: 0.84375rem;
+    line-height: 1.5;
+  }
+  .mh-set-choose > p {
+    max-width: 64ch;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-choose > div {
+    display: grid;
+    gap: var(--mh-space-2xl);
+  }
+
+  /* A settings list: named things, one line or two each, that open or act. */
+  .mh-set-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding-block: var(--mh-space-sm);
+    text-align: start;
+  }
+  :is(a, button).mh-set-item {
+    cursor: pointer;
+  }
+  :is(a, button).mh-set-item:hover .mh-set-item-title {
+    text-decoration: underline;
+    text-decoration-color: var(--contrast-secondary-label);
+    text-underline-offset: 3px;
+  }
+  .mh-set-item > svg:first-child,
+  .mh-set-item > img:first-child {
+    flex: none;
+  }
+  .mh-set-item-body {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+  .mh-set-item-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 0.84375rem;
+    font-weight: 550;
+  }
+  .mh-set-item-note {
+    min-width: 0;
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    color: var(--contrast-muted-foreground);
+    overflow-wrap: anywhere;
+  }
+  .mh-set-item-end {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.78125rem;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-item-end > svg {
+    width: 14px;
+    height: 14px;
+    color: var(--contrast-icon-muted);
+  }
+
+  /* Folded, for the few who need it. */
+  .mh-set-fold {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 38px;
+    border-radius: 6px;
+    text-align: start;
+    font-size: 0.8125rem;
+    font-weight: 550;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-fold:hover {
+    color: var(--contrast-foreground);
+  }
+  .mh-set-fold > svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    transition: rotate var(--motion-turn) var(--ease-out);
+  }
+  .mh-set-fold[data-panel-open] > svg {
+    rotate: 90deg;
+  }
+  .mh-set-fold-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 6px;
+    font: inherit;
+  }
+  .mh-set-fold-title > svg {
+    width: 14px;
+    height: 14px;
+    color: var(--contrast-icon-muted);
+    transition: rotate var(--motion-turn) var(--ease-out);
+  }
+  .mh-set-fold-title[data-panel-open] > svg {
+    rotate: 90deg;
+  }
+  .mh-set-fold-summary {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 400;
+    color: var(--contrast-secondary-label);
+  }
+  /* A long name wraps. Its summary moves under it when there is no room beside it. */
+  .mh-set-fold-words {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 6px;
+    min-width: 0;
+    padding-block: 4px;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-fold-words > .mh-set-fold-summary {
+    flex: 1 1 0;
+    min-width: min(6rem, 100%);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :is(.mh-set-fold, .mh-set-fold-title) > svg {
+      transition: none;
+    }
+  }
+
+  /* Plain words where a list or a page has nothing to show yet. */
+  .mh-set-empty {
+    display: grid;
+    justify-items: start;
+    gap: 4px;
+    padding-block: var(--mh-space-lg);
+    padding-inline-end: max(0px, calc(100% - 64ch));
+    font-size: 0.84375rem;
+    line-height: 1.5;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-empty :is(h2, h3, b) {
+    font-size: 0.84375rem;
+    font-weight: 600;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-empty > :is(button, a) {
+    margin-top: 6px;
+  }
+
+  /* A table of settings, such as projects and what each allows. */
+  .mh-set-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84375rem;
+  }
+  .mh-set-table th {
+    padding: var(--mh-space-xs) var(--mh-space-xl) var(--mh-space-xs) 0;
+    text-align: start;
+    font-size: 0.75rem;
+    font-weight: 550;
+    color: var(--contrast-secondary-label);
+    border-bottom: 1px solid var(--mh-line);
+  }
+  .mh-set-table td {
+    padding: var(--mh-space-md) var(--mh-space-xl) var(--mh-space-md) 0;
+    vertical-align: middle;
+    border-bottom: 1px solid var(--mh-line);
+  }
+  .mh-set-table :is(th, td):last-child {
+    padding-inline-end: 0;
+  }
+  .mh-set-table :is(th, td)[data-end] {
+    text-align: end;
+  }
+
+  .mh-set-table tbody th {
+    padding: 0 16px 0 0;
+    font-size: 0.84375rem;
+    color: inherit;
+  }
+  .mh-set-table-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: 100%;
+    min-height: 44px;
+    border-radius: 4px;
+    font-weight: 550;
+    text-align: start;
+  }
+  .mh-set-table-link:hover > span:first-of-type {
+    text-decoration: underline;
+    text-decoration-color: var(--contrast-secondary-label);
+    text-underline-offset: 3px;
+  }
+  .mh-set-quiet {
+    font-weight: 400;
+    color: var(--contrast-secondary-label);
+  }
+  /* A filled control's ground is close to quiet text in some themes. */
+  .mh-model-trigger .mh-set-quiet {
+    color: color-mix(in oklab, var(--contrast-muted-foreground) 45%, var(--contrast-foreground));
+  }
+  @container settings-scroll (max-width: 720px) {
+    .mh-set-table[data-stack] :is(thead) {
+      display: none;
+    }
+    .mh-set-table[data-stack] :is(tbody, tr, th, td) {
+      display: block;
+    }
+    .mh-set-table[data-stack] tr {
+      padding-block: 4px var(--mh-space-md);
+      border-bottom: 1px solid var(--mh-line);
+    }
+    .mh-set-table[data-stack] :is(tbody th, td) {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 8px;
+      padding: 1px 0;
+      border-bottom: 0;
+    }
+    .mh-set-table[data-stack] td::before {
+      content: attr(data-label);
+      flex: none;
+      width: 8.5rem;
+      color: var(--contrast-secondary-label);
+    }
+  }
+
+  /* Something to settle once, above the list it is about. */
+  .mh-set-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--mh-space-sm) var(--mh-space-xl);
+    margin-block: var(--mh-space-md);
+    padding: var(--mh-space-sm) var(--mh-space-md) var(--mh-space-sm) var(--mh-space-lg);
+    border-radius: 8px;
+    background: var(--mh-sunken);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+  }
+  .mh-set-notice > p {
+    flex: 1 1 18rem;
+    min-width: 0;
+    text-wrap: pretty;
+  }
+  .mh-set-notice > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .mh-set-names {
+    display: grid;
+    gap: 2px;
+    max-height: 14rem;
+    overflow-y: auto;
+    padding: 0 1.5rem var(--mh-space-lg);
+    font-size: 0.8125rem;
+  }
+
+  /* A form, in a dialog or a panel: a label above each field, help or an error under it. */
+  .mh-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .mh-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    min-width: 0;
+  }
+  .mh-field > label {
+    justify-self: start;
+    font-size: 0.8125rem;
+    font-weight: 550;
+  }
+  .mh-field-help,
+  .mh-field-error {
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-field-error {
+    color: var(--bad);
+  }
+  .mh-form-part {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+  .mh-form-part > h3 {
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--mh-line);
+    font-size: 0.84375rem;
+    font-weight: 600;
+  }
+  .mh-form-part > .mh-field {
+    padding-block: var(--mh-space-md);
+  }
+  .mh-form-switch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 44px;
+    font-size: 0.84375rem;
+  }
+  .mh-form-switch + .mh-form-switch,
+  .mh-field + .mh-form-switch {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-form-switch[data-nested] {
+    padding-inline-start: 16px;
+  }
+  .mh-form-switch:has([data-disabled]) > span {
+    color: var(--contrast-secondary-label);
+  }
+  .mh-form-icons {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+  }
+  .mh-form-icons > button {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    min-width: 5.25rem;
+    padding: 9px 6px 7px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-size: 0.75rem;
+  }
+  .mh-form-icons > button:hover {
+    background: var(--muted);
+  }
+  .mh-form-icons > button[aria-pressed="true"] {
+    border-color: var(--contrast-foreground);
+    font-weight: 550;
+  }
+  .mh-form-icons > button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+  }
+
+  /* Facts that cannot be changed here, told once. */
+  .mh-set-facts {
+    display: grid;
+    grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
+    gap: var(--mh-space-xs) var(--mh-space-2xl);
+    padding-block: var(--mh-space-md);
+    font-size: 0.8125rem;
+  }
+  .mh-set-facts dt {
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-facts dd {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  /* Narrow windows: the navigation covers the page when it is opened. The route's
+     SETTINGS_SHEET_QUERY names the same width. */
+  @media (width < 620px) {
+    .mh-set-nav {
+      display: none;
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      width: 100%;
+      border-inline-end: 0;
+    }
+    .mh-set-nav[data-open] {
+      display: flex;
+      transition:
+        opacity var(--motion-base) var(--ease-out),
+        translate var(--motion-panel) var(--ease-out);
+
+      @starting-style {
+        opacity: 0;
+        translate: 0 var(--motion-shift);
+      }
+    }
+    .mh-set-nav-head {
+      border-bottom: 1px solid var(--sidebar-border);
+    }
+    .mh-set-bar {
+      padding-inline-start: var(--workspace-controls-left);
+      border-bottom: 1px solid var(--mh-line);
+    }
+    .mh-set-bar-open {
+      display: flex;
+    }
+    .mh-set-page {
+      gap: var(--mh-space-3xl);
+      padding: var(--mh-space-lg) var(--mh-space-xl) 48px;
+    }
+    .mh-set-title h1 {
+      font-size: 1.9rem;
+    }
+  }
+  /* Between a phone and a laptop the list keeps its place beside the page, narrower. */
+  @media (620px <= width < 900px) {
+    .mh-set-nav {
+      width: 13.5rem;
+    }
+    .mh-set-page {
+      padding-inline: var(--mh-space-2xl);
+    }
+  }
+  @media (min-width: 1500px) {
+    .mh-set-page {
+      padding-top: var(--mh-space-lg);
+    }
+  }
+}
+
+/* A long title gives way so the key hint stays inside the column. Unlayered, because buttons
+   otherwise never shrink. */
+.mh-set-nav-head > button {
+  flex-shrink: 1;
+}
+
+/* Key hints are for a keyboard beside a wide window. */
+@media (width < 620px), (pointer: coarse) {
+  .mh-set-nav .mh-set-nav-head > [data-slot="kbd"] {
+    display: none;
+  }
+}
+
+/* A choice in a settings row or list reads as its value: the box appears when it is pointed at,
+   focused or open. */
+:is(.mh-set-row, .mh-set-item) [data-slot="select-trigger"] {
+  flex: none;
+  width: auto;
+  min-width: min-content;
+  max-width: 100%;
+  margin-inline-end: -8px;
+  padding-inline: 10px;
+  border-color: transparent;
+  background: transparent;
+}
+:is(.mh-set-row, .mh-set-item)
+  [data-slot="select-trigger"]:is(:hover, [data-popup-open], [data-pressed]) {
+  background: var(--muted);
+}
+:is(.mh-set-row, .mh-set-item) [data-slot="select-trigger"]:focus-visible {
+  border-color: var(--ring);
+}
+:is(.mh-set-row, .mh-set-item) [data-slot="select-trigger"] [data-slot="select-value"] {
+  flex: none;
+  max-width: 18rem;
+  text-align: end;
+}
+:is(.mh-set-row, .mh-set-item) [data-chat-provider-model-picker] {
+  /* Its margin is taken back from the box it may fill. */
+  max-width: calc(100% + 10px);
+  margin-inline-end: -8px;
+  padding-inline: 10px;
+}
+/* On a narrow page the choice sits under its title, so its text lines up with it. */
+@container settings-row (max-width: 31.99rem) {
+  .mh-set-row :is([data-slot="select-trigger"], [data-chat-provider-model-picker]) {
+    margin-inline: -10px 0;
+  }
+}
+@media (forced-colors: active) {
+  :is(.mh-set-row, .mh-set-item) [data-slot="select-trigger"] {
+    border-color: ButtonBorder;
+  }
+}
+
+/* Quiet text on the settings navigation takes more ink under a custom theme. */
+html[data-theme-id] .mh-set-nav {
+  --quiet-ink: var(--sidebar-foreground);
+}

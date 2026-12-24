@@ -1,0 +1,211 @@
+[data-guide-activity] .ax-filt > button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 0 7px;
+  margin: 0 0 -1px;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+[data-guide-activity] .ax-filt > button.ax-fon {
+  color: var(--ap-ink);
+  font-weight: 600;
+  border-bottom-color: var(--ap-teal);
+}
+
+[data-guide-activity] .ax-filt > button:focus-visible,
+[data-guide-activity] .ax-act:focus-visible,
+[data-guide-activity] .ap-lnk:focus-visible,
+[data-guide-activity] .ap-btn:focus-visible {
+  outline: 2px solid var(--ap-teal);
+  outline-offset: 2px;
+}
+
+[data-guide-activity] .ax-act {
+  width: auto;
+  align-self: stretch;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid light-dark(#e3dcc9, var(--ap-rule));
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  appearance: none;
+}
+
+[data-guide-activity] .ax-act.ax-sel {
+  background: var(--ap-paper);
+}
+
+[data-guide-activity] .ax-actl b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+[data-guide-activity] .ax-actsub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-guide-activity] .ax-quote {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+[data-guide-activity] .ax-acts-empty {
+  padding: 18px 0;
+  font-size: 13px;
+  color: light-dark(#596661, var(--ap-mute));
+  border-bottom: 1px solid light-dark(#e3dcc9, var(--ap-rule));
+}
+
+[data-guide-activity] .ax-quiet > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-guide-activity] .ax-quiet > span:last-child {
+  flex: none;
+  white-space: nowrap;
+}
+
+[data-guide-activity] .ap-hd3 {
+  flex-wrap: wrap;
+}
+
+[data-guide-activity] .ap-hd3t {
+  min-width: 0;
+}
+
+[data-guide-activity] .ap-hd3 h2 {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+[data-guide-activity] .ap-state {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+[data-guide-activity] .ap-lnk,
+[data-guide-activity] .ap-btn {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+[data-guide-activity] .ap-lnk {
+  background: none;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--ap-teal) 33%, transparent);
+  padding: 0 0 1px;
+}
+
+[data-guide-activity] .ap-split {
+  overflow-y: auto;
+  padding-bottom: 18px;
+}
+
+[data-guide-activity] .ap-args > div {
+  height: auto;
+  min-height: 31px;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+[data-guide-activity] .ap-args dt {
+  flex: none;
+}
+
+[data-guide-activity] .ap-args dd {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+[data-guide-activity] .ap-perm[data-perm-tone="deny"] {
+  --stamp-ink: var(--ap-rust);
+  background: var(--ap-rust-soft);
+}
+
+[data-guide-activity] .ap-perm[data-perm-tone="ask"] {
+  --stamp-ink: var(--ap-gold);
+  background: var(--ap-gold-soft);
+}
+
+[data-guide-activity] .ap-perm[data-perm-tone="neutral"] {
+  --stamp-ink: var(--ap-mute);
+  background: var(--ap-oat);
+}
+
+[data-guide-activity] .ap-perm .ap-stamp [stroke] {
+  stroke: var(--stamp-ink, var(--ap-teal));
+}
+
+[data-guide-activity] .ap-res {
+  min-width: 0;
+}
+
+[data-guide-activity] .ap-ticket {
+  min-width: 0;
+}
+
+[data-guide-activity] [data-guide-activity-pre] {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--ap-rule);
+  background: var(--ap-oat);
+  color: var(--ap-ink);
+  font: 500 12px/1.5 var(--font-mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+[data-guide-activity] .ap-ticket [data-guide-activity-pre] {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  max-height: 320px;
+}
+
+[data-guide-activity] .ap-empty-detail {
+  padding: 40px 30px;
+  color: var(--ap-mute);
+  font-size: 13.5px;
+}
+
+[data-guide-activity] .ax-wave path {
+  stroke: var(--ap-teal);
+}
+
+[data-guide-activity] .ax-ok circle {
+  fill: var(--ap-teal);
+}
+
+[data-guide-activity] .ax-ok path {
+  stroke: var(--ap-oat);
+}
+
+[data-guide-activity] .ap-tear path {
+  fill: var(--ap-paper);
+  stroke: var(--ap-edge);
+}
+
+@media (max-width: 680px) {
+  [data-guide-activity] .ap-split {
+    grid-template-columns: 1fr;
+    row-gap: 20px;
+  }
+}

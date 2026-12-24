@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 56">
+<defs><mask id="ax-perf-gh" maskUnits="userSpaceOnUse" x="0" y="0" width="48" height="56"><rect width="48" height="56" fill="#fff"/><g fill="#000"><circle cx="2.7" cy="0" r="1.9"/><circle cx="2.7" cy="56" r="1.9"/><circle cx="8.0" cy="0" r="1.9"/><circle cx="8.0" cy="56" r="1.9"/><circle cx="13.3" cy="0" r="1.9"/><circle cx="13.3" cy="56" r="1.9"/><circle cx="18.7" cy="0" r="1.9"/><circle cx="18.7" cy="56" r="1.9"/><circle cx="24.0" cy="0" r="1.9"/><circle cx="24.0" cy="56" r="1.9"/><circle cx="29.3" cy="0" r="1.9"/><circle cx="29.3" cy="56" r="1.9"/><circle cx="34.6" cy="0" r="1.9"/><circle cx="34.6" cy="56" r="1.9"/><circle cx="40.0" cy="0" r="1.9"/><circle cx="40.0" cy="56" r="1.9"/><circle cx="45.3" cy="0" r="1.9"/><circle cx="45.3" cy="56" r="1.9"/><circle cx="0" cy="2.7" r="1.9"/><circle cx="48" cy="2.7" r="1.9"/><circle cx="0" cy="8.0" r="1.9"/><circle cx="48" cy="8.0" r="1.9"/><circle cx="0" cy="13.3" r="1.9"/><circle cx="48" cy="13.3" r="1.9"/><circle cx="0" cy="18.7" r="1.9"/><circle cx="48" cy="18.7" r="1.9"/><circle cx="0" cy="24.0" r="1.9"/><circle cx="48" cy="24.0" r="1.9"/><circle cx="0" cy="29.3" r="1.9"/><circle cx="48" cy="29.3" r="1.9"/><circle cx="0" cy="34.6" r="1.9"/><circle cx="48" cy="34.6" r="1.9"/><circle cx="0" cy="40.0" r="1.9"/><circle cx="48" cy="40.0" r="1.9"/><circle cx="0" cy="45.3" r="1.9"/><circle cx="48" cy="45.3" r="1.9"/><circle cx="0" cy="50.6" r="1.9"/><circle cx="48" cy="50.6" r="1.9"/><circle cx="0" cy="56.0" r="1.9"/><circle cx="48" cy="56.0" r="1.9"/></g></mask><clipPath id="ax-win-gh"><rect x="4.5" y="4.5" width="39" height="47" rx="1"/></clipPath></defs>
+<g mask="url(#ax-perf-gh)"><rect width="48" height="56" fill="#fffaf0"/>
+<g clip-path="url(#ax-win-gh)">
+<defs><linearGradient id="ax-gh-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6e2b8"/><stop offset=".62" stop-color="#e7ecd2"/><stop offset="1" stop-color="#cfe2cf"/></linearGradient></defs>
+<rect x="4" y="4" width="40" height="48" fill="url(#ax-gh-sky)"/>
+<circle cx="34" cy="14" r="5" fill="#f2b34c"/><circle cx="34" cy="14" r="7.6" fill="#f2b34c" fill-opacity=".22"/>
+<path d="M4 44q10-5 20-2t20-3v13H4Z" fill="#9fbf8f"/>
+<path d="M10 44V30a14 12 0 0 1 28 0v14Z" fill="#eaf4ec" fill-opacity=".72" stroke="#2f6b5c" stroke-width="1.1"/>
+<path d="M24 18v26M17 21.5v22.5M31 21.5v22.5M10 34h28M12.6 26h22.8" stroke="#2f6b5c" stroke-width=".7" fill="none"/>
+<path d="M14 44q-1-7 3-10q1 5-1 10M19 44q2-9 7-11q-2 6-5 11M29 44q-1-6 3-9q1 5-1 9" fill="#2f6b5c"/>
+<path d="M21.5 44q0-6 2.5-8q2.5 2 2.5 8" fill="#3f8a6f"/>
+<path d="M30.5 40.5h5l-.8 4h-3.4Z" fill="#c4643f"/><path d="M33 40.5q-2-4 0-6.5q2 2.5 0 6.5" fill="#438a72"/>
+<path d="M4 47q10-3 20-1t20-1v7H4Z" fill="#5d8f6c"/>
+<path d="M8 46.5h32" stroke="#2f6b5c" stroke-width=".9"/></g>
+<rect x="4.5" y="4.5" width="39" height="47" rx="1" fill="none" stroke="#193732" stroke-opacity=".22" stroke-width=".6"/></g></svg>

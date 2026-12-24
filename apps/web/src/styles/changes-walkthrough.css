@@ -1,0 +1,243 @@
+.cr-root button {
+  -webkit-tap-highlight-color: transparent;
+}
+.cr-root button:active:not(:disabled, :is(.cr-ink, .cr-gutter)) {
+  background: var(--soft);
+}
+.cr-toolstrip {
+  container: tools / inline-size;
+}
+.cr-walk-launch {
+  color: var(--ink);
+}
+.cr-walk-launch svg {
+  color: var(--teal);
+}
+.cr-toolstrip .cr-walk-launch[aria-pressed="true"] {
+  color: var(--teal);
+  background: var(--selected);
+}
+.cr-walk {
+  container: walk / inline-size;
+  flex: none;
+  background: color-mix(in srgb, var(--selected) 47%, var(--bar-bg));
+  border-block-end: 1px solid var(--edge);
+  padding: var(--mh-space-sm) clamp(15px, 2.1cqw, 40px) var(--mh-space-lg);
+}
+.cr-walk-place {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  color: var(--teal);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cr-walk-place b {
+  color: var(--muted-ink);
+  font: 475 11.5px/1.3 var(--mono);
+  margin-left: 2px;
+}
+.cr-walk-top {
+  gap: 5px;
+}
+.cr-waypoints {
+  display: flex;
+  align-items: center;
+  margin-inline-start: 8px;
+  position: relative;
+}
+.cr-waypoints::before {
+  position: absolute;
+  content: "";
+  height: 1px;
+  inset-inline: 10px;
+  background: var(--teal);
+  opacity: 0.43;
+}
+.cr-waypoints button {
+  position: relative;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 26px;
+}
+.cr-waypoints button .cr-waypoint {
+  background: var(--paper);
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+  border: 1px solid var(--teal);
+}
+.cr-waypoints button.passed i {
+  background: var(--teal);
+}
+.cr-waypoints button[aria-current] i,
+.cr-waypoints button:hover i {
+  background: #f6c13b;
+  box-shadow: 0 0 0 3px #f2c02c30;
+  border-color: #af7d02;
+  transform: scale(1.3);
+}
+.cr-walk-top .cr-guide-pin,
+.cr-walk-top .cr-guide-next {
+  font-size: 13px;
+  min-height: 30px;
+  font-weight: 590;
+}
+.cr-walk-top .cr-guide-next {
+  box-shadow: 0 1px 2px #05120e0b;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  color: var(--ink);
+}
+.cr-walk-top .cr-guide-pin {
+  color: var(--teal);
+  margin-right: 8px;
+}
+.cr-walk-content {
+  margin-top: 6px;
+}
+.cr-walk-content h3 {
+  font:
+    580 26px/1.18 Newsreader,
+    serif;
+  letter-spacing: -0.033em;
+}
+.cr-walk-content p {
+  color: var(--muted-ink);
+  line-height: 1.5;
+  font-size: 14px;
+  margin-top: 3px;
+  text-wrap: pretty;
+}
+
+.cr-overview-files button + button:hover {
+  border-top: 1px solid transparent;
+}
+@container tools (max-width:812px) {
+  .cr-walk-launch span {
+    display: none;
+  }
+  .cr-toolstrip .cr-btn.cr-walk-launch {
+    padding-inline: 7px;
+    min-width: 31px;
+  }
+}
+@container tools (max-width:690px) {
+  .cr-checks span {
+    display: none;
+  }
+  .cr-toolstrip .cr-checks {
+    padding-inline: 6px;
+  }
+}
+@container tools (max-width:604px) {
+  .cr-toolstrip .cr-fold-button,
+  .cr-toolstrip .cr-wrap-button {
+    display: none;
+  }
+}
+@container tools (max-width:518px) {
+  .cr-toolstrip .cr-segment span {
+    display: none;
+  }
+  .cr-toolstrip .cr-overview span {
+    display: none;
+  }
+  .cr-toolstrip .cr-btn.cr-walk-launch {
+    padding-inline: 5px;
+  }
+}
+@container tools (max-width:341px) {
+  .cr-toolstrip .cr-tree-toggle span {
+    display: none;
+  }
+  .cr-toolstrip .cr-tree-toggle {
+    min-width: 30px;
+  }
+}
+@container walk (max-width:569px) {
+  .cr-waypoints,
+  .cr-guide-pin span {
+    display: none;
+  }
+  .cr-walk-top .cr-guide-pin {
+    margin-right: 0;
+    padding: 4px;
+    min-width: 26px;
+  }
+  .cr-walk-top {
+    gap: 2px;
+  }
+  .cr-walk-content h3 {
+    font-size: 22px;
+  }
+  .cr-walk-content p {
+    font-size: 13px;
+  }
+  .cr-walk-top .cr-icon {
+    min-height: 28px;
+    width: 27px;
+  }
+  .cr-walk-place {
+    font-size: 12.5px;
+    gap: 5px;
+  }
+  .cr-walk-place b {
+    font-size: 11px;
+  }
+  .cr-walk-top .cr-guide-next {
+    min-height: 27px;
+    font-size: 12px;
+    padding: 4px 7px;
+  }
+}
+@container walk (max-width:322px) {
+  .cr-walk-place svg,
+  .cr-guide-next svg {
+    display: none;
+  }
+}
+@container cr (max-width:540px) {
+  .cr-walk {
+    padding: 8px 14px 12px;
+  }
+}
+@container cr (max-height:550px) {
+  .cr-walk {
+    padding-block: 4px;
+  }
+  .cr-walk-top .cr-guide-pin span,
+  .cr-walk-content p,
+  .cr-waypoints {
+    display: none;
+  }
+  .cr-walk-content {
+    margin: 0;
+  }
+  .cr-walk-content h3 {
+    font-size: 19px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cr-walk {
+    animation: cr-rise 0.3s var(--ease);
+  }
+  .cr-waypoints button i {
+    transition:
+      transform 0.25s var(--ease),
+      background 0.25s,
+      box-shadow 0.25s;
+  }
+  .cr-walk-content > div {
+    animation: cr-next-stop 0.35s var(--ease);
+  }
+}
+@keyframes cr-next-stop {
+  from {
+    opacity: 0;
+    transform: translateX(6px);
+  }
+}

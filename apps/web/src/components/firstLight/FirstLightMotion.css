@@ -1,0 +1,111 @@
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .fl-shell {
+    --fl-settle: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .fl-shell .aa-scene {
+    transition: opacity 360ms ease-out;
+  }
+
+  .fl-shell .aa-motion-stage > svg {
+    transition: opacity 440ms ease-out;
+  }
+
+  .fl-shell .aa-q {
+    transition:
+      transform 540ms var(--fl-settle),
+      opacity 240ms ease-out;
+  }
+
+  .fl-shell .aa-word {
+    transition:
+      transform 620ms var(--fl-settle),
+      opacity 340ms ease-out;
+  }
+
+  .fl-shell .ap-main {
+    transition: opacity 280ms ease-out;
+  }
+
+  .fl-shell .ap-head {
+    transition: transform 440ms var(--fl-settle);
+  }
+
+  .fl-shell .ap-lede {
+    transition: transform 560ms var(--fl-settle);
+  }
+
+  @starting-style {
+    .fl-shell .aa-scene {
+      opacity: 0.76;
+    }
+
+    .fl-shell .aa-motion-stage > svg {
+      opacity: 0;
+    }
+
+    .fl-shell .aa-q {
+      opacity: 0.65;
+      transform: translateY(3px) rotate(-7deg) scale(0.9);
+    }
+
+    .fl-shell .aa-word {
+      opacity: 0.72;
+      transform: translateX(-6px);
+    }
+
+    .fl-shell .ap-main {
+      opacity: 0.9;
+    }
+
+    .fl-shell .ap-head {
+      transform: translateY(5px);
+    }
+
+    .fl-shell .ap-lede {
+      transform: translateY(3px);
+    }
+  }
+
+  .fl-shell .ap-p1 .ap-stamp:not(.ap-p1-stamp-warn) {
+    animation: fl-verify 380ms ease-out 240ms backwards;
+  }
+
+  @keyframes fl-verify {
+    from {
+      transform: translateY(-4px) rotate(-9deg) scale(1.1);
+      opacity: 0.5;
+    }
+    55% {
+      transform: rotate(-3deg) scale(0.97);
+    }
+    to {
+      transform: rotate(-4deg);
+      opacity: 1;
+    }
+  }
+
+  .fl-shell .ap-btn,
+  .fl-shell .ap-btn > svg,
+  .fl-shell :is(.ap-check, .ap-radio) {
+    transition: transform 220ms var(--fl-settle);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .fl-shell .ap-pri:enabled:hover > svg {
+      transform: translateY(-1px) scale(1.08);
+    }
+  }
+
+  .fl-shell .ap-btn:enabled:active {
+    transform: scale(0.98);
+    transition-duration: 80ms;
+  }
+
+  .fl-shell .ap-opt:active > input:enabled + .ap-check,
+  .fl-shell .ap-chead:active > input:enabled + .ap-radio,
+  .fl-shell .ap-pline:enabled:active > .ap-radio {
+    transform: scale(0.9);
+    transition-duration: 80ms;
+  }
+}

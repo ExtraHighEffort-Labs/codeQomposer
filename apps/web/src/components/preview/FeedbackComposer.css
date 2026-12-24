@@ -1,0 +1,540 @@
+/* Pinned Preview comments above the chat composer, from the phase 2.3 C boards. Surfaces follow the
+   theme; apricot marks pins and the primary action. Rules reach only this file's parts. */
+[data-feedback-composer] {
+  --fc-apricot: #f2a26b;
+  --fc-apricot-ink: #2a1608;
+  --fc-apricot-deep: #b45d2a;
+  --fc-line: color-mix(in oklab, var(--foreground) 11%, var(--background));
+  --fc-soft: color-mix(in oklab, var(--fc-apricot) 9%, var(--surface-raised));
+  --fc-danger: #b2553a;
+  container: feedback-composer / inline-size;
+  min-inline-size: 0;
+  margin-block-end: 8px;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--fc-apricot) 45%, var(--fc-line));
+  border-radius: 16px;
+  background: var(--surface-raised);
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow:
+    0 0 0 3px color-mix(in oklab, var(--fc-apricot) 15%, transparent),
+    0 18px 30px -24px rgb(92 62 29 / 60%);
+}
+.dark [data-feedback-composer] {
+  --fc-apricot-deep: #f6b88a;
+  --fc-danger: #f08a6c;
+  --fc-soft: color-mix(in oklab, var(--fc-apricot) 10%, var(--surface-raised));
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--fc-apricot) 18%, transparent);
+}
+
+[data-feedback-composer] :is(button, textarea):focus-visible {
+  outline: 2px solid var(--fc-apricot);
+  outline-offset: 1px;
+}
+[data-feedback-composer] svg {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+/* Header */
+[data-feedback-composer] > [data-feedback-head] {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-block-size: 40px;
+  padding: 4px 8px 4px 14px;
+  border-block-end: 1px solid var(--fc-line);
+  background: var(--fc-soft);
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+[data-feedback-head] > svg {
+  color: var(--fc-apricot-deep);
+}
+[data-feedback-head] > h3 {
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 680;
+  text-overflow: ellipsis;
+}
+[data-feedback-head] > span {
+  font-size: 12px;
+}
+[data-feedback-head] > [data-feedback-toggle] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-block-size: 28px;
+  margin-inline-start: auto;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+[data-feedback-head] > [data-feedback-toggle]:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+[data-feedback-head] > [data-feedback-toggle][aria-pressed="false"] {
+  color: var(--muted-foreground);
+}
+[data-feedback-head] > [data-feedback-toggle]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Rows */
+[data-feedback-composer] > [data-feedback-list] {
+  max-block-size: min(46vh, 340px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+[data-feedback-list] > [data-feedback-row] {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 10px 10px 12px;
+  border-block-end: 1px solid var(--fc-line);
+}
+[data-feedback-list] > [data-feedback-row]:hover {
+  background: color-mix(in oklab, var(--foreground) 3%, transparent);
+}
+[data-feedback-list] > [data-feedback-row][data-active] {
+  background: var(--fc-soft);
+}
+[data-feedback-list] > [data-feedback-row][data-active]::before {
+  content: "";
+  position: absolute;
+  inset-block: 10px;
+  inset-inline-start: 0;
+  inline-size: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--fc-apricot);
+}
+
+[data-feedback-composer] [data-feedback-badge] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 22px;
+  block-size: 22px;
+  margin-block-start: 9px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fc-apricot);
+  color: var(--fc-apricot-ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 760;
+  line-height: 1;
+  box-shadow:
+    0 0 0 1.5px var(--surface-raised),
+    0 0 0 2.5px #e7905a;
+  cursor: pointer;
+}
+[data-feedback-row] > button[data-feedback-badge]::after {
+  content: "";
+  position: absolute;
+  inset: -11px;
+}
+[data-feedback-row] > button[data-feedback-badge] {
+  position: relative;
+}
+[data-feedback-row][data-hidden] > [data-feedback-badge] {
+  background: transparent;
+  color: var(--muted-foreground);
+  box-shadow: inset 0 0 0 1.5px var(--fc-line);
+}
+
+[data-feedback-row] > [data-feedback-thumb] {
+  position: relative;
+  flex: none;
+  inline-size: 64px;
+  block-size: 40px;
+  margin-block-start: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--foreground) 8%, var(--background));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+[data-feedback-thumb] > img {
+  position: absolute;
+  max-inline-size: none;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+[data-feedback-thumb] > i {
+  position: absolute;
+  inline-size: 8px;
+  block-size: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--fc-apricot);
+  box-shadow: 0 0 0 1.5px #fffaf2;
+}
+[data-feedback-row][data-hidden] > [data-feedback-thumb] {
+  opacity: 0.55;
+}
+
+[data-feedback-row] > [data-feedback-body] {
+  flex: 1;
+  min-inline-size: 0;
+}
+[data-feedback-body] > [data-feedback-label] {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-inline-size: 0;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+[data-feedback-label] > b {
+  overflow: hidden;
+  color: color-mix(in oklab, var(--foreground) 78%, var(--background));
+  font-weight: 700;
+  text-overflow: ellipsis;
+}
+[data-feedback-label] > code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+}
+[data-feedback-label] > em {
+  font-style: normal;
+  font-weight: 600;
+}
+[data-feedback-body] > textarea[data-feedback-note] {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 1lh;
+  max-block-size: 6lh;
+  margin-block-start: 2px;
+  padding: 2px 4px;
+  margin-inline-start: -4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.38;
+  resize: none;
+  field-sizing: content;
+  caret-color: var(--fc-apricot-deep);
+}
+[data-feedback-body] > textarea[data-feedback-note]::placeholder {
+  color: var(--muted-foreground);
+}
+[data-feedback-body] > textarea[data-feedback-note][aria-invalid="true"] {
+  box-shadow: inset 0 0 0 1px var(--fc-danger);
+}
+[data-feedback-body] > [data-feedback-error] {
+  display: block;
+  margin-block-start: 3px;
+  color: var(--fc-danger);
+  font-size: 11.5px;
+}
+
+[data-feedback-row] > [data-feedback-actions] {
+  flex: none;
+  display: inline-flex;
+  gap: 2px;
+  margin-block-start: 4px;
+  opacity: 0;
+}
+[data-feedback-row]:is(:hover, :focus-within, [data-active]) > [data-feedback-actions],
+[data-feedback-row][data-hidden] > [data-feedback-actions] {
+  opacity: 1;
+}
+@media (hover: none) {
+  [data-feedback-row] > [data-feedback-actions] {
+    opacity: 1;
+  }
+}
+[data-feedback-actions] > button {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+[data-feedback-actions] > button:hover {
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
+  color: var(--foreground);
+}
+[data-feedback-actions] > button[data-tone="danger"]:hover {
+  color: var(--fc-danger);
+}
+
+/* Hint, undo and footer */
+[data-feedback-composer] > [data-feedback-hint] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 14px;
+  border-block-end: 1px solid var(--fc-line);
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+[data-feedback-hint] > svg {
+  color: var(--fc-apricot-deep);
+}
+
+[data-feedback-composer] > [data-feedback-toast] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 40px;
+  padding: 4px 8px 4px 14px;
+  background: #22232a;
+  color: #e6dfd3;
+  font-size: 12.5px;
+}
+[data-feedback-toast] > svg {
+  color: #a39d92;
+}
+[data-feedback-toast] > span {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-feedback-toast] > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-block-size: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #f6b88a;
+  font: inherit;
+  font-weight: 680;
+  cursor: pointer;
+}
+[data-feedback-toast] > button:hover {
+  background: rgb(255 255 255 / 8%);
+}
+[data-feedback-toast] > button > kbd {
+  color: #bdb6aa;
+}
+
+[data-feedback-composer] > [data-feedback-foot] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+}
+[data-feedback-foot] > [data-feedback-reason] {
+  flex: 1;
+  min-inline-size: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  text-align: end;
+}
+[data-feedback-foot] > [data-feedback-button="review"] {
+  margin-inline-start: auto;
+}
+[data-feedback-foot] > [data-feedback-reason] + [data-feedback-button="review"] {
+  margin-inline-start: 0;
+}
+
+/* Buttons */
+[data-feedback-composer] [data-feedback-button] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 32px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+[data-feedback-composer] [data-feedback-button="review"] {
+  background: var(--fc-apricot);
+  color: var(--fc-apricot-ink);
+  font-weight: 700;
+}
+[data-feedback-composer] [data-feedback-button="review"]:hover {
+  background: color-mix(in oklab, var(--fc-apricot) 88%, #fff);
+}
+[data-feedback-composer] [data-feedback-button="review"][aria-disabled="true"] {
+  background: color-mix(in oklab, var(--foreground) 8%, var(--surface-raised));
+  color: var(--muted-foreground);
+  cursor: not-allowed;
+}
+[data-feedback-composer] [data-feedback-button="ink"] {
+  background: var(--foreground);
+  color: var(--background);
+}
+[data-feedback-composer] [data-feedback-button="quiet"] {
+  color: var(--muted-foreground);
+}
+[data-feedback-composer] [data-feedback-button="quiet"]:hover {
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+  color: var(--foreground);
+}
+
+/* Saved comments waiting to resume */
+[data-feedback-composer="resume"] {
+  padding: 14px 14px 12px;
+  background: var(--fc-soft);
+}
+[data-feedback-composer="resume"] > [data-feedback-stack] {
+  position: relative;
+  margin-block-end: 6px;
+  padding-block-end: 10px;
+}
+[data-feedback-stack]::before,
+[data-feedback-stack]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 8px;
+  inset-block: 6px 4px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--fc-apricot) 6%, var(--surface-raised));
+  box-shadow: 0 0 0 1px var(--fc-line);
+  transform: rotate(-0.9deg);
+}
+[data-feedback-stack]::after {
+  inset-inline: 16px;
+  inset-block: 12px 0;
+  transform: rotate(1.4deg);
+}
+[data-feedback-stack][data-count="1"]::after,
+[data-feedback-stack][data-count="1"]::before {
+  display: none;
+}
+[data-feedback-stack] > ol {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 10px;
+  background: var(--surface-raised);
+  box-shadow:
+    0 0 0 1px var(--fc-line),
+    0 8px 18px -12px rgb(92 62 29 / 50%);
+  list-style: none;
+}
+[data-feedback-stack] > ol > li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-block-size: 30px;
+  border-block-end: 1px dashed var(--fc-line);
+  font-size: 12.8px;
+  white-space: nowrap;
+}
+[data-feedback-stack] > ol > li:last-child {
+  border-block-end: 0;
+}
+[data-feedback-stack] > ol > li > [data-feedback-badge] {
+  inline-size: 18px;
+  block-size: 18px;
+  margin: 0;
+  font-size: 10px;
+  cursor: default;
+}
+[data-feedback-stack] > ol > li > b {
+  font-weight: 680;
+}
+[data-feedback-stack] > ol > li > span:last-child {
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+}
+[data-feedback-stack] > [data-feedback-more] {
+  position: relative;
+  z-index: 1;
+  display: block;
+  margin-block-start: 6px;
+  padding-inline: 12px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+[data-feedback-composer="resume"] > [data-feedback-resume-head] > h3 {
+  margin: 0;
+  font-family: var(--font-serif, Georgia, serif);
+  font-size: 17px;
+  font-weight: 640;
+  letter-spacing: -0.3px;
+  line-height: 1.2;
+}
+[data-feedback-composer="resume"] > [data-feedback-resume-head] > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-block-start: 4px;
+  color: var(--muted-foreground);
+  font-size: 12.2px;
+}
+[data-feedback-resume-head] > span > svg {
+  inline-size: 12px;
+  block-size: 12px;
+  color: var(--fc-apricot-deep);
+}
+[data-feedback-composer="resume"] > [data-feedback-resume-actions] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: 12px;
+}
+[data-feedback-resume-actions] > [data-feedback-button="review"] {
+  background: var(--surface-raised);
+  color: var(--foreground);
+  box-shadow: inset 0 0 0 1px var(--fc-line);
+}
+[data-feedback-resume-actions] > [data-feedback-button="quiet"] {
+  margin-inline-start: auto;
+  color: var(--fc-danger);
+}
+[data-feedback-composer="resume"] > [data-feedback-reason] {
+  margin: 8px 0 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+@container feedback-composer (width < 340px) {
+  [data-feedback-head] > span,
+  [data-feedback-row] > [data-feedback-thumb] {
+    display: none;
+  }
+  [data-feedback-foot] > [data-feedback-reason] {
+    flex-basis: 100%;
+    order: -1;
+    text-align: start;
+  }
+}

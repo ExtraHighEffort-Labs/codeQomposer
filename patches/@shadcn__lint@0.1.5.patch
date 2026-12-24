@@ -1,0 +1,7 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -2063,2 +2063,2 @@
+ function readTheme(cssFile, seen, read, fromPackage = false) {
+-	if (seen.has(cssFile) || seen.size > 64) return;
++	if (seen.has(cssFile) || seen.size > 128) return;

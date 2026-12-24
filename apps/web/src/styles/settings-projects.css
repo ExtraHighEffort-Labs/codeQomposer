@@ -1,0 +1,1088 @@
+/* Projects, worktrees and storage. */
+@layer components {
+  /* One project's head: its icon and name, under the way back to all of them. */
+  .mh-set-project-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .mh-set-project-title > span:last-child {
+    min-width: 0;
+  }
+
+  /* A field with its own help or error under it. */
+  .mh-set-project-field {
+    display: grid;
+    gap: 5px;
+    width: 100%;
+  }
+  .mh-set-project-error {
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    text-wrap: pretty;
+    color: var(--bad);
+  }
+  @container settings-row (min-width: 32rem) {
+    .mh-set-project-field {
+      width: 17rem;
+    }
+    .mh-set-project-field[data-wide] {
+      width: 20rem;
+    }
+  }
+
+  .mh-set-project-command {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+
+  /* Checkouts: the path reads in full, so the choices go under it when there is no room beside. */
+  .mh-set-project-checkout {
+    flex-wrap: wrap;
+  }
+  .mh-set-project-checkout > .mh-set-item-body {
+    flex: 1 1 15rem;
+  }
+  .mh-set-project-checkout > .mh-set-item-end {
+    flex-shrink: 1;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  @container settings-scroll (max-width: 640px) {
+    .mh-set-project-checkout > .mh-set-item-end {
+      flex-basis: 100%;
+      padding-inline-start: 28px;
+    }
+  }
+
+  /* Choosing an icon: one column, each choice under its name. */
+  .mh-set-project-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-lg);
+    min-height: 0;
+  }
+  .mh-set-project-pick {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: stretch;
+    gap: 6px;
+    min-height: 0;
+  }
+  .mh-set-project-label {
+    justify-self: start;
+    font-size: 0.84375rem;
+    font-weight: 550;
+  }
+  .mh-set-project-help {
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-project-choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
+    gap: 4px;
+    padding: 2px;
+  }
+  .mh-set-project-choice {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 1;
+    border: 1px solid transparent;
+    border-radius: 6px;
+  }
+  .mh-set-project-choice:hover {
+    background: var(--muted);
+  }
+  .mh-set-project-choice[aria-pressed="true"] {
+    border-color: var(--contrast-foreground);
+  }
+  .mh-set-project-choice:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+  }
+  .mh-set-project-choice[data-swatch] {
+    width: 26px;
+    border-radius: 999px;
+  }
+  .mh-set-project-choice[data-swatch] > span {
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    forced-color-adjust: none;
+  }
+  @media (forced-colors: active) {
+    .mh-set-project-choice {
+      border-color: Canvas;
+    }
+    .mh-set-project-choice[aria-pressed="true"] {
+      border-color: Highlight;
+      outline: 1px solid Highlight;
+    }
+    .mh-set-project-choice[aria-pressed="true"]:focus-visible {
+      outline: 4px double Highlight;
+    }
+  }
+
+  /* A cleanup rule: its switch and, while it is on, how long it waits. */
+  .mh-set-storage-rule {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+  }
+  .mh-set-storage-rule > [data-slot="switch"] {
+    order: -1;
+  }
+  .mh-set-storage-rule > .mh-set-project-error {
+    flex-basis: 100%;
+  }
+  .mh-set-storage-age {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.78125rem;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-storage-unit {
+    align-self: center;
+    padding-inline-end: 8px;
+    font-size: 0.78125rem;
+  }
+  @container settings-row (min-width: 32rem) {
+    .mh-set-storage-rule {
+      display: grid;
+      grid-template-columns: auto auto;
+      justify-content: end;
+    }
+    .mh-set-storage-rule > [data-slot="switch"] {
+      order: 0;
+      grid-column: 2;
+    }
+    .mh-set-storage-rule > .mh-set-project-error {
+      grid-column: 1 / -1;
+      text-align: end;
+    }
+  }
+
+  /* What the last cleanup did. */
+  .mh-set-storage-result {
+    align-items: flex-start;
+    padding-block: var(--mh-space-md);
+  }
+  .mh-set-storage-result .mh-set-item-note[data-tone="bad"] {
+    color: var(--bad);
+  }
+  .mh-set-storage-facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 2px 12px;
+    margin-top: 6px;
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    user-select: text;
+  }
+  .mh-set-storage-facts > div {
+    display: contents;
+  }
+  .mh-set-storage-facts dt {
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-storage-facts dd {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--contrast-muted-foreground);
+  }
+}
+
+/* Under its path on a narrow page, the choice's text lines up with it. */
+@container settings-scroll (max-width: 640px) {
+  .mh-set-project-checkout [data-slot="select-trigger"] {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-inline: -10px 0;
+  }
+  .mh-set-project-checkout [data-slot="select-trigger"] [data-slot="select-value"] {
+    flex: 0 1 auto;
+    min-width: 0;
+    text-align: start;
+  }
+}
+
+/* C07 · Where project settings apply: environment, project and checkout above the settings. */
+@layer components {
+  .s2-c07 {
+    container: s2-c07 / inline-size;
+    display: grid;
+    gap: var(--mh-space-md);
+    min-width: 0;
+  }
+  .s2-c07-scope {
+    display: grid;
+    gap: var(--mh-space-lg);
+    margin: 0;
+    padding: var(--mh-space-lg) var(--mh-space-xl);
+    border: 1px solid var(--mh-line);
+    border-radius: var(--control-radius);
+    background: var(--card);
+  }
+  .s2-c07-scope > div {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .s2-c07-scope dt {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--contrast-muted-foreground);
+  }
+  .s2-c07-scope dd {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--mh-space-xs) var(--mh-space-lg);
+    min-width: 0;
+    margin: 0;
+    font-size: 0.84375rem;
+    line-height: 1.5;
+    color: var(--contrast-foreground);
+  }
+  .s2-c07-name {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px var(--mh-space-sm);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .s2-c07-name b {
+    font-weight: 600;
+  }
+  /* Paths read in full on their own line. */
+  .s2-c07-name code {
+    flex-basis: 100%;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--contrast-secondary-label);
+  }
+  .s2-c07-muted {
+    color: var(--contrast-muted-foreground);
+  }
+  .s2-c07-chip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 20px;
+    padding: 0 var(--mh-space-sm);
+    border: 1px solid var(--mh-line);
+    border-radius: 999px;
+    font-size: 0.71875rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--contrast-muted-foreground);
+  }
+  .s2-c07-chip[data-tone="ok"] {
+    border-color: transparent;
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .s2-c07-chip[data-tone="wait"] {
+    border-color: transparent;
+    background: var(--warning-surface);
+    color: var(--warning-foreground);
+  }
+  .s2-c07-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--mh-space-xs) var(--mh-space-sm);
+    margin: 0;
+    padding: var(--mh-space-md) var(--mh-space-lg);
+    border: 1px solid var(--mh-line);
+    border-inline-start-width: 4px;
+    border-radius: var(--control-radius);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+  .s2-c07-banner > span {
+    flex: 1 1 18rem;
+    min-width: 0;
+  }
+  .s2-c07-banner > svg {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    margin-top: 2px;
+  }
+  .s2-c07-banner[data-tone="wait"] {
+    border-inline-start-color: var(--warning-foreground);
+    background: var(--warning-surface);
+  }
+  .s2-c07-banner[data-tone="wait"] > svg {
+    color: var(--warning-foreground);
+  }
+  .s2-c07-link {
+    font-weight: 600;
+    color: var(--contrast-foreground);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .s2-c07-link:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+    border-radius: 2px;
+  }
+  .s2-c07-note {
+    margin: 0;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+  /* Recovery from a selection that is gone: each way out is a choice, none is made for you. */
+  .s2-c07-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--mh-space-sm);
+    margin-top: var(--mh-space-xs);
+  }
+
+  @container s2-c07 (min-width: 40rem) {
+    .s2-c07-scope {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr);
+      gap: var(--mh-space-xl);
+    }
+  }
+
+  @media (forced-colors: active) {
+    .s2-c07-chip,
+    .s2-c07-banner {
+      border-color: CanvasText;
+    }
+  }
+}
+
+/* C08 · A project's name and look as the sidebar shows it, archive, and removal reviewed in place. */
+@layer components {
+  /* An outcome said only after the machines acknowledged it. Empty, it takes no room or rule. */
+  .s2-c08-status {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--mh-space-sm);
+    padding-block: var(--mh-space-md);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--contrast-foreground);
+  }
+  .s2-c08-status:empty {
+    padding: 0;
+  }
+  .mh-set-group[data-divided] > .s2-c08-status:empty + * {
+    border-top: 0;
+  }
+  .s2-c08-status > svg {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    margin-top: 2px;
+    color: var(--ok);
+  }
+  .s2-c08-status[data-tone="busy"] {
+    color: var(--contrast-muted-foreground);
+  }
+  .s2-c08-status:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+    border-radius: 2px;
+  }
+
+  .s2-c08-preview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-sm);
+    padding-block: var(--mh-space-lg);
+  }
+  .s2-c08-preview-title,
+  .s2-c08-mock-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--contrast-muted-foreground);
+  }
+  .s2-c08-note {
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+    overflow-wrap: anywhere;
+  }
+  .s2-c08-mock {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+  .s2-c08-side,
+  .s2-c08-pick > li {
+    display: flex;
+    align-items: center;
+    gap: var(--mh-space-sm);
+    min-width: 0;
+    padding: var(--mh-space-xs) var(--mh-space-sm);
+    border: 1px solid var(--mh-line);
+    border-radius: var(--control-radius);
+    background: var(--card);
+    font-size: 0.8125rem;
+  }
+  .s2-c08-pick {
+    display: grid;
+    gap: 4px;
+  }
+  .s2-c08-pick > li[data-current] {
+    border-color: var(--contrast-foreground);
+  }
+  .s2-c08-side-name,
+  .s2-c08-pick-name {
+    min-width: 0;
+    font-weight: 600;
+    color: var(--contrast-foreground);
+    overflow-wrap: anywhere;
+  }
+  .s2-c08-side-where {
+    margin-inline-start: auto;
+    min-width: 0;
+    color: var(--contrast-muted-foreground);
+    overflow-wrap: anywhere;
+  }
+  .s2-c08-pick-text {
+    display: grid;
+    min-width: 0;
+  }
+  .s2-c08-pick-where {
+    font-size: 0.75rem;
+    color: var(--contrast-muted-foreground);
+    overflow-wrap: anywhere;
+  }
+  .s2-c08-pick-where code,
+  .s2-c08-registration-text code,
+  .s2-c08-effects code {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+  .s2-c08-pick > li.s2-c08-mock-note {
+    border-style: dashed;
+    color: var(--contrast-muted-foreground);
+  }
+  .s2-c08-mock-note > svg {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+  }
+  .s2-c08-chip {
+    display: inline-flex;
+    align-items: center;
+    margin-inline-start: auto;
+    padding: 0 var(--mh-space-sm);
+    border: 1px solid var(--mh-line);
+    border-radius: 999px;
+    font-size: 0.71875rem;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--contrast-muted-foreground);
+  }
+  .s2-c08-registration .s2-c08-chip {
+    margin-inline-start: var(--mh-space-sm);
+  }
+
+  /* Removal, reviewed before anything is deleted. */
+  .s2-c08-review {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-lg);
+    padding-block: var(--mh-space-lg);
+  }
+  .s2-c08-review-title {
+    font-size: 0.875rem;
+    font-weight: 650;
+    line-height: 1.4;
+    color: var(--contrast-foreground);
+    overflow-wrap: anywhere;
+  }
+  .s2-c08-review-title:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+    border-radius: 2px;
+  }
+  .s2-c08-registrations {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .s2-c08-registration {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--mh-space-sm);
+    min-height: 37px;
+    padding: var(--mh-space-sm) var(--mh-space-md);
+    border: 1px solid var(--mh-line);
+    border-radius: var(--control-radius);
+    cursor: pointer;
+    accent-color: var(--bad);
+  }
+  .s2-c08-registration:has(input:checked) {
+    border-color: var(--bad);
+  }
+  .s2-c08-registration:has(input:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+  .s2-c08-registration > input,
+  .s2-c08-registration > svg {
+    flex-shrink: 0;
+    margin-top: 3px;
+  }
+  .s2-c08-registration-text {
+    display: grid;
+    min-width: 0;
+    font-size: 0.8125rem;
+    color: var(--contrast-foreground);
+  }
+  .s2-c08-registration-text code {
+    color: var(--contrast-muted-foreground);
+  }
+  .s2-c08-stale {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--mh-space-sm) var(--mh-space-lg);
+    padding: var(--mh-space-md) var(--mh-space-lg);
+    border-radius: var(--control-radius);
+    background: var(--bad-soft);
+  }
+  .s2-c08-stale > p {
+    display: flex;
+    flex: 1 1 16rem;
+    align-items: flex-start;
+    gap: var(--mh-space-sm);
+    font-size: 0.8125rem;
+    color: var(--contrast-foreground);
+  }
+  .s2-c08-stale > p > svg {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    margin-top: 2px;
+    color: var(--bad);
+  }
+  .s2-c08-review-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-md);
+  }
+  .s2-c08-effects {
+    display: grid;
+    align-content: start;
+    gap: var(--mh-space-xs);
+    padding: var(--mh-space-md) var(--mh-space-lg);
+    border: 1px solid var(--mh-line);
+    border-inline-start: 4px solid var(--bad);
+    border-radius: var(--control-radius);
+  }
+  .s2-c08-effects[data-keep] {
+    border-inline-start-color: var(--ok);
+  }
+  .s2-c08-effects > h4 {
+    font-size: 0.75rem;
+    font-weight: 650;
+    color: var(--contrast-foreground);
+  }
+  .s2-c08-effects ul {
+    display: grid;
+    gap: 4px;
+  }
+  .s2-c08-effects li {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--mh-space-sm);
+    min-width: 0;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: var(--contrast-foreground);
+    overflow-wrap: anywhere;
+  }
+  .s2-c08-effects li > svg {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    margin-top: 1px;
+    color: var(--contrast-icon-muted);
+  }
+  .s2-c08-force {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--mh-space-sm);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: var(--contrast-foreground);
+    cursor: pointer;
+    accent-color: var(--bad);
+  }
+  .s2-c08-force > input {
+    flex-shrink: 0;
+    margin-top: 3px;
+  }
+  .s2-c08-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--mh-space-sm);
+  }
+  .s2-c08-blocker {
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+
+  @container settings-scroll (min-width: 40rem) {
+    .s2-c08-preview {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: var(--mh-space-xl);
+    }
+    .s2-c08-preview-title,
+    .s2-c08-note {
+      grid-column: 1 / -1;
+    }
+    .s2-c08-review-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (pointer: coarse) {
+    .s2-c08-registration,
+    .s2-c08-force {
+      min-height: 44px;
+    }
+  }
+  @media (forced-colors: active) {
+    .s2-c08-effects,
+    .s2-c08-registration:has(input:checked) {
+      border-color: CanvasText;
+    }
+  }
+}
+
+/* C09 · Worktree start point, location refusal and the new worktree preview. Every selector starts
+   with .s2-c09, colours come from the app palette, and nothing moves. */
+@layer components {
+  .s2-c09-choice-row {
+    --s2-c09-edge: color-mix(in oklab, var(--contrast-muted-foreground) 60%, var(--card));
+    --s2-c09-wash: color-mix(in srgb, var(--mh-line) 45%, transparent);
+  }
+  /* The choices carry their own explanations, so they take the row's full width under its title. */
+  .s2-c09-choice-row > .mh-set-row-line {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--mh-space-sm);
+  }
+  .s2-c09-choice-row > .mh-set-row-line > .mh-set-row-control {
+    justify-content: stretch;
+    width: 100%;
+    max-width: none;
+  }
+
+  .s2-c09-group {
+    display: grid;
+    gap: var(--mh-space-xs);
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  @container settings-row (min-width: 40rem) {
+    .s2-c09-group {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  /* The whole card is the target. */
+  .s2-c09-choice {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--mh-space-md);
+    min-width: 0;
+    padding: var(--mh-space-md) var(--mh-space-lg);
+    border: 1px solid var(--mh-line);
+    border-radius: var(--control-radius);
+    background: var(--card);
+    cursor: pointer;
+  }
+  .s2-c09-choice:hover {
+    background: color-mix(in srgb, var(--card) 70%, var(--s2-c09-wash));
+  }
+  .s2-c09-choice:has(input:checked) {
+    border-color: var(--s2-c09-edge);
+    box-shadow: inset 0 0 0 1px var(--s2-c09-edge);
+  }
+  .s2-c09-choice:has(input:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .s2-c09-choice input {
+    width: 16px;
+    height: 16px;
+    margin: 2px 0 0;
+    accent-color: var(--contrast-foreground);
+  }
+  .s2-c09-choice input:focus-visible {
+    outline: none;
+  }
+  .s2-c09-choice-text {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .s2-c09-choice-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px var(--mh-space-xs);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  .s2-c09-tag {
+    padding: 0 var(--mh-space-xs);
+    border: 1px solid var(--mh-line);
+    border-radius: 999px;
+    color: var(--contrast-muted-foreground);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.5;
+  }
+  .s2-c09-note {
+    color: var(--contrast-muted-foreground);
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  /* A save the machine refused: the old folder still applies. */
+  .s2-c09-refused {
+    color: var(--bad);
+  }
+
+  /* New worktree preview: a dashed card, so it reads as an example rather than a setting. */
+  .s2-c09-preview {
+    --s2-c09-edge: color-mix(in oklab, var(--contrast-muted-foreground) 60%, var(--card));
+    --s2-c09-wash: color-mix(in srgb, var(--mh-line) 45%, transparent);
+    container: s2-c09-preview / inline-size;
+    display: grid;
+    gap: var(--mh-space-sm);
+    min-width: 0;
+    margin-block: var(--mh-space-lg);
+    padding: var(--mh-space-lg) var(--mh-space-xl);
+    border: 1px dashed var(--s2-c09-edge);
+    border-radius: var(--control-radius);
+    background: var(--card);
+    color: var(--contrast-foreground);
+  }
+  .s2-c09-preview :is(h3, p, dl, dd) {
+    margin: 0;
+  }
+  .s2-c09-preview-title {
+    font-size: 0.8125rem;
+    font-weight: 650;
+  }
+  .s2-c09-starts {
+    display: grid;
+    gap: var(--mh-space-lg);
+  }
+  @container s2-c09-preview (min-width: 34rem) {
+    .s2-c09-starts {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .s2-c09-start {
+    display: grid;
+    align-content: start;
+    gap: var(--mh-space-sm);
+    min-width: 0;
+  }
+  .s2-c09-start dt {
+    font-size: 0.75rem;
+    font-weight: 650;
+  }
+  .s2-c09-start dd {
+    display: grid;
+    justify-items: start;
+    gap: 2px;
+    min-width: 0;
+    font-size: 0.8125rem;
+  }
+  .s2-c09-step {
+    color: var(--contrast-muted-foreground);
+    font-size: 0.75rem;
+  }
+  /* Branch names wrap anywhere, so a long one never widens the page. */
+  .s2-c09-code {
+    max-width: 100%;
+    padding: 0 5px;
+    border-radius: 6px;
+    background: var(--s2-c09-wash);
+    color: var(--contrast-foreground);
+    font: 460 0.75rem/1.6 var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+
+  @media (forced-colors: active) {
+    .s2-c09-choice:has(input:checked) {
+      border-color: Highlight;
+    }
+    .s2-c09-refused {
+      color: CanvasText;
+    }
+  }
+}
+
+/* C10 · Automatic worktree cleanup: unsaved-change markers, the protection choice, the review bar
+   and the review before saving. Every selector starts with .s2-c10, colours come from the app
+   palette, and nothing moves. */
+@layer components {
+  /* Machine scope and timing, above the rules. */
+  .s2-c10-scope {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--mh-space-sm);
+    margin: 0;
+    padding: var(--mh-space-md) var(--mh-space-lg);
+    border: 1px solid var(--mh-line);
+    border-radius: var(--control-radius);
+    background: var(--muted);
+    color: var(--contrast-muted-foreground);
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+  .s2-c10-scope > svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    margin-block-start: 3px;
+  }
+
+  /* What a changed rule was before, until the change is saved or discarded. */
+  .s2-c10-was {
+    display: block;
+    color: var(--you-text);
+    font-weight: 600;
+  }
+
+  .s2-c10-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 var(--mh-space-xs);
+    border: 1px solid var(--mh-line);
+    border-radius: 999px;
+    color: var(--contrast-muted-foreground);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .s2-c10-tag[data-tone="wait"] {
+    border-color: transparent;
+    background: var(--you-soft);
+    color: var(--you-text);
+  }
+
+  /* The protection choice: each option says what it keeps and what a removal deletes. */
+  .s2-c10-keep-row > .mh-set-row-line {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--mh-space-sm);
+  }
+  .s2-c10-keep-row > .mh-set-row-line > .mh-set-row-control {
+    justify-content: stretch;
+    width: 100%;
+    max-width: none;
+  }
+  .s2-c10-keep {
+    display: grid;
+    gap: var(--mh-space-xs);
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .s2-c10-option {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px var(--mh-space-md);
+    min-width: 0;
+    padding: var(--mh-space-md) var(--mh-space-lg);
+    border: 1px solid var(--mh-line);
+    border-radius: var(--control-radius);
+    background: var(--card);
+  }
+  .s2-c10-option[data-checked] {
+    border-color: color-mix(in oklab, var(--contrast-muted-foreground) 60%, var(--card));
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--contrast-muted-foreground) 60%, var(--card));
+  }
+  .s2-c10-radio {
+    grid-row: 1;
+    width: 16px;
+    height: 16px;
+    margin: 2px 0 0;
+    accent-color: var(--contrast-foreground);
+    cursor: pointer;
+  }
+  .s2-c10-radio:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .s2-c10-option-label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px var(--mh-space-xs);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .s2-c10-option-note {
+    grid-column: 2;
+    display: grid;
+    gap: 2px;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+  }
+  .s2-c10-option-keeps,
+  .s2-c10-option-deletes,
+  .s2-c10-review-loss {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--mh-space-xs);
+    margin: 0;
+    text-wrap: pretty;
+    overflow-wrap: break-word;
+  }
+  .s2-c10-option-keeps {
+    color: var(--contrast-muted-foreground);
+  }
+  .s2-c10-option-deletes {
+    color: var(--contrast-foreground);
+  }
+  :is(.s2-c10-option-keeps, .s2-c10-option-deletes, .s2-c10-review-loss) > svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    margin-block-start: 3px;
+  }
+  .s2-c10-option-deletes > svg {
+    color: var(--you-text);
+  }
+
+  /* The one way forward: review, or discard. */
+  .s2-c10-summary {
+    display: grid;
+    gap: var(--mh-space-sm);
+    padding-block: var(--mh-space-lg);
+  }
+  .s2-c10-summary-text {
+    margin: 0;
+    color: var(--contrast-muted-foreground);
+    font-size: 0.78125rem;
+    line-height: 1.6;
+    text-wrap: pretty;
+  }
+  .s2-c10-summary[data-dirty] .s2-c10-summary-text {
+    color: var(--contrast-foreground);
+  }
+  .s2-c10-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--mh-space-sm);
+  }
+  .s2-c10-status {
+    margin: 0;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+  }
+  .s2-c10-status:empty {
+    display: none;
+  }
+
+  /* The review: what changes, what cleanup can then remove, and what it never touches. */
+  .s2-c10-review {
+    display: grid;
+    gap: var(--mh-space-sm);
+    min-height: 0;
+    max-height: min(26rem, 52dvh);
+    padding: 0 1.5rem var(--mh-space-xl);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+  }
+  .s2-c10-review :is(h3, p, ul) {
+    margin: 0;
+  }
+  .s2-c10-review-heading {
+    margin-block-start: var(--mh-space-xs);
+    font-size: 0.8125rem;
+    font-weight: 650;
+  }
+  .s2-c10-review-list {
+    display: grid;
+    gap: 4px;
+    padding-inline-start: 1.1em;
+    list-style: disc;
+    overflow-wrap: break-word;
+  }
+  .s2-c10-review-note {
+    color: var(--contrast-muted-foreground);
+    text-wrap: pretty;
+  }
+  .s2-c10-review-loss {
+    padding: var(--mh-space-md);
+    border-radius: var(--control-radius);
+    background: var(--bad-soft);
+    color: var(--contrast-foreground);
+  }
+  .s2-c10-review-loss > svg {
+    color: var(--bad);
+  }
+
+  @container settings-row (max-width: 31.99rem) {
+    .s2-c10-option {
+      padding-inline: var(--mh-space-md);
+    }
+  }
+  @media (max-width: 30rem) {
+    .s2-c10-actions {
+      flex-direction: column-reverse;
+      align-items: stretch;
+    }
+  }
+  @media (forced-colors: active) {
+    .s2-c10-option[data-checked] {
+      border-color: Highlight;
+    }
+    .s2-c10-tag,
+    .s2-c10-scope {
+      border-color: CanvasText;
+    }
+    :is(.s2-c10-was, .s2-c10-tag[data-tone="wait"], .s2-c10-review-loss > svg) {
+      color: CanvasText;
+    }
+  }
+}

@@ -1,0 +1,109 @@
+.fl-shell .aa-dusk {
+  --dusk-beam: #ffe7a8;
+  --dusk-lens: #fffbd8;
+  --dusk-halo: #ffd17b;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  forced-color-adjust: none;
+}
+
+.fl-shell .aa-dusk-glow {
+  opacity: 0.24;
+}
+
+.fl-shell .aa-dusk-glint,
+.fl-shell .aa-dusk-wake {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .fl-shell .aa-dusk-rays {
+    animation: aa-dusk-sweep 3.9s cubic-bezier(0.32, 0, 0.24, 1);
+  }
+
+  .fl-shell .aa-dusk-glow {
+    animation: aa-dusk-light 3.9s ease-in-out;
+  }
+
+  .fl-shell .aa-dusk-glint {
+    animation: aa-dusk-shimmer 2.2s ease-in-out;
+  }
+
+  .fl-shell .aa-dusk-echo {
+    animation-delay: 0.42s;
+  }
+
+  .fl-shell .aa-dusk-vessel {
+    animation: aa-dusk-arrive 4.7s cubic-bezier(0.25, 0.35, 0.5, 1);
+  }
+
+  .fl-shell .aa-dusk-swell {
+    animation: aa-dusk-bob 4.7s ease-in-out;
+  }
+
+  .fl-shell .aa-dusk-wake {
+    animation: aa-dusk-foam 4.5s ease-in-out;
+  }
+}
+
+@keyframes aa-dusk-sweep {
+  from {
+    transform: rotate(19deg) scaleX(0.82);
+    opacity: 0.46;
+  }
+  48% {
+    transform: rotate(-6deg) scaleX(1.1);
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes aa-dusk-light {
+  37% {
+    transform: scale(1.45);
+    opacity: 0.95;
+  }
+}
+
+@keyframes aa-dusk-shimmer {
+  from {
+    transform: translateX(-12px) scaleX(0.55);
+  }
+  40% {
+    opacity: 0.85;
+  }
+  to {
+    transform: translateX(9px) scaleX(1.25);
+  }
+}
+
+@keyframes aa-dusk-arrive {
+  from {
+    transform: translate(-40px, 5px);
+  }
+}
+
+@keyframes aa-dusk-bob {
+  22% {
+    transform: translateY(-1.8px) rotate(-1.6deg);
+  }
+  49% {
+    transform: translateY(1.3px) rotate(1.3deg);
+  }
+  76% {
+    transform: translateY(-0.8px) rotate(-0.7deg);
+  }
+}
+
+@keyframes aa-dusk-foam {
+  29% {
+    opacity: 0.55;
+  }
+  to {
+    transform: translate(-12px, 2px) scaleX(1.12);
+  }
+}

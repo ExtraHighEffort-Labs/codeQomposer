@@ -1,0 +1,271 @@
+/* codeQomposer surfaces: the plan, the focused result review, onboarding and support. Colors come
+   from the root palette in index.css; yellow, blue, green and red are status colors only. */
+:root {
+  --mh-space-xs: 6px;
+  --mh-space-sm: 8px;
+  --mh-space-md: 10px;
+  --mh-space-lg: 12px;
+  --mh-space-xl: 16px;
+  --mh-space-2xl: 20px;
+  --mh-space-3xl: 24px;
+  --mh-line: var(--contrast-border);
+  --mh-rail: var(--contrast-input);
+  --mh-sunken: var(--muted);
+  --mh-mark-ground: var(--background);
+  --mh-state-neutral: var(--contrast-secondary-label);
+  --mh-state-live: var(--run);
+  --mh-state-good: var(--ok);
+  --mh-state-warn: var(--you-text);
+  --mh-state-bad: var(--bad);
+}
+[data-app-sidebar] {
+  --mh-mark-ground: var(--sidebar);
+}
+
+/* Comfortable density: on desktop layouts, screens and app pages grow by 8%. Navigation, menus and
+   dialogs keep their size. Panels and terminals keep exact pixels, so their canvases stay sharp and
+   their resize handles track the pointer. Phones, held either way, keep their size. */
+@media (min-width: 768px) and (min-height: 393px) {
+  :root[data-interface-density="comfortable"] {
+    --mh-density-zoom: 1.08;
+    --mh-density-topbar-height: var(--workspace-topbar-height);
+  }
+  /* The top bar stays level with the sidebar's and the window controls. */
+  :root[data-interface-density="comfortable"] :is([data-slot="sidebar-inset"], [data-app-modal]) {
+    zoom: var(--mh-density-zoom);
+    --workspace-topbar-height: calc(var(--mh-density-topbar-height) / var(--mh-density-zoom));
+  }
+  /* Zoom enlarges viewport heights too, so the screen stretches to the shell instead. */
+  :root[data-interface-density="comfortable"] [data-slot="sidebar-inset"] {
+    height: auto;
+  }
+  :root[data-interface-density="comfortable"]
+    :is([data-slot="sidebar-inset"], [data-app-modal])
+    [data-preview-panel-mode]:not([data-preview-panel-mode] *),
+  :root[data-interface-density="comfortable"]
+    [data-slot="sidebar-inset"]
+    [data-terminal-owner="drawer"],
+  :root[data-interface-density="comfortable"]
+    [data-app-modal]
+    :is(.mh-set-agent-terminal, .mh-set-appearance-sample[data-kind="terminal"] > div) {
+    zoom: calc(1 / var(--mh-density-zoom));
+  }
+}
+
+@keyframes mh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@layer components {
+  /* Brand ------------------------------------------------------------------------------------- */
+  .mh-wordmark {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-sans);
+    font-weight: 650;
+    font-size: 14.5px;
+    letter-spacing: -0.015em;
+  }
+  .mh-wordmark .mh-mark {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* State glyphs ----------------------------------------------------------------------------- */
+  .mh-glyph {
+    color: var(--mh-state-neutral);
+  }
+  .mh-glyph:is([data-mh-state="ready"], [data-mh-state="done"], [data-mh-state="paused"]) {
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-glyph[data-mh-state="inProgress"] {
+    color: var(--mh-state-live);
+  }
+  .mh-glyph:is([data-mh-state="accepted"], [data-mh-state="passed"]) {
+    color: var(--mh-state-good);
+  }
+  .mh-glyph:is([data-mh-state="needsAttention"], [data-mh-state="stale"]) {
+    color: var(--mh-state-warn);
+  }
+  .mh-glyph:is([data-mh-state="failed"], [data-mh-state="needsWork"]) {
+    color: var(--mh-state-bad);
+  }
+  /* Stepped on purpose: eight repaints a turn instead of a continuous animation. */
+  .mh-glyph-spin {
+    animation: mh-spin 0.9s steps(8) infinite;
+    animation-play-state: var(--visible-animation-state, paused);
+    will-change: var(--visible-animation-will-change, auto);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mh-glyph-spin {
+      animation: none;
+    }
+  }
+
+  /* Who did something, always with the part they had in it. */
+  .mh-agent-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 11px;
+    background: var(--muted);
+    font-size: 12.5px;
+    font-weight: 450;
+    color: var(--contrast-muted-foreground);
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+  .mh-agent-chip:has(> .mh-agent-chip-role) {
+    padding-inline-start: 3px;
+  }
+  .mh-agent-chip-role {
+    display: inline-flex;
+    align-items: center;
+    height: 16px;
+    padding: 0 6px;
+    border-radius: 8px;
+    background: var(--card);
+    box-shadow: inset 0 0 0 1px var(--contrast-input);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-agent-chip-agent {
+    font-weight: 600;
+    color: var(--contrast-foreground);
+  }
+  .mh-agent-chip-model {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+  .mh-agent-chip[data-agent-role="reviewer"] {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--contrast-input);
+  }
+  .mh-agent-chip[data-agent-role="reviewer"] > .mh-agent-chip-role {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    box-shadow: none;
+  }
+  .mh-agent-chip[data-agent-role="planner"] > .mh-agent-chip-role {
+    background: transparent;
+  }
+
+  /* A labelled state: glyph plus words, used wherever a status is shown. */
+  .mh-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 550;
+    color: var(--contrast-foreground);
+    white-space: nowrap;
+  }
+  .mh-state > .mh-glyph {
+    width: 14px;
+    height: 14px;
+  }
+
+  /* Notices: errors, storage problems and recovery prompts speak in one place, with a way out. */
+  .mh-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--mh-space-xs) var(--mh-space-md);
+    padding: var(--mh-space-sm) var(--mh-space-md);
+    border: 1px solid var(--mh-line);
+    border-radius: 8px;
+    background: var(--card);
+    font-size: 12.5px;
+  }
+  .mh-notice[data-tone="error"] {
+    border-color: color-mix(in srgb, var(--error) 35%, var(--mh-line));
+    background: var(--error-surface);
+  }
+  .mh-notice[data-tone="warning"] {
+    border-color: color-mix(in srgb, var(--warning) 35%, var(--mh-line));
+    background: var(--warning-surface);
+  }
+  .mh-notice[data-tone="info"] {
+    border-color: var(--brand-line);
+    background: var(--brand-tint);
+  }
+  .mh-notice > :first-child {
+    flex: 1 1 16rem;
+    min-width: 0;
+  }
+  .mh-notice pre {
+    margin: 6px 0 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 11.5px;
+  }
+
+  /* Welcome and support ----------------------------------------------------------------------- */
+  [data-slot="settings-group"] .mh-privacy {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .mh-privacy {
+    padding: var(--mh-space-md) var(--mh-space-lg);
+    border: 1px solid var(--mh-line);
+    border-radius: 12px;
+    background: var(--card);
+    font-size: 13px;
+  }
+
+  /* A conversation link that cannot open ---------------------------------------------------- */
+  .mh-route-notice {
+    display: grid;
+    justify-items: start;
+    gap: var(--mh-space-sm);
+    width: min(100% - var(--mh-space-3xl), 520px);
+    margin: max(9vh, 40px) auto 0;
+    padding: 0 var(--mh-space-lg);
+  }
+  .mh-route-notice-mark {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: var(--mh-sunken);
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-route-notice-mark svg {
+    width: 18px;
+    height: 18px;
+  }
+  .mh-route-notice h1 {
+    margin: 4px 0 0;
+    font-size: 18px;
+    font-weight: 650;
+    line-height: 1.3;
+    color: var(--contrast-foreground);
+  }
+  .mh-route-notice p {
+    margin: 0;
+    max-width: 60ch;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-route-notice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 6px;
+  }
+}

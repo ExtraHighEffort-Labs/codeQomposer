@@ -1,0 +1,40 @@
+[data-workspace-chat] {
+  & [data-transcript-current],
+  & [data-slot="context-chip"]:has([data-review-file-current]) {
+    background-color: color-mix(in srgb, #f2a26b 28%, transparent);
+    &:not(:focus-visible) {
+      box-shadow:
+        inset 3px 0 #f2a26b,
+        inset 0 0 0 1px #f2a26b;
+    }
+  }
+
+  & [data-diff-jump] {
+    display: block;
+    color: var(--muted-foreground);
+  }
+
+  & [data-transcript-current] [data-diff-jump] {
+    color: var(--foreground);
+  }
+
+  @container changed-files (min-width: 18rem) {
+    & [data-diff-label] {
+      display: inline;
+    }
+  }
+
+  & .mh-message-actions {
+    max-width: 100%;
+    margin-block: 0;
+    opacity: 1;
+  }
+
+  & [data-user-message-actions],
+  & [data-reply-actions] {
+    max-width: 100%;
+    flex-wrap: wrap;
+    gap: 0.125rem 0.375rem;
+    opacity: 1;
+  }
+}

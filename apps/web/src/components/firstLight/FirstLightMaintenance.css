@@ -1,0 +1,139 @@
+.ap-p4 button.ap-btn,
+.ap-p5 button.ap-btn {
+  font-family: inherit;
+  cursor: pointer;
+  appearance: none;
+}
+
+.ap-p4 button.ap-pri,
+.ap-p5 button.ap-pri {
+  border: 0;
+}
+
+.ap-p4 button.ap-btn:focus-visible,
+.ap-p5 button.ap-btn:focus-visible {
+  outline: 2px solid var(--ap-sea);
+  outline-offset: 2px;
+}
+
+.ap-p4 button.ap-btn:disabled,
+.ap-p5 button.ap-btn:disabled {
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.ap-p4 button.ap-ghost:disabled,
+.ap-p5 button.ap-ghost:disabled {
+  opacity: 0.55;
+}
+
+.ap-p4 button.ap-pri:disabled,
+.ap-p5 button.ap-pri:disabled {
+  background: color-mix(in srgb, var(--ap-ink) 14%, transparent);
+  color: color-mix(in srgb, var(--ap-ink) 62%, transparent);
+}
+
+.ap-p4 h2.ap-sliph,
+.ap-p4 h2.ap-colh,
+.ap-p5 h2.ap-colh {
+  margin: 0;
+}
+
+.ap-p4 h2.ap-sliph {
+  font-weight: 400;
+}
+
+.ap-p4 .ap-p4grid {
+  flex: none;
+}
+
+.ap-p4 .ap-book {
+  min-width: 0;
+}
+
+.ap-p4 .ap-leaf,
+.ap-p4 .ap-ready {
+  min-width: 0;
+}
+
+.ap-p4 .ap-vers {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.ap-p4 .ap-nt,
+.ap-p4 .ap-sub,
+.ap-p4 .ap-val,
+.ap-p5 .ap-h,
+.ap-p5 .ap-sub,
+.ap-p5 .ap-val,
+.ap-p5 .ap-nv,
+.ap-p5 .ap-keep dd {
+  overflow-wrap: anywhere;
+}
+
+.ap-p4 .flm-notes-empty {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ap-rule);
+}
+
+.ap-p4 .flm-tick-warn {
+  background: color-mix(in srgb, var(--ap-terra) 11%, transparent);
+  color: var(--ap-terra);
+}
+
+.ap-p5 .flm-warn-text {
+  color: var(--ap-terra);
+  font-weight: 600;
+}
+
+.ap-p5 .ap-ledger,
+.ap-p5 .ap-ledger > section,
+.ap-p5 .ap-keep dd {
+  min-width: 0;
+}
+
+.ap-p4 .flm-caution,
+.ap-p5 .flm-caution {
+  align-items: flex-start;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+}
+
+.ap-p4 .flm-caution > svg,
+.ap-p5 .flm-caution > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.ap-p4 .flm-caution {
+  margin-top: 24px;
+}
+
+.ap-p5 .flm-arc-dashed,
+.ap-p5 .flm-arc-arrow {
+  stroke: #b34f32;
+}
+
+.ap-p5 .flm-arc-axis {
+  stroke: #193732;
+}
+
+.ap-p5 .flm-arc-target {
+  fill: #116457;
+}
+
+.ap-p5 .flm-arc-target-core {
+  fill: #faf7ef;
+}
+
+.ap-p5 .flm-arc-current {
+  fill: #faf7ef;
+  stroke: #193732;
+}
+
+.ap-p4 .flm-caution + .flm-caution,
+.ap-p5 .flm-caution + .flm-caution {
+  margin-top: 10px;
+}

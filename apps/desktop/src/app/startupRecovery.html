@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'"
+    />
+    <title>__title__</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: __lightBackground__;
+        --card: #fff;
+        --fg: #17181c;
+        --muted: #565b67;
+        --line: #e6e8ec;
+        --input: #d3d6dd;
+        --accent: #e9ebef;
+        --primary: #17181c;
+        --on-primary: #fff;
+        --ok: #17774b;
+        --focus: #2a5cd8;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: __darkBackground__;
+          --card: #18191d;
+          --fg: #ecedf0;
+          --muted: #a7abb6;
+          --line: #24262c;
+          --input: #353841;
+          --accent: #262830;
+          --primary: #f1f2f4;
+          --on-primary: #111215;
+          --ok: #54c690;
+          --focus: #7fa6ff;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      body {
+        font:
+          13px/1.5 system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        padding: 20px;
+        display: flex;
+      }
+      main {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        inline-size: 100%;
+        max-inline-size: 640px;
+        margin-inline: auto;
+        min-block-size: 0;
+      }
+      h1 {
+        font-size: 18px;
+        line-height: 1.3;
+        font-weight: 600;
+        margin: 0;
+        text-wrap: balance;
+      }
+      p {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .status {
+        color: var(--ok);
+        font-weight: 500;
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .button {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 30px;
+        padding: 5px 12px;
+        color: var(--fg);
+        background: var(--card);
+        text-decoration: none;
+        font-weight: 500;
+        border: 1px solid var(--input);
+        border-radius: 8px;
+      }
+      .button.primary {
+        background: var(--primary);
+        color: var(--on-primary);
+        border-color: var(--primary);
+      }
+      @media (hover: hover) {
+        .button:hover {
+          background: var(--accent);
+        }
+        .button.primary:hover {
+          background: color-mix(in srgb, var(--primary) 86%, var(--bg));
+        }
+      }
+      :focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+      .meanwhile {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 12px 14px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      pre {
+        flex: 1;
+        min-block-size: 72px;
+        margin: 0;
+        overflow: auto;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+        font:
+          11.5px/1.45 ui-monospace,
+          Menlo,
+          Consolas,
+          monospace;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      @media (pointer: coarse) {
+        .button {
+          min-block-size: 44px;
+        }
+      }
+      @media (forced-colors: active) {
+        .button {
+          border-color: ButtonText;
+        }
+        .button.primary {
+          border-width: 2px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>__title__</h1>
+      <p class="muted">__reason__</p>
+      __interruption__ __conflict__
+      <p>__description__</p>
+      <div class="actions">__retry__ __action__ __copy__ __quit__</div>
+      __retrying__ __copied__ __meanwhile__
+      <pre tabindex="0" aria-label="__details__">__output__</pre>
+      <p class="muted">__footer__</p>
+    </main>
+  </body>
+</html>

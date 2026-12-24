@@ -1,0 +1,370 @@
+/* Browser, SnapShots, devices and secrets. */
+@layer components {
+  /* What works here and what does not, once, before the first section. */
+  .mh-set-browser-where {
+    margin-bottom: -10px;
+    padding-block: 0;
+  }
+
+  /* Profiles: a name becomes a field where it stands. */
+  .mh-set-browser-profiles:focus {
+    outline: none;
+  }
+  .mh-set-browser-profiles:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 8px;
+    border-radius: 4px;
+  }
+  .mh-set-browser-rename {
+    display: grid;
+    gap: 4px;
+    max-width: 18rem;
+  }
+
+  /* What went wrong, with the way out beside it. */
+  .mh-set-browser-error {
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+    color: var(--bad);
+  }
+  .mh-set-browser-problem {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 8px;
+    min-width: 0;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    color: var(--bad);
+  }
+  .mh-set-browser-problem[data-tone="warning"] {
+    color: var(--contrast-foreground);
+  }
+  .mh-set-browser-problem > span {
+    min-width: 0;
+  }
+  .mh-set-browser-problem > small {
+    flex-basis: 100%;
+    font-size: inherit;
+    color: var(--contrast-muted-foreground);
+  }
+
+  /* Device sources: the name and where it stands, then what it offers and what can be done. */
+  .mh-set-browser-source .mh-set-item-title {
+    flex-wrap: wrap;
+    gap: 0 8px;
+  }
+  .mh-set-browser-offers,
+  .mh-set-browser-row-actions {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+  }
+  .mh-set-browser-offers[role="status"] {
+    gap: 6px;
+  }
+  .mh-set-browser-offer {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 26px;
+    padding-inline: 7px;
+    border-radius: 6px;
+    color: var(--contrast-foreground);
+    cursor: pointer;
+  }
+  .mh-set-browser-offer[data-off] {
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-browser-offer:is(:hover, [data-popup-open]) {
+    background: var(--muted);
+    color: var(--contrast-foreground);
+  }
+  .mh-set-browser-offer:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  .mh-set-browser-offer > svg {
+    width: 13px;
+    height: 13px;
+    flex: none;
+  }
+  @container settings-scroll (max-width: 640px) {
+    .mh-set-browser-source {
+      flex-wrap: wrap;
+      gap: 6px 12px;
+    }
+    .mh-set-browser-source > .mh-set-item-body {
+      flex-basis: 100%;
+    }
+    .mh-set-browser-source > .mh-set-item-end {
+      flex: 1;
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+    .mh-set-browser-offers:not([role="status"]) {
+      margin-inline-start: -7px;
+    }
+  }
+  @media (pointer: coarse) {
+    .mh-set-browser-offer {
+      min-height: 44px;
+    }
+  }
+
+  /* Dialogs: one column, the label above its field, help and problems below it. */
+  .mh-set-browser-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    font-size: 0.84375rem;
+    line-height: 1.5;
+  }
+  .mh-set-browser-step {
+    display: grid;
+    gap: 4px;
+  }
+  .mh-set-browser-step > h3 {
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .mh-set-browser-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    min-width: 0;
+  }
+  .mh-set-browser-field > label {
+    justify-self: start;
+    font-size: 0.84375rem;
+    font-weight: 550;
+  }
+  .mh-set-browser-inline {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+  }
+  .mh-set-browser-help {
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-browser-help code {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+  .mh-set-browser-record {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+  }
+  .mh-set-browser-record[data-inline] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 550;
+  }
+  .mh-set-browser-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .mh-set-browser-actions[data-end] {
+    justify-content: flex-end;
+  }
+  .mh-set-browser-code {
+    max-height: 10rem;
+    overflow: auto;
+    padding: var(--mh-space-sm) var(--mh-space-md);
+    border-radius: 8px;
+    background: var(--mh-sunken);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--contrast-foreground);
+  }
+
+  /* Folded parts of a dialog. */
+  .mh-set-browser-more > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    border-radius: 6px;
+    list-style: none;
+    font-size: 0.8125rem;
+    font-weight: 550;
+    color: var(--contrast-muted-foreground);
+    cursor: pointer;
+  }
+  .mh-set-browser-more > summary::-webkit-details-marker {
+    display: none;
+  }
+  .mh-set-browser-more > summary:hover {
+    color: var(--contrast-foreground);
+  }
+  .mh-set-browser-more > summary:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .mh-set-browser-more > summary > svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    transition: rotate var(--motion-turn) var(--ease-out);
+  }
+  .mh-set-browser-more[open] > summary > svg {
+    rotate: 90deg;
+  }
+  .mh-set-browser-more > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-lg);
+    margin-block-start: 8px;
+    margin-inline-start: 6px;
+    padding-inline-start: 14px;
+    border-inline-start: 1px solid var(--mh-line);
+  }
+  .mh-set-browser-more > div > :is(p, div):not(.mh-set-browser-field) {
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-browser-more > div > div > b {
+    display: block;
+    font-weight: 550;
+    color: var(--contrast-foreground);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mh-set-browser-more > summary > svg {
+      transition: none;
+    }
+  }
+  @media (pointer: coarse) {
+    .mh-set-browser-more > summary {
+      min-height: 44px;
+    }
+  }
+
+  /* Checking a connection or an account: the answer, and the button that asks again. */
+  .mh-set-browser-check {
+    border-block: 1px solid var(--mh-line);
+    font-size: 0.78125rem;
+    line-height: 1.5;
+  }
+  .mh-set-browser-check-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    padding-block: var(--mh-space-sm);
+  }
+  .mh-set-browser-check-head > :first-child {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-browser-check-head > [data-tone="bad"] {
+    color: var(--bad);
+  }
+  .mh-set-browser-check-list > li {
+    display: grid;
+    gap: 4px;
+    padding-block: var(--mh-space-sm);
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-browser-check-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px 12px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 550;
+  }
+  .mh-set-browser-check-name > span:last-child {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 400;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-browser-check-name > span[data-tone="bad"]:last-child {
+    color: var(--bad);
+  }
+  .mh-set-browser-check-list pre {
+    max-height: 8rem;
+    overflow: auto;
+    font-family: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--contrast-muted-foreground);
+  }
+
+  /* Which account a provider signs in to, hidden until asked for. */
+  .mh-set-browser-account {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 6px;
+    min-width: 0;
+    overflow-wrap: normal;
+  }
+
+  /* Choosing one of a few, such as the profile to import from. */
+  .mh-set-browser-choice {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    min-width: 0;
+  }
+  .mh-set-browser-choice > h3 {
+    font-size: 0.84375rem;
+    font-weight: 600;
+  }
+  .mh-set-browser-option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding-block: 6px;
+    cursor: pointer;
+  }
+  .mh-set-browser-option + .mh-set-browser-option {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-browser-option > b {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 550;
+  }
+  .mh-set-browser-option > small {
+    flex: none;
+    max-width: 55%;
+    font-size: 0.78125rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-browser-wait {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--contrast-muted-foreground);
+  }
+}

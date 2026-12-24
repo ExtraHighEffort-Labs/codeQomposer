@@ -1,0 +1,105 @@
+.cr-viewer {
+  --code-background: var(--paper);
+  --code-foreground: var(--ink);
+  --cr-addition: color-mix(in srgb, var(--paper) 90%, var(--ok));
+  --cr-deletion: color-mix(in srgb, var(--paper) 90%, var(--red));
+  --cr-separator: var(--subtle);
+  --cr-separator-text: var(--muted-ink);
+  --cr-added-ink: var(--ok);
+  --cr-deleted-ink: var(--red);
+  width: 100%;
+  max-width: 1720px;
+  margin-inline: auto;
+  padding-inline: clamp(16px, 2vw, 36px);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+:root[data-diff-color-scheme="blue-orange"] .cr-viewer {
+  --cr-addition: light-dark(
+    color-mix(in srgb, var(--paper) 91%, var(--diff-addition)),
+    color-mix(in srgb, var(--paper) 79%, var(--diff-addition))
+  );
+  --cr-deletion: light-dark(
+    color-mix(in srgb, var(--paper) 91%, var(--diff-deletion)),
+    color-mix(in srgb, var(--paper) 79%, var(--diff-deletion))
+  );
+  --cr-added-ink: var(--diff-addition-foreground);
+  --cr-deleted-ink: var(--diff-deletion-foreground);
+}
+
+.cr-viewer > [data-search-panel] {
+  --diffs-search-panel-inset-top: 60px;
+}
+
+/* An outline keeps the card edge out of Pierre's virtual row measurements. */
+.diff-render-surface.cr-viewer diffs-container {
+  container: cr-file / inline-size;
+  color-scheme: inherit;
+  border-radius: 14px;
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
+  box-shadow:
+    0 2px 5px #22292404,
+    0 1px 2px #22292406;
+  isolation: isolate;
+}
+
+.cr-viewer diffs-container:has([slot="header-metadata"] [aria-pressed="true"]) {
+  --cr-filebar-background: color-mix(in srgb, var(--ok) 5%, var(--paper));
+}
+
+.cr-viewer
+  diffs-container
+  > :is([slot="header-prefix"], [slot="header-filename-suffix"], [slot="header-metadata"]) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted-ink);
+}
+
+.cr-viewer .cr-viewer-hunk {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding-inline: 19px;
+  height: var(--cr-separator-height);
+  overflow: hidden;
+  white-space: nowrap;
+  background: var(--cr-separator);
+  color: var(--cr-separator-text);
+  font: 470 12.7px/1.35 var(--font-sans);
+}
+
+.cr-viewer-hunk code {
+  font: 450 11.8px/1.35 var(--font-mono);
+  letter-spacing: -0.022em;
+}
+
+.cr-viewer-hunk span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container (max-width: 907px) {
+  .cr-viewer {
+    padding-inline: 14px;
+  }
+}
+
+@container (max-width: 540px) {
+  .cr-viewer {
+    padding-inline: 8px;
+  }
+  .diff-render-surface.cr-viewer diffs-container {
+    border-radius: 12px;
+  }
+  .cr-viewer .cr-viewer-hunk {
+    gap: 9px;
+    padding-inline: 11px;
+  }
+  .cr-viewer-hunk code {
+    font-size: 10.7px;
+  }
+}

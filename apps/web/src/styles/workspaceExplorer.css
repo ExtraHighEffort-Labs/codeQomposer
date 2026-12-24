@@ -1,0 +1,133 @@
+/* Workspace navigation: the rail's destination groups and phone tab bar. The rail itself is styled in shell.css, preview-split.css and conversation-shell.css. */
+
+/* Rail ------------------------------------------------------------------------------------------ */
+@media (min-width: 768px) {
+  [data-browser-workspace] .mh-siderail {
+    --cq-rail-gap: clamp(2px, 1.25dvh - 5px, 10px);
+  }
+  [data-browser-workspace] .mh-siderail .mh-siderail-item {
+    height: clamp(30px, 4.75dvh, 40px);
+  }
+}
+@media (width > 670px) {
+  .cq-rail-divider {
+    flex: none;
+    width: 20px;
+    height: 1px;
+    margin-block: 2px;
+    background: #3a3c3e;
+  }
+  [data-browser-workspace] .mh-siderail .mh-siderail-foot {
+    margin-block-start: auto;
+  }
+}
+/* Phone tab bar --------------------------------------------------------------------------------- */
+@media (max-width: 767px) {
+  [data-workspace-tabs] {
+    flex-direction: column;
+  }
+  [data-workspace-tabs] > [data-slot="sidebar-inset"] {
+    flex: 1 1 0%;
+    height: auto;
+    min-height: 0;
+  }
+}
+/* An on-screen keyboard leaves little room, so the bar steps aside while the page takes text. */
+@media (max-width: 767px) and (pointer: coarse) {
+  [data-workspace-tabs]:has(
+      > [data-slot="sidebar-inset"]
+        :is(
+          textarea,
+          input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"]),
+          [contenteditable]:not([contenteditable="false"])
+        ):focus
+    )
+    > .cq-tabbar {
+    display: none;
+  }
+}
+.cq-tabbar {
+  --mh-mark-ground: #151719;
+  display: flex;
+  flex: none;
+  justify-content: space-around;
+  padding: 1px max(3px, env(safe-area-inset-right, 0px)) max(1px, env(safe-area-inset-bottom, 0px))
+    max(3px, env(safe-area-inset-left, 0px));
+  background: var(--mh-mark-ground);
+  color: #e5e7eb;
+}
+.cq-tabbar-item {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 50px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 2px;
+  border-radius: 8px;
+  color: inherit;
+  font-size: 10.5px;
+  font-weight: 550;
+  line-height: 12px;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.cq-tabbar-item > svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.65;
+}
+.cq-tabbar-item > .mh-mark {
+  width: 22px;
+  height: 22px;
+}
+.cq-tabbar-item > span {
+  max-width: 100%;
+  text-align: center;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+.cq-tabbar-item[aria-current] {
+  color: var(--you);
+}
+.cq-tabbar-item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--you);
+}
+.cq-tabbar-item > .mh-count-you {
+  position: absolute;
+  top: 3px;
+  inset-inline-end: calc(50% - 18px);
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  font-size: 10px;
+  box-shadow: 0 0 0 2px var(--mh-mark-ground);
+}
+@media (hover: hover) {
+  .cq-tabbar-item:hover {
+    color: #fff;
+  }
+}
+
+[data-app-modal]:has(> [data-browser-workspace]) {
+  flex-direction: row;
+}
+[data-app-modal] > [data-browser-workspace] {
+  flex: none;
+  min-height: 0;
+}
+[data-app-modal] > .cq-tabbar {
+  zoom: calc(1 / var(--mh-density-zoom, 1));
+}
+:is(.cq-team-page, [data-app-modal]) > .cq-tabbar {
+  order: 1;
+}
+
+@media (forced-colors: active) {
+  .cq-tabbar-item[aria-current] {
+    outline: 2px solid Highlight;
+  }
+}

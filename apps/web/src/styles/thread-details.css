@@ -1,0 +1,326 @@
+/* Thread details: one left and one right edge, and hairlines between sections. */
+.mh-details-card {
+  /* The hover surface of a row reaches this far past its text. */
+  --td-inset: 0.625rem;
+  --td-column-pad: 0.5rem;
+  --td-rule: color-mix(in srgb, var(--contrast-border) 89%, var(--contrast-foreground));
+  font-variant-numeric: tabular-nums;
+}
+
+/* A moved card lies over other things, so it is raised like the floating one. */
+[data-thread-details-moved] .mh-details-card {
+  background: var(--popover);
+  box-shadow: var(--shadow-pop);
+}
+
+.td-title,
+.td-heading {
+  font-family: "Newsreader", Georgia, serif;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--contrast-foreground);
+}
+.td-title {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1.42rem;
+  line-height: 1.2;
+}
+.td-heading {
+  font-size: 1.08rem;
+  line-height: 1.25;
+}
+
+.td-header {
+  container: td-header / inline-size;
+  margin-inline: calc(var(--td-column-pad) + var(--td-inset));
+  padding-block: 0.75rem 0.5rem;
+  border-block-end: 1px solid var(--td-rule);
+}
+.td-header[data-movable] {
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+[data-dragging] .td-header {
+  cursor: grabbing;
+}
+.td-header-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  /* The close button's glyph, not its box, sits on the right edge. */
+  margin-inline-end: -0.375rem;
+}
+.td-pinned,
+.td-agent {
+  display: inline-flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 0.325rem;
+  font-size: 0.79rem;
+  font-weight: 550;
+  color: var(--contrast-muted-foreground);
+}
+.td-pinned {
+  flex-shrink: 0;
+}
+.td-pinned svg {
+  inline-size: 0.85rem;
+  block-size: 0.85rem;
+  rotate: 34deg;
+}
+.td-divider {
+  block-size: 1rem;
+  border-inline-start: 1px solid var(--td-rule);
+}
+@container td-header (max-width: 22.5rem) {
+  .td-customize-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.td-body {
+  container: thread-details / inline-size;
+}
+.td-column {
+  min-inline-size: 0;
+}
+.td-column-body {
+  padding-inline: var(--td-column-pad);
+}
+.td-column:has([data-thread-details-block] > *) > .td-column-body {
+  padding-block: 0.625rem;
+}
+
+/* Rules between sections, inset to the text edges. */
+.td-unit:has([data-thread-details-block] > *) ~ .td-unit::before,
+.td-section:not(:has(> div:last-child:empty)) ~ .td-section::before {
+  content: "";
+  display: block;
+  margin-block: 0.625rem;
+  margin-inline: var(--td-inset);
+  border-block-start: 1px solid var(--td-rule);
+}
+/* The context window reads as part of the usage limits above or below it. */
+.td-unit[data-thread-details-unit="usage"]:has([data-thread-details-block] > *)
+  + .td-unit[data-thread-details-unit="context"]::before,
+.td-unit[data-thread-details-unit="context"]:has([data-thread-details-block] > *)
+  + .td-unit[data-thread-details-unit="usage"]::before {
+  margin-block: 0.125rem 0;
+  border: 0;
+}
+@container thread-details (min-width: 39rem) {
+  /* Read by ThreadDetailsBlocks, which only then puts blocks in the second column. */
+  .td-columns {
+    --td-split: 1;
+  }
+  .td-columns:has([data-thread-details-column="start"] [data-thread-details-block] > *):has(
+      [data-thread-details-column="end"] [data-thread-details-block] > *
+    ) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-block: 0.25rem;
+
+    > .td-column + .td-column {
+      border-inline-start: 1px solid var(--td-rule);
+    }
+  }
+}
+
+/* Rows of the workspace and git sections. */
+[data-thread-details-block-id="environment"] [data-composer-context-control] {
+  font-weight: 640;
+}
+[data-thread-details-block-id="branch"] [role="combobox"] {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+
+/* The copy glyph, not its box, sits on the right edge. */
+.td-branch-row > [role="combobox"] + button {
+  margin-inline-end: calc(var(--td-inset) - 0.3125rem);
+}
+
+/* Changes on the left, the commit action on the right. */
+.td-git-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+.td-git-row > * {
+  flex: 1 1 9rem;
+  min-inline-size: 0;
+}
+/* The line counts never shrink, so the action wraps to its own row before they reach it. */
+.td-git-row:has(> [role="group"]) > :not([role="group"]) {
+  min-inline-size: max-content;
+}
+.td-git-row > [role="group"]:not(:only-child) {
+  flex: 0 1 auto;
+  inline-size: auto;
+  min-inline-size: 7rem;
+  margin-inline: auto var(--td-inset);
+  border: 1px solid var(--td-rule);
+  border-radius: var(--control-radius);
+  background: var(--card);
+
+  > button:first-of-type {
+    justify-content: center;
+  }
+}
+/* Beside the action the compared branch would only be cut off; the Changes view names it. */
+.td-git-row:has(> [role="group"]) .td-changes-base {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+/* Progress and results need the whole row for their words. */
+.td-git-row > [role="group"][data-busy]:not(:only-child) {
+  flex-basis: 100%;
+  margin-inline-start: var(--td-inset);
+}
+[data-thread-details-block-id="branch"]:has([data-thread-details-block] > *)
+  ~ [data-thread-details-block-id="git"]
+  .td-git-row::before {
+  content: "";
+  flex: 1 0 calc(100% - 2 * var(--td-inset));
+  margin: 0.25rem var(--td-inset) 0;
+  border-block-start: 1px solid var(--td-rule);
+}
+
+.td-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-inline-size: 0;
+}
+.td-meter-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 0.5rem;
+}
+.td-meter-label {
+  display: inline-flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 0.375rem;
+  overflow-wrap: anywhere;
+  font-weight: 560;
+  color: var(--contrast-foreground);
+}
+.td-meter-value {
+  display: inline-flex;
+  margin-inline-start: auto;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.775rem;
+  font-weight: 500;
+  color: var(--contrast-foreground);
+}
+.td-total {
+  font-weight: 400;
+  color: var(--contrast-muted-foreground);
+}
+.td-track {
+  position: relative;
+  display: block;
+}
+.td-progress {
+  --td-fill: color-mix(in oklab, var(--info) 74%, var(--contrast-muted-foreground));
+  display: block;
+  appearance: none;
+  inline-size: 100%;
+  block-size: 0.3rem;
+  overflow: clip;
+  border: 0;
+  border-radius: 1rem;
+  background: color-mix(in oklab, var(--contrast-muted-foreground) 28%, transparent);
+}
+.td-progress[data-tone="muted"] {
+  --td-fill: color-mix(in oklab, var(--contrast-muted-foreground) 80%, var(--info));
+}
+.td-progress[data-tone="warning"] {
+  --td-fill: var(--warning);
+}
+.td-progress[data-tone="error"] {
+  --td-fill: var(--error);
+}
+.td-progress::-webkit-progress-bar {
+  background: transparent;
+}
+.td-progress::-webkit-progress-value {
+  border-radius: 1rem;
+  background: var(--td-fill);
+}
+.td-progress::-moz-progress-bar {
+  border-radius: 1rem;
+  background: var(--td-fill);
+}
+/* A small share still shows. */
+.td-progress:not([value="0"])::-webkit-progress-value {
+  min-inline-size: 0.3rem;
+}
+.td-tick {
+  position: absolute;
+  inset-block: -2px;
+  inset-inline-start: clamp(0px, var(--td-tick) - 1px, 100% - 2px);
+  inline-size: 2px;
+  border-radius: 2px;
+  background: var(--contrast-foreground);
+  box-shadow: 0 0 0 1px var(--card);
+}
+
+.td-speed {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+
+  dt {
+    color: var(--contrast-muted-foreground);
+  }
+  dd {
+    font-family: var(--font-mono);
+    font-size: 0.775rem;
+    font-weight: 550;
+  }
+  > div:last-child {
+    text-align: end;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .mh-details-card {
+    --td-rule: var(--contrast-foreground);
+  }
+  .td-progress {
+    outline: 1px solid var(--contrast-foreground);
+  }
+}
+@media (forced-colors: active) {
+  .td-progress {
+    appearance: auto;
+  }
+  .td-tick {
+    forced-color-adjust: none;
+    background: CanvasText;
+    box-shadow: 0 0 0 1px Canvas;
+  }
+}

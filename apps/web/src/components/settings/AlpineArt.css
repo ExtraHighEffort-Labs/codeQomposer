@@ -1,0 +1,70 @@
+/* Settings scenery. Each light is one picture, 973 by 303 units from (0, 15), that the page header
+   and the theme choices crop differently. The fern is a mask that an ink shows through. */
+[data-alpine-art] {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+
+/* A theme choice shows the middle of the picture, at any size. */
+[data-alpine-art="theme"] {
+  border-radius: inherit;
+  background: url("./AlpineMorning.svg") center / cover no-repeat;
+  box-shadow: inset 0 0 0 1px rgb(17 36 56 / 9%);
+}
+.dark [data-alpine-art="theme"] {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%);
+}
+
+/* The header shows the picture's top left 920 by 279 units, as large as fits, in the corner at the
+   end of the line, cut to the ridge. AlpineRidge.svg is drawn over exactly that window. */
+[data-alpine-art="header"] {
+  position: relative;
+  container-type: size;
+}
+[data-alpine-art="header"]::before {
+  --alpine-unit: min(100cqi / 920, 100cqb / 279);
+  content: "";
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  inline-size: calc(920 * var(--alpine-unit));
+  block-size: calc(279 * var(--alpine-unit));
+  background: url("./AlpineMorning.svg") 0 0 / calc(973 * var(--alpine-unit)) auto no-repeat;
+  mask: url("./AlpineRidge.svg") 0 0 / 100% 100% no-repeat;
+}
+
+[data-alpine-art="theme"][data-alpine-scene="gold"],
+[data-alpine-art="header"][data-alpine-scene="gold"]::before {
+  background-image: url("./AlpineGold.svg");
+}
+[data-alpine-art="theme"][data-alpine-scene="dusk"],
+[data-alpine-art="header"][data-alpine-scene="dusk"]::before {
+  background-image: url("./AlpineDusk.svg");
+}
+/* A gold header is its page's light look, so it goes to night with the app like an unset one. */
+[data-alpine-art="theme"][data-alpine-scene="night"],
+[data-alpine-art="header"][data-alpine-scene="night"]::before,
+.dark [data-alpine-art="theme"]:not([data-alpine-scene]),
+.dark [data-alpine-art="header"]:not([data-alpine-scene])::before,
+.dark [data-alpine-art="header"][data-alpine-scene="gold"]::before {
+  background-image: url("./AlpineNight.svg");
+}
+
+/* The leaves are tones of the mask, so one ink per ground keeps them a faint tint on any index:
+   one for a light ground (morning, gold), one for a dark ground (dusk, night). */
+[data-alpine-art="fern"] {
+  background-color: #6e8788;
+  mask: url("./AlpineFern.svg") left bottom / contain no-repeat;
+}
+[data-alpine-art="fern"]:is([data-alpine-scene="dusk"], [data-alpine-scene="night"]),
+.dark [data-alpine-art="fern"]:not([data-alpine-scene]) {
+  background-color: #5c6a78;
+}
+
+@media (forced-colors: active) {
+  [data-alpine-art] {
+    display: none;
+  }
+}

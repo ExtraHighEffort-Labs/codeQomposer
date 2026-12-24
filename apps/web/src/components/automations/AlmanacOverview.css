@@ -1,0 +1,864 @@
+/* 1 · overview (scoped to .ap-s1) */
+
+:where(.ap-s1 button) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ap-s1 button:focus-visible {
+  outline: 2px solid var(--ap-sea);
+  outline-offset: 2px;
+}
+
+.ap-s1 button:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.ap-s1 .ap-s1-view {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100% - 52px);
+}
+
+/* hero illustration and callout pins */
+.ap-s1 .ap-hero {
+  position: relative;
+  width: 100%;
+  min-height: 352px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: cover;
+  border-bottom: 1px solid var(--ap-rule);
+}
+
+.ap-s1 .ap-herotext {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 456px;
+  padding: 30px 24px 28px 36px;
+}
+
+.dark .alm-layout .ap-s1 .ap-herotext {
+  background: var(--atlas-night-overlay);
+  border-end-end-radius: 18px;
+}
+
+.ap-s1 .ap-herotext .ap-eyebrow {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.ap-s1 .ap-herotext .ap-h1 {
+  overflow-wrap: anywhere;
+}
+
+.ap-s1 .ap-lede {
+  margin: 10px 0 18px;
+  font-size: 14px;
+  line-height: 1.48;
+  color: var(--atlas-night-body, #28443f);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.ap-s1 .ap-heroactions {
+  flex-wrap: wrap;
+}
+
+.ap-s1 .ap-heroactions .ap-btn {
+  cursor: pointer;
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease,
+    background-color 120ms ease;
+}
+
+.ap-s1 .ap-heroactions .ap-primary:hover:not(:disabled) {
+  background: var(--ap-sea2);
+}
+
+.ap-s1 .ap-heroactions .ap-paper:hover:not(:disabled),
+.ap-s1 .ap-heroactions .ap-ghost:hover:not(:disabled) {
+  background: var(--ap-paper);
+  border-color: var(--ap-rule2);
+}
+
+.ap-s1 .ap-heroactions .ap-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.ap-s1 .ap-pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ap-s1 .ap-pin {
+  position: absolute;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-width: 224px;
+  padding: 6px 10px 7px 22px;
+  border-radius: 9px;
+  background: var(--atlas-night-overlay, #fffaf0f0);
+  box-shadow:
+    0 0 0 1px #19373226,
+    0 6px 14px -8px #19373266;
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--ap-soft);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    box-shadow 120ms ease,
+    background-color 120ms ease;
+}
+
+.ap-s1 .ap-pin:hover {
+  background: var(--ap-paper);
+  box-shadow:
+    0 0 0 1px #19373244,
+    0 8px 18px -8px #19373280;
+}
+
+.ap-s1 .ap-pin b {
+  font-size: 12.5px;
+  color: var(--ap-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ap-s1 .ap-pin > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ap-s1 .ap-pin-primary {
+  top: 90px;
+  right: 20px;
+}
+
+.ap-s1 .ap-pin::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  background: var(--atlas-night-card, #fffaf0);
+  transform: rotate(45deg);
+  box-shadow: 1px 1px 0 #19373226;
+}
+
+.ap-s1 .ap-pinlow {
+  left: min(54.6%, calc(100% - 236px));
+  bottom: 36px;
+}
+
+.ap-s1 .ap-pinlow::after {
+  bottom: auto;
+  top: -5px;
+  box-shadow: -1px -1px 0 #19373226;
+}
+
+.ap-s1 .ap-dot {
+  position: absolute;
+  left: 9px;
+  top: 11px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: none;
+}
+
+.ap-s1 .ap-dot.ap-wait {
+  background: var(--ap-gold);
+  box-shadow: 0 0 0 3px #d9a23c33;
+}
+
+.ap-s1 .ap-dot.ap-run {
+  background: var(--ap-sea);
+  box-shadow: 0 0 0 3px #11645726;
+}
+
+.ap-s1 .ap-dot.ap-ok {
+  background: var(--ap-sea);
+  box-shadow: 0 0 0 3px #11645720;
+}
+
+.ap-s1 .ap-dot.ap-fail {
+  background: var(--ap-terra);
+  box-shadow: 0 0 0 3px #b8502f2b;
+}
+
+.ap-s1 .ap-dot.ap-mute {
+  background: var(--ap-soft);
+  box-shadow: 0 0 0 3px #56706a22;
+}
+
+/* lower grid: 444px run card + 340px agenda at 860px container width */
+.ap-s1 .ap-s1-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 444fr) minmax(0, 340fr);
+  gap: 20px;
+  padding: 20px 28px 24px;
+  flex: 1 0 auto;
+  align-items: stretch;
+}
+
+/* current run details card */
+.ap-s1 .ap-runcard {
+  position: relative;
+  left: auto;
+  top: auto;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 372px;
+  padding: 18px 20px 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ap-s1 .ap-runcard .ap-cardhead {
+  align-items: flex-end;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.ap-s1 .ap-runcard .ap-runhead-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ap-s1 .ap-runcard .ap-h2 {
+  margin-top: 7px;
+  white-space: nowrap;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.ap-s1 .ap-runcard .ap-metagroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 58%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.ap-s1 .ap-runcard .ap-meta {
+  white-space: nowrap;
+  padding: 0 6px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ap-s1 .ap-runcard .ap-meta > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ap-s1 .ap-agentmark {
+  display: inline-flex;
+  color: var(--ap-terra);
+  flex: none;
+}
+
+.ap-s1 .ap-steps {
+  margin-top: 13px;
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 238px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  padding-bottom: 10px;
+}
+
+.ap-s1 .ap-steps-multi::before {
+  content: "";
+  position: absolute;
+  left: 83px;
+  top: 18px;
+  bottom: 24px;
+  border-left: 1.5px dotted var(--atlas-night-strong, #19373240);
+  pointer-events: none;
+}
+
+.ap-s1 .ap-step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 5px 8px 5px 0;
+}
+
+.ap-s1 .ap-step .ap-when {
+  width: 60px;
+  text-align: right;
+  flex: none;
+}
+
+.ap-s1 .ap-node {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ap-paper);
+  border: 1.5px solid var(--atlas-night-strong, #19373240);
+  color: var(--atlas-night-on, #fff);
+}
+
+.ap-s1 .ap-done .ap-node {
+  background: var(--ap-sea);
+  border-color: var(--ap-sea);
+}
+
+.ap-s1 .ap-wait .ap-node {
+  background: var(--ap-gold);
+  border-color: var(--ap-gold);
+  box-shadow: 0 0 0 4px #d9a23c30;
+}
+
+.ap-s1 .ap-run .ap-node {
+  background: var(--atlas-night-soft, #d7ebe6);
+  border-color: var(--ap-sea);
+  color: var(--ap-sea2);
+}
+
+.ap-s1 .ap-fail .ap-node {
+  background: var(--ap-terra);
+  border-color: var(--ap-terra);
+}
+
+.ap-s1 .ap-todo .ap-what b {
+  color: var(--ap-soft);
+  font-weight: 500;
+}
+
+.ap-s1 .ap-step.ap-wait {
+  background: linear-gradient(90deg, #f8e7c300, var(--atlas-night-warm, #f8e7c3) 30%);
+  border-radius: 10px;
+  margin: 2px 0;
+  box-shadow: none;
+}
+
+.ap-s1 .ap-step.ap-wait .ap-what small {
+  color: var(--atlas-night-gold, #7a5310);
+  font-weight: 600;
+}
+
+.ap-s1 .ap-step.ap-fail {
+  background: linear-gradient(90deg, #f6ded300, var(--atlas-night-error, #f6ded388) 30%);
+  border-radius: 10px;
+  margin: 2px 0;
+}
+
+.ap-s1 .ap-step.ap-fail .ap-what small {
+  color: var(--atlas-night-terra, #953e21);
+}
+
+.ap-s1 .ap-step .ap-code {
+  font-size: 11.5px;
+  padding: 2px 5px;
+}
+
+.ap-s1 .ap-stamp-lg {
+  width: 32px;
+  height: 32px;
+}
+
+.ap-s1 .ap-stepbtn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+  border-radius: 6px;
+}
+
+.ap-s1 .ap-step-combo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+  border-radius: 8px;
+}
+
+.ap-s1 .ap-step-combo:hover .ap-steplink {
+  background: #d9a23c24;
+}
+
+.ap-s1 .ap-step-combo:focus-visible {
+  outline-offset: -2px;
+}
+
+.ap-s1 .ap-stepbtn:hover b {
+  color: var(--ap-sea);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ap-s1 .ap-stepbtn:focus-visible {
+  outline-offset: -2px;
+}
+
+.ap-s1 .ap-steplink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--atlas-night-gold, #7a5310);
+  white-space: nowrap;
+  flex: none;
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+
+.ap-s1 .ap-steplink:hover {
+  background: #d9a23c24;
+}
+
+.ap-s1 .ap-steplink-fail {
+  color: var(--atlas-night-terra, #953e21);
+}
+
+.ap-s1 .ap-steplink-fail:hover {
+  background: #b8502f1f;
+}
+
+.ap-s1 .ap-cardfoot {
+  position: static;
+  margin-top: auto;
+  flex-shrink: 0;
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-top: 1px solid var(--ap-rule);
+}
+
+.ap-s1 .ap-cardfoot .ap-link {
+  border-radius: 6px;
+  padding-block: 4px;
+}
+
+.ap-s1 .ap-cardfoot .ap-link:hover:not(:disabled) {
+  color: var(--ap-sea2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ap-s1 .ap-cardfoot-meta {
+  white-space: nowrap;
+  flex: none;
+}
+
+.ap-s1 .ap-foot-note {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* agenda & time ribbon */
+.ap-s1 .ap-agenda {
+  position: static;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 372px;
+  padding: 16px 4px 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ap-s1 .ap-agenda .ap-cardhead {
+  gap: 8px;
+}
+
+.ap-s1 .ap-ribbon {
+  position: relative;
+  margin: 14px 6px 6px;
+  height: 46px;
+  border-bottom: 1px solid var(--ap-rule2);
+  flex-shrink: 0;
+}
+
+.ap-s1 .ap-hr {
+  position: absolute;
+  bottom: 0;
+  height: 6px;
+  border-left: 1px solid var(--ap-rule2);
+  pointer-events: none;
+}
+
+.ap-s1 .ap-hr em {
+  position: absolute;
+  top: auto;
+  bottom: -15px;
+  left: -18px;
+  width: 40px;
+  text-align: center;
+  font: 500 10px/1 var(--ap-mono, Mono, monospace);
+  letter-spacing: 0;
+  color: var(--ap-soft);
+  white-space: nowrap;
+}
+
+.ap-s1 .ap-hr-first em {
+  left: 0;
+  text-align: left;
+}
+
+.ap-s1 .ap-hr-last em {
+  left: auto;
+  right: 0;
+  text-align: right;
+}
+
+.ap-s1 .ap-dawnband {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(
+    90deg,
+    #f8dfb500,
+    var(--atlas-night-warm, #f8dfb5aa) 40%,
+    var(--atlas-night-warm, #fbe9c8aa)
+  );
+  border-radius: 4px 4px 0 0;
+  pointer-events: none;
+}
+
+.ap-s1 .ap-mk {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  border-radius: 50%;
+  border: 2px solid var(--ap-paper);
+  cursor: pointer;
+  z-index: 2;
+  transition: transform 120ms ease;
+}
+
+/* Invisible expanded hit target so small dots remain easy to click */
+.ap-s1 .ap-mk::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+}
+
+.ap-s1 .ap-mk:hover,
+.ap-s1 .ap-mk:focus-visible {
+  transform: scale(1.3);
+  z-index: 3;
+}
+
+.ap-s1 .ap-mk.ap-fail {
+  background: var(--ap-terra);
+}
+
+.ap-s1 .ap-mk.ap-ok {
+  background: var(--ap-sea);
+}
+
+.ap-s1 .ap-mk.ap-wait {
+  background: var(--ap-gold);
+}
+
+.ap-s1 .ap-mk.ap-run {
+  background: #2f8f7d;
+}
+
+.ap-s1 .ap-mk.ap-mute {
+  background: var(--ap-soft);
+}
+
+.ap-s1 .ap-mk.ap-next {
+  background: var(--ap-paper);
+  border: 2px solid var(--ap-sea);
+}
+
+.ap-s1 .ap-now {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  border-left: 1.5px solid var(--ap-terra);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ap-s1 .ap-now em {
+  position: absolute;
+  top: -6px;
+  left: 5px;
+  font: 600 10px/1 var(--ap-mono, Mono, monospace);
+  letter-spacing: 0;
+  color: var(--ap-terra);
+  white-space: nowrap;
+}
+
+.ap-s1 .ap-now-flip em {
+  left: auto;
+  right: 5px;
+}
+
+.ap-s1 .ap-agendalist {
+  margin-top: 22px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 246px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.ap-s1 .ap-agendalist li {
+  display: block;
+  border-top: 1px solid var(--ap-rule);
+}
+
+.ap-s1 .ap-agendalist li:first-child {
+  border-top: 0;
+}
+
+.ap-s1 .ap-agendalist li:last-child {
+  opacity: 1;
+}
+
+.ap-s1 .ap-agendabtn {
+  width: 100%;
+  min-height: 60px;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  grid-template-rows: 1fr 1fr;
+  gap: 2px 10px;
+  align-items: center;
+  padding: 8px 4px;
+  border-radius: 8px;
+  transition: background-color 120ms ease;
+}
+
+.ap-s1 .ap-agendabtn:hover {
+  background: var(--atlas-night-wash, #1937320a);
+}
+
+.ap-s1 .ap-agendabtn:focus-visible {
+  outline-offset: -2px;
+}
+
+.ap-s1 .ap-agendabtn .ap-stamp {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  margin-left: 2px;
+}
+
+.ap-s1 .ap-agendabtn .ap-what {
+  display: contents;
+}
+
+.ap-s1 .ap-agendabtn .ap-what b {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: end;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ap-s1 .ap-agendabtn .ap-what small {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: start;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ap-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ap-s1 .ap-agendabtn .ap-when {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  text-align: right;
+}
+
+.ap-s1 .ap-agendabtn .ap-chip {
+  max-width: none;
+  padding: 0 7px;
+  justify-self: end;
+  grid-column: 3;
+  grid-row: 2;
+  height: 21px;
+}
+
+.ap-s1 .ap-agenda-empty {
+  margin-top: 28px;
+  padding: 18px 16px;
+  border-radius: 12px;
+  border: 1px dashed var(--ap-rule2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ap-s1 .ap-agenda-empty p {
+  font-size: 13px;
+  color: var(--ap-soft);
+}
+
+/* responsive fallbacks via parent almanac container */
+@container almanac (inline-size < 740px) {
+  .ap-s1 .ap-s1-grid {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px 20px 24px;
+  }
+
+  .ap-s1 .ap-runcard,
+  .ap-s1 .ap-agenda {
+    min-height: 0;
+  }
+
+  .ap-s1 .ap-agenda {
+    padding-inline: 0;
+  }
+
+  .ap-s1 .ap-steps,
+  .ap-s1 .ap-agendalist {
+    max-height: 360px;
+  }
+}
+
+@container almanac (inline-size < 680px) {
+  .ap-s1 .ap-hero {
+    min-height: 0;
+    background-position: 74% center;
+  }
+
+  .ap-s1 .ap-hero::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      180deg,
+      var(--atlas-night-overlay, #faf7efde) 0%,
+      var(--atlas-night-overlay, #faf7efcc) 62%,
+      var(--atlas-night-overlay, #faf7efb0) 100%
+    );
+    pointer-events: none;
+  }
+
+  .ap-s1 .ap-herotext {
+    max-width: none;
+    padding: 22px 20px 16px;
+  }
+
+  .ap-s1 .ap-herotext .ap-h1 {
+    font-size: 28px;
+  }
+
+  .ap-s1 .ap-pins {
+    position: relative;
+    inset: auto;
+    pointer-events: auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0 20px 20px;
+    z-index: 2;
+  }
+
+  .ap-s1 .ap-pin,
+  .ap-s1 .ap-pin-primary,
+  .ap-s1 .ap-pinlow {
+    position: relative;
+    left: auto;
+    right: auto;
+    top: auto;
+    bottom: auto;
+    max-width: 100%;
+  }
+
+  .ap-s1 .ap-pin::after {
+    display: none;
+  }
+
+  .ap-s1 .ap-runcard .ap-cardhead {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .ap-s1 .ap-runcard .ap-metagroup {
+    max-width: 100%;
+    justify-content: flex-start;
+  }
+}
+
+@container almanac (inline-size < 420px) {
+  .ap-s1 .ap-s1-grid {
+    padding: 14px 12px 20px;
+  }
+
+  .ap-s1 .ap-runcard {
+    padding: 16px 14px 0;
+  }
+
+  .ap-s1 .ap-step {
+    gap: 8px;
+  }
+
+  .ap-s1 .ap-step .ap-when {
+    width: 48px;
+  }
+
+  .ap-s1 .ap-steps-multi::before {
+    left: 66px;
+  }
+
+  .ap-s1 .ap-cardfoot {
+    flex-wrap: wrap;
+    min-height: 50px;
+    padding-block: 10px;
+    gap: 10px 14px;
+  }
+
+  .ap-s1 .ap-agendabtn {
+    grid-template-columns: 32px minmax(0, 1fr) minmax(0, auto);
+    gap: 2px 8px;
+  }
+}

@@ -1,0 +1,100 @@
+<p align="center">
+  <img src="./.github/readme/social.png" alt="Effort, a smiling computer in a pink bow tie, points a baton at three windows for code, a question and a completed task. Three chats. One needs you." />
+</p>
+
+<h1 align="center">codeQomposer</h1>
+
+<p align="center"><strong>Unofficial fork of T3 Code. Not affiliated with, endorsed by, or maintained by T3 Tools Inc.</strong></p>
+
+**Three chats. One needs you.** Two agents are working. The third has a question about your countdown timer. Open **Needs you**, decide what happens and review the fix right beside the chat.
+
+[Windows x64 beta](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases) · [Tester guide](./TESTING.md) · [Give feedback](https://github.com/ExtraHighEffort-Labs/codeQomposer/issues/new/choose) · [ExtraHighEffort Labs](https://extrahigheffort-labs.github.io/)
+
+codeQomposer is a desktop workspace for the coding agents you already subscribe to. It drives the agent tools installed and signed in on your computer, such as Codex or Claude Code. You bring your own subscription or API key. codeQomposer does not sell model access, and opening a screen never sends a model request.
+
+Open a project, choose an agent and describe the change you want. Follow the work in chat, inspect the diff and open a preview alongside the conversation. You can steer a running agent or queue a follow-up without leaving the thread.
+
+- Conversations across projects, with the requests that need your input in one place.
+- Diffs, a file editor, a terminal and a preview browser beside the chat.
+- Git worktrees, so several agents can work on one repository in parallel.
+- Pull requests and issues, subagents, scheduled tasks and usage limits.
+- Access from another device on your own network or over Tailscale.
+
+Adapters exist for Codex, Claude Code, Grok Build, Antigravity, OpenCode, Kiro, Pi, Muse Code, fx and ACP agents. Each has its own requirements, described in the [provider guides](./docs/README.md#providers).
+
+## Status
+
+**Public beta 0.0.034b, Windows x64 only.** Expect bugs, and [report them](https://github.com/ExtraHighEffort-Labs/codeQomposer/issues/new/choose).
+
+The beta does not include:
+
+- Mac or Linux builds;
+- phone apps or Home Screen widgets;
+- SSH or WSL remote runtimes, which need a published command-line build;
+- the `t3` command-line tool, package-manager installs or a background service;
+- T3 Connect, hosted sign-in, a hosted web app or any other relay service.
+
+## Install
+
+1. Open [Releases](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases) and choose **0.0.034b**.
+2. Download `codeQomposer-Setup-0.0.34-myharness-b-x64.exe` and `SHA256SUMS.txt` into the same folder.
+3. Check that the installer matches the checksum file before you run it. The two hashes must be the same.
+
+   ```powershell
+   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.0.34-myharness-b-x64.exe
+   Get-Content .\SHA256SUMS.txt
+   ```
+
+4. Run the setup as your normal Windows user, then open **Start → codeQomposer**.
+5. Check the permission selector before your first prompt. It may start at **Full access**; choose **Supervised** to be asked before commands and file changes. What an agent asks about depends on its provider; see [permission modes](./docs/user/permission-modes.md).
+
+**The installer is not code-signed.** Windows SmartScreen may warn about an unknown publisher or an unrecognized app, and an organization's policy may block it. A matching checksum shows that your download is the file listed in the release. It does not prove who published it.
+
+**The app does not update itself.** To update, download and run a newer installer. See [Updating codeQomposer](./docs/user/updating.md).
+
+The installed program is still named **myHarness Preview**, the former name of codeQomposer. You will see that name in Task Manager, in firewall prompts and in the install folder.
+
+## Privacy
+
+Your projects stay on your computer, and prompts go to the agent provider you choose, under that provider's terms.
+
+No telemetry receiver is configured by default, so codeQomposer sends no product usage data. See [Product usage data](./docs/user/telemetry.md).
+
+The app still uses the network for some features. For example:
+
+- it fetches the model list from the public [T3 Code repository](https://github.com/pingdotgg/t3code), unless you turn off provider update checks;
+- it fetches model prices from the public [LiteLLM repository](https://github.com/BerriAI/litellm) to estimate usage costs;
+- when you use local speech, it downloads the files it needs from T3 Code's [audio.cpp releases](https://github.com/pingdotgg/audio.cpp/releases) and from Hugging Face;
+- agent installs, sign-ins, updates and source control connect to the services you use them with.
+
+## Build from source
+
+You need Windows x64, [Vite+](https://viteplus.dev/guide/), and the [Windows installer prerequisites](./docs/operations/00_development.md#windows-installer-prerequisites) (Rust, Python 3 and Visual Studio Build Tools).
+
+```powershell
+git clone https://github.com/ExtraHighEffort-Labs/codeQomposer.git
+cd codeQomposer
+vp i
+vp run dist:desktop:myharness-preview
+```
+
+`vp i` needs a network connection. It downloads Cursor's official SDK package from npm, checks it against a pinned hash and rebuilds a local patch from it (`scripts/cursor-sdk-patch.cjs`). Git ignores that patch, because the SDK is not open source.
+
+The installer is written to `release/`. [Windows build and release notes](./docs/operations/myharness-windows-preview.md) have the details.
+
+## Documentation
+
+- [Tester guide: a five-minute exercise](./TESTING.md)
+- [Install codeQomposer](./docs/user/install.md)
+- [Start a conversation](./docs/user/myharness-getting-started.md)
+- [FAQ](./docs/user/faq.md)
+- [All docs](./docs/README.md)
+- [Contributing](./CONTRIBUTING.md) and [security](./SECURITY.md)
+
+## Credit and license
+
+codeQomposer is a fork of [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools Inc., which did the work this project is built on. The source code is released under the [MIT License](./LICENSE), which keeps T3 Tools' copyright notice. The license covers source code only. The T3 Code name and logos are T3 Tools' trademarks, described in [TRADEMARK.md](./TRADEMARK.md). Third-party notices are in the app under **Settings → About → Licenses**.
+
+Upstream's phone app source, marketing site and docs site are not part of this repository, and neither is the T3 Connect relay.
+
+Some names keep their upstream form for compatibility, such as `@t3tools/*` packages, the `t3` command name in the source and `T3CODE_*` environment variables. Please do not report codeQomposer problems to the T3 Code project.

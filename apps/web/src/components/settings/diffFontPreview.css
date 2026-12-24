@@ -1,0 +1,13 @@
+/* Unlayered shadow-root rules put Pierre's surfaces on the sample's ground. */
+:host {
+  color: var(--code-foreground);
+  background-color: var(--mh-set-sample);
+  --diffs-fg: var(--code-foreground);
+  --diffs-bg: var(--mh-set-sample);
+  --diffs-light-bg: var(--mh-set-sample);
+  --diffs-dark-bg: var(--mh-set-sample);
+}
+[data-diffs-header] {
+  background-color: var(--mh-set-sample);
+  color: var(--code-foreground);
+}

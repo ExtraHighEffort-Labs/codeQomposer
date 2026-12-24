@@ -1,0 +1,309 @@
+/* One request under its project's postcard. Sizes are the design's at the default compact
+   interface, whose root is 14px; the panel's own row padding makes up the rest of the inset. */
+[data-postcard-request] {
+  --request-mark: #96631a;
+  --request-halo: #ffedbd;
+  --request-flame: #80520b;
+  --request-tile: #f9e5cf;
+  --request-tile-even: #e2eee7;
+  --request-button: var(--cq-active);
+  --request-edge: var(--cq-line);
+  --request-quiet: var(--cq-text);
+  --request-error: var(--bad);
+  padding: 0.394rem 0.609rem 0.466rem;
+  border-radius: 0.62rem;
+  color: var(--cq-ink);
+  overflow-wrap: anywhere;
+}
+.dark [data-postcard-request] {
+  --request-mark: #ffcd78;
+  --request-halo: #594322;
+  --request-flame: #ffd99b;
+  --request-tile: #69493b;
+  --request-tile-even: #375150;
+  --request-button: color-mix(in srgb, var(--cq-ink) 4%, var(--cq-active));
+  --request-edge: color-mix(in srgb, var(--cq-ink) 15%, var(--cq-active));
+}
+html[data-theme-id]:not([data-theme-id="t3-chat"]) [data-postcard-request] {
+  --request-mark: var(--you-text);
+  --request-halo: var(--you-soft);
+  --request-flame: var(--you-text);
+}
+[data-postcard-request][data-current] {
+  background: color-mix(in srgb, var(--cq-green) 6%, transparent);
+}
+[data-postcard-request] svg {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  stroke-width: 1.75;
+}
+
+/* Under its own row in the full list, on an open reply's yellow. */
+[data-postcard-request][data-inline] {
+  padding: 0 0.857rem 0.929rem 0.786rem;
+}
+/* After dark that yellow is lighter than a panel, so quiet words need more ink on it. */
+.dark [data-postcard-request][data-inline] {
+  --request-quiet: color-mix(in srgb, var(--cq-ink) 30%, var(--cq-text));
+  --request-error: color-mix(in srgb, var(--cq-ink) 45%, var(--bad));
+}
+[data-postcard-request][data-inline] > [data-request-text] {
+  margin-block-start: 0.071rem;
+  color: var(--cq-ink);
+  font-size: 0.971rem;
+  line-height: 1.45;
+}
+[data-postcard-request][data-inline] [data-request-action="review"] {
+  border-color: var(--request-edge);
+  background: var(--request-button);
+}
+
+/* The press area reaches past the words without moving them. */
+[data-postcard-request] [data-request-open] {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  inline-size: calc(100% + 0.6rem);
+  margin: -0.25rem -0.3rem;
+  padding: 0.25rem 0.3rem;
+  border-radius: 0.5rem;
+  font-size: 0.8345rem;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+[data-postcard-request] [data-request-open] > span {
+  flex: 1;
+  min-inline-size: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 1.01rem;
+  font-weight: 660;
+  letter-spacing: -0.022em;
+}
+[data-postcard-request] [data-request-open] > svg {
+  align-self: flex-start;
+  block-size: calc(1.01rem * 1.45);
+  color: var(--request-mark);
+}
+[data-postcard-request="stopped"] [data-request-open] > svg:first-child {
+  color: var(--bad);
+}
+[data-postcard-request] [data-request-open] > time {
+  flex: none;
+  color: var(--cq-text);
+  font-weight: 490;
+  font-variant-numeric: tabular-nums;
+}
+[data-postcard-request] [data-request-open] > svg:last-child {
+  margin-inline-start: 0.214rem;
+  color: var(--cq-text);
+}
+[data-postcard-request] [data-request-open]:hover > svg:last-child {
+  color: var(--cq-ink);
+}
+
+[data-postcard-request] [data-request-text] {
+  margin-block-start: 0.286rem;
+  color: color-mix(in srgb, var(--cq-ink) 80%, var(--cq-text));
+  font-size: 0.914rem;
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
+  white-space: pre-line;
+}
+/* Only what the chat will show whole is cut short here. */
+[data-postcard-request] [data-request-text="short"],
+[data-postcard-request] [data-request-detail] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+[data-postcard-request] [data-request-detail],
+[data-postcard-request] [data-request-note] {
+  margin-block-start: 0.286rem;
+  color: var(--request-quiet);
+  font-size: 0.8345rem;
+  line-height: 1.45;
+}
+[data-postcard-request] [data-request-detail] {
+  -webkit-line-clamp: 2;
+}
+[data-postcard-request] [data-request-detail="code"] {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  letter-spacing: 0;
+}
+[data-postcard-request] [data-request-note="error"] {
+  color: var(--request-error);
+}
+
+[data-postcard-request] [data-request-actions] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.429rem;
+  min-block-size: 2rem;
+  margin-block-start: 0.643rem;
+}
+[data-postcard-request] [data-request-action] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.571rem;
+  min-inline-size: 3.93rem;
+  max-inline-size: 100%;
+  min-block-size: 2rem;
+  padding: 0.357rem 0.786rem;
+  border: 1px solid var(--request-edge);
+  border-radius: 0.571rem;
+  background: var(--request-button);
+  box-shadow: 0 1px 2px rgb(13 37 37 / 5%);
+  color: var(--cq-ink);
+  font-size: 0.874rem;
+  font-weight: 590;
+  line-height: 1.28;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+[data-postcard-request] [data-request-action="review"] {
+  border-color: transparent;
+  background: var(--request-halo);
+  box-shadow: none;
+  color: var(--request-flame);
+}
+[data-postcard-request] [data-request-action="review"] > svg {
+  inline-size: 0.93rem;
+  block-size: 0.93rem;
+}
+[data-postcard-request] [data-request-action="other"],
+[data-postcard-request] [data-request-action="jump"],
+[data-postcard-request] [data-request-status] {
+  min-inline-size: 0;
+  padding: 0.357rem 0.5rem;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--request-quiet);
+  font-size: 0.869rem;
+  font-weight: 550;
+}
+[data-postcard-request] [data-request-status] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.286rem;
+  line-height: 1.28;
+}
+[data-postcard-request] [data-request-status]:only-child {
+  padding-inline: 0;
+}
+[data-postcard-request] [data-request-action="jump"] {
+  min-inline-size: 2rem;
+  margin-inline-start: auto;
+  padding: 0;
+}
+[data-postcard-request] [data-request-action]:not([aria-disabled]):hover {
+  background: var(--cq-over);
+  color: var(--cq-ink);
+}
+[data-postcard-request] [data-request-action="review"]:not([aria-disabled]):hover {
+  background: color-mix(in srgb, var(--request-flame) 12%, var(--request-halo));
+  color: var(--request-flame);
+}
+[data-postcard-request] [data-request-action][aria-disabled] {
+  opacity: 0.62;
+  cursor: default;
+}
+[data-postcard-request] [data-request-action][data-chosen] {
+  border-color: var(--cq-green);
+  color: var(--cq-green);
+  opacity: 1;
+}
+[data-postcard-request] button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+[data-postcard-request] [data-request-action]:has(> [data-request-picture]) {
+  gap: 0.5rem;
+  padding-block: 0.214rem;
+  padding-inline: 0.214rem 0.714rem;
+}
+[data-postcard-request] [data-request-picture] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  inline-size: 1.93rem;
+  block-size: 1.93rem;
+  border-radius: 0.357rem;
+  background: var(--request-tile);
+  color: var(--cq-text);
+}
+[data-postcard-request] [data-request-action]:nth-child(even) > [data-request-picture] {
+  background: var(--request-tile-even);
+}
+[data-postcard-request] [data-request-picture] > img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+/* A pointer reads an option's note in its tooltip. Touch has none, so the note sits under it. */
+[data-postcard-request] [data-request-action] small {
+  display: none;
+}
+@media (hover: none) {
+  [data-postcard-request] [data-request-action]:has(small) {
+    justify-content: flex-start;
+    text-align: start;
+  }
+  [data-postcard-request] [data-request-action] small {
+    display: block;
+    margin-block-start: 2px;
+    color: var(--cq-text);
+    font-size: 0.8rem;
+    font-weight: 450;
+  }
+}
+@media (pointer: coarse) {
+  [data-postcard-request] [data-request-open] {
+    align-items: center;
+    min-block-size: 44px;
+  }
+  [data-postcard-request] [data-request-actions] {
+    gap: 8px;
+  }
+  [data-postcard-request] [data-request-action] {
+    min-block-size: 44px;
+  }
+  [data-postcard-request] [data-request-action="jump"] {
+    min-inline-size: 44px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-postcard-request] [data-request-action] {
+    transition:
+      background-color 140ms var(--cq-ease),
+      border-color 140ms var(--cq-ease),
+      opacity 140ms var(--cq-ease);
+  }
+}
+@media (forced-colors: active) {
+  [data-postcard-request][data-current] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  [data-postcard-request] [data-request-action][aria-disabled] {
+    color: GrayText;
+    opacity: 1;
+  }
+  [data-postcard-request] [data-request-action][data-chosen] {
+    border-color: Highlight;
+  }
+}

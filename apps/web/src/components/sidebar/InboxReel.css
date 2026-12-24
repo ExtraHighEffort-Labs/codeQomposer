@@ -1,0 +1,328 @@
+/* The Inbox strip: full cards while browsing, short ones under an open request. */
+[data-fi-reel] {
+  --fi-least: 18.857rem;
+  --fi-art: clamp(5.4rem, 12.2vh, 7.143rem);
+  --fi-nav: min(2.714rem, calc(var(--fi-inset) - 0.5rem));
+  --fi-out: min(3.643rem, calc((var(--fi-inset) + var(--fi-nav)) / 2));
+  --fi-ask: light-dark(#2a5b8f, #b6dbff);
+  position: relative;
+  margin-inline: var(--fi-inset);
+}
+[data-fi-reel][data-compact] {
+  --fi-least: 16.571rem;
+}
+
+[data-fi-band] {
+  container: fi-reel / inline-size;
+  overflow: clip;
+  border-radius: 1rem;
+  background: light-dark(var(--fi-line), transparent);
+  box-shadow: 0 0 0 1px light-dark(var(--fi-line), transparent);
+}
+/* One request needs no arrows, and a card as wide as the page would be mostly empty. */
+[data-fi-band]:only-child {
+  max-width: 39.5rem;
+}
+[data-fi-band] > ul {
+  display: grid;
+  grid-template-columns: repeat(var(--fi-count), minmax(min(var(--fi-least), 76cqi), 1fr));
+  gap: 2px;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+[data-fi-band] > ul::-webkit-scrollbar {
+  display: none;
+}
+@container fi-reel (min-width: 61rem) {
+  [data-fi-reel]:not([data-compact]) [data-fi-band] > ul {
+    --fi-least: min(18.857rem, (100cqi - 6px) / 4);
+  }
+}
+/* Holds the last column open, so the strip keeps its full length while later cards are not drawn. */
+[data-fi-band] > ul::after {
+  content: "";
+  grid-area: 1 / -2 / 2 / -1;
+  visibility: hidden;
+}
+[data-fi-band] li {
+  display: flex;
+  grid-row: 1;
+  min-width: 0;
+  scroll-snap-align: start;
+}
+
+[data-fi-reel] [data-inbox-row] {
+  --fi-frame: color-mix(in srgb, var(--fi-card) 80%, var(--fi-paper));
+  --fi-tone: var(--fi-ask);
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  overflow: clip;
+  background: var(--fi-frame);
+  color: var(--fi-sub);
+  text-align: start;
+}
+[data-fi-reel] [data-fi-tone="approval"] {
+  --fi-tone: var(--fi-warn);
+}
+[data-fi-reel] [data-fi-tone="stopped"] {
+  --fi-tone: var(--fi-bad);
+}
+[data-fi-reel] [data-fi-tone="done"] {
+  --fi-tone: var(--fi-good);
+}
+[data-fi-reel] [data-fi-tone="later"] {
+  --fi-tone: var(--fi-sub);
+}
+[data-fi-reel][data-compact] [data-inbox-row] {
+  --fi-frame: color-mix(in srgb, var(--fi-card) 55%, var(--fi-paper));
+}
+[data-fi-reel] [data-inbox-row][aria-current] {
+  --fi-frame: var(--fi-raised);
+}
+[data-fi-reel] [data-inbox-row][aria-current]::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  border-top: 3px solid var(--fi-accent);
+}
+/* The band clips a ring drawn outside the card, and the art covers one drawn on the card itself. */
+[data-fi-reel] [data-inbox-row]:focus-visible {
+  outline: none;
+}
+[data-fi-reel] [data-inbox-row]:focus-visible::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border-radius: 1rem;
+  outline: 2px solid var(--fi-accent);
+  outline-offset: -3px;
+}
+/* A pressed card keeps its size, because shrinking it would open gaps in the strip. */
+[data-fi-reel] [data-fi-band] [data-inbox-row]:active {
+  scale: none;
+}
+
+[data-fi-art] {
+  position: relative;
+  flex: none;
+  height: var(--fi-art);
+  overflow: clip;
+  opacity: 0.68;
+}
+[aria-current] > [data-fi-art] {
+  opacity: 1;
+}
+[data-fi-copy] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0.857rem 1.143rem 0.929rem;
+  font-size: 0.893rem;
+  font-weight: 490;
+  line-height: 1.286rem;
+}
+[data-fi-state],
+[data-fi-kind],
+[data-fi-draft],
+[data-fi-project] {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+[data-fi-state] {
+  gap: 0.714rem;
+}
+[data-fi-kind],
+[data-fi-draft],
+[data-fi-project] {
+  gap: 0.429rem;
+}
+[data-fi-kind] {
+  color: var(--fi-tone);
+  font-weight: 620;
+}
+[data-fi-draft] {
+  flex: none;
+  color: var(--fi-warn);
+  font-weight: 620;
+}
+[data-fi-state] > time {
+  flex: none;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+[data-fi-kind] > span,
+[data-fi-project] > span,
+[data-fi-name] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-fi-name] {
+  margin-top: 0.357rem;
+  color: var(--fi-ink);
+  font: 600 1.357rem/1.714rem var(--fi-title);
+  letter-spacing: -0.026em;
+}
+/* Two lines are always reserved, so the strip keeps its height as cards come and go. */
+[data-fi-summary] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-height: 2lh;
+  margin-top: 0.214rem;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: color-mix(in srgb, var(--fi-ink) 50%, var(--fi-sub));
+  font-size: 0.929rem;
+}
+[data-fi-project] {
+  margin-top: auto;
+  padding-top: 0.5rem;
+}
+
+/* The scene fades in from the middle, and the copy fades it out again behind a long title. */
+[data-compact] [data-fi-art] {
+  position: absolute;
+  inset: 0 -1.429rem 0 0;
+  height: auto;
+  mask-image: linear-gradient(90deg, transparent 34%, #000 64%);
+}
+[data-compact] [data-fi-copy] {
+  position: relative;
+  flex: none;
+  justify-content: center;
+  width: fit-content;
+  max-width: 84%;
+  min-height: 6rem;
+  padding: 0.5rem 1.714rem 0.5rem 1.143rem;
+  background: linear-gradient(90deg, var(--fi-frame) calc(100% - 1.714rem), transparent);
+  color: color-mix(in srgb, var(--fi-ink) 50%, var(--fi-sub));
+  font-size: 0.857rem;
+  line-height: 1.214rem;
+}
+[data-compact] [data-fi-project] {
+  display: block;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-compact] [data-fi-name] {
+  margin: 0;
+  font: 650 1rem/1.429rem var(--font-sans);
+  letter-spacing: inherit;
+}
+[data-compact] [data-fi-state] {
+  gap: 0;
+  color: var(--fi-tone);
+  font-weight: 620;
+}
+[data-compact] [data-fi-kind] {
+  gap: 0.357rem;
+}
+[data-compact] [data-fi-tone="later"] [data-fi-kind] > span::first-letter {
+  text-transform: uppercase;
+}
+[data-compact] [data-fi-state] > time {
+  margin: 0;
+}
+[data-compact] [data-fi-state] > * + *::before {
+  content: "·";
+  content: "·" / "";
+  margin-inline: 0.3em;
+}
+[data-compact] [data-fi-draft] {
+  gap: 0.2rem;
+}
+
+[data-fi-reel] [data-fi-nav] {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  display: grid;
+  place-items: center;
+  width: var(--fi-nav);
+  height: var(--fi-nav);
+  margin-block: auto;
+  border: 1px solid var(--fi-edge);
+  border-radius: 50%;
+  background: var(--fi-card);
+  color: var(--fi-ink);
+}
+[data-fi-reel] [data-fi-nav="previous"] {
+  inset-inline-start: calc(-1 * var(--fi-out));
+}
+[data-fi-reel] [data-fi-nav="next"] {
+  inset-inline-end: calc(-1 * var(--fi-out));
+}
+[data-fi-reel] [data-fi-nav][aria-disabled="true"] {
+  border-color: var(--fi-line);
+  background: var(--fi-paper);
+  color: color-mix(in srgb, var(--fi-dim) 62%, transparent);
+  cursor: default;
+}
+
+@media (hover: hover) {
+  [data-fi-reel] [data-inbox-row]:not([aria-current]):hover {
+    --fi-frame: color-mix(in srgb, var(--fi-raised) 55%, var(--fi-card));
+  }
+  [data-inbox-row]:hover > [data-fi-art] {
+    opacity: 1;
+  }
+  [data-fi-reel] [data-fi-nav]:not([aria-disabled="true"]):hover {
+    background: var(--fi-raised);
+  }
+}
+@media (pointer: coarse) {
+  [data-fi-nav]::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+}
+@media (max-width: 669px), (max-height: 650px) {
+  [data-fi-reel] {
+    --fi-art: 5.4rem;
+  }
+}
+/* The page margin is too narrow for the arrows here, so they sit across the ends of the strip. */
+@media (max-width: 850px) {
+  [data-fi-reel] {
+    --fi-nav: 2rem;
+    --fi-out: 1rem;
+  }
+}
+@media (max-width: 850px) and (pointer: coarse) {
+  [data-fi-reel] [data-fi-nav] {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-fi-band] > ul {
+    scroll-behavior: smooth;
+  }
+  [data-fi-art] {
+    transition: opacity 0.16s ease;
+  }
+}
+@media (forced-colors: active) {
+  [data-fi-reel] [data-inbox-row] {
+    border: 1px solid ButtonBorder;
+  }
+  [data-fi-reel] [data-inbox-row][aria-current]::before {
+    border-color: Highlight;
+  }
+  [data-fi-art] {
+    display: none;
+  }
+}

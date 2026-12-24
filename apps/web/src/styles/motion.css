@@ -1,0 +1,463 @@
+/* One motion system. Every duration, curve and distance comes from here, so a surface is never
+   faster or springier than the one beside it, and reduced motion is decided once: distances and
+   size changes go to nothing, and what is left is a short fade.
+
+   The rules the rest of the app keeps:
+   - Only opacity and small transforms move. A fold may change height; nothing else changes layout.
+   - Motion answers a change that already happened. Nothing waits for it to end: not typing,
+     scrolling, streaming, an approval or a state.
+   - It plays once. Activity indicators step, and pause when nobody can see them. */
+:root {
+  /* Hover, press, colour, and everything that leaves. */
+  --motion-quick: 120ms;
+  /* Menus, popovers, tooltips, views, a state that changed. */
+  --motion-base: 180ms;
+  /* Dialogs, sheets and the sidebar. */
+  --motion-panel: 240ms;
+  /* Notifications, which travel their own width. */
+  --motion-far: 340ms;
+  /* Folds and anything else that changes height. */
+  --motion-size: 200ms;
+  /* Chevrons, and the marker that moves between rows. */
+  --motion-turn: 180ms;
+  --motion-shift: 8px;
+  --motion-sheet: 24px;
+  --motion-scale: 0.97;
+  --motion-press: 0.97;
+  --motion-icon-press: 0.88;
+  --motion-icon-selected: 1.08;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-size: 0ms;
+    --motion-turn: 0ms;
+    --motion-shift: 0px;
+    --motion-sheet: 0px;
+    --motion-scale: 1;
+    --motion-press: 1;
+  }
+}
+
+/* A surface anchored to a control: it grows out of it, and leaves faster than it came. */
+@utility motion-popup {
+  transition:
+    scale var(--motion-base) var(--ease-out),
+    opacity var(--motion-quick) var(--ease-out),
+    width var(--motion-base) var(--ease-drawer),
+    height var(--motion-base) var(--ease-drawer);
+  /* Without it, Chromium re-snaps text after the scale at fractional zoom, and rows jump a pixel. */
+  will-change: scale;
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+    scale: var(--motion-scale);
+  }
+  &[data-ending-style] {
+    transition-duration: var(--motion-quick);
+    transition-timing-function: var(--ease-exit);
+  }
+  /* Moving between menus of one bar, or between tooltips, swaps them in place. */
+  &[data-instant] {
+    transition-duration: 0ms;
+  }
+}
+
+/* The same surface where Base UI marks its inner list instead: the frame follows the list. */
+@utility motion-popup-frame {
+  transition:
+    scale var(--motion-base) var(--ease-out),
+    opacity var(--motion-quick) var(--ease-out);
+  will-change: scale;
+
+  &:has(> [data-ending-style]) {
+    opacity: 0;
+    scale: var(--motion-scale);
+    transition-timing-function: var(--ease-exit);
+  }
+  @starting-style {
+    opacity: 0;
+    scale: var(--motion-scale);
+  }
+}
+
+/* Keeps a list mounted while its frame leaves. */
+@utility motion-popup-list {
+  transition: opacity var(--motion-quick) var(--ease-exit);
+
+  &[data-ending-style] {
+    opacity: 0;
+  }
+}
+
+/* A surface over the whole window. */
+@utility motion-dialog {
+  transition:
+    scale var(--motion-panel) var(--ease-out),
+    opacity var(--motion-quick) var(--ease-out),
+    translate var(--motion-panel) var(--ease-out);
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+    scale: var(--motion-scale);
+  }
+  &[data-ending-style] {
+    transition-duration: var(--motion-quick);
+    transition-timing-function: var(--ease-exit);
+  }
+}
+
+/* A page that takes the whole window has no edges to scale from: it only fades. */
+@utility motion-page {
+  transition: opacity var(--motion-base) var(--ease-out);
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+  }
+  &[data-ending-style] {
+    transition-duration: var(--motion-quick);
+  }
+}
+
+@utility motion-backdrop {
+  transition: opacity var(--motion-base) var(--ease-out);
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+  }
+  &[data-ending-style] {
+    transition-duration: var(--motion-quick);
+  }
+}
+
+/* What opens in place. Its height follows its contents; what is inside fades with it. */
+@utility motion-fold {
+  transition:
+    height var(--motion-size) var(--ease-drawer),
+    opacity var(--motion-quick) var(--ease-out);
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+  }
+}
+
+/* A view that replaces another in place: --motion-from says which way it came from. */
+@utility motion-view {
+  transition:
+    opacity var(--motion-base) var(--ease-out),
+    translate var(--motion-base) var(--ease-out);
+
+  /* From half, not from nothing: an empty frame between two full ones reads as a blink. */
+  @starting-style {
+    opacity: 0.5;
+    translate: calc(var(--motion-shift) * var(--motion-from-x, 0))
+      calc(var(--motion-shift) * var(--motion-from-y, 0));
+  }
+}
+
+/* One more line in a list that grows by itself: no distance, because it follows what is read. */
+@utility motion-arrive {
+  transition: opacity var(--motion-base) var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+/* A control under the pointer: it answers at once and lets go softly. */
+@utility motion-hover {
+  transition-property: color, background-color, border-color, fill, stroke, opacity, box-shadow;
+  transition-duration: var(--motion-quick);
+  transition-timing-function: var(--ease-out);
+
+  &:hover {
+    transition-duration: 0ms;
+  }
+}
+
+@layer components {
+  /* What is leaving has already gone: a click belongs to what is behind it. */
+  [data-ending-style] {
+    pointer-events: none;
+  }
+
+  /* Rows and choices under the pointer. */
+  .mh-attention-row,
+  .mh-attention-head,
+  .mh-choice,
+  .mh-filter,
+  .mh-fold > summary,
+  .mh-ref,
+  .mh-review-line,
+  .mh-set-fold,
+  .mh-siderail-item,
+  .mh-step-toggle,
+  .mh-upnext-main {
+    @apply motion-hover;
+  }
+
+  /* Where something stands, and what shows how far it is. */
+  .mh-state {
+    transition: color var(--motion-base) var(--ease-out);
+  }
+  /* A state that changed while it was on screen. Never on first paint: the glyph marks itself. */
+  .mh-glyph-changed {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: mh-settle var(--motion-panel) var(--ease-out);
+  }
+  .mh-glyph-changed > .mh-glyph-tick {
+    stroke-dasharray: 1;
+    animation: mh-draw var(--motion-far) var(--ease-out);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mh-glyph-changed {
+      animation: mh-fade var(--motion-quick) linear;
+    }
+    .mh-glyph-changed > .mh-glyph-tick {
+      animation: none;
+    }
+  }
+
+  /* Folds. A citation opens one at once, so what it points at is where it scrolls to. */
+  :is(.mh-disclosure, .mh-planner-choice, .mh-record, .mh-history, .mh-upnext-task) {
+    interpolate-size: allow-keywords;
+  }
+  :is(
+    .mh-disclosure,
+    .mh-planner-choice,
+    .mh-record,
+    .mh-history,
+    .mh-upnext-task
+  )::details-content {
+    height: 0;
+    overflow: clip;
+    overflow-clip-margin: 4px;
+    opacity: 0;
+    transition:
+      height var(--motion-size) var(--ease-drawer),
+      opacity var(--motion-quick) var(--ease-out),
+      content-visibility var(--motion-size) allow-discrete;
+  }
+  :is(
+      .mh-disclosure,
+      .mh-planner-choice,
+      .mh-record,
+      .mh-history,
+      .mh-upnext-task
+    )[open]::details-content {
+    height: auto;
+    opacity: 1;
+  }
+
+  /* Plans. Going further in comes from the right; coming back comes from the left. */
+  .mh-plan {
+    --motion-from-x: 1;
+  }
+  .mh-plan[data-mh-plan-view="plan"] {
+    --motion-from-x: -1;
+  }
+  .mh-plan .mh-sheet-body {
+    @apply motion-view;
+  }
+  .mh-plan .mh-sheet-foot,
+  .mh-review-steps > *,
+  .mh-attention-list > li {
+    @apply motion-arrive;
+  }
+
+  /* A conversation that had to be read first. */
+  [data-assistant-citation-viewport] {
+    @apply motion-arrive;
+  }
+  /* A panel beside the conversation fades its contents; its width is the person's own setting. */
+  [data-preview-panel-mode="inline"] > div:last-child {
+    @apply motion-arrive;
+  }
+  [data-preview-panel-mode="inline"][data-workspace-unavailable] > div:last-child {
+    opacity: 0;
+  }
+
+  /* Sidebar and rail: what appears comes from the edge it belongs to. */
+  .mh-siderail {
+    @apply motion-arrive;
+  }
+  [data-collapsible-mode="offcanvas"] [data-slot="sidebar-inner"] {
+    transition:
+      opacity var(--motion-panel) var(--ease-out),
+      translate var(--motion-panel) var(--ease-out);
+  }
+  [data-collapsible-mode="offcanvas"][data-state="collapsed"] [data-slot="sidebar-inner"] {
+    opacity: 0;
+    translate: calc(var(--motion-shift) * -2);
+  }
+
+  /* Settings. A page comes from the side of the list it is on. */
+  .mh-set-page {
+    @apply motion-view;
+  }
+
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (update: fast) {
+    /* Move the heading once on entry. The editor, scroll position and live content stay put. */
+    :is([data-draft-hero], .mh-project > .mh-page) > [data-panorama] > [data-panorama-content],
+    [data-draft-hero] h1.mh-hero-title,
+    [data-project-trees] > h2,
+    .cq-project-conversations > .mh-lane > .mh-lane-bar,
+    .cq-chat-heading-body,
+    .cq-changes-bar > strong,
+    [data-ri-h1],
+    [data-uc-caption],
+    .cq-selection,
+    .cq-postcard-selection {
+      --motion-from-y: 0.5;
+      translate: 0;
+      @apply motion-view;
+    }
+
+    /* Keep the hit area and focus ring fixed, including during a quick press and release. */
+    :is(
+        .mh-siderail-mark,
+        .mh-siderail-item,
+        .cq-tabbar-item,
+        .cq-library-new,
+        .cq-library-icon,
+        .cq-drawer-trigger,
+        [data-chrome-action],
+        [data-postcard-tools] > button,
+        .cq-postcard-selection > button,
+        .cq-thread-tools > button,
+        [data-settings-nav-entry],
+        .cq-recent-tool,
+        .cq-start-thread,
+        .cq-changes-actions > button,
+        [data-project-switcher] > div > button
+      ):enabled:not([aria-disabled="true"]) {
+      & > svg:first-child {
+        scale: 1;
+        translate: 0;
+        transition:
+          scale var(--motion-base) var(--ease-out),
+          translate var(--motion-quick) var(--ease-out);
+      }
+      &:is([aria-current="page"], [aria-expanded="true"], [aria-pressed="true"]) > svg:first-child {
+        scale: var(--motion-icon-selected);
+      }
+      @media (hover: hover) {
+        &:hover > svg:first-child {
+          translate: 0 -1px;
+        }
+      }
+      &:active > svg:first-child {
+        scale: var(--motion-icon-press);
+        translate: 0;
+        transition-duration: 0ms;
+      }
+    }
+
+    :is(.cq-thread-row, .cq-recent-row, [data-postcard-toggle], [data-chrome-filter] > button):not(
+      :disabled,
+      [aria-disabled="true"]
+    ) {
+      & > :is(.cq-thread-copy, .cq-recent-copy, [data-postcard-copy], [data-label]) {
+        transition: opacity var(--motion-quick) var(--ease-out);
+      }
+      &:active > :is(.cq-thread-copy, .cq-recent-copy, [data-postcard-copy], [data-label]) {
+        opacity: 0.72;
+        transition-duration: 0ms;
+      }
+    }
+
+    [data-project-switcher] > div > button[aria-pressed],
+    [data-uc-tab],
+    [data-ri-filter],
+    [data-ri-tab],
+    [data-header-action],
+    .cq-draft-link {
+      transition: opacity var(--motion-quick) var(--ease-out);
+      &:active:not(:disabled, [aria-disabled="true"]) {
+        opacity: 0.72;
+        transition-duration: 0ms;
+      }
+    }
+
+    /* Bulk selection should not animate every check in the list. */
+    .cq-thread-row:is(:hover, :focus-visible) > .cq-thread-marker > .cq-thread-box > svg,
+    [data-settings-nav-entry][aria-current="page"]::before,
+    [data-ri-tab][aria-selected="true"]::after {
+      scale: 1;
+      transition: scale var(--motion-base) var(--ease-out);
+    }
+    @starting-style {
+      .cq-thread-row:is(:hover, :focus-visible) > .cq-thread-marker > .cq-thread-box > svg {
+        scale: 0.6;
+      }
+      [data-settings-nav-entry][aria-current="page"]::before {
+        scale: 1 0.35;
+      }
+      [data-ri-tab][aria-selected="true"]::after {
+        scale: 0.35 1;
+      }
+    }
+  }
+}
+
+/* Opened by the application, or many at a time: unlayered, so it applies over the primitives. */
+[data-mh-at-once]::details-content,
+[data-mh-at-once] [data-slot="collapsible-panel"] {
+  transition: none;
+}
+
+/* Search results slide open again when they change. Two names for one motion, so the same element
+   replays it without remounting. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-results-drawer="0"] {
+    animation: mh-drawer-even var(--motion-base) var(--ease-out);
+  }
+  [data-results-drawer="1"] {
+    animation: mh-drawer-odd var(--motion-base) var(--ease-out);
+  }
+}
+@keyframes mh-drawer-even {
+  from {
+    opacity: 0.2;
+    translate: 0 calc(-1 * var(--motion-shift));
+  }
+}
+@keyframes mh-drawer-odd {
+  from {
+    opacity: 0.2;
+    translate: 0 calc(-1 * var(--motion-shift));
+  }
+}
+
+@keyframes mh-settle {
+  from {
+    opacity: 0.2;
+    scale: 0.6;
+  }
+}
+@keyframes mh-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes mh-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A change of theme is one cross-fade of two finished pictures, so no element passes through a
+   colour that belongs to neither. The picture on top never takes a click. */
+html[data-theme-crossfade]::view-transition {
+  pointer-events: none;
+}
+html[data-theme-crossfade]::view-transition-old(root),
+html[data-theme-crossfade]::view-transition-new(root) {
+  animation-duration: var(--motion-base);
+  animation-timing-function: linear;
+}

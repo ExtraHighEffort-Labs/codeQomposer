@@ -1,0 +1,155 @@
+.ap-p3 button.ap-pline {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  appearance: none;
+  border-radius: 12px;
+}
+
+.ap-p3 .ap-prov.ap-sel button.ap-pline {
+  border-radius: 12px 12px 0 0;
+}
+
+.ap-p3 button.ap-pline:focus-visible,
+.ap-p3 button.ap-btn:focus-visible,
+.ap-p3 .ap-p3-inline-btn:focus-visible {
+  outline: 2px solid var(--ap-sea);
+  outline-offset: 2px;
+}
+
+.ap-p3 .ap-p3-add-row {
+  margin-top: 10px;
+}
+
+.ap-p3 .ap-p3-empty {
+  cursor: default;
+  color: var(--ap-mute);
+}
+
+.ap-p3 .ap-plogo.ap-dark svg {
+  color: #fff;
+  fill: #fff;
+}
+
+.ap-p3 .ap-pname,
+.ap-p3 .ap-pacct,
+.ap-p3 .ap-stat {
+  white-space: nowrap;
+}
+
+.ap-p3 .ap-stat {
+  flex-shrink: 0;
+}
+
+.ap-p3 .ap-p3-stat-busy {
+  color: var(--ap-mute);
+}
+
+.ap-p3 .ap-p3-detail {
+  margin-top: 8px;
+  font-size: max(13px, 0.8125rem);
+  line-height: 1.45;
+  color: var(--ap-mute);
+  overflow-wrap: anywhere;
+}
+
+.ap-p3 .ap-p3-body-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.ap-p3 .ap-p3-inline-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: max(13px, 0.8125rem);
+  font-weight: 600;
+  color: var(--ap-sea);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  appearance: none;
+  flex-shrink: 0;
+}
+
+.ap-p3 .ap-p3-inline-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ap-p3 .ap-p3-notices {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.ap-p3 .ap-p3-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ap-rule);
+  background: color-mix(in srgb, var(--ap-ink) 4%, transparent);
+  font-size: max(13px, 0.8125rem);
+  line-height: 1.45;
+  color: var(--ap-ink);
+}
+
+.ap-p3 .ap-p3-notice-problem {
+  border-color: color-mix(in srgb, var(--ap-terra) 24%, transparent);
+  background: color-mix(in srgb, var(--ap-terra) 7%, transparent);
+  color: #7d3622;
+}
+
+.ap-p3 .ap-p3-notice-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ap-p3 .ap-p3-notice-body svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.ap-p3 .ap-p3-notice-problem svg {
+  color: var(--ap-terra);
+}
+
+.ap-p3 button.ap-btn {
+  font-family: inherit;
+  cursor: pointer;
+  appearance: none;
+}
+
+.ap-p3 button.ap-pri {
+  border: 0;
+}
+
+.ap-p3 button.ap-btn:disabled {
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.ap-p3 button.ap-ghost:disabled {
+  opacity: 0.55;
+}
+
+.ap-p3 button.ap-pri:disabled {
+  background: color-mix(in srgb, var(--ap-ink) 14%, transparent);
+  color: color-mix(in srgb, var(--ap-ink) 62%, transparent);
+}
+
+.ap-p3-dialog-terminal [data-thread-terminal-drawer] {
+  margin-top: 0;
+}

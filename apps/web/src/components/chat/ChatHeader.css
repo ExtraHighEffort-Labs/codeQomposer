@@ -1,0 +1,300 @@
+[data-conversation-panorama] {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  min-inline-size: 0;
+  padding-inline: max(12px, var(--workspace-rail-titlebar-left, 0px))
+    var(--workspace-gutter-end, 13px);
+  border-block-end: 1px solid var(--border);
+  background: var(--card);
+}
+
+[data-chat-page="wide"] [data-conversation-panorama] {
+  padding-inline-end: max(var(--workspace-gutter-end), var(--workspace-native-controls-inset));
+}
+
+@media (width < 768px) {
+  [data-conversation-panorama] {
+    padding-inline-start: calc(var(--workspace-controls-left, 12px) + 2.25rem);
+  }
+}
+
+[data-conversation-panorama] > [data-panorama-picture][data-postcard] {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: 0;
+  background-size:
+    100% 100%,
+    auto 210%;
+  background-position:
+    center,
+    right 58%;
+  pointer-events: none;
+}
+
+[data-conversation-panorama] > [data-panorama-picture][data-postcard] > [data-postcard-art] {
+  min-width: 0;
+  height: 180%;
+  bottom: -44%;
+  mask-image: linear-gradient(90deg, transparent, black 35%);
+}
+
+[data-conversation-panorama]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    90deg,
+    var(--card) 5%,
+    color-mix(in srgb, var(--card) 90%, transparent) 34%,
+    transparent 82%
+  );
+  pointer-events: none;
+}
+
+[data-conversation-bar] {
+  container: conversation-bar / inline-size;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: max(70px, 4.5rem);
+  color: var(--foreground);
+}
+
+[data-conversation-bar-identity] {
+  flex: 1;
+  min-inline-size: 0;
+  container: conversation-identity / inline-size;
+}
+
+[data-conversation-bar-meta] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--contrast-muted-foreground);
+  font: 570 0.8125rem/1.3 var(--font-sans);
+}
+
+[data-conversation-bar-meta] .cq-split-project,
+[data-conversation-bar-meta] .mh-context-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-block-size: 28px;
+  padding-inline: 3px;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  border-radius: 7px;
+}
+
+[data-conversation-bar-meta] .mh-context-branch {
+  min-block-size: 24px;
+  padding-inline: 7px;
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--card) 96%, transparent);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+[data-conversation-bar-meta] .mh-context-branch:is(:hover, [data-popup-open]) {
+  background: var(--accent);
+}
+
+[data-conversation-bar-meta] .mh-context-tag {
+  color: var(--contrast-muted-foreground);
+}
+
+/* The header names the main checkout; the composer's row keeps its room for the branch. */
+[data-conversation-context] .mh-context-tag:not([data-worktree]) {
+  display: none;
+}
+
+[data-conversation-bar-meta] .cq-split-project {
+  flex: none;
+  max-inline-size: 100%;
+}
+
+[data-conversation-bar-meta] .cq-split-project:has(+ *) {
+  max-inline-size: 52%;
+}
+
+[data-conversation-bar-meta] .mh-context {
+  display: flex;
+  max-inline-size: 60%;
+  font: inherit;
+  color: inherit;
+}
+
+[data-conversation-bar-meta] .cq-split-project svg {
+  block-size: 14px;
+}
+
+[data-conversation-bar-identity] .mh-chat-header {
+  padding: 0;
+  -webkit-app-region: no-drag;
+}
+
+[data-conversation-bar-identity] .mh-chat-header :is(h2, input) {
+  font:
+    600 clamp(1.25rem, 1rem + 1.3cqi, 1.5625rem)/1.18 "Newsreader",
+    Georgia,
+    serif;
+  letter-spacing: -0.035em;
+  color: var(--foreground);
+}
+
+[data-conversation-bar-identity] [data-thread-title-chevron] {
+  opacity: 1;
+}
+
+[data-conversation-bar-tools] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+[data-conversation-bar-tools] > :not([data-header-actions]) > span {
+  max-inline-size: 12cqi;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+[data-header-actions] {
+  display: flex;
+  align-items: center;
+  padding: 5px 6px;
+  gap: 4px;
+  border-radius: 12px;
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--card) 96%, transparent);
+  box-shadow:
+    0 1px 6px #1936280d,
+    0 0 0 1px var(--border);
+  -webkit-app-region: no-drag;
+}
+
+[data-header-actions] [data-header-action],
+[data-header-actions] [data-pvh="versions"][data-count] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  padding-inline: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: 580 0.8125rem/1.3 var(--font-sans);
+  cursor: pointer;
+}
+
+[data-header-actions] [data-header-action] svg {
+  inline-size: 16px;
+  block-size: 16px;
+  stroke-width: 1.75;
+}
+
+[data-header-actions] [data-header-action]:is(:enabled:hover, [data-popup-open]) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+[data-header-actions] [data-header-action="preview"][aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+[data-header-actions] [data-header-action]:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+[data-conversation-bar] button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+@container conversation-identity (width < 420px) {
+  [data-conversation-bar-meta] .cq-split-project svg:first-child {
+    display: none;
+  }
+  [data-conversation-bar-meta] {
+    gap: 3px;
+  }
+  [data-conversation-bar-identity] .mh-chat-header ol {
+    gap: 4px;
+  }
+}
+
+@container conversation-identity (width < 300px) {
+  [data-conversation-bar-meta] .mh-context-tag {
+    display: none;
+  }
+}
+
+@container conversation-identity (width < 230px) {
+  [data-conversation-bar-meta] .cq-split-project svg {
+    display: none;
+  }
+  [data-conversation-bar-meta] {
+    font-size: 0.75rem;
+  }
+}
+
+@container conversation-bar (width < 660px) {
+  [data-header-actions] [data-pvh="versions"] [data-pvh="versions-label"] {
+    display: none;
+  }
+}
+
+@container conversation-bar (width < 900px) {
+  [data-conversation-bar-tools] {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+  }
+}
+
+@container conversation-bar (width < 558px) {
+  [data-header-label] {
+    display: none;
+  }
+}
+
+@container conversation-bar (width < 355px) {
+  [data-header-actions] {
+    padding-inline: 5px;
+    gap: 3px;
+  }
+  [data-conversation-bar-identity] .mh-chat-header :is(h2, input) {
+    font-size: 1.125rem;
+  }
+}
+
+@media (pointer: coarse) {
+  [data-header-actions] [data-header-action] {
+    min-inline-size: 40px;
+    min-block-size: 40px;
+  }
+  [data-conversation-bar-meta] :is(.cq-split-project, .mh-context-branch) {
+    min-block-size: 34px;
+  }
+}
+
+@media (forced-colors: active) {
+  [data-conversation-panorama] > [data-panorama-picture][data-postcard],
+  [data-conversation-panorama]::after {
+    display: none;
+  }
+  [data-header-actions] [aria-pressed="true"] {
+    outline: 1px solid Highlight;
+  }
+}

@@ -1,0 +1,112 @@
+[data-guide-dir="page"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+[data-guide-dir="page"] :is(button, a, input):focus-visible {
+  outline: 2px solid var(--ap-teal);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  [data-guide-dir="page"] :is(button, a, input):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+[data-guide-dir="page"] .ap-seg {
+  border: 1px solid light-dark(#d6ceba, var(--ap-edge));
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+[data-guide-dir="page"] .ap-seg > .ap-seg-opt {
+  position: relative;
+  display: flex;
+  height: 100%;
+  padding: 0;
+  border-left: 1px solid var(--ap-hair);
+}
+
+[data-guide-dir="page"] .ap-seg > .ap-seg-opt:first-of-type {
+  border-left: 0;
+}
+
+[data-guide-dir="page"] .ap-seg-opt label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: light-dark(#6c6553, var(--ap-mute));
+  cursor: pointer;
+  user-select: none;
+}
+
+[data-guide-dir="page"] .ap-seg-opt label svg {
+  opacity: 0.72;
+}
+
+[data-guide-dir="page"] .ap-seg-opt label:hover:not(.ap-on) {
+  background: color-mix(in srgb, var(--ap-oat) 75%, transparent);
+  color: var(--ap-ink);
+}
+
+[data-guide-dir="page"] .ap-seg-opt label.ap-on {
+  background: var(--ap-teal-soft);
+  color: var(--ap-ink);
+  box-shadow: inset 0 0 0 1px rgba(13, 97, 92, 0.25);
+}
+
+[data-guide-dir="page"] .ap-seg-opt label.ap-on svg {
+  opacity: 1;
+  color: var(--ap-teal);
+}
+
+[data-guide-dir="page"] .ap-seg-opt label.ap-pend {
+  background: var(--ap-teal);
+  color: var(--ap-on-accent);
+  box-shadow: none;
+}
+
+[data-guide-dir="page"] .ap-seg-opt label.ap-pend svg {
+  color: var(--ap-on-accent);
+}
+
+[data-guide-dir="page"] .ap-seg-opt input:disabled + label {
+  cursor: not-allowed;
+  opacity: 0.56;
+}
+
+[data-guide-dir="page"] .ap-seg-opt input:focus-visible + label {
+  outline: 2px solid var(--ap-teal);
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+@container (max-width: 720px) {
+  [data-guide-dir="page"] .ap-seg {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (pointer: coarse) {
+  [data-guide-dir="page"] .ap-seg {
+    height: auto;
+    min-height: 36px;
+  }
+
+  [data-guide-dir="page"] .ap-seg-opt label {
+    min-height: 36px;
+  }
+}

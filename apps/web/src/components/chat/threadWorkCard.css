@@ -1,0 +1,221 @@
+/* Work an agent published into the conversation: artifact versions, reviews, progress and
+   blockers. It sits with plan cards. Status colours keep their palette meaning: yellow waits for
+   the person, blue is an agent at work, green was accepted, red needs work. */
+[data-work="card"] {
+  container: work-card / inline-size;
+  min-width: 0;
+  padding: var(--mh-space-lg, 12px) 14px;
+  border-radius: 18px;
+  background: var(--muted);
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+[data-work="head"] {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mh-space-md, 10px);
+  min-width: 0;
+}
+[data-work="glyph"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--muted-foreground);
+}
+[data-work="glyph"][data-tone="you"] {
+  background: var(--you-soft);
+  box-shadow: inset 0 0 0 1px var(--you-line);
+  color: var(--you-text);
+}
+[data-work="glyph"][data-tone="run"] {
+  background: var(--run-soft);
+  box-shadow: none;
+  color: var(--run);
+}
+[data-work="glyph"][data-tone="ok"] {
+  background: var(--ok-soft);
+  box-shadow: none;
+  color: var(--ok);
+}
+[data-work="glyph"][data-tone="bad"] {
+  background: var(--bad-soft);
+  box-shadow: none;
+  color: var(--bad);
+}
+[data-work="heading"] {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  padding-top: 1px;
+}
+[data-work="eyebrow"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 16px;
+}
+[data-work="title"] {
+  margin: 0;
+  color: var(--contrast-foreground);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+[data-work="tools"] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin: -2px -6px 0 0;
+}
+[aria-expanded="true"] > [data-work="chevron"] {
+  rotate: 180deg;
+}
+
+[data-work="body"] {
+  display: grid;
+  gap: var(--mh-space-sm, 8px);
+  min-width: 0;
+  margin-top: var(--mh-space-md, 10px);
+}
+[data-work="bar"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mh-space-sm, 8px);
+}
+[data-work="sheet"] {
+  position: relative;
+  min-width: 0;
+  padding: var(--mh-space-md, 10px) var(--mh-space-lg, 12px);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+[data-work="sheet"][data-clipped] {
+  max-height: 22rem;
+  overflow: hidden;
+}
+[data-work="sheet"][data-clipped]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 4.5rem;
+  border-radius: 0 0 12px 12px;
+  background: linear-gradient(to top, var(--card), transparent);
+  pointer-events: none;
+}
+[data-work="text"] {
+  margin: 0;
+  font: 13px/1.55 var(--font-sans);
+  white-space: pre-wrap;
+}
+[data-work="note"] {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.45;
+}
+[data-work="more"] {
+  justify-self: center;
+}
+
+/* Agent HTML runs in an opaque-origin sandbox; a white page keeps its own colours readable. */
+[data-work="frame"] {
+  display: block;
+  width: 100%;
+  height: 320px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+  color-scheme: light;
+}
+[data-work="frame"][data-tall] {
+  height: min(72vh, 760px);
+}
+[data-work="frame"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+[data-work="target"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--mh-space-sm, 8px);
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+[data-work="target"] strong {
+  min-width: 0;
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+[data-work="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--mh-space-sm, 8px);
+  margin-top: var(--mh-space-md, 10px);
+}
+[data-work="status"]:empty {
+  display: none;
+}
+[data-work="status"] {
+  display: inline-flex;
+  flex: 1 0 max-content;
+  max-inline-size: 100%;
+  overflow-wrap: normal;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+[data-work="status"][data-tone="ok"] {
+  color: var(--ok);
+}
+[data-work="status"][data-tone="bad"] {
+  color: var(--bad);
+}
+[data-work="error"] {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--error-foreground);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+@container work-card (width < 420px) {
+  [data-work="glyph"] {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+  [data-work="frame"] {
+    height: 260px;
+  }
+  [data-work="status"] {
+    flex-basis: 100%;
+  }
+  [data-work="actions"] > button {
+    flex: 1 0 auto;
+  }
+}

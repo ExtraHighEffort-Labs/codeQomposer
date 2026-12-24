@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="372 590 60 60">
+  <defs>
+    <radialGradient id="aa-glow-5"><stop offset="0" stop-color="#ffe7a8" stop-opacity=".95"/><stop offset=".35" stop-color="#ffcf73" stop-opacity=".4"/><stop offset="1" stop-color="#ffcf73" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g transform="translate(402,636) scale(-0.9,0.9)">
+    <path d="M-30,6 q30,6 60,0" stroke="#f3d6a0" stroke-width="1.4" fill="none" opacity=".55"/>
+    <path d="M-18,0 L18,0 L13,7 L-14,7Z" fill="#b34f32"/><path d="M-18,0 L18,0 L17,2 L-17.5,2Z" fill="#faf7ef" opacity=".7"/>
+    <path d="M0,-1 V-40" stroke="#22343a" stroke-width="1.2"/>
+    <path d="M1.5,-38 Q14,-20 15,-3 L1.5,-3Z" fill="#d9c9b0"/>
+    <path d="M-1.5,-34 Q-10,-18 -13,-3 L-1.5,-3Z" fill="#d9c9b0" opacity=".85"/>
+    <path d="M0,-40 l7,2 l-7,2Z" fill="#b34f32"/>
+  </g>
+  <circle cx="402" cy="606" r="2.2" fill="#ffd58a"/><circle cx="402" cy="606" r="10" fill="url(#aa-glow-5)"/>
+</svg>

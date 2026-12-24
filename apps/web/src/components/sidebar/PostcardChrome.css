@@ -1,0 +1,549 @@
+/* What frames the project postcards: the panel's title, search, filter and foot, and the rail. Sizes
+   are the design's at the default compact interface, whose root is 14px, like the postcards'. */
+.cq-conversations [data-postcard-chrome] {
+  --chrome-title: var(--cq-ink);
+  --chrome-action: var(--cq-action);
+  --chrome-on-action: var(--cq-on-action);
+  --chrome-accent: var(--cq-green);
+  --chrome-track: color-mix(in srgb, var(--cq-text) 8%, var(--cq-paper));
+  --chrome-segment: var(--card);
+}
+html[data-theme-id]:not([data-theme-id="t3-chat"]) .cq-conversations [data-postcard-chrome] {
+  --chrome-accent: var(--cq-ink);
+  --chrome-track: color-mix(in srgb, var(--cq-ink) 8%, var(--cq-paper));
+  --chrome-segment: var(--app-theme-surface-raised);
+}
+[data-postcard-chrome] .cq-library-icon {
+  min-width: 2rem;
+  height: 2rem;
+}
+[data-postcard-chrome] .cq-library-icon svg {
+  width: 1.143rem;
+  height: 1.143rem;
+}
+
+/* Title ----------------------------------------------------------------------------------------- */
+.cq-library-head .cq-library-bar {
+  height: auto;
+  min-height: 3.55rem;
+  gap: 0.43rem;
+  padding-inline: max(0.86rem, var(--workspace-controls-left, 0px)) 0.5rem;
+}
+[data-chrome-title] {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.cq-library-bar [data-chrome-title] h2 {
+  margin: 0;
+  color: var(--chrome-title);
+  font-size: 1.71rem;
+  font-weight: 590;
+  line-height: 1.2;
+  letter-spacing: -0.048em;
+}
+.cq-library-bar [data-chrome-title="scope"] h2 {
+  font-size: 1.5rem;
+  letter-spacing: -0.035em;
+}
+[data-chrome-title] .cq-scope {
+  flex: none;
+  min-width: 24px;
+  height: 2rem;
+  margin: 0;
+  padding: 0;
+}
+[data-chrome-title] .cq-scope > span {
+  display: none;
+}
+/* Takes no width: it sits above the title's end. */
+[data-chrome-stage] {
+  display: flex;
+  align-self: flex-start;
+  width: 0;
+  translate: 0 -0.5rem;
+}
+.cq-library-head .cq-library-history {
+  display: none;
+  margin-inline: -3px;
+}
+.cq-library-head .cq-library-new {
+  --ring: currentColor;
+  width: auto;
+  height: 2.143rem;
+  gap: 0.36rem;
+  padding: 0 0.714rem;
+  border-radius: 0.57rem;
+  background: var(--chrome-action);
+  color: var(--chrome-on-action);
+  font-size: 0.886rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cq-library-head .cq-library-new svg {
+  width: 1.071rem;
+  height: 1.071rem;
+}
+/* Artwork chosen to tell environments apart fills the title row, dimmed enough for white on top. */
+.cq-library-head[data-stage] {
+  position: relative;
+  overflow: clip;
+}
+.cq-library-head[data-stage] > .sidebar-stage-backdrop {
+  height: 100%;
+  mask-image: none;
+}
+.cq-library-head[data-stage] > .sidebar-stage-backdrop::after {
+  background: #00000052;
+}
+.cq-library-head[data-stage] > .cq-library-bar {
+  --ring: #fff;
+  --cq-ink: #fff;
+  --cq-text: #fff;
+  --cq-over: #00000057;
+  --chrome-title: #fff;
+  --chrome-action: #fff;
+  --chrome-on-action: #1c3134;
+  position: relative;
+  z-index: 1;
+}
+
+/* Search and filter ----------------------------------------------------------------------------- */
+:is(.cq-library-search, .cq-library-controls)[data-postcard-chrome] {
+  gap: 0.536rem;
+  padding: 0.4rem 0.5rem 0 0.86rem;
+}
+.cq-library-search .cq-library-input {
+  height: 2.43rem;
+  gap: 0;
+  padding-inline: 2px;
+  border-radius: 0.57rem;
+  background: var(--card);
+}
+.cq-library-input [data-workspace-search] {
+  flex: 1;
+  justify-content: start;
+  gap: 0.5rem;
+  font-size: 0.95rem;
+}
+[data-workspace-search] kbd {
+  margin-inline-start: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-thread-filter] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: none;
+  width: 28px;
+  height: 100%;
+}
+[data-thread-filter] > svg {
+  position: absolute;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  pointer-events: none;
+}
+.cq-library-input:is([data-filtering], :has([data-thread-filter]:focus-within)) {
+  [data-workspace-search] {
+    flex: none;
+  }
+  [data-workspace-search] :is(kbd, span),
+  [data-thread-filter] > svg {
+    display: none;
+  }
+  [data-thread-filter] {
+    flex: 1;
+  }
+}
+.cq-library-input:not([data-filtering]) [data-thread-filter]:not(:focus-within) input {
+  cursor: pointer;
+}
+.cq-library-input:not([data-filtering]) [data-thread-filter]:not(:focus-within) input::placeholder {
+  color: transparent;
+}
+[data-thread-filter]:hover {
+  color: var(--cq-ink);
+}
+.cq-library-search .cq-library-input input {
+  font-size: 0.914rem;
+  height: 100%;
+}
+.cq-library-search .cq-library-input svg {
+  flex: none;
+  width: 1.071rem;
+  height: 1.071rem;
+  stroke-width: 1.7;
+}
+.cq-library-controls[data-postcard-chrome] {
+  height: auto;
+  padding-block: 0.5rem;
+}
+.cq-library-controls[data-postcard-chrome] .cq-library-icon[aria-pressed="true"] {
+  color: var(--chrome-accent);
+}
+[data-chrome-filter] {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(3, auto);
+  gap: 3px;
+  min-width: 0;
+  padding: 3px;
+  border-radius: 0.643rem;
+  background: var(--chrome-track);
+}
+[data-chrome-filter] button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.357rem;
+  min-width: 0;
+  min-height: 1.786rem;
+  padding-inline: 0.571rem;
+  border-radius: 0.5rem;
+  color: var(--cq-text);
+  font-size: 0.886rem;
+  font-weight: 560;
+  letter-spacing: -0.017em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+[data-chrome-filter] button[aria-pressed="true"] {
+  background: var(--chrome-segment);
+  box-shadow: 0 1px 2px #21272416;
+  color: var(--cq-ink);
+  font-weight: 700;
+}
+[data-chrome-filter] button:focus-visible,
+[data-chrome-action]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+[data-chrome-filter] span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Holds the width of the bold label, so choosing a segment moves none of them. */
+[data-chrome-filter] span::after {
+  content: attr(data-label);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 700;
+}
+[data-chrome-filter] svg {
+  flex: none;
+  width: 0.857rem;
+  height: 0.857rem;
+}
+[data-chrome-filter] b {
+  --count: light-dark(#ffedc2, #594322);
+  --on-count: light-dark(#80520b, #ffd99b);
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 1.143rem;
+  height: 1.143rem;
+  padding-inline: 3px;
+  border-radius: 999px;
+  font-size: 0.786rem;
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+[data-chrome-filter] b[data-count="working"] {
+  --count: light-dark(#def1e7, #24453d);
+  --on-count: light-dark(#126550, #83d8b4);
+}
+/* All shows both counts in color, a single state only its own. */
+[data-chrome-filter]
+  :is(button[aria-pressed="true"], button[aria-pressed="true"]:first-child ~ button)
+  > b {
+  background: var(--count);
+  color: var(--on-count);
+  font-weight: 660;
+}
+
+/* Foot ------------------------------------------------------------------------------------------ */
+.cq-conversations [data-postcard-chrome="foot"] {
+  border-block-start: 1px solid var(--cq-line);
+}
+[data-postcard-chrome="foot"] [data-sidebar="footer"] {
+  padding: 0.57rem;
+}
+[data-postcard-chrome="foot"] .cq-library-undo {
+  position: static;
+  translate: none;
+}
+[data-postcard-chrome="foot"] .mh-side-nav {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+}
+[data-postcard-chrome="foot"] [data-sidebar="menu"] {
+  gap: 0.5rem;
+}
+[data-postcard-chrome="foot"] [data-sidebar="menu"] svg {
+  width: 1.143rem;
+  height: 1.143rem;
+  stroke-width: 1.7;
+}
+[data-chrome-action] {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.43rem;
+  padding-inline: 0.57rem;
+  border-radius: 0.57rem;
+  color: var(--cq-ink);
+  font-size: 0.95rem;
+  font-weight: 580;
+  cursor: pointer;
+}
+[data-chrome-action] svg {
+  flex: none;
+  width: 1.143rem;
+  height: 1.143rem;
+  stroke-width: 1.7;
+}
+[data-chrome-action="usage"] {
+  color: var(--cq-green);
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+[data-chrome-action="usage"][data-low] {
+  color: var(--cq-amber);
+}
+[data-chrome-action="usage"] svg {
+  width: 1.43rem;
+  height: 1.43rem;
+}
+[data-account-usage] {
+  display: flex;
+  flex-direction: column;
+  /* The list scrolls so the title and the link to the full page stay put. */
+  max-height: calc(var(--available-height, 100dvh) - 1.25rem);
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+[data-usage-head] {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+[data-usage-head] button {
+  margin-inline-start: auto;
+}
+[data-account-usage] small {
+  font-size: 0.85rem;
+  color: var(--muted-foreground);
+}
+[data-account-usage] button {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+[data-account-usage] button:hover {
+  background: var(--accent);
+}
+[data-account-usage] button:focus-visible {
+  outline: 2px solid var(--ring);
+}
+[data-account-usage] [data-usage-full] {
+  margin-block-start: 0.35rem;
+  font-weight: 600;
+}
+[data-account-usage] > p {
+  margin-block-start: 0.4rem;
+}
+[data-usage-list] {
+  display: grid;
+  grid-template-columns: fit-content(8rem) minmax(3rem, 1fr) auto auto;
+  align-content: start;
+  column-gap: 0.5rem;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+[data-allowance-account],
+[data-allowance-quiet] {
+  grid-column: 1 / -1;
+  margin-block-start: 0.3rem;
+  padding-block-start: 0.3rem;
+  border-block-start: 1px solid var(--border);
+}
+[data-allowance-account] {
+  display: grid;
+  grid-template-columns: subgrid;
+  row-gap: 0.15rem;
+}
+[data-allowance-account] > div:first-child {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+[data-allowance-quiet] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+[data-allowance-quiet] ~ [data-allowance-quiet] {
+  margin-block-start: 0;
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+[data-allowance-quiet] button {
+  padding-inline: 0.4rem;
+  font-weight: 600;
+}
+
+/* Rail and phone tab bar ------------------------------------------------------------------------ */
+[data-postcard-chrome="rail"] {
+  --ring: #fff;
+}
+html:is(:not([data-theme-id]), [data-theme-id="t3-chat"]) [data-postcard-chrome="rail"] {
+  --mh-mark-ground: light-dark(#172327, #0e1316);
+  --color-sidebar-row-hover: light-dark(#28393d, #1b282c);
+  --chrome-current: light-dark(#35494d, #27393e);
+}
+
+/* Room ------------------------------------------------------------------------------------------ */
+@container conversations (width >= 22.4rem) {
+  .cq-library-head .cq-library-history {
+    display: flex;
+  }
+}
+/* macOS window buttons reach past the rail. */
+@container conversations (width < 25.2rem) {
+  .cq-library-head [data-window-buttons] .cq-library-history {
+    display: none;
+  }
+}
+@container conversations (width < 24rem) {
+  .cq-library-head .cq-library-bar {
+    gap: 0.286rem;
+  }
+  .cq-library-bar [data-chrome-title="all"] h2 {
+    font-size: 1.57rem;
+  }
+  .cq-library-head .cq-library-new {
+    padding: 0 0.5rem;
+  }
+}
+@container conversations (width < 21.2rem) {
+  [data-chrome-filter] button {
+    gap: 0.286rem;
+    padding-inline: 0.357rem;
+    font-size: 0.843rem;
+  }
+}
+@container conversations (width < 16.6rem) {
+  .cq-library-head .cq-library-new {
+    position: relative;
+    width: 2.143rem;
+  }
+  .cq-library-head .cq-library-new > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  [data-workspace-search] kbd {
+    display: none;
+  }
+}
+@container conversations (width < 19.3rem) {
+  :is(.cq-library-search, .cq-library-controls)[data-postcard-chrome] {
+    padding-inline: 0.714rem 0.5rem;
+  }
+  [data-chrome-filter] button {
+    gap: 2px;
+    padding-inline: 3px;
+    font-size: 0.786rem;
+  }
+  [data-chrome-filter] b {
+    min-width: 1rem;
+    padding-inline: 2px;
+  }
+}
+@media (pointer: coarse) {
+  [data-postcard-chrome] .cq-library-icon {
+    min-width: 40px;
+    height: 44px;
+  }
+  .cq-library-head :is(.cq-library-new, .cq-library-icon, .cq-scope) {
+    height: 44px;
+  }
+  .cq-library-head .cq-scope {
+    min-width: 44px;
+  }
+  .cq-library-search .cq-library-input {
+    height: 44px;
+  }
+  .cq-library-search .cq-library-input input {
+    font-size: 16px;
+  }
+  .cq-library-search .cq-library-input button {
+    min-width: 44px;
+    height: 44px;
+  }
+  [data-thread-filter] {
+    width: 44px;
+  }
+  [data-chrome-filter] button {
+    min-height: 38px;
+  }
+  [data-chrome-action],
+  [data-account-usage] button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (hover: hover) {
+  [data-chrome-filter] button:not([aria-pressed="true"]):hover {
+    background: color-mix(in srgb, var(--chrome-segment) 50%, transparent);
+    color: var(--cq-ink);
+  }
+  [data-chrome-action]:hover {
+    background: var(--cq-over);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-chrome-filter] button,
+  [data-chrome-action] {
+    transition:
+      background-color 0.16s,
+      color 0.16s;
+  }
+}
+@media (forced-colors: active) {
+  [data-chrome-filter] button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+  [data-chrome-filter] button[aria-pressed="true"] > b {
+    background: none;
+    color: inherit;
+  }
+  [data-postcard-chrome] .cq-library-icon[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

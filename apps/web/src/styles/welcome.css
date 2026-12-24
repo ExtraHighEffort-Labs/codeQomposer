@@ -1,0 +1,1112 @@
+/* A01 · Welcome. One warm sheet: the cableway and title, the Agent and Repository rows beside a short summary
+   column, and the finish bar. The --s2-* names below alias the product theme, so custom themes, contrast and
+   night apply; A02 and A03 read them inside this root. Controls are the app's own buttons and fields. */
+
+.s2-a01 {
+  --s2-canvas: var(--background);
+  --s2-paper: var(--card);
+  --s2-card: var(--card);
+  --s2-text: var(--contrast-foreground, var(--foreground));
+  --s2-muted: var(--muted-foreground);
+  --s2-line: var(--mh-line, var(--border));
+  --s2-ok: var(--success-foreground);
+  --s2-wait: var(--warning-foreground);
+  --s2-bad: var(--destructive-foreground);
+  --s2-ok-bg: var(--ok-soft);
+  --s2-wait-bg: var(--warning-surface);
+  --s2-bad-bg: var(--bad-soft);
+  --s2-busy: var(--run);
+  --s2-sheet-radius: 17px;
+  --s2-control-radius: 10px;
+  --s2-gap-1: 6px;
+  --s2-gap-2: 8px;
+  --s2-gap-3: 10px;
+  --s2-gap-4: 12px;
+  --s2-gap-5: 16px;
+  --s2-gap-6: 20px;
+  --s2-gap-7: 24px;
+  --s2-inset: 16px;
+  --s2-row: 44px;
+  --s2-max: 56rem;
+
+  position: relative;
+  box-sizing: border-box;
+  container: s2-a01 / inline-size;
+  min-block-size: 100%;
+  max-inline-size: calc(var(--s2-max) + 3rem);
+  margin-inline: auto;
+  padding: clamp(1rem, 4vh, 3rem) clamp(0.75rem, 3vw, 1.5rem) 2rem;
+  color: var(--s2-text);
+  font: 460 0.84375rem/1.5 var(--font-sans);
+  overflow-wrap: break-word;
+}
+@container s2-a01 (width >= 42rem) {
+  .s2-a01 .s2-a01-sheet {
+    --s2-inset: 20px;
+  }
+}
+.s2-a01 :where(h1, h2, p, ol) {
+  margin: 0;
+}
+
+/* Bypass block: hidden until focused, then pinned in the corner so nothing shifts. */
+.s2-a01 .s2-a01-skip {
+  position: absolute;
+  inset-block-start: var(--s2-gap-2);
+  inset-inline-start: var(--s2-gap-2);
+  z-index: 3;
+  min-block-size: 36px;
+  padding: var(--s2-gap-1) var(--s2-gap-4);
+  border: 1px solid var(--ring);
+  border-radius: var(--s2-control-radius);
+  background: var(--s2-card);
+  color: var(--s2-text);
+  font: 600 0.84375rem/1.25 var(--font-sans);
+  cursor: pointer;
+}
+.s2-a01 .s2-a01-skip:where(:not(:focus-within, :active)) {
+  clip-path: inset(50%);
+  overflow: hidden;
+  inline-size: 1px;
+  block-size: 1px;
+  min-block-size: 0;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.s2-a01 .s2-a01-sheet {
+  max-inline-size: var(--s2-max);
+  margin-inline: auto;
+  border: 1px solid var(--s2-line);
+  border-radius: var(--s2-sheet-radius);
+  background: var(--s2-paper);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.05),
+    0 6px 22px rgb(0 0 0 / 0.04);
+}
+
+.s2-a01 .s2-a01-head {
+  display: grid;
+  align-items: center;
+  gap: var(--s2-gap-5);
+  margin-block-end: var(--s2-gap-5);
+}
+.s2-a01 .s2-a01-scene {
+  display: none;
+}
+.s2-a01 .s2-a01-intro {
+  display: grid;
+  align-content: center;
+  gap: var(--s2-gap-1);
+  min-inline-size: 0;
+}
+@container s2-a01 (width >= 42rem) {
+  .s2-a01 .s2-a01-head {
+    grid-template-columns: minmax(0, 1fr) 34%;
+  }
+  .s2-a01 .s2-a01-scene {
+    display: block;
+  }
+}
+/* Display type follows the sheet's width, bounded in rem so zoom and text size still scale it. */
+.s2-a01 .s2-a01-intro h1 {
+  font:
+    585 clamp(1.75rem, 1.25rem + 2cqi, 2.25rem) / 1.1 "Newsreader",
+    Georgia,
+    serif;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.s2-a01 .s2-a01-profile {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2-gap-1);
+  margin-block-start: var(--s2-gap-1);
+  color: var(--s2-muted);
+  font: 560 0.8125rem/1.45 var(--font-sans);
+}
+.s2-a01 .s2-a01-profile[data-tone="busy"] {
+  color: var(--s2-busy);
+}
+
+.s2-a01 .s2-a01-rows {
+  display: grid;
+  gap: var(--s2-gap-5);
+  padding: var(--s2-inset);
+  min-inline-size: 0;
+}
+.s2-a01 .s2-a01-row {
+  min-inline-size: 0;
+}
+.s2-a01 .s2-a01-row + .s2-a01-row {
+  padding-block-start: var(--s2-gap-5);
+  border-block-start: 1px solid var(--s2-line);
+}
+.s2-a01 .s2-a01-aside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2-gap-2);
+  margin-block-start: var(--s2-gap-5);
+}
+.s2-a01 .s2-a01-aside details[open] {
+  flex-basis: 100%;
+}
+
+/* Icons: 16px at a 1.7 stroke on A01's own elements. */
+.s2-a01 :is(.s2-a01-profile, .s2-a01-hint, .s2-a01-phonemark) > svg {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-block-start: 0.1em;
+  stroke-width: 1.7;
+}
+
+/* How work moves: a native disclosure, closed by default. */
+.s2-a01 .s2-a01-flow {
+  border: 1px solid var(--s2-line);
+  border-radius: var(--s2-control-radius);
+  background: var(--s2-card);
+}
+.s2-a01 .s2-a01-flow > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s2-gap-2);
+  min-block-size: var(--s2-row);
+  padding: var(--s2-gap-1) var(--s2-gap-4);
+  border-radius: inherit;
+  font: 640 0.875rem/1.3 var(--font-sans);
+  list-style: none;
+  cursor: pointer;
+}
+.s2-a01 .s2-a01-flow > summary::-webkit-details-marker {
+  display: none;
+}
+/* The marker sits before the label and turns, so one shape serves both states and both directions. */
+.s2-a01 .s2-a01-flow > summary::before {
+  flex: none;
+  inline-size: 0.42em;
+  block-size: 0.42em;
+  margin-inline: 0.15em 0.2em;
+  border-inline-end: 1.7px solid currentColor;
+  border-block-end: 1.7px solid currentColor;
+  content: "";
+  rotate: -45deg;
+}
+.s2-a01 .s2-a01-flow > summary:dir(rtl)::before {
+  rotate: 135deg;
+}
+.s2-a01 .s2-a01-flow[open] > summary::before {
+  rotate: 45deg;
+}
+.s2-a01 .s2-a01-flow > summary:hover {
+  background: color-mix(in srgb, var(--s2-line) 30%, transparent);
+}
+.s2-a01 .s2-a01-flow-body {
+  display: grid;
+  gap: var(--s2-gap-3);
+  padding: var(--s2-gap-1) var(--s2-gap-4) var(--s2-gap-4);
+}
+.s2-a01 .s2-a01-flow-body > p {
+  color: var(--s2-muted);
+  font-size: 0.8125rem;
+  text-wrap: pretty;
+}
+.s2-a01 .s2-a01-steps {
+  display: grid;
+  gap: var(--s2-gap-3);
+  padding: 0;
+  list-style: none;
+}
+.s2-a01 .s2-a01-steps > li {
+  display: grid;
+  grid-template-columns: 23px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s2-gap-3);
+}
+.s2-a01 .s2-a01-steps strong {
+  display: block;
+  font: 650 0.84375rem/1.35 var(--font-sans);
+}
+.s2-a01 .s2-a01-step-text {
+  display: block;
+  color: var(--s2-muted);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.s2-a01 .s2-a01-marker {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 23px;
+  block-size: 23px;
+  border: 1px solid color-mix(in srgb, var(--s2-text) 22%, var(--s2-line));
+  border-radius: 50%;
+  background: var(--s2-paper);
+  color: var(--s2-muted);
+  font: 650 0.75rem/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Support: reachable in every state, including before any agent is ready. */
+.s2-a01 .s2-a01-support {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2-gap-2);
+  min-inline-size: 0;
+}
+.s2-a01 .s2-a01-build {
+  color: var(--s2-muted);
+  font: 0.75rem/1.45 var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* Private device pairing. */
+.s2-a01 .s2-a01-phonehead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2-gap-3);
+  min-block-size: 40px;
+}
+.s2-a01 .s2-a01-phonemark {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  color: var(--s2-muted);
+}
+.s2-a01 .s2-a01-phonetitle {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  font: 600 0.875rem/1.3 var(--font-sans);
+}
+
+/* Finish bar: what the next click does, then the one forward action. */
+.s2-a01 .s2-a01-finish {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2-gap-3) var(--s2-gap-5);
+  padding: var(--s2-gap-4) var(--s2-inset);
+  border-block-start: 1px solid var(--s2-line);
+  border-end-start-radius: var(--s2-sheet-radius);
+  border-end-end-radius: var(--s2-sheet-radius);
+  background: var(--s2-paper);
+}
+.s2-a01 .s2-a01-say {
+  display: grid;
+  flex: 1 1 18rem;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.s2-a01 .s2-a01-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2-gap-1);
+  border-radius: 6px;
+  color: var(--s2-muted);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.s2-a01 .s2-a01-hint[data-blocked] {
+  color: var(--s2-wait);
+  font-weight: 560;
+}
+.s2-a01 .s2-a01-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s2-gap-2);
+}
+
+/* Narrow sheets: the action stays at the bottom of the view once, above the safe area. Short views and
+   large text keep it in flow so it never covers the rows. */
+.s2-a01 .s2-a01-rows :focus {
+  scroll-margin-block-end: min(13rem, 35dvh);
+}
+@container s2-a01 (width < 36rem) {
+  .s2-a01 .s2-a01-finish {
+    padding-block-end: max(var(--s2-gap-4), env(safe-area-inset-bottom));
+    box-shadow: 0 -8px 18px rgb(0 0 0 / 0.06);
+  }
+  .s2-a01 .s2-a01-actions {
+    display: grid;
+    flex: 1 1 100%;
+  }
+}
+@media (max-height: 34rem) {
+  .s2-a01 .s2-a01-finish {
+    position: static;
+    box-shadow: none;
+  }
+}
+
+/* Focus: 2px ring with 3px clearance on A01's own elements. */
+.s2-a01 :is(.s2-a01-skip, .s2-a01-flow > summary, .s2-a01-hint, .s2-a01-intro h1):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+@media (pointer: coarse) {
+  .s2-a01 .s2-a01-flow > summary {
+    min-block-size: 44px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .s2-a01 .s2-a01-flow > summary::before {
+    transition: rotate 0.18s ease-out;
+  }
+}
+@media (forced-colors: active) {
+  .s2-a01 .s2-a01-sheet,
+  .s2-a01 .s2-a01-flow {
+    border-color: CanvasText;
+  }
+  .s2-a01 :is(.s2-a01-skip, .s2-a01-flow > summary, .s2-a01-hint, .s2-a01-intro h1):focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+/* A02 · Welcome's Agent row. Every selector sits under .s2-a02. Colours and spacing come from the
+   --s2-* aliases .s2-a01 sets from the product theme; controls are the app's own buttons. */
+.s2-a02 {
+  container: s2-a02 / inline-size;
+  display: grid;
+  gap: var(--s2-gap-2);
+  min-inline-size: 0;
+  color: var(--s2-text);
+  overflow-wrap: break-word;
+}
+.s2-a02 :where(p, ul) {
+  margin: 0;
+}
+.s2-a02 :where(svg) {
+  flex: none;
+}
+
+.s2-a02 .s2-a02-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2-gap-1) var(--s2-gap-4);
+}
+.s2-a02 .s2-a02-title {
+  margin: 0;
+  font: 660 0.9375rem/1.3 var(--font-sans);
+  letter-spacing: -0.018em;
+}
+.s2-a02 .s2-a02-summary {
+  flex: 1 1 9rem;
+  color: var(--s2-muted);
+  font-size: 0.8125rem;
+  text-wrap: pretty;
+}
+.s2-a02 .s2-a02-lede {
+  color: var(--s2-muted);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+/* Rows: mark, name with account or reason, the status in words, then one action. */
+.s2-a02 .s2-a02-list {
+  display: grid;
+  padding: 0;
+  list-style: none;
+}
+.s2-a02 .s2-a02-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto auto;
+  grid-template-areas: "mark text state verb";
+  align-items: center;
+  gap: var(--s2-gap-1) var(--s2-gap-4);
+  min-block-size: var(--s2-row);
+  padding-block: var(--s2-gap-1);
+}
+.s2-a02 .s2-a02-list:not(.s2-a02-grid) > li + .s2-a02-row {
+  border-block-start: 1px solid var(--s2-line);
+}
+/* An open agent's setup steps, in line with the names above them. */
+.s2-a02 .s2-a02-steps {
+  min-inline-size: 0;
+  padding-block-end: var(--s2-gap-4);
+  padding-inline-start: calc(28px + var(--s2-gap-4));
+}
+.s2-a02 .s2-a02-grid > .s2-a02-steps {
+  grid-column: 1 / -1;
+}
+.s2-a02 .s2-a02-mark {
+  grid-area: mark;
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  color: var(--s2-muted);
+}
+.s2-a02 .s2-a02-text {
+  grid-area: text;
+  display: grid;
+  min-inline-size: 0;
+}
+.s2-a02 .s2-a02-name {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.s2-a02 :where(.s2-a02-account, .s2-a02-reason, .s2-a02-details) {
+  color: var(--s2-muted);
+  font-size: 0.78125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.s2-a02 .s2-a02-reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.s2-a02 .s2-a02-details > summary {
+  inline-size: fit-content;
+  cursor: pointer;
+}
+.s2-a02 .s2-a02-raw {
+  display: block;
+  font-family: var(--font-mono);
+  word-break: break-all;
+}
+.s2-a02 .s2-a02-state {
+  grid-area: state;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2-gap-1);
+  color: var(--s2-muted);
+  font-size: 0.78125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.s2-a02 .s2-a02-state > svg {
+  inline-size: 16px;
+  block-size: 16px;
+  stroke-width: 1.7;
+}
+.s2-a02 .s2-a02-state[data-tone="ok"] {
+  color: var(--s2-ok);
+}
+.s2-a02 .s2-a02-state[data-tone="wait"] {
+  color: var(--s2-wait);
+}
+.s2-a02 .s2-a02-state[data-tone="bad"] {
+  color: var(--s2-bad);
+}
+.s2-a02 .s2-a02-verb {
+  grid-area: verb;
+  justify-self: end;
+}
+
+/* The fold: agents to add, in two columns once there is room. Compact rows drop the status column. */
+.s2-a02 .s2-a02-more {
+  display: grid;
+  grid-template-columns: 16px minmax(0, auto) minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: var(--s2-gap-3);
+  inline-size: 100%;
+  min-block-size: var(--s2-row);
+  padding: var(--s2-gap-1) var(--s2-gap-1);
+  border: 0;
+  border-block-start: 1px solid var(--s2-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--s2-muted);
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: start;
+  cursor: pointer;
+}
+.s2-a02 .s2-a02-more[data-lead] {
+  color: var(--s2-text);
+}
+.s2-a02 .s2-a02-more:hover {
+  background: color-mix(in srgb, var(--s2-line) 30%, transparent);
+  color: var(--s2-text);
+}
+.s2-a02 .s2-a02-more > svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+.s2-a02 .s2-a02-more-label {
+  font-weight: 600;
+}
+.s2-a02 .s2-a02-logos {
+  display: flex;
+  align-items: center;
+  gap: var(--s2-gap-2);
+  opacity: 0.6;
+  filter: grayscale(1);
+}
+.s2-a02 .s2-a02-more[data-panel-open] .s2-a02-turn {
+  rotate: 180deg;
+}
+.s2-a02 .s2-a02-grid {
+  column-gap: var(--s2-gap-7);
+}
+.s2-a02 .s2-a02-row[data-compact] {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-areas: "mark text verb";
+  min-block-size: 40px;
+  padding-block: 2px;
+}
+.s2-a02 .s2-a02-row[data-compact] .s2-a02-name {
+  font-weight: 500;
+}
+@container s2-a02 (width >= 520px) {
+  .s2-a02 .s2-a02-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.s2-a02 .s2-a02-registry {
+  display: grid;
+  grid-template-areas: "mark . .";
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s2-gap-4);
+  min-block-size: 40px;
+}
+.s2-a02 .s2-a02-registry-text {
+  margin: 0;
+  color: var(--s2-muted);
+  font-size: 0.8125rem;
+  text-wrap: pretty;
+}
+.s2-a02 .s2-a02-card {
+  margin-block-start: var(--s2-gap-2);
+}
+
+/* Problems and notes: icon and words, colour only as a second cue. */
+.s2-a02 :where(.s2-a02-problem, .s2-a02-note) {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2-gap-2);
+  font-size: 0.78125rem;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.s2-a02 :where(.s2-a02-problem, .s2-a02-note) > svg {
+  inline-size: 16px;
+  block-size: 16px;
+  margin-block-start: 1px;
+  stroke-width: 1.7;
+}
+.s2-a02 .s2-a02-problem {
+  padding: var(--s2-gap-2) var(--s2-gap-3);
+  border-radius: var(--s2-control-radius);
+  background: var(--s2-wait-bg);
+  color: var(--s2-text);
+}
+.s2-a02 .s2-a02-problem > svg {
+  color: var(--s2-wait);
+}
+.s2-a02 .s2-a02-note {
+  color: var(--s2-muted);
+}
+
+/* Narrow: the status and action move under the name so long names and accounts wrap. */
+@container s2-a02 (width < 440px) {
+  .s2-a02 .s2-a02-row:not([data-compact]) {
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    grid-template-areas: "mark text text" ". state verb";
+    padding-block: var(--s2-gap-2);
+  }
+  .s2-a02 .s2-a02-row:not([data-compact]) .s2-a02-mark {
+    align-self: start;
+  }
+  .s2-a02 .s2-a02-state {
+    white-space: normal;
+  }
+}
+
+.s2-a02 .s2-a02-more:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .s2-a02 .s2-a02-turn {
+    transition: rotate 0.18s ease-out;
+  }
+}
+@media (forced-colors: active) {
+  .s2-a02 .s2-a02-problem {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* A03 · Welcome's Repository row. Every selector sits under .s2-a03 and reads the --s2-* aliases that
+   .s2-a01 sets from the product theme. Stacked first; it widens with its own container. */
+.s2-a03 {
+  container: s2-a03 / inline-size;
+  display: grid;
+  gap: var(--s2-gap-3);
+  min-inline-size: 0;
+  color: var(--s2-text);
+  font-size: 0.84375rem;
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+.s2-a03 :where(h2, h3, p, ul, fieldset) {
+  margin: 0;
+}
+.s2-a03 h2 {
+  font: 660 0.9375rem/1.3 var(--font-sans);
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+}
+.s2-a03 h3 {
+  font-size: 0.84375rem;
+  font-weight: 660;
+  line-height: 1.3;
+}
+.s2-a03 :where(svg) {
+  flex: none;
+}
+.s2-a03 .s2-a03-sub {
+  color: var(--s2-muted);
+  font-size: 0.8125rem;
+  text-wrap: pretty;
+}
+
+/* Header: marker, title, and the folder's state at the end. */
+.s2-a03 .s2-a03-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2-gap-2);
+}
+.s2-a03 .s2-a03-mark {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 23px;
+  block-size: 23px;
+  border: 1px solid var(--s2-line);
+  border-radius: 999px;
+  background: var(--s2-canvas);
+  color: var(--s2-muted);
+}
+.s2-a03 .s2-a03-mark > svg {
+  inline-size: 14px;
+  block-size: 14px;
+  stroke-width: 1.7;
+}
+.s2-a03 .s2-a03-badge {
+  min-inline-size: 0;
+  margin-inline-start: auto;
+}
+.s2-a03 .s2-a03-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-inline-size: 100%;
+  padding: 1px var(--s2-gap-2);
+  border: 1px solid var(--s2-line);
+  border-radius: 999px;
+  color: var(--s2-muted);
+  font-size: 0.78125rem;
+  font-weight: 560;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.s2-a03 .s2-a03-chip > svg {
+  inline-size: 14px;
+  block-size: 14px;
+  stroke-width: 1.7;
+}
+.s2-a03 .s2-a03-chip[data-tone="confirmed"] {
+  border-color: transparent;
+  background: var(--s2-ok-bg);
+  color: var(--s2-ok);
+}
+.s2-a03 .s2-a03-chip[data-tone="failed"] {
+  border-color: transparent;
+  background: var(--s2-bad-bg);
+  color: var(--s2-bad);
+}
+
+/* Path field with Clear and Browse beside it, wrapping under it on narrow rows. */
+.s2-a03 .s2-a03-field {
+  display: grid;
+  gap: var(--s2-gap-1);
+  min-inline-size: 0;
+}
+.s2-a03 .s2-a03-field > label {
+  color: var(--s2-muted);
+  font-size: 0.8125rem;
+}
+.s2-a03 .s2-a03-pathrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2-gap-2);
+  min-inline-size: 0;
+}
+.s2-a03 .s2-a03-input {
+  display: flex;
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}
+
+/* Status lines: icon and words, colour only as a second cue. */
+.s2-a03 .s2-a03-msg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s2-gap-1) var(--s2-gap-2);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.s2-a03 .s2-a03-msg > span {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  text-wrap: pretty;
+}
+.s2-a03 .s2-a03-msg > svg {
+  inline-size: 16px;
+  block-size: 16px;
+  margin-block-start: 1.5px;
+  stroke-width: 1.7;
+}
+.s2-a03 .s2-a03-msg[data-tone="failed"] {
+  color: var(--s2-bad);
+}
+.s2-a03 .s2-a03-msg[data-tone="waiting"] {
+  color: var(--s2-wait);
+}
+.s2-a03 .s2-a03-msg > button {
+  margin-block: -6px;
+}
+
+/* Earlier work. */
+.s2-a03 .s2-a03-work {
+  display: grid;
+  gap: var(--s2-gap-2);
+  min-inline-size: 0;
+  padding-block-start: var(--s2-gap-3);
+  border-block-start: 1px solid var(--s2-line);
+}
+.s2-a03 .s2-a03-workhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--s2-gap-2);
+}
+.s2-a03 .s2-a03-workhead > svg {
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--s2-muted);
+  stroke-width: 1.7;
+}
+.s2-a03 .s2-a03-all {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s2-gap-1) var(--s2-gap-2);
+}
+.s2-a03 .s2-a03-pick {
+  display: flex;
+  flex: 1 1 16rem;
+  align-items: flex-start;
+  gap: var(--s2-gap-3);
+  min-inline-size: 0;
+  padding-block-start: 2px;
+  cursor: pointer;
+}
+.s2-a03 .s2-a03-picktext {
+  display: grid;
+  min-inline-size: 0;
+}
+.s2-a03 .s2-a03-picktext > strong {
+  font-weight: 600;
+}
+.s2-a03 .s2-a03-review {
+  display: grid;
+  gap: var(--s2-gap-1);
+  min-inline-size: 0;
+  margin-inline: -6px;
+  padding: 0;
+  border: 0;
+}
+.s2-a03 .s2-a03-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding-inline: var(--s2-gap-2);
+}
+.s2-a03 .s2-a03-tools > .s2-a03-sub {
+  margin-inline-end: auto;
+}
+.s2-a03 .s2-a03-mode {
+  color: var(--s2-muted);
+  font-size: 0.8125rem;
+  text-wrap: pretty;
+}
+
+@media (forced-colors: active) {
+  .s2-a03 .s2-a03-chip {
+    border-color: CanvasText;
+  }
+}
+
+/* The same cableway changes from daylight to night with the app theme. */
+.s2-d01 .cqart {
+  --cqart-line: light-dark(#b19a66, #8b88b0);
+  --cqart-line-o: 0.6;
+  --cqart-sun: #f6b44a;
+  --cqart-sun-1: #f9c875;
+  --cqart-sun-2: #fbdaa0;
+  --cqart-sun-3: #fdeacb;
+  --cqart-moon: #f4e7bf;
+  --cqart-crater: #e2d2a3;
+  --cqart-star: #fff3cf;
+  --cqart-dusk: #3b3f8f;
+  --cqart-wisp: #fffaf3;
+  --cqart-far: light-dark(#cfe3db, #3b466e);
+  --cqart-far-snow: light-dark(#f6faf6, #7f8bb6);
+  --cqart-rock: light-dark(#b3d1c7, #343f67);
+  --cqart-rock-2: light-dark(#a7c9bf, #303b62);
+  --cqart-rock-shade: light-dark(#93bcb1, #283256);
+  --cqart-snow: light-dark(#fffdf5, #c1c9e6);
+  --cqart-snow-shade: light-dark(#d9e7e3, #8e98c0);
+  --cqart-glow: light-dark(#f6dcb6, #56629a);
+  --cqart-ice: light-dark(#cdeef0, #8fa3d0);
+  --cqart-ice-lit: light-dark(#ecfaf8, #b0c0e6);
+  --cqart-ice-shade: light-dark(#9fd3da, #6677a8);
+  --cqart-ice-deep: light-dark(#b4e2e7, #7a8fc2);
+  --cqart-crevasse: light-dark(#7dbac4, #55669a);
+  --cqart-floe: light-dark(#f8fdfc, #c4d0ec);
+  --cqart-floe-shade: light-dark(#b5e0e2, #8796c2);
+  --cqart-hill: light-dark(#8dbfab, #2b4258);
+  --cqart-hill-2: light-dark(#7db39f, #263c51);
+  --cqart-woods: light-dark(#2a5c52, #111a30);
+  --cqart-bank: light-dark(#6aa592, #1f3346);
+  --cqart-bank-lit: light-dark(#9dcbb1, #2f4c60);
+  --cqart-sand: light-dark(#f4e3ba, #5f7f90);
+  --cqart-shore: light-dark(#e9e0bf, #4e6a80);
+  --cqart-fir: light-dark(#2f6a5b, #19223f);
+  --cqart-pine: light-dark(#21554e, #121a33);
+  --cqart-needle: light-dark(#4b8a75, #2a4460);
+  --cqart-water-far: light-dark(#c8ede6, #4a8093);
+  --cqart-water: light-dark(#8ad7d3, #2c6478);
+  --cqart-water-deep: light-dark(#4cb0bd, #1e4a60);
+  --cqart-water-shade: light-dark(#2b8794, #15344a);
+  --cqart-reflect: light-dark(#6fc0c0, #1f4a63);
+  --cqart-current: light-dark(#bcece5, #4a8799);
+  --cqart-ripple: light-dark(#f4fdfa, #b4dbe0);
+  --cqart-path: light-dark(#ffe4a6, #f4e7bf);
+  --cqart-stone: light-dark(#dccbaa, #77718a);
+  --cqart-stone-shade: light-dark(#b9a484, #575370);
+  --cqart-stone-line: light-dark(#a08a69, #474360);
+  --cqart-wall: light-dark(#f6e7c8, #8d86a3);
+  --cqart-wall-shade: light-dark(#e3cfa6, #6f6987);
+  --cqart-wood: light-dark(#c98f4c, #8f6c42);
+  --cqart-wood-lit: light-dark(#e2ad69, #a8845a);
+  --cqart-wood-shade: light-dark(#a8743a, #6c5134);
+  --cqart-wood-deep: light-dark(#6e4a22, #3e2b18);
+  --cqart-hollow: light-dark(#5d4630, #c98a3e);
+  --cqart-hollow-deep: light-dark(#45331f, #9b6a2e);
+  --cqart-roof: light-dark(#a9442e, #552c33);
+  --cqart-roof-lit: light-dark(#c9603f, #744048);
+  --cqart-roof-shade: light-dark(#7d3020, #3b1f27);
+  --cqart-trim: light-dark(#fce9c9, #d3bfa6);
+  --cqart-pane: light-dark(#3d7f86, #ffd27a);
+  --cqart-box: light-dark(#4b8a5e, #2c4a40);
+  --cqart-bloom: light-dark(#e2603a, #a8503a);
+  --cqart-lantern: light-dark(#f6e2a8, #ffd27a);
+  --cqart-lamp: light-dark(#ffcf5f, #ffd27a);
+  --cqart-steel: light-dark(#4d4134, #2a2633);
+  --cqart-steel-lit: light-dark(#7d6c58, #6d6a86);
+  --cqart-steel-shade: light-dark(#2f281f, #17151d);
+  --cqart-steel-far: light-dark(#7d8f8a, #6c7298);
+  --cqart-rope: light-dark(#4d4134, #8c8fb3);
+  --cqart-rope-far: light-dark(#6f827c, #6c7298);
+  --cqart-gold: light-dark(#f7b928, #e0a634);
+  --cqart-gold-lit: light-dark(#ffdc6b, #f6cf72);
+  --cqart-gold-shade: light-dark(#df971a, #b98226);
+  --cqart-gold-deep: light-dark(#c47f12, #94661b);
+  --cqart-roof-car: light-dark(#c9482c, #9c3a2c);
+  --cqart-roof-car-lit: light-dark(#e66a45, #b94e3a);
+  --cqart-coral: light-dark(#e2603a, #d6603e);
+  --cqart-coral-lit: light-dark(#f58b5e, #e8845c);
+  --cqart-coral-shade: light-dark(#ba452a, #a2432a);
+  --cqart-cream: light-dark(#fff4da, #efe2c6);
+  --cqart-cream-shade: light-dark(#e4cfa4, #c3b08b);
+  --cqart-glass: light-dark(#2f6670, #ffd27a);
+  --cqart-glass-hi: light-dark(#d9f1ee, #fff4d6);
+  --cqart-glass-far: light-dark(#2f6670, #ffd27a);
+  --cqart-skin: light-dark(#c4855a, #5b3a1e);
+  --cqart-hair: light-dark(#4a2c1b, #4a2e17);
+  --cqart-hat-1: light-dark(#e2603a, #5b3a1e);
+  --cqart-hat-2: light-dark(#fff4da, #5b3a1e);
+  --cqart-band: light-dark(#fff4da, #6b4624);
+  --cqart-coat-1: light-dark(#66b8a6, #4f3219);
+  --cqart-coat-2: light-dark(#e2603a, #4f3219);
+  --cqart-coat-3: light-dark(#8c9bd9, #4f3219);
+  --cqart-scarf: light-dark(#e2603a, #6b4624);
+  --cqart-specs: light-dark(#fff4da, #ffe6a8);
+  --cqart-signal-wait: light-dark(#f0a125, #ffbd4a);
+  --cqart-signal-go: light-dark(#3fb27f, #6fe0a6);
+  --cqart-route: light-dark(#f0a125, #ffbd4a);
+  --cqart-halo: light-dark(#fffaf0, #1c2142);
+  --cqart-find: light-dark(#ea7a2c, #ffe7a6);
+  --cqart-bird: light-dark(#4c6b69, #aab2d6);
+  --cqart-shadow: light-dark(rgb(30 56 54 / 0.15), rgb(6 8 26 / 0.35));
+}
+.s2-d01 .cqart-night,
+.dark .s2-d01 .cqart-day {
+  display: none;
+}
+.dark .s2-d01 .cqart-night {
+  display: inline;
+}
+.s2-d01 .cqart-wheel {
+  transform-origin: 131px 91.6px;
+}
+@keyframes cqart-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes cqart-turn-short {
+  from {
+    rotate: -120deg;
+  }
+}
+@keyframes cqart-coast {
+  14% {
+    rotate: 1.8deg;
+  }
+  52% {
+    rotate: -4.2deg;
+  }
+  68% {
+    rotate: 2.6deg;
+  }
+  82% {
+    rotate: -1.1deg;
+  }
+  92% {
+    rotate: 0.4deg;
+  }
+}
+
+/* The box is reserved from its width before anything paints and shrinks with no minimum. */
+.s2-d01 {
+  position: relative;
+  inline-size: 100%;
+  min-inline-size: 0;
+  aspect-ratio: 520 / 150;
+  contain: layout paint;
+  pointer-events: none;
+}
+.s2-d01 > svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+/* The signals' own layers use visibility, not display, so a theme switch never restarts the warm-up. */
+.s2-d01 .s2-d01-night,
+.dark .s2-d01 .s2-d01-day {
+  visibility: hidden;
+}
+.dark .s2-d01 .s2-d01-night {
+  visibility: visible;
+}
+
+/* Welcome has no plan to carry, and with no confirmed workspace there are no project colours to fly. */
+.s2-d01 svg.cqart.cqart .cqart-scroll,
+.s2-d01[data-workspace="none"]
+  svg.cqart.cqart
+  :is(.cqart-hoist, .cqart-swing > path:has(+ .cqart-hoist)) {
+  display: none;
+}
+
+/* CableArt animates on mount and on every scene change. Here it never does by itself: at 0,4,1 this
+   outranks each animation rule in cableArt.css (at most 0,3,0) and leaves every part at rest. */
+.s2-d01
+  svg.cqart.cqart
+  :is(
+    .cqart-lines,
+    .cqart-sun,
+    .cqart-moon,
+    .cqart-stars,
+    .cqart-flock,
+    .cqart-bird,
+    .cqart-glint,
+    .cqart-ride,
+    .cqart-wheel,
+    .cqart-far,
+    .cqart-far-swing,
+    .cqart-swing,
+    .cqart-pax,
+    .cqart-wave,
+    .cqart-hoist,
+    .cqart-flag,
+    .cqart-scroll,
+    .cqart-run,
+    .cqart-star,
+    .cqart-cheer,
+    .cqart-boom,
+    .cqart-green,
+    .cqart-lit,
+    .cqart-hurrah
+  ) {
+  animation: none;
+}
+
+/* Two cues, each played once on the scene WelcomeArt redraws for it. Reduced motion keeps the still. */
+@media (prefers-reduced-motion: no-preference) {
+  /* A newly confirmed workspace: the cabin glides the last stretch and settles as the bullwheel turns. */
+  .s2-d01[data-cue~="glide"] svg.cqart.cqart .cqart-ride {
+    animation: s2-d01-ride 1.4s cubic-bezier(0.36, 0.04, 0.22, 1) 0.05s backwards;
+  }
+  .s2-d01[data-cue~="glide"] svg.cqart.cqart .cqart-swing {
+    animation: cqart-coast 2s ease-in-out 0.05s;
+  }
+  .s2-d01[data-cue~="glide"] svg.cqart.cqart .cqart-wheel {
+    animation: cqart-turn-short 1.45s cubic-bezier(0.36, 0.04, 0.22, 1) 0.05s backwards;
+  }
+
+  /* Ready: the station's windows warm and the gate's signal turns green, without moving anything. */
+  .s2-d01[data-cue~="warm"] .s2-d01-lit,
+  .s2-d01[data-cue~="warm"] svg.cqart.cqart .cqart-green {
+    animation: cqart-fade 0.6s ease-out 0.05s backwards;
+  }
+}
+
+/* CableArt's "coast": 28px back along the rope, the arrival the Plans scene uses after a project change. */
+@keyframes s2-d01-ride {
+  from {
+    translate: -28px 8.71px;
+  }
+}
+
+/* The recovery screen keeps the picture small above its words. */
+.s2-d01-recovery {
+  inline-size: min(100%, 22rem);
+  margin-block-end: 1.25rem;
+}
+
+/* High contrast keeps the user's own colours: the picture is decorative and its status is in text. */
+@media (forced-colors: active) {
+  .s2-d01,
+  .s2-d01-recovery {
+    display: none;
+  }
+}

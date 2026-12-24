@@ -1,0 +1,853 @@
+/* Voice and diagnostics. */
+@layer components {
+  /* Diagnostics: one answer first, then readings as tables. */
+  .mh-set-diag-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+  }
+  .mh-set-diag-checked {
+    font-size: 0.78125rem;
+    color: var(--contrast-secondary-label);
+    white-space: nowrap;
+  }
+  .mh-set-diag-verdict {
+    display: grid;
+    gap: 2px;
+    padding-top: var(--mh-space-lg);
+    font-size: 0.84375rem;
+    line-height: 1.5;
+  }
+  .mh-set-diag-verdict > p {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 24px;
+    font-size: 0.9375rem;
+    font-weight: 550;
+  }
+  .mh-set-diag-verdict > p[data-state="checking"] {
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-diag-verdict > p > svg {
+    width: 17px;
+    height: 17px;
+    flex: none;
+  }
+  .mh-set-diag-verdict > p[data-state="ok"] > svg {
+    color: var(--ok);
+  }
+  .mh-set-diag-verdict > p[data-state="look"] > svg {
+    color: var(--bad);
+  }
+  .mh-set-diag-verdict li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px 16px;
+    min-height: 36px;
+    padding-inline-start: 25px;
+  }
+  .mh-set-diag-verdict li + li {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-diag-verdict li > span:first-child {
+    flex: 1 1 18rem;
+    min-width: 0;
+    max-width: 72ch;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-diag-facts dd {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+  }
+
+  .mh-set-diag-block {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    padding-block: var(--mh-space-xs) var(--mh-space-sm);
+  }
+  .mh-set-diag-block-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 4px 16px;
+    padding-block: var(--mh-space-xs) 4px;
+  }
+  .mh-set-diag-block-head > div {
+    min-width: 0;
+  }
+  .mh-set-diag-block-head h3 {
+    font-size: 0.84375rem;
+    line-height: 1.4;
+    font-weight: 550;
+  }
+  .mh-set-diag-block-head p {
+    max-width: 72ch;
+    margin-top: 2px;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+
+  .mh-set-table.mh-set-diag-table {
+    table-layout: fixed;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .mh-set-diag-table col[data-kind="figure"] {
+    width: 6.75rem;
+  }
+  .mh-set-diag-table col[data-kind="narrow"] {
+    width: 7rem;
+  }
+  .mh-set-diag-table col[data-kind="wide"] {
+    width: 40%;
+  }
+  .mh-set-diag-table col[data-kind="wide"]:first-child {
+    width: auto;
+  }
+  .mh-set-diag-table col[data-kind="actions"] {
+    width: 9.5rem;
+  }
+  .mh-set-diag-table col[data-kind="trace"] {
+    width: 18rem;
+  }
+  .mh-set-table.mh-set-diag-table tbody th {
+    padding: var(--mh-space-sm) var(--mh-space-xl) var(--mh-space-sm) 0;
+    vertical-align: top;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-table.mh-set-diag-table td {
+    padding-block: var(--mh-space-sm);
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-table.mh-set-diag-table td[data-end]:not([data-actions]) {
+    overflow-wrap: normal;
+  }
+  .mh-set-table.mh-set-diag-table tbody > tr:last-child > :is(th, td) {
+    border-bottom: 0;
+  }
+  .mh-set-table.mh-set-diag-table td[data-actions] {
+    padding-block: 6px;
+  }
+  .mh-set-diag-figure {
+    display: grid;
+  }
+  .mh-set-diag-figure > .mh-set-quiet,
+  .mh-set-diag-name > .mh-set-quiet,
+  .mh-set-diag-process .mh-set-quiet {
+    font-size: 0.75rem;
+    line-height: 1.5;
+  }
+  .mh-set-diag-name {
+    display: grid;
+    min-width: 0;
+  }
+  .mh-set-diag-process {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+  }
+  .mh-set-diag-process > button {
+    margin-top: -2px;
+  }
+  .mh-set-diag-process > span:last-child {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+  /* A quiet button's words line up with the text above it. */
+  .mh-set-diag-rest {
+    margin-inline-start: -9px;
+  }
+  .mh-set-diag-goto {
+    margin-inline: -9px;
+  }
+  .mh-set-diag-leaf {
+    flex: none;
+    width: 24px;
+  }
+  .mh-set-diag-command {
+    display: block;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 24px;
+    overflow: hidden;
+    border-radius: 4px;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 0.71875rem;
+    line-height: 1.5rem;
+    font-weight: 400;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-diag-more {
+    min-height: 24px;
+    margin-block: -3px;
+    border-radius: 4px;
+    text-align: inherit;
+    text-decoration: underline dotted var(--contrast-icon-muted);
+    text-underline-offset: 3px;
+  }
+  .mh-set-diag-trace {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .mh-set-diag-trace > .mh-set-diag-command {
+    flex: 0 1 auto;
+  }
+  .mh-set-diag-trace > button:last-child {
+    flex: none;
+    margin-block: -2px;
+  }
+  .mh-set-diag-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 2px;
+  }
+  .mh-set :is(.mh-set-diag-command, .mh-set-diag-more, .mh-set-diag-tall):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+  /* A long list scrolls on its own with its headings in view. */
+  .mh-set-diag-tall {
+    max-height: min(64vh, 44rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .mh-set-diag-tall thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    border-bottom: 0;
+    background: var(--background);
+    box-shadow: inset 0 -1px var(--mh-line);
+  }
+
+  /* Bars over time, in ink only: the status colors mean something else. */
+  .mh-set-diag-chart {
+    display: grid;
+    gap: 4px;
+    padding-block: var(--mh-space-lg) 4px;
+    min-width: 0;
+  }
+  .mh-set-diag-axis {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-diag-bars {
+    display: flex;
+    align-items: stretch;
+    height: 132px;
+    border-block: 1px solid var(--mh-line);
+  }
+  .mh-set-diag-moment {
+    display: flex;
+    flex: 1;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 1px;
+    min-width: 0;
+    padding-inline: 1px;
+  }
+  .mh-set-diag-moment:hover {
+    background: var(--mh-sunken);
+  }
+  .mh-set-diag-moment > span {
+    flex: 1;
+    max-width: 8px;
+    min-width: 0;
+  }
+  .mh-set-diag-moment[data-stacked] {
+    display: grid;
+    grid-template: 100% / 100%;
+    align-items: end;
+    justify-items: center;
+  }
+  .mh-set-diag-moment[data-stacked] > span {
+    grid-area: 1 / 1;
+    width: 100%;
+    max-width: 12px;
+  }
+  .mh-set-diag-ink[data-ink="solid"] {
+    background: var(--contrast-foreground);
+  }
+  .mh-set-diag-ink[data-ink="soft"] {
+    background: color-mix(in srgb, var(--contrast-foreground) 38%, var(--background));
+  }
+  .mh-set-diag-ink[data-ink="open"] {
+    border: 1px solid var(--contrast-muted-foreground);
+    border-bottom: 0;
+  }
+  .mh-set-diag-chart figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 18px;
+    font-size: 0.75rem;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-diag-chart figcaption > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mh-set-diag-chart figcaption .mh-set-diag-ink {
+    width: 9px;
+    height: 9px;
+  }
+  .mh-set-diag-chart figcaption .mh-set-diag-ink[data-ink="open"] {
+    border-bottom: 1px solid var(--contrast-muted-foreground);
+  }
+
+  .mh-set-diag-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mh-set-diag-field {
+    display: grid;
+    gap: 6px;
+    padding-block: var(--mh-space-lg);
+    border-bottom: 1px solid var(--mh-line);
+  }
+  .mh-set-diag-field-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 16px;
+    font-size: 0.78125rem;
+  }
+  .mh-set-diag-field-head > .mh-set-quiet {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+  }
+  .mh-set-diag-field-head [data-failed] {
+    color: var(--bad);
+  }
+  .mh-set-diag-field-control {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .mh-set-diag-field-control > :first-child {
+    flex: 1;
+    min-width: 0;
+  }
+  :is(.mh-set-diag-field-error, .mh-set-diag-field-note) {
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-diag-field-error {
+    color: var(--bad);
+  }
+  .mh-set-diag-field-note {
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-diag-form-end {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: var(--mh-space-lg);
+    font-size: 0.8125rem;
+  }
+  .mh-set-diag-form-end > p {
+    flex: 1 1 12rem;
+    min-width: 0;
+    color: var(--contrast-muted-foreground);
+  }
+
+  @container settings-scroll (max-width: 940px) {
+    .mh-set-diag-table col[data-kind="figure"] {
+      width: 5.25rem;
+    }
+    .mh-set-diag-table col:is([data-kind="narrow"], [data-kind="actions"]) {
+      width: 6rem;
+    }
+    .mh-set-diag-table col[data-kind="trace"] {
+      width: 11rem;
+    }
+    .mh-set-table.mh-set-diag-table :is(th, td):not(:last-child) {
+      padding-inline-end: 10px;
+    }
+    .mh-set-diag-actions {
+      flex-direction: column;
+      align-items: flex-end;
+    }
+  }
+  @container settings-scroll (max-width: 720px) {
+    .mh-set-diag-tall {
+      max-height: none;
+      overflow: visible;
+    }
+    .mh-set-table.mh-set-diag-table[data-stack] {
+      display: block;
+    }
+    .mh-set-diag-table[data-stack] > colgroup {
+      display: none;
+    }
+    .mh-set-table.mh-set-diag-table[data-stack] td::before {
+      width: 7.5rem;
+    }
+    .mh-set-table.mh-set-diag-table[data-stack] :is(tbody th, td) {
+      flex-wrap: nowrap;
+      padding: 1px 0;
+      text-align: start;
+    }
+    .mh-set-table.mh-set-diag-table[data-stack] tr {
+      padding-block: var(--mh-space-xs);
+    }
+    .mh-set-table.mh-set-diag-table[data-stack] tbody > tr:last-child {
+      border-bottom: 0;
+    }
+    .mh-set-table.mh-set-diag-table[data-stack] :is(tbody th, td) > * {
+      flex: 1;
+      min-width: 0;
+    }
+    .mh-set-diag-table[data-stack] .mh-set-diag-figure {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 10px;
+    }
+    .mh-set-table.mh-set-diag-table[data-stack] td[data-actions]::before {
+      content: none;
+    }
+    .mh-set-diag-table[data-stack] .mh-set-diag-actions {
+      flex-direction: row;
+      margin-inline-start: -8px;
+    }
+  }
+  @container settings-scroll (min-width: 460px) and (max-width: 720px) {
+    .mh-set-table.mh-set-diag-table[data-stack] tr {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 24px;
+    }
+    .mh-set-table.mh-set-diag-table[data-stack] :is(th, td):not([data-end]),
+    .mh-set-table.mh-set-diag-table[data-stack] td[data-actions] {
+      grid-column: 1 / -1;
+    }
+  }
+  @container settings-scroll (max-width: 460px) {
+    .mh-set-facts.mh-set-diag-facts {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+    .mh-set-diag-facts dd {
+      padding-bottom: var(--mh-space-xs);
+    }
+  }
+  @media (forced-colors: active) {
+    .mh-set-diag-ink {
+      forced-color-adjust: none;
+    }
+    .mh-set-diag-ink[data-ink="solid"] {
+      background: CanvasText;
+    }
+    .mh-set-diag-ink[data-ink="soft"] {
+      background: GrayText;
+    }
+    .mh-set-diag-ink[data-ink="open"] {
+      border-color: CanvasText;
+    }
+  }
+
+  /* Voice: what a model is and what it can do, in words on hairlines. */
+  .mh-set-voice-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding-block: var(--mh-space-md);
+  }
+  .mh-set-voice-search {
+    flex: 1 1 14rem;
+    min-width: 0;
+  }
+  .mh-set-group[data-divided] > :is(.mh-set-voice-tools, .mh-set-voice-rest) {
+    border-top: 0;
+  }
+  .mh-set-voice-models > * + * {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-voice-model {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--mh-space-sm) var(--mh-space-2xl);
+    padding-block: var(--mh-space-md);
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-voice-model[data-stacked] {
+    flex-direction: column;
+  }
+  .mh-set-voice-model-body {
+    display: grid;
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    min-width: 0;
+  }
+  .mh-set-voice-model[data-stacked] > .mh-set-voice-model-body {
+    width: 100%;
+  }
+  .mh-set-voice-model-body > p {
+    max-width: 66ch;
+    text-wrap: pretty;
+  }
+  .mh-set-voice-model-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 10px;
+  }
+  .mh-set-voice-model-title :is(h3, h4) {
+    font-size: 0.84375rem;
+    font-weight: 550;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-voice-facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  .mh-set-voice-facts strong {
+    font-weight: 550;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-voice-explained {
+    min-height: 24px;
+    border-radius: 4px;
+    text-decoration: underline dotted var(--contrast-icon-muted);
+    text-underline-offset: 3px;
+  }
+  .mh-set-voice-model-title .mh-set-voice-explained {
+    color: var(--contrast-foreground);
+  }
+  .mh-set .mh-set-voice-explained:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+  .mh-set-voice-model-end {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    max-width: 100%;
+    min-height: 28px;
+  }
+  .mh-set-voice-model-test {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .mh-set-voice-used {
+    padding-inline: 4px;
+    font-weight: 550;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-voice-progress {
+    display: grid;
+    gap: 4px;
+    max-width: 26rem;
+    padding-top: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .mh-set-voice-progress > div {
+    height: 4px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: var(--muted);
+  }
+  .mh-set-voice-progress > div > span {
+    display: block;
+    height: 100%;
+    background: var(--run);
+    transition: width var(--motion-base) var(--ease-out);
+  }
+  /* What a test heard, under the model it tested. */
+  .mh-set-voice-heard {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: var(--mh-space-xs);
+    padding-inline-start: 14px;
+    border-inline-start: 2px solid var(--mh-line);
+    font-size: 0.875rem;
+    line-height: 1.55;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-voice-heard > div {
+    flex: 1;
+    min-width: 0;
+    padding-block: 2px;
+  }
+  .mh-set-voice-rest {
+    margin-inline-start: -9px;
+    padding-block: 2px var(--mh-space-xs);
+  }
+
+  /* A label, its control and one line of help or what is wrong. */
+  .mh-set-voice-form {
+    display: grid;
+    gap: 14px;
+  }
+  .mh-set-voice-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-xs);
+  }
+  :is(.mh-set-group, .mh-set-row) > .mh-set-voice-field {
+    padding-block: var(--mh-space-lg);
+  }
+  .mh-set-voice-add {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+  }
+  .mh-set-voice-note {
+    min-width: 0;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-voice-error {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+    color: var(--bad);
+  }
+  .mh-set-voice-retry {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+  }
+
+  /* Words dictation should know. */
+  .mh-set-voice-words {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    margin-top: var(--mh-space-md);
+  }
+  .mh-set-voice-words > ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+    align-items: start;
+    column-gap: 32px;
+    margin-top: 6px;
+  }
+  .mh-set-voice-words > ul > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 2px;
+    min-height: 34px;
+    padding-block: 4px;
+    border-top: 1px solid var(--mh-line);
+    font-size: 0.8125rem;
+  }
+  .mh-set-voice-words > ul > li > span {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-voice-words b {
+    font-weight: 550;
+  }
+  .mh-set-voice-alias {
+    display: grid;
+    flex-basis: 100%;
+    gap: 6px;
+    padding-bottom: 8px;
+  }
+
+  /* Microphones, the preferred one first. */
+  .mh-set-voice-mics > li + li {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-voice-mic[data-dragging] {
+    position: relative;
+    z-index: 1;
+    background: var(--background);
+    box-shadow: var(--shadow-pop);
+  }
+  .mh-set-voice-mic > .mh-set-item-body > .mh-set-item-title {
+    overflow-wrap: anywhere;
+  }
+  .mh-set-voice-place {
+    flex: none;
+    width: 1rem;
+    font-size: 0.78125rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-voice-mic-end {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+  }
+  .mh-set-voice-grip {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    color: var(--contrast-icon-muted);
+    cursor: grab;
+    touch-action: none;
+  }
+  .mh-set-voice-grip:hover {
+    color: var(--contrast-foreground);
+  }
+  .mh-set-voice-grip:active {
+    cursor: grabbing;
+  }
+  .mh-set-voice-grip > svg {
+    width: 14px;
+    height: 14px;
+  }
+  .mh-set-voice-no-action {
+    width: 24px;
+  }
+  .mh-set-voice-test {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    min-height: 36px;
+    margin-top: var(--mh-space-sm);
+    font-size: 0.78125rem;
+  }
+  .mh-set-voice-test-words {
+    flex: 1;
+    min-width: 0;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-voice-recording {
+    font-weight: 550;
+  }
+  .mh-set-voice-wave {
+    display: flex;
+    width: 6rem;
+    min-width: 0;
+  }
+  .mh-set-voice-time {
+    flex: none;
+    margin-inline-start: auto;
+    font-variant-numeric: tabular-nums;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-voice-range {
+    flex: 1;
+    min-width: 0;
+    height: 4px;
+    border-radius: 2px;
+    appearance: none;
+    cursor: pointer;
+  }
+  .mh-set-voice-range:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 6px;
+  }
+  .mh-set-voice-range::-webkit-slider-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    appearance: none;
+    background: var(--primary);
+  }
+  .mh-set-voice-range::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--primary);
+  }
+
+  @container settings-scroll (max-width: 640px) {
+    .mh-set-voice-model {
+      flex-direction: column;
+    }
+    .mh-set-voice-model-body {
+      width: 100%;
+    }
+    .mh-set-voice-model-end {
+      justify-content: flex-start;
+    }
+    .mh-set-voice-used {
+      padding-inline-start: 0;
+    }
+    .mh-set-voice-search {
+      flex-basis: 100%;
+    }
+  }
+  @container settings-scroll (max-width: 460px) {
+    .mh-set-voice-grip {
+      display: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mh-set-voice-progress > div > span {
+      transition: none;
+    }
+  }
+  @media (forced-colors: active) {
+    .mh-set-voice-progress > div {
+      border: 1px solid CanvasText;
+    }
+    .mh-set-voice-progress > div > span {
+      forced-color-adjust: none;
+      background: Highlight;
+    }
+    .mh-set-voice-range,
+    .mh-set-voice-range::-webkit-slider-thumb {
+      appearance: auto;
+    }
+  }
+}

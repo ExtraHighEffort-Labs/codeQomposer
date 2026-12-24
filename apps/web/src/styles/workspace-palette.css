@@ -1,0 +1,92 @@
+/* Keep the default palette on the root so portaled controls share the pane colors. */
+html:root:not([data-theme-id]) {
+  --background: #fcfbf7;
+  --card: #fffefa;
+  --sidebar: #f6f7f3;
+  --foreground: #192f2a;
+  --muted: #f4f7f2;
+  --muted-foreground: #556b62;
+  --accent: #e1f0e7;
+  --accent-foreground: #165a46;
+  --primary: #185441;
+  --primary-foreground: #fff;
+  --warning-surface: #fff2d9;
+  --warning-foreground: #935418;
+  --border: #dce5dc;
+  --input: #d3dfd5;
+  --error: #ae4b3b;
+
+  &.dark {
+    --background: #17211f;
+    --card: #1e2c28;
+    --sidebar: #192521;
+    --foreground: #e7f2eb;
+    --muted: #1b2825;
+    --muted-foreground: #abc1b7;
+    --accent: #243f36;
+    --accent-foreground: #9cddbf;
+    --primary: #a6e3c6;
+    --primary-foreground: #14392f;
+    --warning-surface: #3c3022;
+    --warning-foreground: #ffcf91;
+    --border: #35463e;
+    --input: #40554c;
+    --error: #fbaa91;
+  }
+
+  --surface-raised: var(--card);
+  --popover: var(--card);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --secondary-label: var(--muted-foreground);
+  --placeholder: var(--muted-foreground);
+  --icon-muted: var(--muted-foreground);
+  --ring: var(--primary);
+  --error-foreground: var(--error);
+  --warning: var(--warning-foreground);
+  --success-foreground: var(--accent-foreground);
+  --sidebar-muted-foreground: var(--muted-foreground);
+  --sidebar-control-surface: var(--card);
+  --sidebar-row-hover: var(--muted);
+  --sidebar-row-active: var(--accent);
+  --sidebar-row-selected: var(--accent);
+  --code-background: var(--muted);
+  --terminal-background: var(--card);
+
+  &:not([data-diff-color-scheme="blue-orange"]) {
+    --diff-addition-foreground: var(--success-foreground);
+    --diff-deletion-foreground: var(--error-foreground);
+  }
+
+  & [data-chat-page] {
+    --cq-paper: var(--background);
+    --cq-line: var(--border);
+  }
+
+  & .cq-conversations {
+    --sidebar: inherit;
+    --cq-paper: var(--sidebar);
+    --cq-ink: var(--foreground);
+    --cq-text: var(--muted-foreground);
+    --cq-line: var(--border);
+    --cq-over: var(--muted);
+    --cq-active: var(--accent);
+    --cq-green: var(--accent-foreground);
+    --cq-amber: var(--warning-foreground);
+    --cq-action: var(--primary);
+    --cq-on-action: var(--primary-foreground);
+  }
+
+  & .mh-set {
+    --background: inherit;
+    --sidebar: inherit;
+    --sidebar-border: inherit;
+    --sidebar-foreground: inherit;
+    --foreground: inherit;
+    --muted-foreground: inherit;
+    --secondary-label: inherit;
+    --set-heading: var(--contrast-foreground);
+    --set-edge: var(--input);
+    --mh-line: var(--contrast-border);
+  }
+}

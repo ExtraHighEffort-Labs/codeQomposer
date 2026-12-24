@@ -1,0 +1,305 @@
+/* Pinned rows and nested connectors use the gap outside a project panel too. */
+.cq-conversations {
+  --postcard-gap: 0.43rem;
+}
+.cq-conversations .cq-postcard-panel {
+  flex: none;
+  min-width: 0;
+  /* The list's own 1px gap makes up the rest. */
+  margin-block-end: calc(var(--postcard-gap) - 1px);
+  color: var(--cq-ink);
+  list-style: none;
+}
+.cq-project-header[data-postcard] {
+  --postcard-corner: 0.57rem;
+  --postcard-fade: linear-gradient(90deg, var(--postcard-wash) 38%, transparent 77%);
+  display: flex;
+  align-items: center;
+  min-block-size: 3.07rem;
+  padding-inline: 2px 6px;
+  border-radius: var(--postcard-corner);
+  background-position:
+    center,
+    right 44%;
+  background-size:
+    100% 100%,
+    auto 115%;
+}
+.cq-project-header[draggable="true"] {
+  cursor: grab;
+}
+.cq-project-header[data-thread-move-over] {
+  outline: 2px solid var(--postcard-ink);
+  outline-offset: -2px;
+}
+.cq-project-header > button {
+  display: grid;
+  place-items: center;
+  min-inline-size: 26px;
+  min-block-size: 26px;
+  border-radius: 0.43rem;
+  color: var(--postcard-ink);
+  cursor: pointer;
+}
+.cq-project-header > button:focus-visible {
+  outline: 2px solid var(--postcard-ink);
+  outline-offset: -2px;
+}
+.cq-project-header > button:hover {
+  background-color: color-mix(in srgb, var(--postcard-ink) 9%, var(--postcard-wash));
+}
+.cq-project-toggle[aria-expanded="true"] svg {
+  rotate: 90deg;
+}
+.cq-project-header .cq-project-overview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: start;
+  justify-content: center;
+  align-self: stretch;
+  /* Lets long lines truncate instead of running under the button that follows. */
+  min-inline-size: 0;
+  padding-block: 4px;
+  padding-inline: 3px 6px;
+  text-align: start;
+}
+.cq-project-header .cq-project-overview:hover {
+  background-color: color-mix(in srgb, var(--postcard-wash) 40%, transparent);
+}
+.cq-project-header .cq-project-overview [data-postcard-line="name"] {
+  max-width: 100%;
+  font:
+    675 1.04rem/1.18 "Figtree",
+    var(--font-sans);
+  letter-spacing: -0.022em;
+}
+.cq-project-header .cq-project-overview [data-postcard-line="about"] {
+  font-size: 0.86rem;
+  line-height: 1.16;
+  color: var(--postcard-text);
+  gap: 4px;
+}
+/* The machine name gives way first. The 20px are its icon and gaps, which stay. */
+.cq-project-header [data-postcard-counts] {
+  flex: none;
+  max-inline-size: calc(100% - 20px);
+}
+.cq-project-header [data-postcard-status] + [data-postcard-status] {
+  margin-inline-start: 4px;
+}
+.cq-project-header .cq-project-more {
+  background: color-mix(in srgb, var(--postcard-wash) 93%, var(--postcard-ink));
+  box-shadow: 0 1px 3px rgb(23 38 26 / 9%);
+}
+.cq-postcard-panel[data-project-active] .cq-project-header {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--postcard-ink) 25%, transparent);
+}
+@media (pointer: coarse) {
+  .cq-project-header > button {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cq-project-toggle svg {
+    transition: rotate 140ms var(--cq-ease);
+  }
+}
+.cq-postcard-panel > ul,
+.cq-postcard-panel ul > li {
+  min-width: 0;
+  list-style: none;
+}
+.cq-postcard-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--postcard-gap);
+  padding-block-start: var(--postcard-gap);
+}
+.cq-postcard-rows:empty {
+  display: none;
+}
+.cq-postcard-rows [data-testid="sidebar-draft-divider"] {
+  display: none;
+}
+.cq-postcard-rows [data-thread-fold],
+.cq-postcard-rows [data-request-toggle] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+.cq-postcard-rows :is([data-thread-fold], [data-request-toggle]):hover {
+  background: color-mix(in srgb, var(--cq-ink) 8%, transparent);
+}
+/* A reply is a click target, so it must stay still when the row actions appear. */
+.cq-conversations
+  .cq-postcard-rows
+  .cq-thread-item:has([data-request-toggle]):has(.cq-thread-tools)
+  .cq-thread-row {
+  padding-inline-end: calc(12px + var(--cq-row-tail));
+}
+.cq-postcard-rows .cq-thread-item:has([data-request-toggle]):has(.cq-thread-tools > :nth-child(2)) {
+  --cq-row-tail: 52px;
+}
+.cq-postcard-rows [data-thread-fold][aria-expanded="true"] svg {
+  rotate: 90deg;
+}
+.cq-conversations .cq-postcard-rows [data-reply-open] {
+  background: color-mix(in srgb, #ffd05e 19%, var(--cq-active));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #d5a340 43%, transparent);
+  border-radius: 0.62rem;
+}
+.cq-conversations .cq-postcard-rows [data-reply-open] :is(.cq-thread-row, [data-postcard-request]) {
+  background: transparent;
+}
+.cq-postcard-rows [data-reply-open] [data-postcard-request] {
+  padding-top: 0;
+}
+.cq-conversations .cq-postcard-rows [data-reply-open] .cq-thread-tools {
+  top: 1.25rem;
+}
+.cq-postcard-selection {
+  display: flex;
+  align-items: center;
+  gap: 0.05rem;
+  padding: 0.25rem;
+  background: var(--cq-active);
+  border: 1px solid var(--cq-line);
+  border-radius: 0.75rem;
+  margin-inline: var(--cq-gap);
+  font-size: 0.88rem;
+}
+
+.cq-postcard-selection button {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  justify-content: center;
+  min-height: 2rem;
+  min-width: 1.8rem;
+  border-radius: 0.46rem;
+  padding-inline: 0.4rem;
+  cursor: pointer;
+  font-weight: 550;
+}
+
+.cq-postcard-selection button:first-child {
+  margin-inline-end: auto;
+}
+
+.cq-postcard-selection button:disabled {
+  color: var(--cq-text);
+  opacity: 0.65;
+  cursor: default;
+}
+
+.cq-postcard-selection button:enabled:hover {
+  background: var(--cq-over);
+}
+
+@container conversations (width < 23.5rem) {
+  .cq-postcard-selection button span {
+    display: none;
+  }
+}
+
+.cq-postcard-status {
+  padding: 0.75rem;
+  text-align: center;
+  color: var(--cq-text);
+  font-size: 0.93rem;
+  line-height: 1.4;
+}
+.cq-postcard-status[data-empty] {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 1.1rem;
+  justify-content: center;
+  align-items: center;
+  padding-block: 2rem;
+}
+.cq-postcard-status[data-empty] + .cq-conversation-list {
+  flex: none;
+}
+.cq-postcard-status strong {
+  display: block;
+  color: var(--cq-ink);
+  margin-bottom: 0.45rem;
+  font:
+    590 1.6rem/1.1 "Newsreader",
+    Georgia,
+    serif;
+  letter-spacing: -0.04em;
+}
+.cq-postcard-status button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.9rem;
+  min-height: 2.4rem;
+  padding: 0.3rem 0.85rem;
+  border: 1px solid var(--cq-line);
+  border-radius: 0.68rem;
+  box-shadow: 0 1px 3px rgb(13 37 37 / 4%);
+  color: var(--cq-ink);
+  background: var(--cq-active);
+  font-weight: 570;
+  cursor: pointer;
+}
+.cq-postcard-status button:hover {
+  background: var(--cq-over);
+}
+.cq-conversations .cq-library-drawers {
+  padding: 0.36rem 0.35rem 0;
+}
+.cq-library-drawers
+  > ul:not(:has([aria-expanded="true"], .cq-thread-item, .cq-library-drawer:nth-child(4))) {
+  display: flex;
+  flex-flow: row wrap;
+  /* Settled's drop placeholder makes its item 1px shorter, so centering would sink its label. */
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.125rem;
+}
+.cq-library-drawers
+  > ul:not(:has([aria-expanded="true"], .cq-thread-item, .cq-library-drawer:nth-child(4)))
+  .cq-drawer-trigger {
+  align-items: center;
+  gap: 0.38rem;
+  min-height: 2.35rem;
+  font-size: 0.89rem;
+  padding: 0.25rem;
+  font-weight: 500;
+}
+.cq-library-drawers
+  > ul:not(:has([aria-expanded="true"], .cq-thread-item, .cq-library-drawer:nth-child(4)))
+  .cq-drawer-trigger
+  :is(svg:last-child, small:empty) {
+  display: none;
+}
+@container conversations (width < 20rem) {
+  .cq-library-drawers > ul:not(:has([aria-expanded="true"])) .cq-drawer-trigger svg:first-child {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cq-postcard-rows [data-thread-fold] svg {
+    transition: rotate 140ms var(--cq-ease);
+  }
+  .cq-postcard-panel,
+  .cq-postcard-status button {
+    transition:
+      border-color 140ms var(--cq-ease),
+      background-color 140ms var(--cq-ease);
+  }
+}
+@media (forced-colors: active) {
+  .cq-postcard-panel[data-project-active] {
+    outline: 2px solid Highlight;
+  }
+}

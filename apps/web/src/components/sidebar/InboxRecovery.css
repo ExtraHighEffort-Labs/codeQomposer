@@ -1,0 +1,320 @@
+/* A stopped run, opened from the Inbox. Sizes are the design's at the default interface, whose root
+   is 14px. Selectors carry two hooks, so they win over the shared letter styles and button resets. */
+[data-inbox-recovery] {
+  container: inbox-recovery / inline-size;
+  color: var(--fi-ink);
+}
+
+[data-inbox-recovery] > [data-part="hero"] {
+  position: relative;
+  isolation: isolate;
+}
+/* The project's picture is behind the words, and lies along the foot where there is no room beside
+   them. InboxArt.css draws it up to max(26cqi, 9rem) tall. */
+[data-inbox-recovery] [data-part="scene"] {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--fi-raised);
+}
+[data-inbox-recovery] [data-part="intro"] {
+  padding: 1.6rem var(--fi-inset) max(26cqi, 9rem);
+  overflow-wrap: anywhere;
+}
+[data-inbox-recovery] [data-part="tag"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.07rem;
+  font-size: 0.93rem;
+  line-height: 1.45;
+  color: color-mix(in oklab, var(--fi-ink) 86%, transparent);
+}
+[data-inbox-recovery] [data-part="tag"] > strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 640;
+  color: color-mix(in oklab, var(--fi-bad) 72%, var(--fi-ink));
+}
+[data-inbox-recovery] .cq-letter-heading {
+  max-width: none;
+  margin-block-start: 0.6rem;
+  font: 600 clamp(2rem, 1.35rem + 1.55cqi, 3.2rem) / 1.12 var(--fi-title);
+  letter-spacing: -0.036em;
+  color: inherit;
+}
+[data-inbox-recovery] .cq-letter-heading[data-long] {
+  font-size: clamp(1.6rem, 1.2rem + 0.9cqi, 2.3rem);
+  line-height: 1.2;
+  letter-spacing: -0.026em;
+}
+[data-inbox-recovery] [data-part="lead"] {
+  max-inline-size: 38.6rem;
+  margin-block-start: 0.72rem;
+  font-size: 1.07rem;
+  line-height: 1.52;
+  text-wrap: pretty;
+  color: color-mix(in oklab, var(--fi-ink) 92%, transparent);
+}
+/* Most leads take two lines, so the buttons stay put when the conversation arrives. */
+[data-inbox-recovery] [data-part="lead"][data-loading] {
+  min-block-size: 2lh;
+}
+[data-inbox-recovery] [data-part="limit"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.43rem;
+  margin-inline-start: 0.3rem;
+  font-size: 0.96rem;
+  font-weight: 560;
+}
+[data-inbox-recovery] [data-part="hero"] .fi-secondary {
+  border-color: color-mix(in oklab, var(--fi-ink) 58%, transparent);
+  background: color-mix(in oklab, var(--fi-well) 58%, transparent);
+}
+[data-inbox-recovery] [data-part="hero"] .fi-secondary:hover {
+  background: color-mix(in oklab, var(--fi-well) 84%, transparent);
+}
+[data-inbox-recovery] button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.76;
+}
+[data-inbox-recovery] .fi-secondary kbd {
+  min-inline-size: 1.34rem;
+  padding: 0.1rem 0.3rem;
+  border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
+  border-radius: 0.34rem;
+  font: 500 0.78rem/1.25 var(--font-mono);
+  text-align: center;
+}
+
+[data-inbox-recovery] > [data-part="body"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1.15rem 4rem;
+  padding: 1.6rem var(--fi-inset) 2rem;
+}
+[data-inbox-recovery] h4 {
+  font: 600 1.43rem/1.25 var(--fi-title);
+  letter-spacing: -0.027em;
+}
+[data-inbox-recovery] [data-part="stop"] > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 1rem;
+}
+[data-inbox-recovery] [data-part="stop"] > p {
+  margin-block-start: 0.6rem;
+  line-height: 1.5;
+  color: var(--fi-sub);
+}
+[data-inbox-recovery] [data-part="stop"] > p + .fi-secondary {
+  margin-block-start: 0.8rem;
+}
+/* Rows hang into the gutter, so their icons line up with the heading. */
+[data-inbox-recovery] ol {
+  margin: 0.5rem -1rem 0;
+}
+[data-inbox-recovery] ol > li {
+  display: flex;
+  align-items: center;
+  gap: 0.86rem;
+  min-block-size: 2.57rem;
+  padding: 0.3rem calc(1rem - 1px);
+  border: 1px solid transparent;
+  border-radius: 0.72rem;
+  font-size: 1.04rem;
+  line-height: 1.4;
+}
+[data-inbox-recovery] ol > li > span {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+[data-inbox-recovery] ol > li > small {
+  flex: none;
+  font-size: 0.93rem;
+}
+[data-inbox-recovery] li[data-state="done"] > svg {
+  color: var(--fi-good);
+}
+[data-inbox-recovery] li[data-state="failed"] > :is(svg, small),
+[data-inbox-recovery] li[data-state="here"] > :is(svg, small) {
+  color: var(--fi-bad);
+}
+[data-inbox-recovery] li[data-state="here"] {
+  min-block-size: 3rem;
+  background: color-mix(in oklab, var(--fi-bad) 14%, var(--fi-paper));
+  font-weight: 630;
+}
+[data-inbox-recovery] li:is([data-state="next"], [data-state="stopped"]) {
+  color: var(--fi-dim);
+}
+[data-inbox-recovery] button[data-part="quiet"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 2.2rem;
+  margin-inline: -0.65rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 0.58rem;
+  font-size: 0.93rem;
+  font-weight: 560;
+  color: var(--fi-sub);
+}
+[data-inbox-recovery] button[data-part="quiet"]:hover {
+  background: color-mix(in srgb, var(--fi-ink) 8%, transparent);
+  color: var(--fi-ink);
+}
+
+[data-inbox-recovery] [data-part="machine"] {
+  display: flex;
+  align-items: center;
+  gap: 0.72rem;
+  min-block-size: 3.3rem;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border: 1px solid var(--fi-edge);
+  border-radius: 0.86rem;
+  background: color-mix(in oklab, var(--fi-card) 60%, var(--fi-paper));
+  font-size: 0.96rem;
+  line-height: 1.45;
+  color: var(--fi-sub);
+}
+[data-inbox-recovery] [data-part="machine"] > svg {
+  color: var(--fi-bad);
+}
+[data-inbox-recovery] [data-part="machine"]:is([data-access="ready"], [data-access="viewOnly"]) {
+  border-color: var(--fi-line);
+}
+[data-inbox-recovery]
+  [data-part="machine"]:is([data-access="ready"], [data-access="viewOnly"])
+  > svg {
+  color: var(--fi-good);
+}
+[data-inbox-recovery] [data-part="machine"][data-access="connecting"] > svg {
+  color: var(--fi-dim);
+}
+[data-inbox-recovery] [data-part="machine"] > p {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+[data-inbox-recovery] [data-part="machine"] strong {
+  margin-inline-end: 0.35rem;
+  font-size: 1rem;
+  font-weight: 650;
+  color: var(--fi-ink);
+}
+[data-inbox-recovery] [data-part="machine"] small {
+  display: block;
+  font-size: 0.9rem;
+  color: var(--fi-dim);
+}
+[data-inbox-recovery] :is([data-part="stop"], [data-part="machine"]) > .fi-secondary {
+  display: inline-flex;
+  flex: none;
+  gap: 0.5rem;
+  min-height: 2.3rem;
+  padding: 0.35rem 0.86rem;
+  border-radius: 0.58rem;
+  font-size: 0.93rem;
+}
+
+[data-inbox-recovery] [data-part="details"] {
+  min-inline-size: 0;
+  padding: 1.2rem 1.43rem 1.3rem;
+  border: 1px solid var(--fi-line);
+  border-radius: 1.14rem;
+  background: var(--fi-card);
+}
+[data-inbox-recovery] [data-part="error"] {
+  max-block-size: 16rem;
+  margin-block-start: 0.5rem;
+  overflow: auto;
+  border-radius: 0.3rem;
+  font-size: 1rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fi-sub);
+  user-select: text;
+}
+[data-inbox-recovery] [data-part="error"]:focus-visible {
+  outline: 2px solid var(--fi-accent);
+  outline-offset: 3px;
+}
+[data-inbox-recovery] [data-part="details"] > ul {
+  display: grid;
+  gap: 0.43rem;
+}
+[data-inbox-recovery] [data-part="error"] + ul {
+  margin-block-start: 1.1rem;
+  padding-block-start: 1.05rem;
+  border-block-start: 1px solid var(--fi-line);
+}
+[data-inbox-recovery] [data-part="details"] li {
+  display: flex;
+  gap: 0.6rem;
+  font-size: 0.96rem;
+  line-height: 1.45;
+}
+[data-inbox-recovery] [data-part="details"] li > svg {
+  block-size: 1lh;
+  color: var(--fi-good);
+}
+
+@container inbox-recovery (inline-size >= 54rem) {
+  [data-inbox-recovery] [data-part="intro"] {
+    padding-block: 2.2rem 2.7rem;
+  }
+  [data-inbox-recovery] [data-part="intro"] > * {
+    max-inline-size: calc(100% - 28rem);
+  }
+  [data-inbox-recovery] [data-part="intro"] > [data-part="lead"] {
+    max-inline-size: min(38.6rem, 100% - 28rem);
+  }
+}
+@container inbox-recovery (inline-size >= 62rem) {
+  [data-inbox-recovery] > [data-part="body"] {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    padding-block-start: 1.9rem;
+  }
+  [data-inbox-recovery] :is([data-part="stop"], [data-part="machine"]) {
+    grid-column: 1;
+  }
+  [data-inbox-recovery] [data-part="details"] {
+    grid-area: 1 / 2 / span 2;
+  }
+  /* What happened to another request takes the second column, and this run's details move over. */
+  [data-inbox-recovery] > [data-part="body"]:has(> [data-part="receipt"]) {
+    grid-template-rows: auto auto 1fr;
+  }
+  [data-inbox-recovery] :has(> [data-part="receipt"]) > [data-part="details"] {
+    grid-area: auto / 1;
+  }
+  [data-inbox-recovery] [data-part="receipt"] {
+    grid-area: 1 / 2 / span 3;
+  }
+}
+@container inbox-recovery (inline-size < 34rem) {
+  [data-inbox-recovery] [data-part="machine"] {
+    flex-wrap: wrap;
+  }
+}
+/* The width at which the shell drops the key hint from the primary button. */
+@media (max-width: 669px) {
+  [data-inbox-recovery] .fi-secondary kbd {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  [data-inbox-recovery]
+    :is([data-part="intro"], [data-part="stop"], [data-part="machine"])
+    button[type="button"] {
+    min-block-size: 44px;
+  }
+}

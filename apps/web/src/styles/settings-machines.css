@@ -1,0 +1,534 @@
+/* Environments, sharing and access. */
+@layer components {
+  /* A machine, a client, a link or an address: an item, with what it opens under it. */
+  .mh-set-machine {
+    container: settings-machine / inline-size;
+    min-width: 0;
+  }
+  .mh-set-machine > .mh-set-item {
+    align-items: flex-start;
+  }
+  .mh-set-machine > .mh-set-item > svg:first-child {
+    margin-top: 2px;
+  }
+  .mh-set-machine .mh-set-item-body {
+    gap: 1px;
+  }
+  .mh-set-machine .mh-set-item-title {
+    flex-wrap: wrap;
+    column-gap: 10px;
+    min-height: 20px;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-machine .mh-set-item-title[data-off] {
+    color: var(--contrast-secondary-label);
+  }
+  /* The controls share a line with the name, whatever is written under it. */
+  .mh-set-machine > .mh-set-item > .mh-set-item-end {
+    min-height: 24px;
+    margin-block: -2px;
+  }
+  .mh-set-machine .mh-set-item-note p {
+    text-wrap: pretty;
+  }
+  .mh-set-machine :is(.mh-set-item-note, .mh-set-item-note p)[data-tone="bad"] {
+    color: var(--bad);
+  }
+  .mh-set-machine .mh-set-item-note[data-tone="you"] {
+    color: var(--you-text);
+  }
+  .mh-set-machine .mh-set-item-note code {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  /* Inside an icon's column, so it lines up with the name above it. */
+  .mh-set-machine-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 2px 0 var(--mh-space-lg) 28px;
+  }
+  @container settings-machine (max-width: 30rem) {
+    /* The controls stay beside the name, and what is written under it takes the whole width. */
+    .mh-set-machine > .mh-set-item {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 1px 12px;
+      align-items: start;
+      > .mh-set-item-body {
+        display: contents;
+        > * {
+          grid-column: 1 / -1;
+        }
+        > .mh-set-item-title {
+          grid-area: 1 / 1;
+        }
+      }
+      > .mh-set-item-end {
+        grid-area: 1 / 2;
+        margin-block: -3px 1px;
+      }
+    }
+    .mh-set-machine > .mh-set-item > svg:first-child ~ .mh-set-item-body > * {
+      grid-column: 2 / -1;
+    }
+    .mh-set-machine > .mh-set-item:has(> svg:first-child) {
+      grid-template-columns: 16px minmax(0, 1fr) auto;
+      > svg:first-child {
+        grid-area: 1 / 1;
+      }
+      > .mh-set-item-body {
+        > .mh-set-item-title {
+          grid-area: 1 / 2;
+        }
+      }
+      > .mh-set-item-end {
+        grid-area: 1 / 3;
+      }
+    }
+    .mh-set-machine-detail {
+      padding-inline-start: 0;
+    }
+  }
+  @container settings-machine (min-width: 19.01rem) and (max-width: 30rem) {
+    /* Four controls can take the whole line, so they wrap before the name loses its room. */
+    .mh-set-machine > .mh-set-item:has(> svg:first-child):has(> .mh-set-item-end > :nth-child(4)) {
+      grid-template-columns: 16px minmax(min(8rem, 33%), 1fr) auto;
+      > .mh-set-item-end {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        row-gap: 4px;
+      }
+    }
+  }
+  @container settings-machine (max-width: 19rem) {
+    .mh-set-machine > .mh-set-item > .mh-set-item-end:has(> :nth-child(3)) {
+      flex-wrap: wrap;
+      grid-area: auto / 1 / auto / -1;
+      margin-block: 2px 0;
+    }
+    .mh-set-machine > .mh-set-item:has(> svg:first-child) > .mh-set-item-end:has(> :nth-child(3)) {
+      grid-column: 2 / -1;
+      grid-row: auto;
+    }
+  }
+
+  /* Where something stands, in a word or a short line. */
+  .mh-set-machine-word {
+    font-size: 0.78125rem;
+    font-weight: 400;
+    color: var(--contrast-secondary-label);
+    overflow-wrap: anywhere;
+  }
+  .mh-set-machine-word[data-tone="ok"] {
+    color: var(--ok);
+  }
+  .mh-set-machine-word[data-tone="bad"] {
+    color: var(--bad);
+  }
+  .mh-set-machine-name {
+    min-width: 0;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+
+  /* Small facts and ways further in, on one line under the notes. */
+  .mh-set-machine-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 14px;
+    min-height: 24px;
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-machine-more {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-height: 24px;
+    border-radius: 4px;
+    font-size: 0.78125rem;
+    color: var(--contrast-muted-foreground);
+    text-decoration: underline;
+    text-decoration-color: var(--mh-line);
+    text-underline-offset: 3px;
+  }
+  .mh-set-machine-more:hover {
+    color: var(--contrast-foreground);
+    text-decoration-color: currentColor;
+  }
+  .mh-set-machine-more > svg {
+    width: 13px;
+    height: 13px;
+    flex: none;
+    transition: rotate var(--motion-turn) var(--ease-out);
+  }
+  .mh-set-machine-more[aria-expanded="true"] > svg {
+    rotate: 90deg;
+  }
+  .mh-set-machine-more:has(> svg) {
+    text-decoration: none;
+  }
+  .mh-set-machine-link {
+    width: fit-content;
+    border-radius: 2px;
+    color: var(--contrast-foreground);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  :is(.mh-set-machine-more, .mh-set-machine-link, .mh-set-machine-grip):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* Routes to a machine, preferred first. */
+  .mh-set-machine-routes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: var(--mh-space-sm);
+  }
+  .mh-set-machine-routes > ol {
+    width: 100%;
+    border-block: 1px solid var(--mh-line);
+  }
+  .mh-set-machine-route {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+    padding-block: var(--mh-space-xs);
+  }
+  .mh-set-machine-route + .mh-set-machine-route {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-machine-route[data-dragging] {
+    position: relative;
+    z-index: 1;
+    background: var(--background);
+    cursor: grabbing;
+  }
+  .mh-set-machine-grip {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin: -2px 0 -2px -5px;
+    border-radius: 4px;
+    color: var(--contrast-icon-muted);
+    cursor: grab;
+    touch-action: none;
+  }
+  .mh-set-machine-grip:hover {
+    color: var(--contrast-foreground);
+  }
+
+  /* What a connection may do, one permission to a line. */
+  .mh-set-machine-grants {
+    padding-block: var(--mh-space-md);
+    font-size: 0.78125rem;
+    line-height: 1.5;
+  }
+  .mh-set-machine-grants > p {
+    padding-bottom: 8px;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-machine-grants > ul {
+    columns: 20rem 2;
+    column-gap: 40px;
+  }
+  .mh-set-machine-grants li {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding-block: 4px;
+    break-inside: avoid;
+  }
+  .mh-set-machine-grants li > :last-child {
+    flex: none;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-machine-detail .mh-set-machine-grants {
+    padding-block: 0;
+  }
+
+  /* Why a machine cannot be reached: each step on the way, then what to try. */
+  .mh-set-machine-diagnosis {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-lg);
+    font-size: 0.78125rem;
+    line-height: 1.5;
+  }
+  .mh-set-machine-diagnosis p {
+    font-weight: 550;
+  }
+  .mh-set-machine-diagnosis .mh-set-facts {
+    padding-block: 0;
+    font-size: 0.78125rem;
+  }
+  .mh-set-machine-hops {
+    display: grid;
+    gap: 3px;
+  }
+  .mh-set-machine-hops > li {
+    display: grid;
+    grid-template-columns: 1.25em minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .mh-set-machine-hops > li > :last-child {
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-machine-hops > li[data-result="ok"] > :first-child {
+    color: var(--ok);
+  }
+  .mh-set-machine-hops > li[data-result="failed"] > :is(:first-child, :last-child) {
+    color: var(--bad);
+  }
+  .mh-set-machine-hops > li[data-result="unchecked"] > :first-child {
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-machine-steps {
+    padding-inline-start: 1.4em;
+    list-style: decimal;
+    color: var(--contrast-muted-foreground);
+  }
+
+  /* Whose access the page shows, under its title. */
+  .mh-set-machine-scope {
+    flex-basis: auto;
+    margin-top: -16px;
+  }
+  @container settings-scroll (max-width: 640px) {
+    .mh-set-machine-scope {
+      margin-top: -12px;
+    }
+  }
+
+  /* Who connects: a named part for links and one for clients. */
+  .mh-set-machine-part {
+    padding-top: var(--mh-space-lg);
+  }
+  .mh-set-machine-part > h3 {
+    padding-bottom: 2px;
+    font-size: 0.78125rem;
+    font-weight: 550;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-machine-part > ul > :not(:first-child),
+  ul.mh-set-indent > :not(:first-child) {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-machine-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    min-height: 38px;
+  }
+  .mh-set-machine-foot:empty {
+    display: none;
+  }
+  .mh-set-machine-foot > .mh-set-fold {
+    flex: 1 1 14rem;
+    width: auto;
+  }
+
+  /* A pairing link opened up: how it is reached, the link itself, and its code to scan. */
+  .mh-set-machine-share {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--mh-space-lg) var(--mh-space-2xl);
+    font-size: 0.78125rem;
+    line-height: 1.5;
+  }
+  .mh-set-machine-share > :first-child {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    flex: 1 1 17rem;
+    gap: var(--mh-space-sm);
+    min-width: 0;
+  }
+  .mh-set-machine-share > .mh-set-item-note {
+    flex: 0 1 14rem;
+  }
+  .mh-set-machine-code {
+    display: block;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--mh-sunken);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+  .mh-set-machine-qr {
+    flex: none;
+    width: fit-content;
+    padding: 8px;
+    border-radius: 8px;
+    background: #fff;
+    forced-color-adjust: none;
+  }
+
+  /* Dialogs: one column, the label above its field, help or what is wrong under it. */
+  .mh-set-machine-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+  }
+  .mh-set-machine-form .mh-set-notice {
+    margin-block: 0;
+  }
+  .mh-set-machine-form .mh-set-facts {
+    padding-block: 0;
+  }
+  .mh-set-machine-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 6px;
+    min-width: 0;
+  }
+  .mh-set-machine-label {
+    font-size: 0.8125rem;
+    font-weight: 550;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-machine-help,
+  .mh-set-machine-problem {
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-machine-problem {
+    color: var(--bad);
+  }
+  .mh-set-machine-problem[data-tone="you"] {
+    color: var(--you-text);
+  }
+  .mh-set-machine-presets {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+  }
+  .mh-set-machine-presets > :is(p, span) {
+    flex: 1 1 10rem;
+    min-width: 0;
+  }
+  .mh-set-machine-choices {
+    border-block: 1px solid var(--mh-line);
+  }
+  ul.mh-set-machine-choices {
+    max-height: 18rem;
+    overflow-y: auto;
+  }
+  .mh-set-machine-choices > :not(:first-child) {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-machine-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+    padding-block: var(--mh-space-xs);
+    cursor: pointer;
+  }
+  .mh-set-machine-choice:has([data-disabled]) {
+    cursor: default;
+  }
+  [role="radiogroup"] > .mh-set-machine-choice {
+    padding-block: 0;
+  }
+  .mh-set-machine-choice > :is([role="checkbox"], [role="radio"]) {
+    flex: none;
+    margin-top: 1px;
+  }
+  .mh-set-machine-choice > span:last-child {
+    display: grid;
+    min-width: 0;
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-machine-choice b {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8125rem;
+    font-weight: 550;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-machine-choice [data-tone="you"] {
+    color: var(--you-text);
+  }
+  .mh-set-machine-choice [data-tone="bad"] {
+    color: var(--bad);
+  }
+
+  @media (pointer: coarse) {
+    .mh-set-machine-more,
+    .mh-set-machine-choice {
+      min-height: 44px;
+    }
+    .mh-set-machine-links {
+      column-gap: 20px;
+    }
+    .mh-set-machine-grip {
+      width: 44px;
+      height: 44px;
+      margin: -10px 0 -10px -14px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mh-set-machine-more > svg {
+      transition: none;
+    }
+  }
+  @media (forced-colors: active) {
+    .mh-set-machine-code {
+      border: 1px solid CanvasText;
+    }
+    .mh-set-machine-route[data-dragging] {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
+    }
+  }
+}
+
+/* Unlayered, so it applies over component utilities: a choice beside a machine reads as its value,
+   as it does in a settings row. */
+.mh-set-machine .mh-set-item-end [data-slot="select-trigger"] {
+  flex: none;
+  width: auto;
+  min-width: min-content;
+  max-width: 100%;
+  margin-inline-end: -8px;
+  padding-inline: 10px;
+  border-color: transparent;
+  background: transparent;
+}
+.mh-set-machine
+  .mh-set-item-end
+  [data-slot="select-trigger"]:is(:hover, [data-popup-open], [data-pressed]) {
+  background: var(--muted);
+}
+.mh-set-machine .mh-set-item-end [data-slot="select-trigger"]:focus-visible {
+  border-color: var(--ring);
+}
+@media (forced-colors: active) {
+  .mh-set-machine .mh-set-item-end [data-slot="select-trigger"] {
+    border-color: ButtonBorder;
+  }
+}

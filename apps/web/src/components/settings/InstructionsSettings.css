@@ -1,0 +1,80 @@
+[data-agent-library] {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+[data-agent-library] :is(strong, label) {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+[data-agent-library] form,
+[data-agent-preview] {
+  display: grid;
+  gap: 6px;
+}
+
+[data-agent-actions] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+[data-agent-cards] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 8px;
+}
+
+[data-agent-cards] button {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  align-content: start;
+  gap: 6px 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  text-align: start;
+  background: var(--card);
+  cursor: pointer;
+}
+
+[data-agent-cards] svg {
+  width: 1rem;
+  height: 1rem;
+  color: var(--primary);
+}
+
+[data-agent-cards] span {
+  grid-column: 1 / -1;
+}
+
+[data-agent-cards] button:hover {
+  background: var(--muted);
+}
+
+[data-agent-cards] button[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--accent);
+}
+
+[data-agent-cards] button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+[data-agent-preview] {
+  border-inline-start: 2px solid var(--primary);
+  padding-inline-start: 12px;
+}
+
+[data-agent-library] [role="alert"] {
+  color: var(--destructive);
+}

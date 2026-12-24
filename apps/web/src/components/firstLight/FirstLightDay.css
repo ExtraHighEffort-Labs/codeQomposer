@@ -1,0 +1,188 @@
+.fl-shell .aa-day {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  forced-color-adjust: none;
+  pointer-events: none;
+}
+
+.fl-shell .aa-day-glints path,
+.fl-shell .aa-day-wake {
+  opacity: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.4;
+}
+
+/* Keep the boats clear of the window controls in the shallow banner.
+   The red sail faces left in a mirrored group. */
+@container fl-shell (max-width: 919px) {
+  .fl-shell .aa-day-frame {
+    transform: translateX(-46px) scale(0.76);
+  }
+
+  .fl-shell[data-step="3"] .aa-day-frame {
+    transform: translateX(52px) scale(0.76);
+  }
+
+  .fl-shell[data-step="4"] .aa-day-frame {
+    transform: translate(-36px, -3px) scale(0.8);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .fl-shell .aa-day-sail {
+    --aa-day-start: -36px;
+    animation: aa-day-arrival 4.4s cubic-bezier(0.24, 0.35, 0.44, 1);
+  }
+
+  .fl-shell[data-step="2"] .aa-day-sail {
+    --aa-day-start: -22px;
+  }
+
+  .fl-shell .aa-day-steamer {
+    --aa-day-start: -29px;
+    animation: aa-day-arrival 4.6s cubic-bezier(0.3, 0.46, 0.52, 1);
+  }
+
+  .fl-shell .aa-day-roll {
+    animation: aa-day-swell 4.2s ease-in-out;
+  }
+
+  .fl-shell .aa-day-steamer .aa-day-roll {
+    animation-duration: 4.6s;
+  }
+
+  .fl-shell .aa-day-wake {
+    animation: aa-day-trail 3.8s ease-out;
+  }
+
+  .fl-shell .aa-day-gulls {
+    transform-origin: 330px 224px;
+    animation: aa-day-glide 4.5s cubic-bezier(0.27, 0.4, 0.48, 1);
+  }
+
+  .fl-shell .aa-day-lens {
+    animation: aa-day-swing 4s ease-in-out;
+  }
+
+  .fl-shell .aa-day-steam {
+    transform-origin: -1px -30px;
+    animation: aa-day-breeze 4.3s ease-in-out;
+  }
+
+  .fl-shell .aa-day-glints path {
+    animation: aa-day-glint 2s ease-in-out 0.15s;
+  }
+
+  .fl-shell .aa-day-glints path:nth-child(2) {
+    animation-delay: 0.85s;
+    animation-direction: reverse;
+  }
+
+  .fl-shell .aa-day-glints path:nth-child(3) {
+    animation-delay: 1.95s;
+  }
+}
+
+@keyframes aa-day-arrival {
+  from {
+    transform: translateX(var(--aa-day-start));
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes aa-day-swell {
+  0% {
+    transform: translateY(0.6px) rotate(-1deg);
+  }
+  21% {
+    transform: translateY(-1.5px) rotate(1.5deg);
+  }
+  49% {
+    transform: translateY(0.8px) rotate(-1.1deg);
+  }
+  76% {
+    transform: translateY(-0.7px) rotate(0.5deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes aa-day-trail {
+  0% {
+    opacity: 0;
+  }
+  26% {
+    opacity: 0.56;
+  }
+  100% {
+    transform: translate(-9px, 1px);
+    opacity: 0;
+  }
+}
+
+@keyframes aa-day-glide {
+  from {
+    transform: translate(-29px, 8px) rotate(-1deg);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes aa-day-swing {
+  0% {
+    transform: rotate(8deg);
+  }
+  29% {
+    transform: rotate(-5deg);
+  }
+  56% {
+    transform: rotate(2.6deg);
+  }
+  80% {
+    transform: rotate(-1deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes aa-day-breeze {
+  0% {
+    transform: rotate(-9deg);
+    opacity: 0.28;
+  }
+  42% {
+    transform: rotate(7deg);
+    opacity: 0.59;
+  }
+  73% {
+    transform: rotate(-3deg);
+    opacity: 0.42;
+  }
+  100% {
+    transform: none;
+    opacity: 0.5;
+  }
+}
+
+@keyframes aa-day-glint {
+  0% {
+    transform: translateX(-5px);
+    opacity: 0;
+  }
+  43% {
+    opacity: 0.78;
+  }
+  100% {
+    transform: translateX(5px);
+    opacity: 0;
+  }
+}

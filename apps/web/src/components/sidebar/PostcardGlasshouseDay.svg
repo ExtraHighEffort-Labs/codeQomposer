@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="84" viewBox="0 0 320 84">
+ <defs>
+  <g id="tree">
+   <path d="M0-61c-25 5-17 43-5 50q5 2 12-4c14-12 11-41-7-46"/>
+   <path fill="currentColor" d="M0-61c18 4 21 34 7 46l-7 5Z" opacity=".58"/>
+   <path fill="none" stroke="#52493b" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M0 0v-49m0 30-9-15m9 10 11-16"/>
+  </g>
+  <g id="twig">
+   <path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4" d="M0 0q3-28-6-50"/>
+   <path fill="currentColor" d="M0-8q.03-10.32 16.4-18.87Q11.67-10.28 0-8m.2-6q-11.45 4.21-21.65-12.5Q-2.84-27.48.2-14M-1-23q-.6-8.55 12.34-16.99Q8.46-25.86-1-23m-1-6q-9.11 2.2-17.81-11.13Q-4.84-39.32-2-29m-1-9q-2.45-7.93 9.26-14.26Q6.26-39.59-3-38m-2-5q-9.24-3.15-7.17-18.67Q-.1-52.91-5-43"/>
+   <path fill="none" stroke="#fff6d8" stroke-linecap="round" stroke-linejoin="round" stroke-width=".5" d="M0-8q6.07-8.18 12.81-14.74M.2-14q-9.19-4.4-16.91-9.77M-1-23q4.48-7.29 9.64-13.27M-2-29q-7.58-3.96-13.91-8.69M-3-38q3.32-6.08 7.23-11.14M-5-43q-3.5-7.36-5.6-14.59" opacity=".42"/>
+  </g>
+  <g id="daisy">
+   <path d="M0 0a3.1 7 0 1 1 0-14A3.1 7 0 1 1 0 0m0 0a3.1 7 40 1 1 9-10.72A3.1 7 40 1 1 0 0m0 0a3.1 7 80 1 1 13.79-2.43A3.1 7 80 1 1 0 0m0 0a3.1 7 120 1 1 12.12 7A3.1 7 120 1 1 0 0m0 0a3.1 7 160 1 1 4.79 13.16A3.1 7 160 1 1 0 0m0 0a3.1 7 200 1 1-4.79 13.16A3.1 7 200 1 1 0 0m0 0a3.1 7 240 1 1-12.12 7A3.1 7 240 1 1 0 0m0 0a3.1 7 280 1 1-13.79-2.43A3.1 7 280 1 1 0 0m0 0a3.1 7 320 1 1-9-10.72A3.1 7 320 1 1 0 0"/>
+   <path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width=".48" d="M0-5v-6m3.21 7.17 3.86-4.6M4.92-.87l5.91-1.04M4.33 2.5l5.2 3m-7.82-.8 2.05 5.64M-1.71 4.7l-2.05 5.64m-.57-7.84-5.2 3m4.61-6.37-5.91-1.04m7.62-1.92-3.86-4.6" opacity=".46"/>
+   <circle r="4.4" fill="currentColor"/>
+   <path fill="none" stroke="#fff6d8" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.1" d="M0-3h.1m2.5 1.5h.1m-.1 3h.1M0 3h.1m-2.7-1.5h.1m-.1-3h.1"/>
+  </g>
+  <g id="pot">
+   <path d="M-5 0H5l3-15H-8Z"/>
+   <rect width="18" height="4" x="-9" y="-17" fill="#cf8050" rx="1"/>
+   <use color="#224f43" href="#twig" transform="rotate(-15 -56.97 -7.5)scale(.28)"/>
+   <use color="#44815b" href="#twig" transform="rotate(35 23.79 -7.5)scale(.25)"/>
+   <use fill="#e55749" color="#e8aa3c" href="#daisy" transform="translate(3 -28)scale(.3333)"/>
+   <use fill="#ffbdba" color="#e55749" href="#daisy" transform="translate(-5 -24)scale(.3333)"/>
+   <use fill="#ffc543" color="#e8aa3c" href="#daisy" transform="translate(6 -21)scale(.2667)"/>
+  </g>
+  <g id="leaves">
+   <path fill="#224f43" d="M0 0q-18-1.51-21.22-30.31Q4.35-19.99 0 0"/>
+   <path fill="#94ae71" d="M0 0q-9.27-18.83 17.49-39.28Q22.52-7.63 0 0"/>
+   <path fill="none" stroke="#fff6d8" stroke-linecap="round" stroke-linejoin="round" stroke-width=".94" d="M0 0q-9.57-11.65-16.58-23.68M0 0q5.88-16.51 13.66-30.69" opacity=".42"/>
+  </g>
+  <g id="poppy">
+   <path d="M0 0q-13-8-7-13 4-4 7-2 10-1 8 7-1 4-8 8m0 0q3.59-14.84 10.2-10.67 5.04 2.56 4.07 6.03 4.04 9.21-4.19 9.78Q5.97 5.42 0 0m0 0q15.22-1.17 13.3 6.4-.88 5.59-4.48 5.74-7.51 6.68-10.59-.97Q-3.31 7.35 0 0m0 0q5.81 14.11-1.98 14.63-5.59.89-6.84-2.49-8.67-5.07-2.35-10.37Q-8.01-.88 0 0m0 0q-11.63 9.89-14.53 2.64-2.57-5.04.26-7.28 2.14-9.81 9.13-5.44Q-1.64-7.89 0 0"/>
+   <path fill="currentColor" d="M0 0q-3-1-5-10 3 2 5 3 3-3 4-3Q2-1 0 0m0 0q.02-3.16 7.97-7.85-.98 3.48-1.31 5.69Q10.44-.24 10.75.71 1.57 1.59 0 0m0 0q3.01-.95 9.92 5.15-3.6.15-5.81.51-.66 4.19-1.47 4.78Q-1.03 1.98 0 0m0 0q1.84 2.57-1.83 11.03-1.25-3.38-2.28-5.37-4.19.67-5 .08Q-2.21-.37 0 0m0 0q-1.88 2.54-11.06 1.67 2.83-2.24 4.4-3.83-1.92-3.78-1.61-4.73Q-.33-2.21 0 0" opacity=".26"/>
+   <path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width=".55" d="m0-1-2-9m2 9 2-11M.95-.31l7.94-4.68M.95-.31l11.08-1.5M.59.81l6.91 6.1M.59.81l4.85 10.07M-.59.81l-3.67 8.46M-.59.81l-8.08 7.72M-.95-.31l-9.18-.88m9.18.88-9.84-5.3" opacity=".6"/>
+   <circle r="4.3" fill="currentColor"/>
+   <path fill="none" stroke="#ffc543" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.56" d="M0-4.7h.1m2.92 1.1h.1M4.63-.82h.1m-.66 3.17h.1M1.61 4.42h.1m-3.32 0h.1m-2.56-2.07h.1m-.66-3.17h.1m1.51-2.78h.1"/>
+  </g>
+  <g id="tulip">
+   <path d="M0 10q-21-7-11-23 5 1 7 6-1-7 5-10 5 2 5 11 4-8 7-5Q17 7 0 10"/>
+   <path fill="currentColor" d="M-11-13q2 6 13 8Q8-4 7 7 0 14-9 5q-6-4-2-18" opacity=".83"/>
+   <path fill="none" stroke="#fff6d8" stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M-8-5Q-4 6 3 7" opacity=".51"/>
+  </g>
+ </defs>
+ <circle cx="247" cy="28" r="23" fill="#ffc94c"/>
+ <path fill="#b4c894" d="M113 78q52-29 101-19 58-24 106-26v51Z"/>
+ <path fill="#6f9b73" d="M92 84q75-20 123-21 53-17 105-9v30Z"/>
+ <use fill="#44815b" color="#224f43" href="#tree" transform="matrix(.72 0 0 .72 193 70)"/>
+ <use fill="#44815b" color="#224f43" href="#tree" transform="matrix(.77 0 0 .77 286 69)"/>
+ <path fill="#dbebd7" d="M199 69V38l23-21h33l22 21v32Z" opacity=".9"/>
+ <use fill="#44815b" color="#224f43" href="#tree" transform="matrix(.55 0 0 .55 262 67)"/>
+ <use fill="#bd6541" href="#pot" transform="matrix(.6 0 0 .6 207 61)"/>
+ <use fill="#bd6541" href="#pot" transform="matrix(.8 0 0 .8 245 67)"/>
+ <use fill="#bd6541" href="#pot" transform="matrix(.62 0 0 .62 227 67)"/>
+ <path fill="none" stroke="#467d71" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M199 69V38l23-21h33l22 21v32Zm0-31h78m-55-21 20 21v31m-20-52v21m-14 0v31m26-31v31m16-31v31m17-31v31m-8-31v31m-37-31v31m-23-17h78m-42-35 21 21m-11-21 21 21"/>
+ <path fill="#477f58" d="M0 84q154-22 217-16t103 0v16Z"/>
+ <use href="#leaves" transform="matrix(.33 0 0 .33 135 91)"/>
+ <use fill="#fff6d8" color="#e8aa3c" href="#daisy" transform="translate(135 78.79)scale(.286)"/>
+ <use href="#leaves" transform="matrix(.46 0 0 .46 147 91)"/>
+ <use fill="#e55749" color="#e8aa3c" href="#poppy" transform="translate(147 73.98)scale(.3987)"/>
+ <use href="#leaves" transform="matrix(.59 0 0 .59 159 91)"/>
+ <use fill="#ffbdba" color="#e8aa3c" href="#tulip" transform="translate(159 69.17)scale(.5113)"/>
+ <use href="#leaves" transform="matrix(.33 0 0 .33 171 91)"/>
+ <use fill="#ffc543" color="#e8aa3c" href="#daisy" transform="translate(171 78.79)scale(.286)"/>
+ <use href="#leaves" transform="matrix(.46 0 0 .46 183 91)"/>
+ <use fill="#fff6d8" color="#e8aa3c" href="#poppy" transform="translate(183 73.98)scale(.3987)"/>
+ <use href="#leaves" transform="matrix(.59 0 0 .59 195 91)"/>
+ <use fill="#e55749" color="#e8aa3c" href="#tulip" transform="translate(195 69.17)scale(.5113)"/>
+ <use href="#leaves" transform="matrix(.33 0 0 .33 207 91)"/>
+ <use fill="#ffbdba" color="#e8aa3c" href="#daisy" transform="translate(207 78.79)scale(.286)"/>
+ <use href="#leaves" transform="matrix(.46 0 0 .46 219 91)"/>
+ <use fill="#ffc543" color="#e8aa3c" href="#poppy" transform="translate(219 73.98)scale(.3987)"/>
+ <use href="#leaves" transform="matrix(.59 0 0 .59 231 91)"/>
+ <use fill="#fff6d8" color="#e8aa3c" href="#tulip" transform="translate(231 69.17)scale(.5113)"/>
+ <use href="#leaves" transform="matrix(.33 0 0 .33 243 91)"/>
+ <use fill="#e55749" color="#e8aa3c" href="#daisy" transform="translate(243 78.79)scale(.286)"/>
+ <use href="#leaves" transform="matrix(.46 0 0 .46 255 91)"/>
+ <use fill="#ffbdba" color="#e8aa3c" href="#poppy" transform="translate(255 73.98)scale(.3987)"/>
+ <use href="#leaves" transform="matrix(.59 0 0 .59 267 91)"/>
+ <use fill="#ffc543" color="#e8aa3c" href="#tulip" transform="translate(267 69.17)scale(.5113)"/>
+ <use href="#leaves" transform="matrix(.33 0 0 .33 279 91)"/>
+ <use fill="#fff6d8" color="#e8aa3c" href="#daisy" transform="translate(279 78.79)scale(.286)"/>
+ <use href="#leaves" transform="matrix(.46 0 0 .46 291 91)"/>
+ <use fill="#e55749" color="#e8aa3c" href="#poppy" transform="translate(291 73.98)scale(.3987)"/>
+ <use href="#leaves" transform="matrix(.59 0 0 .59 303 91)"/>
+ <use fill="#ffbdba" color="#e8aa3c" href="#tulip" transform="translate(303 69.17)scale(.5113)"/>
+ <use href="#leaves" transform="matrix(.33 0 0 .33 315 91)"/>
+ <use fill="#ffc543" color="#e8aa3c" href="#daisy" transform="translate(315 78.79)scale(.286)"/>
+ <use href="#leaves" transform="matrix(.46 0 0 .46 327 91)"/>
+ <use fill="#fff6d8" color="#e8aa3c" href="#poppy" transform="translate(327 73.98)scale(.3987)"/>
+ <path fill="none" stroke="#224f43" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.18" d="M167 20q4-1 6 2 0-4 6-5m2-2q3-1 5 1 1-3 5-3"/>
+</svg>

@@ -1,0 +1,30 @@
+[data-chat-column]:has(> [data-feedback-overlay]) {
+  position: relative;
+  isolation: isolate;
+}
+[data-feedback-overlay] {
+  position: absolute;
+  inset: 0;
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+}
+[data-feedback-stacked] {
+  position: relative;
+  min-block-size: 0;
+  flex: 1;
+}
+[data-feedback-overlay] > [data-feedback-notes] {
+  padding: 10px 12px 0;
+  overflow-y: auto;
+  max-block-size: 51%;
+  overscroll-behavior: contain;
+}
+[data-feedback-warning] {
+  font-size: 0.875rem;
+  padding: 0.5rem;
+  color: var(--destructive);
+}

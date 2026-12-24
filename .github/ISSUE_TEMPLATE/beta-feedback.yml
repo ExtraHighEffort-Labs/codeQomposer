@@ -1,0 +1,48 @@
+name: Windows beta feedback
+description: Tell us where the workflow surprised you, even if nothing crashed.
+title: "[Beta] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is public. Exclude credentials, raw logs, private paths, real prompts and unedited screenshots.
+        [Report a security concern privately](https://github.com/ExtraHighEffort-Labs/codeQomposer/security/advisories/new).
+  - type: input
+    id: app
+    attributes:
+      label: codeQomposer version and Windows version
+      placeholder: App version from About, Windows 11 x64
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and permission mode
+      placeholder: Codex, Supervised, or no agent yet
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where were you?
+      options:
+        - Download or install
+        - First launch or agent setup
+        - Finding a waiting chat
+        - Answering or approving
+        - Reviewing changes or tests
+        - Settling or resuming
+        - Interactive example on the website
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: What happened?
+      description: Which step did you try, what did you expect and what did you see? A short example using Setlist helps.
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: What was the first thing you had to guess?
+      placeholder: I went looking for the settled chat under Working.

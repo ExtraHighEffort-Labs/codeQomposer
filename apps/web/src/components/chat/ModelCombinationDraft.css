@@ -1,0 +1,163 @@
+[data-cq-combine] {
+  --pin: #ff9f5e;
+  --tint: color-mix(in srgb, var(--pin) 10%, transparent);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+  border: 1px solid color-mix(in srgb, var(--pin) 72%, var(--border));
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--card);
+  color: var(--card-foreground);
+  box-shadow: 0 3px 14px #0001;
+  font-size: 12px;
+  & header,
+  & footer,
+  & header b,
+  & [data-model-note],
+  & [data-model-note] > button:first-child,
+  & [data-cq-combine-parts],
+  & [data-cq-combine-choices] label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  & header,
+  & footer,
+  & [data-cq-combine-parts] {
+    padding: 8px 10px;
+    flex-wrap: wrap;
+  }
+  & header {
+    background: var(--tint);
+    padding-block: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  & header b {
+    background: var(--foreground);
+    color: var(--background);
+    text-transform: uppercase;
+    font-size: 10px;
+    border-radius: 5px;
+    padding: 2px 6px;
+    margin-left: auto;
+  }
+  & header span,
+  & footer span,
+  & p {
+    color: var(--muted-foreground);
+    font-size: 11px;
+  }
+  & footer {
+    justify-content: space-between;
+  }
+  & [data-cq-combine-body] {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  & [data-model-note] {
+    padding: 7px 6px 7px 11px;
+    border-bottom: 1px solid var(--border);
+  }
+  & [data-selected="true"] {
+    background: var(--tint);
+    box-shadow: inset 3px 0 var(--pin);
+  }
+  & [data-model-note] > button:first-child {
+    cursor: pointer;
+  }
+  & [data-model-note] b {
+    display: grid;
+    place-items: center;
+    min-width: 21px;
+    height: 21px;
+    border-radius: 99px;
+    background: var(--pin);
+    color: #25170e;
+    border: 2px solid var(--card);
+    outline: 1px solid var(--pin);
+    font-size: 11px;
+  }
+  & [data-cq-combine-crop] {
+    width: 64px;
+    height: 40px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+  }
+  & [data-model-note] label {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 11px;
+  }
+  & code {
+    background: var(--muted);
+    border-radius: 4px;
+    padding: 1px 4px;
+  }
+  & textarea {
+    display: block;
+    width: 100%;
+    font-size: 13px;
+    line-height: 1.45;
+    resize: vertical;
+    field-sizing: content;
+    max-height: 15rem;
+    min-height: 1.5em;
+    padding: 2px;
+    background: transparent;
+  }
+  & textarea:focus-visible {
+    outline: 1px solid var(--ring);
+    outline-offset: -1px;
+  }
+  & [data-cq-combine-body] > textarea,
+  & p {
+    padding: 8px 12px;
+  }
+  & [data-cq-combine-body] > textarea {
+    min-height: 4.25em;
+  }
+  & [data-cq-combine-parts] {
+    gap: 5px;
+    border-bottom: 1px solid var(--border);
+  }
+  & [data-cq-combine-parts] button:not([data-slot]) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--muted);
+    min-height: 24px;
+    border-radius: 6px;
+    padding-inline: 6px;
+    font-size: 11px;
+    max-width: 100%;
+    cursor: pointer;
+  }
+  & [data-cq-combine-parts] span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & [data-cq-combine-choices] {
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  & [data-cq-combine-choices] label {
+    min-height: 28px;
+    overflow-wrap: anywhere;
+  }
+  & select {
+    margin-left: auto;
+    max-width: 50%;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 3px;
+  }
+}

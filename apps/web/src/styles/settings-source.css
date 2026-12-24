@@ -1,0 +1,189 @@
+/* Source control, issue trackers, commits and pull requests. */
+@layer components {
+  /* A host or a tracker: one line, its switch, and what opens under it. */
+  .mh-set-source-row .mh-set-item-note {
+    max-width: 66ch;
+    text-wrap: pretty;
+  }
+  .mh-set-source-row > svg {
+    flex: none;
+  }
+  .mh-set-source-row[data-quiet] > svg {
+    opacity: 0.75;
+  }
+  .mh-set-source-row[data-quiet] .mh-set-item-title {
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-source-others {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-source-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mh-space-2xl);
+    padding: var(--mh-space-xs) 0 var(--mh-space-xl) 30px;
+    border-radius: 4px;
+    outline: none;
+  }
+  .mh-set-source-panel:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+
+  /* One way to sign in, inside an open host. */
+  .mh-set-source-part,
+  .mh-set-source-fieldset {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+  .mh-set-source-fieldset {
+    gap: var(--mh-space-md);
+  }
+  .mh-set-source-note + .mh-set-source-fieldset {
+    margin-top: var(--mh-space-sm);
+  }
+  .mh-set-source-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 26px;
+  }
+  .mh-set-source-head h4 {
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  .mh-set-source-note,
+  .mh-set-source-help,
+  .mh-set-source-error {
+    max-width: 66ch;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-source-error {
+    color: var(--bad);
+  }
+  .mh-set-source-aside {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    color: var(--contrast-muted-foreground);
+    overflow-wrap: anywhere;
+  }
+  .mh-set-source-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    max-width: none;
+  }
+  .mh-set-source-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 13rem) minmax(0, 1fr);
+    gap: var(--mh-space-md) var(--mh-space-xl);
+  }
+  .mh-set-source-field {
+    display: grid;
+    align-content: start;
+    gap: 5px;
+    min-width: 0;
+    max-width: 32rem;
+  }
+  :is(.mh-set-source-field, .mh-set-source-words) > label {
+    font-size: 0.78125rem;
+    font-weight: 550;
+  }
+  .mh-set-source-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+
+  .mh-set-source-code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--mh-sunken);
+    font-family: var(--font-mono);
+    font-size: 0.71875rem;
+    color: var(--contrast-foreground);
+    overflow-wrap: anywhere;
+    box-decoration-break: clone;
+  }
+  .mh-set-source-link {
+    color: var(--contrast-foreground);
+    text-decoration: underline;
+    text-decoration-color: var(--contrast-secondary-label);
+    text-underline-offset: 3px;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-source-link:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+  .mh-set-source-code-step {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    padding: var(--mh-space-sm) var(--mh-space-md);
+    border-radius: 8px;
+    background: var(--mh-sunken);
+  }
+  .mh-set-source-code-step > p {
+    flex-basis: 100%;
+  }
+  .mh-set-source-device {
+    font-family: var(--font-mono);
+    font-size: 1.25rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+  }
+  .mh-set-source-words {
+    display: grid;
+    gap: 6px;
+    max-width: 42rem;
+    margin-top: var(--mh-space-md);
+    padding-bottom: 8px;
+  }
+  .mh-set-source-words > button {
+    justify-self: start;
+  }
+
+  @container settings-scroll (max-width: 640px) {
+    .mh-set-source-row {
+      flex-wrap: wrap;
+      row-gap: 2px;
+    }
+    .mh-set-source-row > .mh-set-item-body {
+      display: contents;
+    }
+    .mh-set-source-row .mh-set-item-title {
+      flex: 1 1 6rem;
+    }
+    .mh-set-source-row .mh-set-item-note {
+      order: 1;
+      flex: 1 0 100%;
+    }
+    .mh-set-source-panel {
+      padding-inline-start: 0;
+    }
+    .mh-set-source-fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .mh-set-source-choice {
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+    .mh-set-source-choice > .mh-set-item-end {
+      flex-basis: 100%;
+    }
+  }
+}

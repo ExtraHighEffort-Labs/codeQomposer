@@ -1,0 +1,45 @@
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: #faf7ef;
+}
+body {
+  font-family: "Segoe UI", sans-serif;
+  color: #193732;
+}
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+button:not(:disabled) {
+  cursor: pointer;
+}
+.fl-shell::before {
+  position: absolute;
+  inset: 0 138px auto 0;
+  height: 32px;
+  z-index: 2;
+  content: "";
+  -webkit-app-region: drag;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+[role="alert"][data-install-error] {
+  position: absolute;
+  bottom: 102px;
+  right: 5%;
+  max-width: 48%;
+  padding: 12px;
+  border-radius: 6px;
+  color: #9f4329;
+  background-color: #fff3ec;
+}

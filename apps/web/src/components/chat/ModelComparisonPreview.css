@@ -1,0 +1,285 @@
+[data-model-panel] {
+  --line: #ffffff24;
+  --peach: #ffa867;
+  color-scheme: dark;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  background: #1b1c22;
+  color: #faf5ed;
+  padding: 8px 10px 10px;
+  gap: 8px;
+  font: 500 12px/1.35 var(--font-sans, sans-serif);
+  container-type: inline-size;
+}
+[data-model-tools],
+[data-model-switch],
+[data-model-modes],
+[data-model-foot] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+[data-model-tools],
+[data-model-foot] {
+  flex-wrap: wrap;
+}
+@media (width >= 790px) {
+  /* The row shares the window's top edge with the system's own window buttons. */
+  [data-model-tools] {
+    padding-inline-end: max(0px, var(--workspace-native-controls-inset) - 10px);
+  }
+}
+[data-model-tools] button,
+[data-model-foot] button,
+[data-model-empty] button,
+[data-model-head] button,
+[data-model-tools] select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 4px 8px;
+  white-space: nowrap;
+  font-weight: 550;
+  max-width: 100%;
+  background: #202129;
+  color: inherit;
+}
+[data-model-tools] select {
+  max-width: 190px;
+}
+[data-model-head] button {
+  min-height: 24px;
+  padding: 1px 7px;
+  border-radius: 7px;
+}
+[data-model-tools] svg,
+[data-model-head] button svg,
+[data-model-foot] svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+[data-model-tools] button:hover:enabled,
+[data-model-head] button:hover:enabled,
+[data-model-foot] button:hover:enabled,
+[data-model-empty] button:hover {
+  background: #393a40;
+}
+[data-model-tools] button:disabled,
+[data-model-head] button:disabled,
+[data-model-foot] button:disabled {
+  opacity: 0.45;
+}
+[data-model-switch],
+[data-model-modes] {
+  gap: 1px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  padding: 1px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+[data-model-switch] {
+  flex: 1 1 auto;
+  max-width: 100%;
+  background: #111216;
+}
+[data-model-switch] button,
+[data-model-modes] button {
+  min-height: 26px;
+  border: none;
+  background: transparent;
+  max-width: none;
+}
+[data-model-switch] kbd {
+  border: 1px solid #8886;
+  border-radius: 3px;
+  font-size: 10px;
+  padding: 0 3px;
+}
+[data-model-tools] button[aria-pressed="true"] {
+  background: #44464f;
+  color: white;
+}
+[data-model-switch] button[aria-pressed="true"],
+[data-model-switch] button[aria-pressed="true"]:hover:enabled {
+  background: #f4eee4;
+  color: #16171a;
+}
+[data-model-switch] button[aria-pressed="false"] svg {
+  color: inherit;
+}
+[data-model-switch] button[aria-pressed="true"] svg {
+  color: #222;
+}
+[data-model-stage] {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 4px;
+  isolation: isolate;
+  background: #13141a;
+  border-radius: 11px;
+  box-shadow:
+    0 0 0 1px #09090c,
+    0 6px 18px #0002;
+  overflow: hidden;
+}
+[data-model-cell] {
+  container-type: size;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+[data-model-stage]:not([data-slider]) [data-model-cell] {
+  padding: 12px;
+}
+[data-model-frame] {
+  position: relative;
+}
+[data-model-frame] img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+[data-model-empty] {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 12px;
+  color: #cbcbd1;
+  overflow-wrap: anywhere;
+}
+[data-model-stage][data-slider] [data-model-pane] {
+  position: absolute;
+  inset: 0;
+}
+[data-model-divider] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  background: white;
+  box-shadow: 0 0 5px #0006;
+}
+[data-model-divider] svg {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  border-radius: 50%;
+  background: #fffaf2;
+  color: #202129;
+  box-shadow: 0 3px 12px #0004;
+}
+[data-model-stage] input[type="range"] {
+  position: absolute;
+  inset: calc(50% - 21px) -17px auto;
+  appearance: none;
+  width: calc(100% + 34px);
+  height: 42px;
+  background: transparent;
+  cursor: ew-resize;
+  direction: ltr;
+  margin: 0;
+}
+[data-model-stage] input::-webkit-slider-thumb {
+  appearance: none;
+  width: 34px;
+  height: 34px;
+  background: transparent;
+}
+[data-model-stage] input::-moz-range-thumb {
+  width: 34px;
+  height: 34px;
+  background: transparent;
+  border: 0;
+}
+[data-model-stage] input:focus-visible {
+  outline: 2px solid var(--peach);
+  outline-offset: -2px;
+}
+[data-model-foot] button:first-child {
+  margin-right: auto;
+  background: #14151b;
+  max-width: 48%;
+}
+[data-model-foot] button,
+[data-model-foot] span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-model-foot] [data-model-pick],
+[data-model-foot] [data-model-pick]:hover:enabled {
+  background: var(--peach);
+  color: #171411;
+  font-weight: 650;
+}
+[data-model-place] {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+}
+[data-model-place] span[aria-hidden],
+[data-model-pin] {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  background: var(--peach);
+  color: #18191c;
+  font-weight: 700;
+  border: 2px solid white;
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  box-shadow: 0 2px 9px #0005;
+}
+[data-model-place]:not(:focus-visible) span[aria-hidden] {
+  display: none;
+}
+[data-model-pin][aria-pressed="true"] {
+  box-shadow:
+    0 0 0 5px #ffa86770,
+    0 3px 12px #0005;
+  z-index: 1;
+}
+@container (width < 900px) {
+  [data-model-switch] {
+    flex-basis: 100%;
+  }
+  [data-model-modes]:last-child {
+    margin-left: auto;
+  }
+}
+@container (width < 710px) {
+  [data-model-foot] button:first-child {
+    max-width: 100%;
+  }
+}
+@container (width < 430px) {
+  [data-model-modes] {
+    margin: 0;
+  }
+  [data-model-tools],
+  [data-model-foot] {
+    gap: 4px;
+  }
+}

@@ -1,0 +1,183 @@
+.cq-live-send-tools {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  padding-inline-start: 9px;
+  border-inline-start: 1px solid var(--rq-edge);
+}
+.cq-live-send-tools svg {
+  flex: none;
+  stroke-width: 1.8;
+}
+.cq-live-send-tools .mh-send:not([data-stop]) {
+  margin-inline-start: 4px;
+  width: 33px;
+  min-width: 33px;
+  height: 33px;
+  border-radius: 50%;
+}
+.cq-live-send-tools .mh-send:not([data-stop]),
+.mh-send[data-resume]:enabled,
+.cq-live-confirm footer button:last-child {
+  background: var(--rq-green);
+  color: var(--rq-on-green);
+}
+.cq-live-send-tools .mh-send:not([data-stop]):enabled:hover,
+.mh-send[data-resume]:enabled:hover,
+.cq-live-confirm footer button:last-child:enabled:hover {
+  background: color-mix(in srgb, var(--rq-green) 90%, var(--rq-ink));
+}
+.cq-live-send-tools .mh-send:not([data-stop]):disabled {
+  color: var(--rq-sub);
+  background: var(--rq-hover);
+  opacity: 1;
+}
+.mh-send.cq-live-stop {
+  min-width: 29px;
+  width: 29px;
+  height: 29px;
+  border-radius: 50%;
+  color: var(--rq-ink);
+  background: var(--rq-hover);
+}
+.mh-send.cq-live-stop:enabled:hover {
+  color: var(--destructive);
+  background: var(--rq-hover);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--destructive) 20%, transparent);
+}
+.mh-send.cq-live-stop:disabled {
+  opacity: 0.55;
+}
+.cq-live-confirm button:enabled:hover {
+  background: var(--rq-hover);
+  color: var(--rq-ink);
+}
+.cq-live-confirm button:focus-visible,
+.cq-live-send-tools .mh-send:focus-visible,
+.mh-send.cq-live-stop:focus-visible {
+  outline: 2px solid var(--rq-accent);
+  outline-offset: 2px;
+}
+.cq-live-confirm {
+  color: var(--rq-ink);
+  background: var(--rq-sheet);
+  border: 1px solid var(--rq-edge);
+  outline: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-app-region: no-drag;
+  overflow-wrap: anywhere;
+}
+.cq-live-backdrop,
+.cq-live-confirm-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+}
+.cq-live-backdrop {
+  background: #0d1c2440;
+  backdrop-filter: blur(3px);
+}
+.cq-live-confirm-viewport {
+  display: grid;
+  place-items: center;
+  padding: 14px;
+}
+.cq-live-confirm {
+  position: relative;
+  width: min(450px, calc(100vw - 28px));
+  max-height: min(91dvh, calc(100dvh - 28px));
+  border-radius: 21px;
+  padding: var(--mh-space-2xl);
+  box-shadow: 0 16px 66px #090e1233;
+}
+.cq-live-confirm h2 {
+  font: 610 2rem/1.09 var(--rq-serif);
+  padding-inline-end: 26px;
+  letter-spacing: -0.04em;
+}
+.cq-live-confirm p {
+  margin: 8px 0 var(--mh-space-lg);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--rq-sub);
+}
+.cq-live-confirm footer {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.cq-live-confirm button {
+  border-radius: 10px;
+  padding: 7px 11px;
+  min-height: 34px;
+  font-size: 0.84375rem;
+  font-weight: 585;
+  color: var(--rq-sub);
+}
+.cq-live-confirm .cq-live-confirm-x {
+  position: absolute;
+  inset-inline-end: 12px;
+  top: 12px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 8px;
+}
+@container composer-surface (width < 600px) {
+  .cq-live-send-tools {
+    padding-inline-start: 6px;
+  }
+  .cq-live-send-tools .cq-live-stop {
+    min-width: 25px;
+    width: 25px;
+    height: 25px;
+  }
+  .cq-live-send-tools .mh-send:not([data-stop]) {
+    width: 29px;
+    min-width: 29px;
+    height: 29px;
+    margin-inline-start: 1px;
+  }
+}
+@container composer-surface (width < 460px) {
+  .mh-composer-footer:has(.cq-live-send-tools)
+    [data-chat-provider-model-picker]:has([data-chat-provider-model-picker-icon])
+    :is(
+      [data-chat-provider-model-picker-label],
+      [data-chat-provider-model-picker-agent],
+      [data-composer-control-chevron]
+    ) {
+    display: none;
+  }
+  .mh-composer-footer:has(.cq-live-send-tools) {
+    gap: 3px;
+  }
+  .mh-composer-footer:has(.cq-live-send-tools) .mh-mode-switch button {
+    padding-inline: 7px;
+    font-size: 0.75rem;
+  }
+  .mh-composer-footer:has(.cq-live-send-tools) [data-chat-composer-actions="right"] {
+    gap: 3px;
+  }
+}
+@container composer-surface (width < 365px) {
+  .cq-live-send-tools {
+    padding-inline-start: 3px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cq-live-send-tools .mh-send,
+  .mh-send.cq-live-stop,
+  .cq-live-confirm button {
+    transition:
+      background-color 0.17s,
+      color 0.17s,
+      box-shadow 0.2s;
+  }
+}

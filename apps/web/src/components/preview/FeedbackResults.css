@@ -1,0 +1,203 @@
+/* Per-pin review of a feedback run, above the run's version card. Sizes are the phase 2.3 C
+   board's at the 14px interface. Ink numbers, apricot marks, green approval; surfaces follow the
+   theme. Rules reach only this file's parts. */
+[data-feedback-results=""] {
+  --fr-line: color-mix(in oklab, var(--foreground) 10%, var(--background));
+  --fr-edge: color-mix(
+    in srgb,
+    var(--fr-line),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
+  --fr-apricot: #f2a26b;
+  --fr-ok: var(--ok);
+  container: feedback-results / inline-size;
+  max-inline-size: 32rem;
+  min-inline-size: 0;
+  margin-block: 12px 0;
+  color: var(--contrast-foreground);
+}
+
+[data-feedback-results="head"] {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-block-end: 6px;
+  padding-inline: 2px;
+}
+[data-feedback-results="title"] {
+  min-inline-size: 0;
+  font-size: 0.857rem;
+  font-weight: 640;
+  color: var(--contrast-foreground);
+}
+[data-feedback-results="count"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  font-size: 0.786rem;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+[data-feedback-results="count"][data-done] {
+  color: color-mix(in oklab, var(--fr-ok) 80%, var(--contrast-foreground));
+}
+[data-feedback-results="count"] > svg {
+  inline-size: 13px;
+  block-size: 13px;
+}
+
+[data-feedback-results="list"] {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--fr-edge);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+.dark [data-feedback-results="list"] {
+  background: color-mix(in oklab, var(--foreground) 5%, var(--background));
+}
+
+[data-feedback-results="pin"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 10px;
+}
+[data-feedback-results="pin"] + [data-feedback-results="pin"] {
+  border-block-start: 1px solid var(--fr-line);
+}
+
+[data-feedback-results="badge"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 50%;
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+[data-feedback-results="crop"] {
+  position: relative;
+  flex: none;
+  inline-size: 58px;
+  block-size: 36px;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--foreground) 6%, var(--background));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 12%, transparent);
+  overflow: hidden;
+}
+[data-feedback-results="crop"] > img {
+  position: absolute;
+  max-inline-size: none;
+  pointer-events: none;
+  user-select: none;
+}
+[data-feedback-results="dot"] {
+  position: absolute;
+  inline-size: 8px;
+  block-size: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--fr-apricot);
+  box-shadow: 0 0 0 1.5px #fffaf2;
+}
+
+[data-feedback-results="body"] {
+  flex: 1;
+  min-inline-size: 0;
+}
+[data-feedback-results="name"] {
+  overflow: hidden;
+  font-size: 0.929rem;
+  font-weight: 640;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-feedback-results="line"] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: 0.857rem;
+  line-height: 1.35;
+  color: color-mix(in oklab, var(--contrast-foreground) 82%, var(--background));
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+[data-feedback-results="hint"] {
+  margin-block-start: 2px;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--muted-foreground);
+}
+
+[data-feedback-results="toggle"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+[data-feedback-results="toggle"] > svg {
+  inline-size: 18px;
+  block-size: 18px;
+}
+[data-feedback-results="toggle"]:hover {
+  color: var(--contrast-foreground);
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+[data-feedback-results="toggle"][aria-pressed="true"] > svg {
+  inline-size: 18px;
+  block-size: 18px;
+  padding: 3px;
+  border-radius: 50%;
+  background: var(--fr-ok);
+  color: #fff;
+  stroke-width: 3;
+}
+[data-feedback-results="toggle"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  [data-feedback-results="toggle"] {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}
+@media (forced-colors: active) {
+  [data-feedback-results="toggle"][aria-pressed="true"] > svg {
+    background: Highlight;
+    color: HighlightText;
+  }
+}
+
+[data-feedback-results="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-start: 8px;
+}
+
+@container feedback-results (inline-size < 300px) {
+  [data-feedback-results="crop"] {
+    display: none;
+  }
+}

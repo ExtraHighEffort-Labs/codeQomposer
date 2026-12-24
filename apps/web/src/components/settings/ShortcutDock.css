@@ -1,0 +1,102 @@
+/* The shortcut editor docked under the preview, or under the conversation when no panel is open. */
+[data-shortcut-dock] {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-block-size: min(24rem, 60%);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: 1.5rem;
+  border-block-start: 1px solid var(--cq-line, var(--border));
+  background: color-mix(in oklab, var(--card) 96%, var(--foreground));
+  color: var(--foreground);
+}
+
+[data-shortcut-dock-title] {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-block-size: 3.5rem;
+  background: inherit;
+  font-size: 0.875rem;
+  font-weight: 620;
+}
+
+[data-shortcut-dock-title] > svg {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  color: var(--contrast-muted-foreground, var(--muted-foreground));
+}
+
+[data-shortcut-dock-title] > span {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-shortcut-dock-link] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  margin-inline-end: 0.5rem;
+  border-radius: 0.375rem;
+  color: var(--primary);
+  font-size: 0.825rem;
+  font-weight: 610;
+  text-decoration: none;
+  text-underline-offset: 0.2em;
+}
+
+[data-shortcut-dock-link]:hover {
+  text-decoration: underline;
+}
+
+[data-shortcut-dock-link]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+[data-shortcut-dock-link] > svg {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+[data-shortcut-dock-note] {
+  margin: 0.25rem 0 1.25rem;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  outline: none;
+}
+
+@media (pointer: coarse) {
+  [data-shortcut-dock-link] {
+    min-block-size: 2.75rem;
+  }
+}
+
+@media (max-width: 40rem) {
+  [data-shortcut-dock] {
+    padding-inline: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-panel-animations="true"] [data-shortcut-dock] {
+    transition:
+      opacity 160ms ease-out,
+      translate 160ms ease-out;
+
+    @starting-style {
+      opacity: 0;
+      translate: 0 0.5rem;
+    }
+  }
+}

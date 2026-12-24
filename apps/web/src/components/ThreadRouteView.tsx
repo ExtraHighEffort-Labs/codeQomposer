@@ -1,0 +1,307 @@
+import { useAtomValue } from "@effect/atom-react";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadErrorText, visibilityParentKey } from "@t3tools/client-runtime/state/threads";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { Navigate } from "@tanstack/react-router";
+import { useMessages } from "gt-react";
+import { useEffect, useState } from "react";
+
+import ChatView from "./ChatView";
+import { ThreadRouteNotice, type ThreadRouteNoticeKind } from "./ThreadRouteNotice";
+import { useEnvironments } from "../state/environments";
+import { PoppedOutThreadState } from "./ThreadPopoutHost";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
+import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
+import { SidebarInset } from "./ui/sidebar";
+import { useComposerDraftStore } from "../composerDraftStore";
+import { isElectron } from "../env";
+import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
+import { useThreadPopout } from "../threadPopoutStore";
+import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
+import { environmentUnreachableAtom } from "../state/presentation";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { removingThreadKeysAtom } from "../state/removingThreads";
+import { useEnvironmentShellStatus } from "../state/shell";
+import {
+  environmentThreadShells,
+  threadFamilies,
+  useEnvironmentThread,
+  useThreadLoadFailure,
+} from "../state/threads";
+import {
+  buildThreadRouteParams,
+  isThreadRouteSnapshotAuthoritative,
+  resolveThreadRouteRenderState,
+  type ThreadRouteTarget,
+} from "../threadRoutes";
+
+/**
+ * Keeps the family of an open thread the shell leaves out (an older settled thread) in the shell
+ * rows until the route leaves it, so every reader of its shell row finds it.
+ */
+export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: boolean) {
+  const key = threadRef === null ? null : scopedThreadKey(threadRef);
+  // Sticks to the route thread, so the row the family brings in does not release it.
+  const [mountedKey, setMountedKey] = useState<string | null>(null);
+  const nextKey = missing || mountedKey === key ? key : null;
+  if (nextKey !== mountedKey) setMountedKey(nextKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the open thread's family in the thread family registry until the route leaves it
+  useEffect(() => {
+    const ref = mountedKey === null ? null : parseScopedThreadKey(mountedKey);
+    if (ref === null) return;
+    return threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId);
+  }, [mountedKey]);
+}
+
+/**
+ * Unkeyed so navigating between server threads reuses one ChatView. Rendered by the `_chat`
+ * layout, since an element only survives a route swap when the same parent renders it. Draft
+ * promotion runs in the draft store; this only follows the redirect it leaves behind.
+ * `background` keeps the thread mounted, inert and in place under Settings or Usage.
+ */
+export function ThreadRouteView({
+  target,
+  background = false,
+}: {
+  target: ThreadRouteTarget;
+  background?: boolean;
+}) {
+  const draftId = target.kind === "draft" ? target.draftId : null;
+  const draftSession = useComposerDraftStore((store) =>
+    draftId === null ? null : store.getDraftSession(draftId),
+  );
+  const draftRedirect = useComposerDraftStore((store) =>
+    draftId === null ? null : store.getPromotedDraftRedirect(draftId),
+  );
+  const serverThreadRef = target.kind === "server" ? target.threadRef : null;
+  const serverThreadShell = useQuietThreadShell(serverThreadRef);
+  // One view per thread: its own window has the chat, so this one offers the way back.
+  const poppedOut = useThreadPopout(serverThreadRef) !== undefined;
+  const shellStatus = useEnvironmentShellStatus(serverThreadRef?.environmentId ?? null);
+  const environmentUnreachable = useAtomValue(
+    environmentUnreachableAtom(serverThreadRef?.environmentId ?? null),
+  );
+  const bootstrapComplete = isThreadRouteSnapshotAuthoritative(shellStatus);
+  const draftThread = useComposerDraftStore((store) =>
+    serverThreadRef ? store.getDraftThreadByRef(serverThreadRef) : null,
+  );
+  // Reached from the sidebar before finalize, the thread still has its draft.
+  const serverThreadDraftId = useComposerDraftStore((store) =>
+    serverThreadRef ? store.getDraftIdByRef(serverThreadRef) : null,
+  );
+  // The ChatView that carried a draft keeps its key through the redirect to its thread, and only
+  // until the route leaves that thread, so later visits reuse the shared unkeyed ChatView.
+  const [handoffKey, setHandoffKey] = useState<{ threadKey: string; key: string } | null>(null);
+  const nextHandoffKey =
+    draftId !== null && draftSession === null && draftRedirect
+      ? handoffKey?.key === draftId
+        ? handoffKey
+        : { threadKey: scopedThreadKey(draftRedirect), key: draftId }
+      : serverThreadRef && handoffKey?.threadKey === scopedThreadKey(serverThreadRef)
+        ? handoffKey
+        : serverThreadRef && serverThreadDraftId
+          ? { threadKey: scopedThreadKey(serverThreadRef), key: serverThreadDraftId }
+          : null;
+  if (nextHandoffKey !== handoffKey) {
+    setHandoffKey(nextHandoffKey);
+  }
+  // Until the shell lists the thread, its own load (HTTP, then the socket)
+  // decides whether it exists. Read only then: once listed, ChatView keeps
+  // this stream open and its updates need not re-render the route.
+  const unlistedThreadRef =
+    target.kind === "server" && serverThreadShell === null && draftThread === null
+      ? target.threadRef
+      : null;
+  const unlistedThreadDetail = useEnvironmentThread(
+    unlistedThreadRef?.environmentId ?? null,
+    unlistedThreadRef?.threadId ?? null,
+  );
+  useOpenThreadFamily(serverThreadRef, bootstrapComplete && unlistedThreadRef !== null);
+  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const unlistedThread = Option.getOrNull(Option.map(unlistedThreadDetail.data, (p) => p.thread));
+  const unlistedParentKey =
+    unlistedThreadRef === null || unlistedThread === null
+      ? null
+      : visibilityParentKey(unlistedThreadRef.environmentId, unlistedThread);
+  const unlistedParentShell = useQuietThreadShell(
+    unlistedParentKey === null ? null : parseThreadKey(unlistedParentKey),
+  );
+  const hidingAnywhere = useAnyEnvironmentHiding();
+  const removingKeys = useAtomValue(removingThreadKeysAtom);
+  const draftRedirectShell = useQuietThreadShell(draftRedirect ?? null);
+  const hiddenByTagFilter = serverThreadRef !== null && hiddenKeys.has(threadKey(serverThreadRef));
+  // Cached detail can predate a tag or an archive, so while hiding an off-shell thread opens only
+  // as the child of a loaded, visible parent (lineage never changes); anything else stays closed.
+  const offShellBlocked =
+    hidingAnywhere &&
+    unlistedThreadRef !== null &&
+    !(
+      unlistedParentKey !== null &&
+      unlistedParentShell !== null &&
+      !hiddenKeys.has(unlistedParentKey)
+    );
+  const renderState = resolveThreadRouteRenderState({
+    bootstrapComplete,
+    serverThreadExists: serverThreadShell !== null,
+    serverThreadDeleted: serverThreadShell?.deletedAt != null,
+    unlistedThreadDetail,
+    draftThreadExists: draftThread !== null,
+    environmentUnreachable,
+  });
+  const m = useMessages();
+  const environments = useEnvironments();
+  const routeEnvironment = serverThreadRef
+    ? (environments.presentationById.get(serverThreadRef.environmentId) ?? null)
+    : null;
+  const routeServer = routeEnvironment?.entry.target.label ?? "";
+  const routePhase = routeEnvironment?.connection.phase ?? null;
+  const unlistedLoad = useThreadLoadFailure(
+    unlistedThreadRef?.environmentId ?? null,
+    unlistedThreadRef?.threadId ?? null,
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops once a server thread is confirmed missing; the notice below says why and offers a way on
+  useEffect(() => {
+    if (target.kind !== "server" || !bootstrapComplete) {
+      return;
+    }
+    if (renderState === "missing") {
+      const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
+      clearPendingFileDropsForThread(target.threadRef);
+    }
+  }, [bootstrapComplete, renderState, target]);
+
+  let view: React.ReactNode = null;
+  let redirect: React.ReactNode = null;
+  if (target.kind === "draft") {
+    if (
+      draftSession &&
+      hiddenKeys.has(
+        threadKey({ environmentId: draftSession.environmentId, threadId: draftSession.threadId }),
+      )
+    ) {
+      // A draft whose thread is already live and hidden (mid-promotion): never mount it.
+      redirect = <Navigate to="/" replace />;
+    } else if (draftSession) {
+      view = (
+        <ChatView
+          key={target.draftId}
+          draftId={target.draftId}
+          environmentId={draftSession.environmentId}
+          threadId={draftSession.threadId}
+          routeKind="draft"
+          forceExpandedMobileComposer
+        />
+      );
+    } else if (draftRedirect && hiddenKeys.has(threadKey(draftRedirect))) {
+      // Back to a promoted draft whose thread is now hidden: never mount it.
+      redirect = <Navigate to="/" replace />;
+    } else if (draftRedirect && hidingAnywhere && draftRedirectShell === null) {
+      // While hiding, a thread outside the live list is judged by the server route, unmounted here.
+      redirect = (
+        <Navigate
+          to="/$environmentId/$threadId"
+          params={buildThreadRouteParams(draftRedirect)}
+          replace
+        />
+      );
+    } else if (draftRedirect) {
+      // Same slot and key as the server route renders, so the swap keeps this instance.
+      view = (
+        <ChatView
+          key={target.draftId}
+          environmentId={draftRedirect.environmentId}
+          threadId={draftRedirect.threadId}
+          routeKind="server"
+        />
+      );
+      redirect = (
+        <Navigate
+          to="/$environmentId/$threadId"
+          params={buildThreadRouteParams(draftRedirect)}
+          replace
+        />
+      );
+    } else {
+      redirect = <Navigate to="/" replace />;
+    }
+  } else if (hiddenByTagFilter) {
+    redirect = <Navigate to="/" replace />;
+  } else if (offShellBlocked) {
+    // Before the shell bootstraps, a listed visible thread can still look off-shell.
+    if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
+  } else if (poppedOut) {
+    view = (
+      <>
+        {isElectron ? <WorkspacePageHeader electron /> : null}
+        <PoppedOutThreadState threadRef={target.threadRef} />
+      </>
+    );
+  } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
+    view = (
+      <ChatView
+        key={nextHandoffKey?.key}
+        environmentId={target.threadRef.environmentId}
+        threadId={target.threadRef.threadId}
+        routeKind="server"
+      />
+    );
+  }
+
+  // A link that cannot open says why instead of leaving the pane empty.
+  let notice: ThreadRouteNoticeKind | null = null;
+  if (
+    target.kind === "server" &&
+    view === null &&
+    redirect === null &&
+    !background &&
+    !removingKeys?.has(scopedThreadKey(target.threadRef))
+  ) {
+    if (renderState === "unreachable") {
+      notice =
+        routeEnvironment === null
+          ? { kind: "unknown-server" }
+          : { kind: "offline", server: routeServer };
+    } else if (renderState === "missing") {
+      notice =
+        unlistedThread?.archivedAt != null
+          ? { kind: "archived", server: routeServer }
+          : { kind: "missing", server: routeServer };
+    } else if (
+      (renderState === "loading" || renderState === "failed") &&
+      routeEnvironment !== null &&
+      routePhase !== "connected" &&
+      routePhase !== "connecting"
+    ) {
+      notice = { kind: "offline", server: routeServer };
+    } else if (
+      // Until the shell is complete a listed conversation can still look unlisted.
+      bootstrapComplete &&
+      (renderState === "loading" || renderState === "failed") &&
+      routePhase === "connected" &&
+      unlistedLoad.failed
+    ) {
+      notice = {
+        kind: "failed",
+        server: routeServer,
+        reason: unlistedLoad.error === null ? null : threadErrorText(unlistedLoad.error, m),
+        retry: unlistedLoad.retry,
+      };
+    }
+  }
+
+  return (
+    <SidebarInset
+      className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
+      inert={background}
+    >
+      <BackgroundThreadContext value={background}>
+        <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
+      </BackgroundThreadContext>
+      {notice ? <ThreadRouteNotice notice={notice} /> : null}
+      {background ? null : redirect}
+    </SidebarInset>
+  );
+}

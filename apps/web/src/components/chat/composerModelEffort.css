@@ -1,0 +1,152 @@
+/* The model picker's reasoning levels: one row that never wraps, so they take a single line
+   under the model list. Levels that cannot all fit scroll inside the row instead. */
+@property --cq-effort-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --cq-effort-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+[data-effort-track] {
+  --cq-effort-page: var(--s2-b09-page, var(--muted));
+  --cq-effort-hit: 1.625rem;
+  border: 1px solid var(--s2-b09-hair, var(--border));
+  border-radius: 0.5625rem;
+  background: var(--cq-effort-page);
+}
+[data-effort-track] > [role="radiogroup"] {
+  /* How far each edge fades, and how far a focused or chosen level stays from an edge. */
+  --cq-effort-fade: 1.5rem;
+  display: flex;
+  gap: 2px;
+  /* Inside the scroller, so the chosen level's ring is not clipped at the row's ends. */
+  padding: 2px;
+  border-radius: calc(0.5625rem - 1px);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  scroll-padding-inline: var(--cq-effort-fade);
+}
+[data-effort-track] [data-effort-level] {
+  position: relative;
+  display: inline-flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--cq-effort-hit);
+  padding-inline: 0.5rem;
+  border-radius: 0.375rem;
+  color: var(--muted-foreground);
+  font-size: 0.74rem;
+  /* One weight for every level: a bolder chosen level would push its neighbours aside. */
+  font-weight: 590;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+[data-effort-track] [data-effort-level]:enabled:not([aria-checked="true"]):hover {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+[data-effort-track] [data-effort-level][aria-checked="true"] {
+  color: var(--foreground);
+  background: var(--s2-b09-paper, var(--popover));
+  box-shadow:
+    0 1px 3px #20242a0d,
+    0 0 0 1px var(--border);
+}
+[data-effort-track] [data-effort-level]:disabled {
+  cursor: not-allowed;
+  opacity: 0.64;
+}
+[data-effort-track] [data-effort-level]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* Each end fades only while more levels sit beyond it; a row that fits has no scroll timeline. */
+@supports (animation-timeline: scroll()) {
+  [data-effort-track] > [role="radiogroup"] {
+    --cq-effort-fade-dir: right;
+    --cq-effort-fade-start-at: 0;
+    --cq-effort-fade-end-at: 100%;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to var(--cq-effort-fade-dir), black, transparent)
+        var(--cq-effort-fade-start-at) 0 / var(--cq-effort-fade-start) 100% no-repeat no-clip,
+      linear-gradient(to var(--cq-effort-fade-dir), transparent, black) var(--cq-effort-fade-end-at)
+        0 / var(--cq-effort-fade-end) 100% no-repeat no-clip;
+    animation:
+      cq-effort-fade-start linear both,
+      cq-effort-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range:
+      0 var(--cq-effort-fade),
+      calc(100% - var(--cq-effort-fade)) 100%;
+  }
+  /* Gradient directions and positions are physical. */
+  [data-effort-track] > [role="radiogroup"]:dir(rtl) {
+    --cq-effort-fade-dir: left;
+    --cq-effort-fade-start-at: 100%;
+    --cq-effort-fade-end-at: 0;
+  }
+}
+@keyframes cq-effort-fade-start {
+  to {
+    --cq-effort-fade-start: var(--cq-effort-fade);
+  }
+}
+@keyframes cq-effort-fade-end {
+  from {
+    --cq-effort-fade-end: var(--cq-effort-fade);
+  }
+}
+/* Older engines: shadows at the ends, hidden by covers that scroll with the levels. */
+@supports not (animation-timeline: scroll()) {
+  [data-effort-track] > [role="radiogroup"] {
+    background:
+      linear-gradient(to right, var(--cq-effort-page) 40%, transparent) left / 1.25rem 100%
+        no-repeat local,
+      linear-gradient(to left, var(--cq-effort-page) 40%, transparent) right / 1.25rem 100%
+        no-repeat local,
+      radial-gradient(farthest-side at 0 50%, #0000002b, transparent) left / 0.5rem 100% no-repeat,
+      radial-gradient(farthest-side at 100% 50%, #0000002b, transparent) right / 0.5rem 100%
+        no-repeat,
+      var(--cq-effort-page);
+  }
+}
+
+@container s2-b09 (max-width: 22rem) {
+  [data-effort-track] [data-effort-level] {
+    padding-inline: 0.3125rem;
+  }
+}
+@media (pointer: coarse) {
+  [data-effort-track] {
+    --cq-effort-hit: 2.5rem;
+  }
+}
+@media (forced-colors: active) {
+  [data-effort-track] [data-effort-level][aria-checked="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  [data-effort-track] [data-effort-level][aria-checked="true"]:focus-visible {
+    outline-color: HighlightText;
+    outline-offset: -3px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-effort-track] [data-effort-level] {
+    transition:
+      background-color 0.15s,
+      box-shadow 0.15s,
+      color 0.15s;
+  }
+}

@@ -1,0 +1,412 @@
+[data-compare-sizes] {
+  --cs-gap: 36px;
+  /* Room above and below the stills for each device's name and status; at least half a gap
+     at the sides, where a name, status or notice may lean past its still. */
+  --cs-above: 52px;
+  --cs-below: 44px;
+  --cs-side: 24px;
+  /* Swipe's notice under a lone or mismatched still: text, Before and After, Match size. */
+  --cs-note: 176px;
+  --cs-mint: #8fdcc0;
+  --cs-gold: #f0b35a;
+  container: cs-room / inline-size;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  color: #e6edeb;
+  color-scheme: dark;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 475;
+  line-height: 1.45;
+  letter-spacing: -0.12px;
+}
+
+[data-compare-sizes] > [data-cs="bar"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 22px 14px 0;
+}
+[data-cs="bar"] > :is([data-cs="region"], [data-cs="sync"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-inline-size: 0;
+  block-size: 30px;
+  margin: 0;
+  border-radius: 9px;
+  background: #0f171a;
+  box-shadow: inset 0 0 0 1px #213036;
+  font-size: 12.6px;
+  font-weight: 600;
+  color: #dbe4e2;
+  white-space: nowrap;
+}
+[data-cs="bar"] > :is([data-cs="region"], [data-cs="sync"]) > svg {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+  color: var(--cs-mint);
+}
+[data-cs="bar"] > :is([data-cs="region"], [data-cs="sync"]) > span {
+  color: #8798a0;
+  font-weight: 520;
+}
+
+[data-cs="bar"] > [data-cs="region"] {
+  position: relative;
+  padding-inline-start: 9px;
+}
+[data-cs="region"] > select[data-cs="region-pick"] {
+  appearance: none;
+  min-inline-size: 0;
+  block-size: 100%;
+  margin: 0;
+  padding-block: 0;
+  padding-inline: 0 30px;
+  border: 0;
+  border-radius: 0 9px 9px 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+[data-cs="region"] > select[data-cs="region-pick"]:focus-visible {
+  outline: none;
+}
+[data-cs="bar"] > [data-cs="region"]:has(> select:focus-visible) {
+  outline: 2px solid var(--cs-mint);
+  outline-offset: 2px;
+}
+[data-cs="region"] > svg[data-cs="chevron"] {
+  position: absolute;
+  inset-inline-end: 11px;
+  inline-size: 13px;
+  block-size: 13px;
+  color: #7d8f94;
+  pointer-events: none;
+}
+/* A picker in the room's ink where the browser lets a select be styled; elsewhere its own. */
+@supports (appearance: base-select) {
+  [data-cs="region"] > select[data-cs="region-pick"],
+  [data-cs="region"] > select[data-cs="region-pick"]::picker(select) {
+    appearance: base-select;
+  }
+  [data-cs="region"] > select[data-cs="region-pick"]::picker-icon {
+    display: none;
+  }
+  [data-cs="region"] > select[data-cs="region-pick"]::picker(select) {
+    margin-block: 6px;
+    padding: 4px;
+    border: 1px solid #2a3b42;
+    border-radius: 10px;
+    background: #0f171a;
+    color: #dbe4e2;
+    box-shadow: 0 16px 32px -12px #000;
+  }
+  [data-cs="region"] > select[data-cs="region-pick"] option {
+    gap: 8px;
+    min-block-size: 30px;
+    padding: 0 10px;
+    border-radius: 6px;
+    font-size: 12.6px;
+    font-weight: 560;
+  }
+  [data-cs="region"] > select[data-cs="region-pick"] option:is(:hover, :focus-visible) {
+    background: #1b292f;
+    outline: none;
+  }
+  [data-cs="region"] > select[data-cs="region-pick"] option:checked {
+    color: #b6f0da;
+  }
+  [data-cs="region"] > select[data-cs="region-pick"] option::checkmark {
+    color: var(--cs-mint);
+  }
+}
+
+[data-cs="bar"] > [data-cs="sync"] {
+  padding-inline: 9px 11px;
+}
+[data-cs="sync"] > span[data-cs="sync-label"] {
+  color: inherit;
+  font-weight: inherit;
+}
+[data-cs="sync"] > span[data-cs="percent"] {
+  min-inline-size: 4ch;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-compare-sizes] > [data-cs="stage"] {
+  container: cs-stage / size;
+  position: relative;
+  flex: 1;
+  min-block-size: 0;
+  display: grid;
+  place-items: safe center;
+  padding: var(--cs-above) var(--cs-side) var(--cs-below);
+  overflow: auto;
+}
+[data-cs="stage"] > [data-cs="row"] {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cs-gap);
+}
+/* Every still shares one scale, --cs-unit per page pixel: the row's share of the width, or less if
+   the tallest still, with Swipe's notice under a column that has one, would overflow the height.
+   A still keeps at least half the height, so a very short room scrolls rather than empties. */
+[data-cs="row"] > [data-cs="column"] {
+  --cs-unit: min(
+    (100cqw - 2 * var(--cs-gap)) / var(--cs-sum),
+    max(100cqh - var(--cs-n1) * var(--cs-note), 50cqh) / var(--cs-h1),
+    max(100cqh - var(--cs-n2) * var(--cs-note), 50cqh) / var(--cs-h2),
+    max(100cqh - var(--cs-n3) * var(--cs-note), 50cqh) / var(--cs-h3)
+  );
+  position: relative;
+  flex: none;
+  inline-size: calc(var(--cs-unit) * var(--cs-w));
+  block-size: calc(var(--cs-unit) * var(--cs-h) + var(--cs-n) * var(--cs-note));
+}
+
+[data-cs="column"] > [data-cs="open"] {
+  position: absolute;
+  inset-inline-start: -6px;
+  inset-block-end: calc(100% + 4px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 7px;
+  max-inline-size: calc(100% + var(--cs-gap) / 2 + 6px);
+  min-block-size: 30px;
+  margin: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #e8eeec;
+  font: inherit;
+  font-size: 12.8px;
+  font-weight: 630;
+  line-height: 1.35;
+  letter-spacing: inherit;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+[data-cs="column"] > [data-cs="open"] > svg {
+  flex: none;
+  inline-size: 15px;
+  block-size: 15px;
+  color: #97a8ab;
+}
+[data-cs="column"] > [data-cs="open"][aria-current] > svg[data-cs="device"] {
+  color: var(--cs-mint);
+}
+[data-cs="open"] > [data-cs="px"] {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 520;
+  color: #8798a0;
+}
+[data-cs="open"] > [data-cs="note"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f3c77e;
+}
+[data-cs="open"] > [data-cs="note"]::before {
+  content: "";
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-start: 3px;
+  border-radius: 50%;
+  background: var(--cs-gold);
+}
+[data-cs="column"] > [data-cs="open"] > svg[data-cs="go"] {
+  inline-size: 14px;
+  block-size: 14px;
+  color: var(--cs-mint);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+[data-cs="column"] > [data-cs="open"]:hover {
+  background: #ffffff0d;
+  color: #fff;
+}
+[data-cs="column"] > [data-cs="open"]:is(:hover, :focus-visible) > svg[data-cs="go"] {
+  opacity: 1;
+}
+[data-cs="column"] > [data-cs="open"]:focus-visible {
+  outline: 2px solid var(--cs-mint);
+  outline-offset: 0;
+}
+
+/* Swipe draws the still's own frame; a still that is loading or failed gets the same one here. */
+[data-cs="column"] > [data-cs="frame"] {
+  position: absolute;
+  inset: 0;
+}
+/* A narrow still's notice may lean half a gap past it, never over the next device. */
+[data-cs="frame"] > [data-cswipe="root"][data-compact] > [data-cswipe="note"] {
+  width: max(100%, min(15rem, 100% + var(--cs-gap)));
+}
+[data-cs="frame"] > :is([data-cs="wait"], [data-cs="problem"]) {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 0;
+  block-size: calc(var(--cs-unit) * var(--cs-h));
+  border-radius: 8px;
+  background: #0d1417;
+  box-shadow:
+    0 0 0 1px #000000b8,
+    0 0 0 2px #ffffff10,
+    0 22px 40px -22px #000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 540;
+  line-height: 1.35;
+  color: #9aabae;
+  text-align: center;
+  text-wrap: pretty;
+}
+[data-cs="frame"] > [data-cs="problem"] > svg {
+  flex: none;
+  inline-size: 20px;
+  block-size: 20px;
+  color: #7d8f94;
+}
+[data-cs="frame"] > [data-cs="problem"] > p {
+  margin: 0;
+  color: #d7cdb6;
+}
+[data-cs="problem"] > button[data-cs="retry"] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  block-size: 30px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #1a272d;
+  box-shadow: inset 0 0 0 1px #34474e;
+  color: #e6edeb;
+  font: inherit;
+  font-size: 12.8px;
+  font-weight: 620;
+  white-space: nowrap;
+  cursor: pointer;
+}
+[data-cs="problem"] > button[data-cs="retry"]:hover {
+  background: #22343b;
+}
+[data-cs="problem"] > button[data-cs="retry"]:focus-visible {
+  outline: 2px solid var(--cs-mint);
+  outline-offset: 2px;
+}
+[data-cs="problem"] > button[data-cs="retry"] > svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+[data-cs="column"] > [data-cs="status"] {
+  position: absolute;
+  inset-block-start: calc(100% + 12px);
+  inset-inline-start: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  inline-size: max-content;
+  max-inline-size: calc(100% + var(--cs-gap) / 2);
+  margin: 0;
+  font-size: 12px;
+  font-weight: 540;
+  line-height: 1.35;
+  color: #9fe0c6;
+  text-wrap: pretty;
+}
+[data-cs="column"] > [data-cs="status"] > svg {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+  margin-block-start: 1px;
+}
+
+/* Too narrow for three side by side: one device at a time, swiped or scrolled sideways. */
+@container cs-room (width < 48rem) {
+  [data-compare-sizes] > [data-cs="stage"] {
+    --cs-gap: 20px;
+    place-items: safe center start;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: var(--cs-side);
+    scrollbar-width: thin;
+  }
+  [data-cs="row"] > [data-cs="column"] {
+    --cs-unit: min(
+      (100cqw - 4.5rem) / var(--cs-w),
+      max(100cqh - var(--cs-n) * var(--cs-note), 50cqh) / var(--cs-h)
+    );
+    scroll-snap-align: center;
+  }
+}
+@container cs-room (width < 26rem) {
+  [data-compare-sizes] > [data-cs="bar"] {
+    padding-block-start: 12px;
+  }
+  [data-cs="sync"] > span[data-cs="sync-label"] {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  [data-compare-sizes] {
+    --cs-above: 60px;
+  }
+  [data-cs="bar"] > [data-cs="region"] {
+    block-size: 44px;
+  }
+  [data-cs="column"] > [data-cs="open"],
+  [data-cs="problem"] > button[data-cs="retry"] {
+    min-block-size: 44px;
+  }
+  [data-cs="column"] > [data-cs="open"] > svg[data-cs="go"] {
+    opacity: 1;
+  }
+}
+
+@media (forced-colors: active) {
+  [data-cs="bar"] > :is([data-cs="region"], [data-cs="sync"]),
+  [data-cs="frame"] > :is([data-cs="wait"], [data-cs="problem"]),
+  [data-cs="problem"] > button[data-cs="retry"] {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  [data-cs="column"] > [data-cs="open"][aria-current] > svg[data-cs="device"] {
+    color: Highlight;
+  }
+  [data-cs="open"] > [data-cs="note"]::before {
+    background: CanvasText;
+  }
+  [data-cs="bar"] > [data-cs="region"]:has(> select:focus-visible),
+  [data-cs="column"] > [data-cs="open"]:focus-visible,
+  [data-cs="problem"] > button[data-cs="retry"]:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}

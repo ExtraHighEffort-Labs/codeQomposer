@@ -1,0 +1,49 @@
+[data-dock-stop][data-stop] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 0.571rem;
+  min-block-size: 2.071rem;
+  padding-inline: 0.714rem;
+  border: 1px solid var(--dock-line);
+  border-radius: 0.571rem;
+  font-size: 0.893rem;
+  font-weight: 640;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  color: var(--foreground);
+  background: var(--dock-tile);
+}
+[data-dock-stop][data-stop]:enabled > svg {
+  color: var(--dock-ink);
+}
+[data-dock-stop][data-stop]:disabled {
+  cursor: default;
+  color: var(--dock-muted);
+}
+[data-dock-stop][data-stop]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  [data-dock-stop][data-stop]:enabled:hover {
+    border-color: color-mix(in srgb, var(--dock-good) 40%, var(--dock-line));
+    background: color-mix(in srgb, var(--dock-good) 7%, var(--dock-tile));
+  }
+}
+@media (pointer: coarse) {
+  [data-dock-stop][data-stop] {
+    min-block-size: 2.5rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-dock-stop][data-stop] {
+    transition:
+      background-color 0.17s,
+      border-color 0.17s,
+      color 0.17s;
+  }
+}

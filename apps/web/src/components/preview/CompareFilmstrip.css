@@ -1,0 +1,965 @@
+/* Registered so handles and the range glide between versions while resizing stays instant. */
+@property --film-i {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --film-drag {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --film-lift {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --film-low {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --film-high {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+[data-film="strip"] {
+  --film-gold: #f5c85e;
+  --film-gold-ink: #ffd77a;
+  --film-mint: #8fdcc0;
+  --film-mint-ink: #a3e6cb;
+  --film-cream: #fffaf0;
+  --film-ink: #e6edeb;
+  --film-sub: #a2b1b4;
+  --film-quiet: #8798a0;
+  --film-serif: Newsreader, Georgia, serif;
+  /* The frames give way first on a short window, so the comparison above keeps its room. */
+  --film-fh: clamp(64px, 12.5dvh, 103px);
+  --film-fw: calc(var(--film-fh) * 1.6);
+  --film-m: 15px;
+  --film-lead: 23px;
+  --film-gap: 16px;
+  --film-hgap: 9px;
+  --film-handle: 32px;
+  --film-hole: 6.3px;
+  --film-hole-w: 10.3px;
+  --film-hole-step: 17.1px;
+  --film-hole-start: 10.3px;
+  --film-hole-end: 6.9px;
+  container: film / inline-size;
+  position: relative;
+  min-inline-size: 0;
+  padding: 9px 16px;
+  border-block-start: 1px solid #152025;
+  background: linear-gradient(180deg, #0b1013, #080c0e);
+  color: var(--film-ink);
+  color-scheme: dark;
+  font-family: var(--font-sans);
+  font-size: 15.4px;
+  font-weight: 475;
+  line-height: 1.45;
+  letter-spacing: -0.12px;
+}
+[data-film="strip"][data-expanded] {
+  --film-fh: clamp(72px, 18.8dvh, 154px);
+  --film-m: 21px;
+  --film-lead: 30px;
+  --film-gap: 25px;
+  --film-hgap: 11px;
+  padding-block: 11.4px 24px;
+}
+[data-film="strip"][data-dragging],
+[data-film="strip"][data-dragging] * {
+  cursor: grabbing;
+}
+
+/* A sheet grip for pointers: drag it up or down, or tap it. The toolbar button does the same. */
+[data-film="strip"] > [data-film="grip"] {
+  position: absolute;
+  z-index: 4;
+  inset-block-start: 0;
+  inset-inline-start: 50%;
+  display: grid;
+  place-items: center;
+  inline-size: 64px;
+  block-size: 14px;
+  translate: -50% 0;
+  cursor: row-resize;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+[data-film="strip"] > [data-film="grip"]::before {
+  content: "";
+  inline-size: 41px;
+  block-size: 4px;
+  border-radius: 2px;
+  background: #22313a;
+  transition: background-color 150ms ease-out;
+}
+[data-film="strip"] > [data-film="grip"]:hover::before {
+  background: #3a4d54;
+}
+
+/* A narrow room stacks the pair over the film; a phone keeps only the tools and the film. */
+[data-film="deck"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-areas:
+    "before after tools"
+    "film film film"
+    "aside aside aside";
+  align-items: start;
+  gap: 9px 16px;
+}
+@container film (inline-size < 30rem) {
+  [data-film="deck"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "tools"
+      "film"
+      "aside";
+  }
+  [data-film="side"] {
+    display: none;
+  }
+}
+@container film (inline-size >= 54rem) {
+  [data-film="deck"] {
+    grid-template-columns: minmax(12rem, 1fr) minmax(0, max-content) minmax(12rem, 1fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      "before film after"
+      "tools film after";
+    gap: 0 22.9px;
+  }
+}
+[data-film="strip"][data-expanded] > [data-film="deck"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  grid-template-areas:
+    "head tools"
+    "film film";
+  align-items: center;
+  gap: 6.9px 16px;
+}
+[data-film="strip"][data-expanded] > [data-film="deck"][data-aside] {
+  grid-template-areas:
+    "head tools"
+    "film aside";
+}
+@container film (inline-size < 40rem) {
+  [data-film="strip"][data-expanded] > [data-film="deck"][data-aside] {
+    grid-template-areas:
+      "head tools"
+      "film film"
+      "aside aside";
+  }
+}
+
+[data-film="head"] {
+  grid-area: head;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 13.7px;
+  min-inline-size: 0;
+}
+[data-film="head"] > [data-film="title"] {
+  margin: 0;
+  color: #f5f0e6;
+  font: 600 21.7px/1.1 var(--film-serif);
+  letter-spacing: -0.4px;
+  white-space: nowrap;
+}
+[data-film="head"] > [data-film="status"] {
+  margin: 0;
+  min-inline-size: 0;
+  color: var(--film-sub);
+  font-size: 14.4px;
+  text-wrap: pretty;
+}
+[data-film="status"] strong {
+  color: #ffe2a0;
+  font-weight: 640;
+}
+[data-film="status"][data-role="after"] strong {
+  color: #b6f0da;
+}
+
+/* Before and After, read beside the strip. */
+[data-film="side"] {
+  display: flex;
+  flex-direction: column;
+  gap: 5.7px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: nowrap;
+}
+[data-film="side"][data-role="before"] {
+  grid-area: before;
+}
+[data-film="side"][data-role="after"] {
+  grid-area: after;
+}
+[data-film="side"] > p {
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-film="side"] > [data-film="kicker"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: visible;
+  color: var(--film-gold);
+  font: 640 12px/1 var(--font-mono);
+  letter-spacing: 0.133em;
+  text-transform: uppercase;
+}
+[data-film="side"][data-role="after"] > [data-film="kicker"] {
+  color: var(--film-mint);
+}
+[data-film="kicker"] > i {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+[data-film="side"] > [data-film="name"] {
+  display: flex;
+  align-items: baseline;
+  gap: 10.3px;
+}
+[data-film="name"] > b {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #f5f0e6;
+  font: 600 22.9px/1.12 var(--film-serif);
+  letter-spacing: -0.45px;
+}
+[data-film="name"] > time {
+  flex: none;
+  color: #97a8ab;
+  font: 520 13.5px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+[data-film="side"] > [data-film="note"] {
+  color: var(--film-sub);
+  font-size: 14.4px;
+}
+[data-film="side"] > [data-film="foot"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: 4.6px;
+  color: var(--film-quiet);
+  font-size: 13.7px;
+}
+[data-film="hint"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+[data-film="key"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 22.9px;
+  block-size: 21.7px;
+  padding-inline: 5.7px;
+  border-radius: 5px;
+  background: #152025;
+  box-shadow:
+    inset 0 0 0 1px #2f4148,
+    inset 0 -1px 0 #0b1215;
+  color: #dfe7e5;
+  font: 560 12.3px/1 var(--font-mono);
+}
+[data-film="chip"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5.7px;
+  block-size: 24px;
+  padding-inline: 6.9px 9.1px;
+  border-radius: 999px;
+  background: #2a2312;
+  color: var(--film-gold-ink);
+  font: 640 13px/1 var(--font-sans);
+}
+[data-film="chip"] > svg {
+  inline-size: 12.6px;
+  block-size: 12.6px;
+}
+@container film (inline-size < 54rem) {
+  [data-film="side"] > :is([data-film="note"], [data-film="foot"]) {
+    display: none;
+  }
+}
+@container film (inline-size >= 54rem) {
+  [data-film="side"],
+  [data-film="aside"] {
+    margin-block-start: 8px;
+  }
+  [data-film="side"][data-role="before"] {
+    align-items: flex-end;
+    justify-self: end;
+    text-align: end;
+  }
+  [data-film="side"][data-role="before"] > [data-film="kicker"] {
+    flex-direction: row-reverse;
+  }
+}
+/* The B and A keys help on a keyboard only. */
+@media (hover: none) and (pointer: coarse) {
+  [data-film="hint"] {
+    display: none;
+  }
+}
+
+[data-film="aside"] {
+  grid-area: aside;
+  min-inline-size: 0;
+}
+@container film (inline-size >= 54rem) {
+  [data-film="aside"] {
+    grid-area: after;
+  }
+}
+[data-film="strip"][data-expanded] [data-film="aside"] {
+  grid-area: aside;
+  align-self: start;
+  margin-block-start: 0;
+}
+
+[data-film="tools"] {
+  grid-area: tools;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6.9px;
+}
+@container film (inline-size >= 54rem) {
+  [data-film="tools"] {
+    align-self: end;
+    justify-content: flex-start;
+  }
+}
+[data-film="strip"][data-expanded] [data-film="tools"] {
+  align-self: center;
+  justify-content: flex-end;
+}
+[data-film="strip"] [data-film="tool"] {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6.9px;
+  inline-size: 34.3px;
+  block-size: 34.3px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: #1a272d;
+  box-shadow: inset 0 0 0 1px #34474e;
+  color: var(--film-ink);
+  font-size: 14.6px;
+  font-weight: 620;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms ease-out;
+}
+[data-film="strip"] [data-film="tool"][data-tone="quiet"] {
+  background: transparent;
+  color: #cdd8d6;
+}
+[data-film="strip"] [data-film="tool"]:hover {
+  background: #223238;
+}
+[data-film="strip"] [data-film="tool"]:active:not([aria-disabled]) {
+  scale: 0.97;
+}
+[data-film="strip"] [data-film="tool"][aria-disabled] {
+  background: transparent;
+  opacity: 0.45;
+  cursor: default;
+}
+[data-film="strip"] [data-film="tool"]:focus-visible {
+  outline: 2px solid var(--film-cream);
+  outline-offset: 2px;
+}
+[data-film="strip"] [data-film="tool"] > svg {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+}
+[data-film="strip"] [data-film="tool"] > span {
+  display: none;
+}
+[data-film="strip"][data-expanded] [data-film="tool"] {
+  inline-size: auto;
+  padding-inline: 13.7px;
+}
+[data-film="strip"][data-expanded] [data-film="tool"] > span {
+  display: inline;
+}
+@container film (inline-size < 60rem) {
+  [data-film="strip"][data-expanded] [data-film="tool"] {
+    inline-size: 34.3px;
+    padding-inline: 0;
+  }
+  [data-film="strip"][data-expanded] [data-film="tool"] > span {
+    display: none;
+  }
+}
+
+/* The film: native sideways scrolling, so a swipe or a wheel moves it like any list. */
+[data-film="film"] {
+  grid-area: film;
+  justify-self: center;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-color: #2a3b42 transparent;
+  scrollbar-width: thin;
+}
+@media (pointer: coarse) {
+  [data-film="strip"]:not([data-dragging]) [data-film="film"] {
+    scroll-snap-type: x proximity;
+  }
+  [data-film="cell"] {
+    scroll-snap-align: center;
+  }
+}
+[data-film="reel"] {
+  position: relative;
+  inline-size: max-content;
+  margin-inline: auto;
+}
+/* Film base with its sprocket holes; the holes sit in the margins, clear of the frames. */
+[data-film="reel"]::before {
+  --film-holes: repeating-linear-gradient(
+    90deg,
+    #060809 0 var(--film-hole-w),
+    transparent 0 var(--film-hole-step)
+  );
+  --film-hole-y: calc((var(--film-m) - var(--film-hole)) / 2);
+  --film-hole-span: calc(100% - var(--film-hole-start) - var(--film-hole-end));
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  block-size: calc(var(--film-m) * 2 + var(--film-fh));
+  border-radius: 5px;
+  background:
+    var(--film-holes) var(--film-hole-start) var(--film-hole-y) / var(--film-hole-span)
+      var(--film-hole) no-repeat,
+    var(--film-holes) var(--film-hole-start) calc(100% - var(--film-hole-y)) / var(--film-hole-span)
+      var(--film-hole) no-repeat,
+    linear-gradient(180deg, #1e1a15 0%, #16130f 16%, #121010 50%, #16130f 84%, #1e1a15 100%);
+  box-shadow:
+    0 0 0 1px #000000b8,
+    inset 0 1px 0 #ffffff0e,
+    0 18px 30px -18px #000;
+  pointer-events: none;
+}
+[data-film="frames"] {
+  position: relative;
+  display: flex;
+  gap: var(--film-gap);
+  margin: 0;
+  padding: var(--film-m) var(--film-lead)
+    calc(var(--film-m) + var(--film-hgap) + var(--film-handle));
+  list-style: none;
+}
+[data-film="cell"] {
+  position: relative;
+  flex: none;
+  inline-size: var(--film-fw);
+  block-size: var(--film-fh);
+  scroll-margin-inline: var(--film-lead);
+}
+
+[data-film="strip"] [data-film="frame"] {
+  position: absolute;
+  inset: 0;
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: #182226;
+  box-shadow: 0 0 0 1px #000000cc;
+  color: #6f8287;
+  cursor: pointer;
+  transition: box-shadow 150ms ease-out;
+}
+[data-film="frame"] > img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+[data-film="frame"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background:
+    linear-gradient(135deg, #ffffff2e 0%, #ffffff00 32%),
+    radial-gradient(120% 120% at 50% 38%, #00000000 56%, #00000040 100%);
+  pointer-events: none;
+}
+[data-film="frame"][data-state="dim"]::after {
+  background: linear-gradient(135deg, #ffffff1c 0%, #ffffff00 32%), #0a0f1259;
+}
+[data-film="strip"] [data-film="frame"][data-state="before"] {
+  box-shadow:
+    0 0 0 1px #000,
+    0 0 0 3px var(--film-gold),
+    0 0 26px -2px #f5c85e70;
+}
+[data-film="strip"] [data-film="frame"][data-state="after"] {
+  box-shadow:
+    0 0 0 1px #000,
+    0 0 0 3px var(--film-mint),
+    0 0 26px -2px #8fdcc070;
+}
+[data-film="strip"] [data-film="frame"][data-state="was"] {
+  box-shadow:
+    0 0 0 1px #000,
+    0 0 0 2px #f5c85e55;
+}
+[data-film="strip"] [data-film="frame"][data-state="was"][data-tint="after"] {
+  box-shadow:
+    0 0 0 1px #000,
+    0 0 0 2px #8fdcc055;
+}
+[data-film="strip"] [data-film="frame"][data-state="lift"] {
+  box-shadow:
+    0 0 0 1px #000,
+    0 0 0 3px var(--film-gold),
+    0 0 0 6px #f5c85e2e,
+    0 18px 30px -10px #000;
+}
+[data-film="strip"] [data-film="frame"][data-state="lift"][data-tint="after"] {
+  box-shadow:
+    0 0 0 1px #000,
+    0 0 0 3px var(--film-mint),
+    0 0 0 6px #8fdcc02e,
+    0 18px 30px -10px #000;
+}
+/* A tapped handle waits for a version: every other frame offers itself. */
+[data-film="deck"][data-armed="before"] {
+  --film-armed: var(--film-gold);
+  --film-armed-soft: #f5c85e55;
+  --film-armed-halo: #f5c85e2e;
+}
+[data-film="deck"][data-armed="after"] {
+  --film-armed: var(--film-mint);
+  --film-armed-soft: #8fdcc055;
+  --film-armed-halo: #8fdcc02e;
+}
+[data-film="strip"] [data-film="deck"][data-armed] [data-film="frame"][data-state="dim"] {
+  box-shadow:
+    0 0 0 1px #000,
+    0 0 0 2px var(--film-armed-soft);
+}
+[data-film="strip"] [data-film="deck"][data-armed] [data-film="frame"][data-state="dim"]:hover {
+  box-shadow:
+    0 0 0 1px #000,
+    0 0 0 3px var(--film-armed),
+    0 0 0 6px var(--film-armed-halo);
+}
+[data-film="strip"] [data-film="frame"]:focus-visible {
+  outline: 2px solid var(--film-cream);
+  outline-offset: 5px;
+}
+
+[data-film="vnum"],
+[data-film="live"] {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: 6.9px;
+  border-radius: 5px;
+  background: #10181ce6;
+  box-shadow: 0 0 0 1px #ffffff26;
+}
+[data-film="vnum"] {
+  inset-inline-start: 6.9px;
+  padding: 3.4px 5.7px;
+  color: #e9efed;
+  font: 720 12px/1 var(--font-sans);
+}
+[data-film="frame"]:is([data-state="before"], [data-state="lift"]) > [data-film="vnum"] {
+  color: var(--film-gold-ink);
+}
+[data-film="frame"]:is([data-state="after"], [data-state="lift"][data-tint="after"])
+  > [data-film="vnum"] {
+  color: var(--film-mint-ink);
+}
+[data-film="live"] {
+  inset-inline-end: 6.9px;
+  display: flex;
+  align-items: center;
+  gap: 4.6px;
+  padding: 3.4px 6.9px 3.4px 5.7px;
+  color: var(--film-mint-ink);
+  font: 690 11.4px/1 var(--font-sans);
+}
+[data-film="live"] > i {
+  inline-size: 5.7px;
+  block-size: 5.7px;
+  border-radius: 50%;
+  background: var(--film-mint);
+}
+[data-film="ribbon"] {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: -1px;
+  inset-inline-start: 35.4px;
+  display: grid;
+  place-items: center;
+  inline-size: 22.9px;
+  block-size: 27.4px;
+  color: var(--film-gold);
+}
+[data-film="ribbon"] > svg {
+  inline-size: 20.6px;
+  block-size: 20.6px;
+}
+[data-film="missing"] {
+  position: absolute;
+  inset: 0;
+  inline-size: 22px;
+  block-size: 22px;
+  margin: auto;
+}
+[data-film="strip"] [data-film="retry"] {
+  position: absolute;
+  z-index: 4;
+  inset-block-end: 8px;
+  inset-inline-start: 50%;
+  min-block-size: 24px;
+  padding-inline: 9px;
+  border: 0;
+  border-radius: 6px;
+  background: #1a272d;
+  box-shadow: inset 0 0 0 1px #34474e;
+  color: var(--film-ink);
+  font-size: 12.6px;
+  font-weight: 620;
+  translate: -50% 0;
+  cursor: pointer;
+}
+[data-film="strip"] [data-film="retry"]:focus-visible {
+  outline: 2px solid var(--film-cream);
+  outline-offset: 2px;
+}
+
+/* Frame numbers printed on the film edge; their backing hides the holes behind them. */
+[data-film="edge"] {
+  position: absolute;
+  inset-block-start: calc(5.1px - var(--film-m));
+  inset-inline-start: 1px;
+  margin-inline-start: -4.6px;
+  padding-inline: 4.6px;
+  background: #1d1914;
+  color: #dba55e;
+  font: 600 10.9px/1 var(--font-mono);
+  letter-spacing: 0.137em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+[data-film="edge"] > em {
+  color: #f6c77e;
+  font-style: normal;
+  text-transform: uppercase;
+}
+
+/* The track the handles ride, with the compared span lit from Before to After. */
+[data-film="track"],
+[data-film="range"] {
+  position: absolute;
+  inset-block-start: calc(
+    var(--film-m) * 2 + var(--film-fh) + var(--film-hgap) + var(--film-handle) / 2 - 1px
+  );
+  block-size: 2px;
+  border-radius: 1px;
+  pointer-events: none;
+}
+[data-film="track"] {
+  inset-inline-start: calc(var(--film-lead) + var(--film-fw) / 2);
+  inline-size: calc((var(--film-count) - 1) * (var(--film-fw) + var(--film-gap)));
+  background: #22313a;
+}
+[data-film="range"] {
+  inset-inline-start: calc(
+    var(--film-lead) + var(--film-low) * (var(--film-fw) + var(--film-gap)) + var(--film-fw) / 2
+  );
+  inline-size: calc((var(--film-high) - var(--film-low)) * (var(--film-fw) + var(--film-gap)));
+  background: linear-gradient(90deg, var(--film-gold), var(--film-mint));
+}
+[data-film="range"][data-reversed] {
+  background: linear-gradient(270deg, var(--film-gold), var(--film-mint));
+}
+[data-film="slot"] {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: calc(100% + var(--film-m) + var(--film-hgap));
+  inset-inline-start: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6.9px;
+  inline-size: min(118.9px, var(--film-fw));
+  block-size: var(--film-handle);
+  border-radius: 8px;
+  background: #0b1013;
+  color: #8d9fa3;
+  font-size: 13.7px;
+  font-weight: 560;
+  white-space: nowrap;
+  translate: -50% 0;
+  pointer-events: none;
+}
+[data-film="slot"] > span {
+  color: #6f8287;
+  font: 520 12.6px/1 var(--font-mono);
+}
+[data-film="slot"][data-taken] {
+  visibility: hidden;
+}
+
+[data-film="strip"] [data-film="handle"],
+[data-film="ghost"] {
+  --film-x: calc(
+    var(--film-lead) + var(--film-i) * (var(--film-fw) + var(--film-gap)) + var(--film-fw) / 2
+  );
+  --film-tint: var(--film-gold);
+  --film-tint-ink: #221905;
+  --film-tint-glow: #f5c85eaa;
+  position: absolute;
+  inset-block-start: calc(var(--film-m) * 2 + var(--film-fh) + var(--film-hgap));
+  inset-inline-start: 0;
+  inline-size: clamp(90px, calc(var(--film-fw) * 0.694), 114.3px);
+  block-size: var(--film-handle);
+  translate: calc(var(--film-x) - 50% + var(--film-drag)) var(--film-lift);
+}
+[data-film="strip"] [data-film="handle"][data-role="after"],
+[data-film="ghost"][data-role="after"] {
+  --film-tint: var(--film-mint);
+  --film-tint-ink: #06261c;
+  --film-tint-glow: #8fdcc0aa;
+}
+[data-film="strip"] [data-film="handle"] {
+  z-index: 3;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+[data-film="strip"] [data-film="handle"]:is([data-state="lift"], [data-state="armed"]) {
+  --film-lift: -4px;
+  cursor: grabbing;
+}
+[data-film="pill"],
+[data-film="ghost"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6.9px;
+  border-radius: 8px;
+  font-size: 14.2px;
+  white-space: nowrap;
+}
+[data-film="pill"] {
+  position: absolute;
+  inset: 0;
+  background: var(--film-tint);
+  box-shadow: 0 8px 18px -8px var(--film-tint-glow);
+  color: var(--film-tint-ink);
+  font-weight: 690;
+  transition: box-shadow 150ms ease-out;
+}
+[data-film="handle"]:is([data-state="lift"], [data-state="armed"]) > [data-film="pill"] {
+  box-shadow:
+    0 0 0 2px #fff3d2,
+    0 16px 26px -8px #000000e0;
+}
+[data-film="strip"]
+  [data-film="handle"]:has(> [data-film="input"]:focus-visible)
+  > [data-film="pill"] {
+  outline: 2px solid var(--film-cream);
+  outline-offset: 3px;
+}
+:is([data-film="pill"], [data-film="ghost"]) > svg {
+  flex: none;
+  inline-size: 14.9px;
+  block-size: 14.9px;
+  opacity: 0.55;
+}
+:is([data-film="pill"], [data-film="ghost"]) > em {
+  padding: 3.4px 5.7px;
+  border-radius: 5px;
+  background: #00000026;
+  font: 720 12px/1 var(--font-sans);
+  font-style: normal;
+}
+[data-film="notch"] {
+  position: absolute;
+  inset-block-start: -4.6px;
+  inset-inline-start: 50%;
+  inline-size: 10.3px;
+  block-size: 10.3px;
+  border-radius: 1.5px;
+  background: var(--film-tint);
+  translate: -50% 0;
+  rotate: 45deg;
+}
+[data-film="ghost"] {
+  z-index: 2;
+  background: #0b1013;
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--film-tint) 33%, transparent);
+  color: color-mix(in oklab, var(--film-tint) 60%, transparent);
+  font-weight: 620;
+  pointer-events: none;
+}
+/* The slider each handle draws: invisible, but it keeps keyboard and screen reader control. */
+[data-film="strip"] [data-film="input"] {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  appearance: none;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-film="strip"] [data-film="tool"] {
+    transition:
+      background-color 150ms ease-out,
+      scale 150ms ease-out;
+  }
+  [data-film="strip"] [data-film="handle"] {
+    transition:
+      --film-i 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      --film-drag 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      --film-lift 150ms ease-out;
+  }
+  /* A dragged handle follows the pointer exactly; it glides once released. */
+  [data-film="strip"] [data-film="handle"][data-state="lift"] {
+    transition: --film-lift 150ms ease-out;
+  }
+  [data-film="reel"] {
+    transition:
+      --film-low 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      --film-high 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
+@media (pointer: coarse) {
+  [data-film="strip"] {
+    --film-handle: 44px;
+  }
+  [data-film="strip"] [data-film="tool"] {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+  [data-film="strip"] > [data-film="grip"] {
+    block-size: 24px;
+  }
+  [data-film="strip"] [data-film="retry"] {
+    min-block-size: 44px;
+  }
+}
+
+/* A short window keeps the comparison roomy: smaller frames, no second lines, no grips. */
+@media (max-height: 540px) {
+  [data-film="strip"],
+  [data-film="strip"][data-expanded] {
+    --film-fh: clamp(52px, 12.5dvh, 103px);
+  }
+  [data-film="side"] > :is([data-film="note"], [data-film="foot"]) {
+    display: none;
+  }
+  :is([data-film="pill"], [data-film="ghost"]) > svg {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  [data-film="strip"] {
+    border-block-start-color: CanvasText;
+  }
+  [data-film="reel"]::before {
+    border: 1px solid CanvasText;
+  }
+  [data-film="strip"] > [data-film="grip"]::before {
+    block-size: 0;
+    border-block-start: 4px solid CanvasText;
+  }
+  [data-film="strip"] [data-film="frame"] {
+    border: 1px solid CanvasText;
+  }
+  [data-film="strip"] [data-film="frame"]:is([data-state="before"], [data-state="lift"]) {
+    border: 4px solid Highlight;
+  }
+  [data-film="strip"] [data-film="frame"][data-state="after"] {
+    border: 4px dashed Highlight;
+  }
+  [data-film="strip"] [data-film="frame"]:focus-visible {
+    outline-color: CanvasText;
+  }
+  [data-film="track"],
+  [data-film="range"] {
+    block-size: 0;
+    border-block-start: 2px solid CanvasText;
+  }
+  [data-film="range"] {
+    border-block-start-color: Highlight;
+  }
+  :is([data-film="pill"], [data-film="ghost"], [data-film="slot"]) {
+    border: 2px solid CanvasText;
+  }
+  [data-film="handle"][data-role="after"] > [data-film="pill"],
+  [data-film="ghost"] {
+    border-style: dashed;
+  }
+  [data-film="strip"]
+    [data-film="handle"]:has(> [data-film="input"]:focus-visible)
+    > [data-film="pill"] {
+    outline-color: Highlight;
+  }
+  :is(
+    [data-film="vnum"],
+    [data-film="live"],
+    [data-film="key"],
+    [data-film="chip"],
+    [data-film="tool"],
+    [data-film="retry"]
+  ) {
+    border: 1px solid CanvasText;
+  }
+  [data-film="strip"] [data-film="tool"][aria-disabled] {
+    color: GrayText;
+  }
+  [data-film="strip"] :is([data-film="tool"], [data-film="retry"]):focus-visible {
+    outline-color: Highlight;
+  }
+}

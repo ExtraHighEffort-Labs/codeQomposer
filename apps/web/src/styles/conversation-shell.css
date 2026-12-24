@@ -1,0 +1,258 @@
+[data-side-switch] {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 6px 12px 6px max(12px, var(--workspace-gutter-start));
+  border-bottom: 1px solid var(--border);
+}
+[data-side-switch] button {
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 0.94rem;
+  color: var(--muted-foreground);
+}
+[data-side-switch] button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: 650;
+}
+@media (width < 768px) {
+  [data-side-switch] {
+    padding-inline-start: 44px;
+  }
+}
+@media (pointer: coarse) {
+  [data-side-switch] button {
+    min-height: 44px;
+  }
+}
+
+@media (min-width: 768px) {
+  [data-browser-workspace],
+  [data-chat-page] {
+    --cq-bar-height: clamp(54px, 4vw, 68px);
+  }
+  [data-browser-workspace] {
+    --cq-rail-gap: clamp(var(--mh-space-md), 1.8dvh, var(--mh-space-2xl));
+    --sidebar-inset-start: var(--sidebar-width-icon);
+  }
+  [data-browser-workspace][data-sidebar-state="expanded"] {
+    --mh-workspace-width: calc(100dvw - var(--sidebar-width) - var(--sidebar-width-icon));
+    --workspace-rail-titlebar-left: var(--workspace-gutter-start);
+  }
+  [data-browser-workspace] > .mh-siderail-host {
+    position: relative;
+    z-index: 22;
+    width: var(--sidebar-width-icon);
+  }
+  /* The width controls on its edge hang over the chat, whose composer overlay is z-20. */
+  [data-browser-workspace] [data-app-sidebar] {
+    z-index: 21;
+    inset-inline-start: var(--sidebar-inset-start);
+  }
+  [data-browser-workspace][data-sidebar-state="collapsed"] [data-app-sidebar] {
+    inset-inline-start: calc(var(--sidebar-inset-start) - var(--sidebar-width));
+  }
+  [data-browser-workspace] [data-sidebar="rail"]:is(:active, :focus-visible, :hover)::after {
+    background-color: var(--ok);
+  }
+  [data-browser-workspace] [data-sidebar="rail"]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -5px;
+  }
+  [data-browser-workspace][data-sidebar-state="expanded"] .cq-draft-brand {
+    display: inline;
+  }
+}
+
+[data-chat-page="wide"]:has([data-conversation-panorama]) {
+  padding-block-start: 0;
+}
+
+@media (min-width: 768px) and (max-height: 580px) {
+  [data-browser-workspace] {
+    --cq-rail-gap: 4px;
+  }
+}
+
+[data-changes-page] > [data-chat-column] {
+  visibility: hidden;
+}
+[data-changes-page] [data-right-panel-tabbar][hidden] {
+  display: none;
+}
+[data-changes-page] [data-right-panel-tabbar]:not([hidden]) {
+  border-bottom: 1px solid var(--border);
+  padding-inline: 12px;
+}
+[data-changes-page] [data-right-panel-tabbar] > .fixed {
+  display: none;
+}
+.cq-changes-bar {
+  --bar-bg: #fdfcf9;
+  --bar-edge: #e2e3df;
+  --bar-ink: #1b1e21;
+  --bar-muted: #666d76;
+  --bar-hover: #efefec;
+  --bar-pad: clamp(18px, 2.25vw, 45px);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  container: review-nav / inline-size;
+  min-width: 0;
+  height: clamp(54px, 4.15vw, 66px);
+  padding-inline-start: max(var(--bar-pad), var(--workspace-rail-titlebar-left, 0px));
+  padding-inline-end: max(var(--bar-pad), var(--workspace-native-controls-inset));
+  background: var(--bar-bg);
+  border-bottom: 1px solid var(--bar-edge);
+  color: var(--bar-ink);
+  font: 470 0.875rem/1.42 var(--font-sans);
+  letter-spacing: -0.012em;
+}
+.dark .cq-changes-bar {
+  --bar-bg: #191b1e;
+  --bar-edge: #33373b;
+  --bar-ink: #f2f3f3;
+  --bar-muted: #a4acb5;
+  --bar-hover: #2c3034;
+}
+html[data-theme-id]:not([data-theme-id="t3-chat"]) .cq-changes-bar {
+  --bar-bg: var(--background);
+  --bar-edge: var(--border);
+  --bar-ink: var(--foreground);
+  --bar-muted: var(--muted-foreground);
+  --bar-hover: var(--accent);
+}
+.cq-changes-bar strong {
+  font-size: 1.25rem;
+  letter-spacing: -0.06em;
+  font-weight: 760;
+  line-height: 1.2;
+}
+.cq-changes-slash {
+  margin-inline: 9px;
+  font-size: 1.31rem;
+  opacity: 0.57;
+}
+.cq-changes-bar button {
+  -webkit-app-region: no-drag;
+  min-height: 32px;
+  font-weight: 540;
+  line-height: 1.22;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.cq-changes-bar button:hover {
+  background: var(--bar-hover);
+  color: var(--bar-ink);
+}
+.cq-changes-bar button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.cq-changes-bar :is(.cq-split-project, .cq-changes-thread) {
+  padding: 7px 8px;
+  min-width: 0;
+  max-width: 18cqw;
+  font-size: 0.9375rem;
+  gap: 8px;
+}
+.cq-changes-bar .cq-changes-thread {
+  max-width: 26cqw;
+  font-weight: 475;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cq-changes-bar svg {
+  flex-shrink: 0;
+  stroke-width: 1.75;
+}
+.cq-changes-actions,
+.cq-changes-chevron,
+.cq-changes-thread {
+  color: var(--bar-muted);
+}
+.cq-changes-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+.cq-changes-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 32px;
+}
+.cq-changes-actions :is(.cq-changes-preview, .cq-changes-chat) {
+  color: var(--bar-ink);
+  padding: 6px 10px;
+}
+.cq-changes-actions .cq-changes-theme {
+  display: none;
+}
+.cq-changes-close {
+  margin-inline-end: -6px;
+}
+.cq-changes-rule {
+  width: 1px;
+  height: 17px;
+  margin: 0 5px;
+  background: var(--bar-edge);
+}
+@container review-nav (width < 850px) {
+  .cq-changes-bar
+    :is(.cq-changes-thread, .cq-changes-chevron, .cq-changes-full, .cq-changes-search) {
+    display: none;
+  }
+  .cq-changes-bar .cq-split-project {
+    max-width: 28cqw;
+  }
+  .cq-changes-actions {
+    gap: 3px;
+  }
+}
+@container review-nav (width < 606px) {
+  .cq-changes-bar :is(strong, .cq-changes-slash, .cq-changes-preview span, .cq-changes-rule) {
+    display: none;
+  }
+  .cq-changes-bar .cq-split-project {
+    max-width: 42cqw;
+  }
+  .cq-changes-actions :is(.cq-changes-preview, .cq-changes-chat) {
+    padding-inline: 7px;
+  }
+}
+@container review-nav (width < 490px) {
+  .cq-changes-actions .cq-changes-close {
+    display: none;
+  }
+}
+@media (width < 768px) {
+  .cq-changes-bar {
+    gap: 3px;
+    height: var(--workspace-topbar-height);
+    padding-inline-start: calc(
+      var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + 5px
+    );
+    padding-inline-end: max(
+      env(safe-area-inset-right),
+      var(--workspace-native-controls-inset),
+      10px
+    );
+  }
+  .cq-changes-actions .cq-changes-theme {
+    display: inline-flex;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cq-changes-bar button {
+    transition:
+      background 140ms,
+      color 140ms;
+  }
+}

@@ -1,0 +1,219 @@
+.rq-tray,
+.ib-modal.rq-queue {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  font-family: var(--font-sans);
+  color: var(--rq-ink);
+  letter-spacing: -0.015em;
+}
+.rq-tray {
+  flex: 0 0 clamp(265px, 21.5vw, 341px);
+  border-inline-start: 1px solid var(--rq-edge);
+  padding: var(--mh-space-xl) 14px var(--mh-space-md);
+  background: var(--rq-tray);
+}
+.ib-modal.rq-queue {
+  width: min(425px, 100%);
+  background: var(--rq-sheet);
+  border-color: var(--rq-edge);
+  padding: 0 13px var(--mh-space-lg);
+}
+button.rq-toggle,
+:is(.rq-tray, .rq-queue) button,
+.rq-tray-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+button.rq-toggle,
+:is(.rq-tray, .rq-queue) button {
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+:is(.rq-toggle, .rq-tray, .rq-queue) svg {
+  flex: none;
+  stroke-width: 1.8;
+}
+:is(.rq-tray, .rq-queue) button:focus-visible,
+button.rq-toggle:focus-visible {
+  outline: 2px solid var(--rq-accent);
+  outline-offset: 2px;
+}
+.rq-items button:focus-visible {
+  outline-offset: -2px;
+}
+.cq-split-actions > button.rq-toggle {
+  flex: none;
+  min-inline-size: 2rem;
+  justify-content: center;
+  gap: 0.3rem;
+  padding-inline: 0.38rem;
+}
+.rq-toggle b {
+  flex: none;
+  min-width: 19px;
+  height: 19px;
+  padding-inline: 3px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--rq-gold);
+  color: #221f0d;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.rq-toggle svg {
+  color: var(--rq-sub);
+}
+.rq-tray-top {
+  flex: none;
+  justify-content: space-between;
+  padding: 3px 5px var(--mh-space-lg) 11px;
+}
+.rq-tray-top h2 {
+  font: 610 30px/1.05 var(--rq-serif);
+  letter-spacing: -0.042em;
+  padding-top: 4px;
+  overflow-wrap: anywhere;
+}
+.rq-queue .rq-tray-top {
+  padding: var(--mh-space-2xl) 1px var(--mh-space-md) 8px;
+}
+.rq-queue .rq-tray-top small {
+  display: block;
+  color: var(--rq-sub);
+  font-size: 13px;
+  font-weight: 540;
+  margin-bottom: 7px;
+}
+.rq-queue .rq-tray-top h2 {
+  font: 600 29px/1 var(--rq-serif);
+  letter-spacing: -0.045em;
+  padding: 0;
+}
+.rq-tray-top button {
+  width: 31px;
+  height: 31px;
+  flex: none;
+  justify-content: center;
+  border-radius: 9px;
+  color: var(--rq-sub);
+}
+.rq-items {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  flex: 1 1 auto;
+  scrollbar-width: thin;
+}
+.rq-items h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px 9px;
+  color: var(--rq-sub);
+  font-size: 12.5px;
+  font-weight: 590;
+  line-height: 1.35;
+}
+.rq-items h3 span {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--rq-ink);
+  font-weight: 650;
+}
+.rq-items section + section {
+  margin-top: var(--mh-space-lg);
+}
+.rq-items .rq-item {
+  width: 100%;
+  text-align: start;
+  gap: 11px;
+  padding: 9px 11px;
+  border-radius: 13px;
+  margin-bottom: 3px;
+  border: 1px solid transparent;
+  line-height: 1.35;
+}
+.rq-item-text {
+  flex: 1;
+  min-width: 0;
+}
+.rq-item-text strong,
+.rq-item-text small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.rq-item-text strong {
+  font-size: 14.5px;
+  letter-spacing: -0.022em;
+  font-weight: 645;
+}
+.rq-item-text small {
+  font-size: 12.5px;
+  color: var(--rq-sub);
+  margin-top: 2px;
+}
+.rq-item:hover {
+  background: var(--rq-hover);
+}
+.rq-item[aria-current="true"] {
+  background: var(--rq-sheet);
+  border-color: var(--rq-edge);
+  box-shadow:
+    0 1px 2px #22251f09,
+    0 3px 7px #232a1e04;
+}
+.rq-here {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rq-accent);
+  margin-inline: 4px;
+}
+.rq-row-go {
+  opacity: 0;
+  color: var(--rq-sub);
+}
+.rq-item:is(:hover, :focus-visible) .rq-row-go {
+  opacity: 1;
+}
+.rq-tray-bottom {
+  border-top: 1px solid var(--rq-edge);
+  padding-top: 9px;
+  margin-top: var(--mh-space-sm);
+}
+.rq-tray-bottom button {
+  padding: 9px 11px;
+  border-radius: 9px;
+  color: var(--rq-sub);
+  font-size: 13.5px;
+  font-weight: 530;
+  width: 100%;
+}
+.rq-tray-bottom button svg:last-child {
+  margin-inline-start: auto;
+}
+.rq-tray-top button:hover,
+.rq-tray-bottom button:hover,
+button.rq-toggle:hover {
+  background: var(--rq-hover);
+  color: var(--rq-ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rq-item,
+  button.rq-toggle,
+  .rq-tray-top button,
+  .rq-tray-bottom button {
+    transition:
+      border-color 180ms,
+      background-color 180ms,
+      box-shadow 220ms;
+  }
+}

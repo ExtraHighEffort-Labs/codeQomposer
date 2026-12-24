@@ -1,0 +1,819 @@
+/* Appearance, themes and type. */
+@layer components {
+  /* A small window in a theme's own colors. */
+  .mh-set-appearance-mini {
+    position: relative;
+    display: block;
+    flex: none;
+    overflow: hidden;
+    width: 76px;
+    aspect-ratio: 76 / 44;
+    border-radius: 5px;
+  }
+  .mh-set-appearance-mini > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .mh-set-appearance-mini::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1px solid color-mix(in srgb, var(--contrast-foreground) 14%, transparent);
+    border-radius: inherit;
+  }
+
+  /* The everyday choices lead the page. Their headings sit right over them, without a rule. */
+  .mh-set-appearance-lead > .mh-set-section-head {
+    min-height: 0;
+    padding-bottom: 0.5rem;
+    border-bottom: 0;
+  }
+  /* Two sections side by side, parted from those above by a rule. */
+  .mh-set-appearance-duo {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 1.75rem 3.4rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-appearance-target:focus,
+  .mh-set-appearance-pref:focus {
+    outline: none;
+  }
+  .mh-set-appearance-target:focus-visible,
+  .mh-set-appearance-pref:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 4px;
+    border-radius: 4px;
+  }
+
+  /* Light, system or dark, and compact or comfortable: a picture, then the radio under it. The
+     frame's ring is drawn inside it, so no scroll edge can cut it. */
+  .mh-set-appearance-choices,
+  .mh-set-appearance-densities {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin-inline: -4px;
+  }
+  .mh-set-appearance-densities {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+  .mh-set-appearance-choice {
+    display: grid;
+    align-content: start;
+    gap: 0.6rem;
+    min-width: 0;
+    cursor: pointer;
+  }
+  .mh-set-appearance-frame {
+    display: block;
+    padding: 4px;
+    border-radius: 14px;
+    box-shadow: inset 0 0 0 2px transparent;
+  }
+  .mh-set-appearance-choice:hover > .mh-set-appearance-frame {
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--contrast-foreground) 16%, transparent);
+  }
+  .mh-set-appearance-choice[data-checked] > .mh-set-appearance-frame {
+    box-shadow: inset 0 0 0 2px var(--set-heading, var(--contrast-foreground));
+  }
+  /* The picture fills a box of the scene's own proportions. */
+  .mh-set-appearance-art {
+    display: block;
+    overflow: hidden;
+    aspect-ratio: 283 / 128;
+    border-radius: 10px;
+    background: var(--mh-sunken);
+  }
+  .mh-set-appearance-choice-label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem 0.55rem;
+    min-height: 1.5rem;
+    padding-inline: 4px;
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-appearance-choice-label > small {
+    font-size: 0.875rem;
+    font-weight: 400;
+    color: var(--contrast-secondary-label);
+  }
+  @media (pointer: coarse) {
+    .mh-set-appearance-choice-label {
+      min-height: 44px;
+    }
+  }
+
+  /* A density's box: the sidebar's first conversations, as far apart as the density sets them. */
+  .mh-set-appearance-density-box {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-evenly;
+    gap: 2px;
+    min-height: 6.9rem;
+    padding: 0.4rem;
+    border: 1px solid var(--mh-line);
+    border-radius: 10px;
+    background: var(--sidebar);
+  }
+  .mh-set-appearance-density-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-width: 0;
+    min-height: 1.85rem;
+    padding-inline: 0.55rem;
+    border-radius: 6px;
+    font-size: 0.92rem;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-appearance-density-row:first-child {
+    background: var(--background);
+    font-weight: 600;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-appearance-density-row > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mh-set-appearance-density-row > small {
+    flex: none;
+    font-size: 0.85rem;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-appearance-density-row > svg {
+    flex: none;
+    width: 0.85rem;
+    height: 0.85rem;
+    color: var(--contrast-icon-muted);
+  }
+  .mh-set-appearance-choice[data-density="comfortable"] .mh-set-appearance-density-row {
+    min-height: 2.65rem;
+    font-size: 1rem;
+  }
+  /* Before there are conversations, each row keeps its place as a quiet bar. */
+  .mh-set-appearance-density-row[data-empty]::before {
+    content: "";
+    width: 55%;
+    height: 0.4rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--contrast-foreground) 12%, transparent);
+  }
+
+  /* Text and spacing: a name, then a stepper or a menu at the end of a short line. */
+  .mh-set-appearance-pref {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 1rem;
+    min-height: 3.3rem;
+    padding-block: 0.375rem;
+  }
+  .mh-set-appearance-pref > span:first-child {
+    font-size: 1rem;
+    font-weight: 550;
+  }
+  .mh-set-appearance-pref-end {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+  }
+  .mh-set-appearance-unit {
+    flex: none;
+    align-self: center;
+    font-size: 0.8125rem;
+    color: var(--contrast-muted-foreground);
+  }
+
+  /* Where the other everyday choices live: shorter lines than a full list. */
+  .mh-set-appearance-lead .mh-set-item {
+    min-height: 2.85rem;
+    padding-block: 0.375rem;
+  }
+  .mh-set-appearance-lead .mh-set-item-title {
+    font-size: 1rem;
+  }
+  @media (pointer: coarse) {
+    .mh-set-appearance-lead .mh-set-item {
+      min-height: 44px;
+    }
+  }
+  .mh-set-appearance-lead .mh-set-item-end {
+    min-width: 0;
+    flex-shrink: 1;
+    font-size: 0.94rem;
+    text-align: end;
+    overflow-wrap: anywhere;
+  }
+
+  @container settings-scroll (width < 48rem) {
+    .mh-set-appearance-duo {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  /* On a narrow page the three pictures stay side by side, taller than wide. */
+  @container settings-scroll (width < 36rem) {
+    .mh-set-appearance-art {
+      aspect-ratio: 4 / 3;
+    }
+  }
+
+  /* Themes: a name, then the light and the dark miniature in their own columns. */
+  .mh-set-appearance-heads,
+  .mh-set-appearance-theme {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 84px 84px 28px;
+    align-items: center;
+    column-gap: 14px;
+  }
+  .mh-set-appearance-heads {
+    padding-block: var(--mh-space-xs) 4px;
+    font-size: 0.75rem;
+    font-weight: 550;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-appearance-heads > span {
+    padding-inline-start: 4px;
+  }
+  .mh-set-group[data-divided] > ul.mh-set-appearance-themes {
+    border-top: 0;
+  }
+  .mh-set-appearance-themes > li:not(:first-child) {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-appearance-theme {
+    min-height: 60px;
+    padding-block: 4px;
+  }
+  .mh-set-appearance-name {
+    display: grid;
+    justify-items: start;
+    min-width: 0;
+  }
+  .mh-set-appearance-name > button {
+    max-width: 100%;
+    min-height: 24px;
+    overflow: hidden;
+    border-radius: 4px;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.84375rem;
+    font-weight: 550;
+    cursor: pointer;
+  }
+  .mh-set-appearance-name > button:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--contrast-secondary-label);
+    text-underline-offset: 3px;
+  }
+  .mh-set-appearance-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 12px;
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-appearance-note > b {
+    font-weight: 550;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-appearance-note > .mh-set-fold-title {
+    min-height: 24px;
+  }
+  .mh-set-appearance-cell {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mh-set-appearance-mode {
+    display: none;
+    color: var(--contrast-icon-muted);
+  }
+  .mh-set-appearance-mode > svg {
+    width: 14px;
+    height: 14px;
+  }
+  /* The choice is a ring inside the button and a tick, so it shows on any palette. */
+  .mh-set-appearance-half {
+    position: relative;
+    display: block;
+    padding: 4px;
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  .mh-set-appearance-half:hover {
+    background: var(--muted);
+  }
+  .mh-set-appearance-half[aria-pressed="true"] {
+    background: none;
+    box-shadow: inset 0 0 0 2px var(--contrast-foreground);
+  }
+  .mh-set-appearance-half > svg {
+    position: absolute;
+    inset-inline-end: 0;
+    bottom: 0;
+    width: 17px;
+    height: 17px;
+    padding: 3px;
+    border-radius: 6px 0 8px;
+    background: var(--contrast-foreground);
+    color: var(--background);
+    stroke-width: 3;
+  }
+  .mh-set-appearance-end {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .mh-set :is(.mh-set-appearance-half, .mh-set-appearance-name > button):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .mh-set-appearance-remove {
+    display: grid;
+    max-height: 18rem;
+    overflow-y: auto;
+    padding: 0 1.5rem var(--mh-space-lg);
+  }
+  .mh-set-appearance-remove > label {
+    cursor: pointer;
+  }
+  .mh-set-appearance-remove > :not(:first-child) {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-appearance-remove .mh-set-appearance-mini {
+    width: 52px;
+  }
+
+  /* A slider and where it stands. */
+  .mh-set-appearance-range {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+  }
+  .mh-set-appearance-range > input {
+    flex: 1;
+    min-width: 0;
+  }
+  .mh-set-appearance-range > output {
+    min-width: 3.5rem;
+    text-align: end;
+    font-size: 0.84375rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .mh-set-appearance-motion {
+    display: grid;
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+  }
+  @container settings-row (min-width: 32rem) {
+    .mh-set-appearance-range {
+      width: 15rem;
+    }
+  }
+  .mh-set-appearance-panels {
+    display: flex;
+    overflow: hidden;
+    width: 100%;
+    height: 40px;
+    padding: 4px;
+    border-radius: 6px;
+    background: var(--mh-sunken);
+    cursor: pointer;
+  }
+  .mh-set-appearance-panels:hover {
+    background: var(--accent);
+  }
+  .mh-set-appearance-panels:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* A font: its family, its size, and a sample on the quiet ground. */
+  .mh-set-appearance-font {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 14px;
+    width: 100%;
+  }
+  .mh-set-appearance-family {
+    display: flex;
+    min-width: 0;
+  }
+  .mh-set-appearance-font > p {
+    grid-column: 1 / -1;
+  }
+  @container settings-row (min-width: 32rem) {
+    .mh-set-appearance-font {
+      width: 17rem;
+    }
+    .mh-set-appearance-family {
+      justify-content: flex-end;
+    }
+  }
+  .mh-set-appearance-error {
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    text-wrap: pretty;
+    color: var(--bad);
+  }
+  .mh-set-appearance-samples {
+    display: grid;
+    gap: 8px;
+    margin-block: var(--mh-space-md) var(--mh-space-sm);
+  }
+  .mh-set-appearance-sample {
+    --mh-set-sample: var(--mh-sunken);
+    overflow: hidden;
+    border-radius: 8px;
+    background: var(--mh-set-sample);
+  }
+  .mh-set-appearance-sample[data-kind="prompt"] {
+    padding: var(--mh-space-sm) var(--mh-space-lg);
+  }
+  .mh-set-appearance-sample[data-kind="terminal"] {
+    padding: var(--mh-space-sm) var(--mh-space-md);
+  }
+  .mh-set-appearance-sample[data-kind="terminal"] > div {
+    position: relative;
+    overflow: hidden;
+    height: 6.5rem;
+  }
+
+  /* A form field in the theme editor and dialogs: its label, the field, then what is wrong. */
+  .mh-set-appearance-field {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+  }
+  .mh-set-appearance-field > :is(label, span:first-child) {
+    font-size: 0.78125rem;
+    font-weight: 550;
+  }
+  .mh-set-appearance-help {
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-appearance-code {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--input);
+    border-radius: 8px;
+    background: var(--background);
+    color: var(--contrast-foreground);
+  }
+  .mh-set-appearance-code[data-invalid] {
+    border-color: var(--bad);
+  }
+  .mh-set-appearance-code:has(> textarea:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+  }
+  .mh-set-appearance-code [data-token="key"] {
+    color: var(--run);
+  }
+  .mh-set-appearance-code [data-token="text"] {
+    color: var(--ok);
+  }
+  .mh-set-appearance-code :is([data-token="number"], [data-token="word"]) {
+    color: var(--you-text);
+  }
+  .mh-set-appearance-place {
+    padding: 5px 12px;
+    border-top: 1px solid var(--mh-line);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+    color: var(--contrast-muted-foreground);
+  }
+
+  /* Adding a theme: searching for one, then bringing one. */
+  .mh-set-appearance-part {
+    display: grid;
+    gap: var(--mh-space-sm);
+  }
+  .mh-set-appearance-part:not(:first-child) {
+    padding-top: var(--mh-space-xl);
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-appearance-part > div:first-child > h3 {
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .mh-set-appearance-part > div:first-child > p {
+    margin-top: 2px;
+    font-size: 0.78125rem;
+    line-height: 1.45;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-appearance-part > .mh-set-notice {
+    margin-block: 0;
+  }
+  .mh-set-appearance-find,
+  .mh-set-appearance-find > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+  }
+  .mh-set-appearance-find {
+    justify-content: space-between;
+  }
+  .mh-set-appearance-find span:first-child {
+    font-size: 0.78125rem;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-appearance-results {
+    container: mh-set-appearance-results / inline-size;
+  }
+  .mh-set-appearance-results > li:not(:first-child) {
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-appearance-icon {
+    display: grid;
+    flex: none;
+    place-items: center;
+    overflow: hidden;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    background: var(--mh-sunken);
+    color: var(--contrast-icon-muted);
+  }
+  .mh-set-appearance-icon > svg {
+    width: 16px;
+    height: 16px;
+  }
+  @container mh-set-appearance-results (max-width: 420px) {
+    .mh-set-appearance-results > li {
+      flex-wrap: wrap;
+    }
+    .mh-set-appearance-results .mh-set-item-end {
+      width: 100%;
+      padding-inline-start: 48px;
+    }
+  }
+  .mh-set-appearance-drop {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: var(--mh-space-sm) var(--mh-space-md) var(--mh-space-sm) var(--mh-space-lg);
+    border-radius: 8px;
+    background: var(--mh-sunken);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+  }
+  .mh-set-appearance-drop[data-over] {
+    outline: 2px dashed var(--ring);
+    outline-offset: -2px;
+  }
+  .mh-set-appearance-drop > p,
+  .mh-set-appearance-part .mh-set-notice > p {
+    display: grid;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-appearance-drop > p > b,
+  .mh-set-appearance-part .mh-set-notice b {
+    font-weight: 550;
+  }
+  .mh-set-appearance-drop > p > span,
+  .mh-set-appearance-part .mh-set-notice b + span {
+    font-size: 0.78125rem;
+    color: var(--contrast-muted-foreground);
+  }
+
+  /* The theme editor floats over the app it colors, so it brings its own layout. */
+  .mh-set-appearance-bar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 48px;
+    padding: 6px 8px 6px 16px;
+    border-bottom: 1px solid var(--mh-line);
+  }
+  .mh-set-appearance-bar > div {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+  .mh-set-appearance-bar h2 {
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  .mh-set-appearance-bar p {
+    font-size: 0.75rem;
+    line-height: 1.35;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-appearance-form {
+    display: grid;
+    align-content: start;
+    gap: var(--mh-space-lg);
+    padding: var(--mh-space-lg) var(--mh-space-xl);
+  }
+  .mh-set-appearance-form .mh-set-fold:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  .mh-set-appearance-form .mh-set-fold {
+    border-top: 1px solid var(--mh-line);
+    border-radius: 0;
+  }
+  .mh-set-appearance-colors {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .mh-set-appearance-colors h3 {
+    font-size: 0.84375rem;
+    font-weight: 600;
+  }
+  .mh-set-appearance-colors p {
+    font-size: 0.78125rem;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-appearance-colors > label {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    min-height: 24px;
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .mh-set-appearance-kind > h4 {
+    padding-bottom: 4px;
+    font-size: 0.75rem;
+    font-weight: 550;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-appearance-palette {
+    display: grid;
+  }
+  .mh-set-appearance-color {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 8px;
+    min-width: 0;
+    min-height: 38px;
+    padding: 4px 8px;
+    margin-inline: -8px;
+  }
+  .mh-set-appearance-color[data-selected] {
+    border-radius: 6px;
+    background: var(--mh-sunken);
+    box-shadow: inset 2px 0 0 var(--contrast-foreground);
+  }
+  .mh-set-appearance-color > button[aria-pressed] {
+    flex: 1 1 6rem;
+    min-width: 0;
+    min-height: 28px;
+    overflow: hidden;
+    border-radius: 4px;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .mh-set-appearance-color > button[aria-pressed]:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--contrast-secondary-label);
+    text-underline-offset: 3px;
+  }
+  .mh-set-appearance-color > button[aria-pressed="true"] {
+    font-weight: 600;
+  }
+  .mh-set-appearance-color > button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+  }
+  .mh-set-appearance-color > p {
+    flex-basis: 100%;
+    padding-block: 4px;
+  }
+  .mh-set-appearance-dot {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border: 1px solid color-mix(in srgb, var(--contrast-foreground) 24%, transparent);
+    border-radius: 6px;
+    forced-color-adjust: none;
+  }
+  button.mh-set-appearance-dot {
+    cursor: pointer;
+  }
+  .mh-set-appearance-pick {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: var(--mh-space-sm) var(--mh-space-lg);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  .mh-set-appearance-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: var(--mh-space-sm) var(--mh-space-xl);
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-appearance-foot > p {
+    flex-basis: 100%;
+  }
+
+  /* On a narrow page the two miniatures sit under the name, each with its sign. */
+  @container settings-scroll (max-width: 480px) {
+    .mh-set-appearance-heads {
+      display: none;
+    }
+    .mh-set-appearance-theme {
+      grid-template:
+        "name name end" auto
+        "light dark ." auto / auto auto minmax(28px, 1fr);
+      justify-content: start;
+      row-gap: 6px;
+      padding-block: var(--mh-space-sm);
+    }
+    .mh-set-appearance-name {
+      grid-area: name;
+    }
+    .mh-set-appearance-end {
+      grid-area: end;
+      align-self: start;
+    }
+    .mh-set-appearance-cell[data-mode="light"] {
+      grid-area: light;
+    }
+    .mh-set-appearance-cell[data-mode="dark"] {
+      grid-area: dark;
+    }
+    .mh-set-appearance-cell:empty + .mh-set-appearance-cell {
+      grid-area: light;
+    }
+    .mh-set-appearance-mode {
+      display: block;
+    }
+  }
+  @media (forced-colors: active) {
+    .mh-set-appearance-choice[data-checked] > .mh-set-appearance-frame {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    .mh-set-appearance-half[aria-pressed="true"] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    .mh-set-appearance-half > svg {
+      forced-color-adjust: none;
+      background: Highlight;
+      color: HighlightText;
+    }
+    .mh-set-appearance-panels {
+      border: 1px solid ButtonBorder;
+    }
+  }
+}
+
+/* Without a theme the terminal sample sits on the quiet ground. A theme brings its own terminal and
+   code grounds, and its text is chosen for those. */
+html:not([data-theme-id]) .mh-set-appearance-sample[data-kind="terminal"] {
+  --terminal-background: var(--mh-sunken);
+}
+html[data-theme-id] .mh-set-appearance-sample[data-kind="code"] {
+  --mh-set-sample: var(--code-background);
+}
+html[data-theme-id] .mh-set-appearance-sample[data-kind="terminal"] {
+  --mh-set-sample: var(--terminal-background, var(--code-background));
+}

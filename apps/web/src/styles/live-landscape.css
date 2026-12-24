@@ -1,0 +1,218 @@
+[data-chat-page][data-cq-live] .cq-live-valley {
+  --lv-windows: #315650;
+  --lv-rope: #584e38;
+  --lv-basket: #9a5937;
+  --lv-rim: #50342c;
+  --lv-sun: #ffcf38;
+  --lv-stars: #ffebad;
+  --lv-glare: #fff0ac;
+  --lv-glint: #fff7cc;
+  --lv-path: #efd386;
+  --lv-wall: #fff8dd;
+  --lv-roof: #d3683f;
+  position: relative;
+  isolation: isolate;
+  width: min(48%, 428px, 48dvh);
+  color: #cf914a;
+}
+.lv-scene {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 560/164;
+  overflow-x: clip;
+  overflow-y: visible;
+}
+.lv-scene > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+.lv-scene .lv-flight {
+  position: absolute;
+  aspect-ratio: 68/92;
+}
+.lv-flight .lv-sway,
+.lv-flight .lv-lift {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.lv-flight .lv-lift {
+  transform-origin: 50% 37%;
+}
+.lv-balloon-gold {
+  --lv-rise: 5.9s;
+  --lv-cross: 10s;
+  --lv-air: -1.85s;
+  --lv-vertical: 5%;
+  --lv-horizontal: 10%;
+}
+.lv-balloon-aqua {
+  --lv-rise: 7.3s;
+  --lv-cross: 11.7s;
+  --lv-air: -5.95s;
+  --lv-vertical: 11%;
+  --lv-horizontal: 21%;
+}
+.lv-balloon-coral {
+  --lv-rise: 6.7s;
+  --lv-cross: 12.5s;
+  --lv-air: -4.25s;
+  --lv-vertical: 9%;
+  --lv-horizontal: 16%;
+}
+
+.lv-scene .lv-night {
+  display: none;
+}
+.dark .lv-scene .lv-night {
+  display: block;
+}
+
+@container chat-heading (width<41rem) {
+  [data-chat-page][data-cq-live] .cq-live-valley {
+    width: min(41%, 46dvh);
+  }
+}
+@media (max-height: 780px) {
+  [data-chat-page][data-cq-live] .cq-chat-heading {
+    min-height: 76px;
+    padding-block: 5px;
+  }
+  [data-chat-page][data-cq-live] .cq-live-valley {
+    width: min(41%, 40dvh);
+  }
+}
+.lv-motion-toggle {
+  display: none;
+}
+[data-live-motion="finished"] .lv-scene .lv-sun {
+  transform: translate3d(0, 10%, 0);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lv-motion-toggle {
+    -webkit-app-region: no-drag;
+    display: grid;
+    place-items: center;
+    position: absolute;
+    pointer-events: auto;
+    inset-inline-end: -6px;
+    inset-block-end: 0;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    color: var(--rq-sub);
+    cursor: pointer;
+    transition:
+      background-color 0.18s,
+      color 0.18s;
+  }
+  .lv-motion-toggle svg {
+    width: 13px;
+    height: 13px;
+    stroke-width: 1.9;
+  }
+  .lv-motion-toggle:is(:hover, :focus-visible) {
+    color: var(--rq-ink);
+    background: var(--rq-hover);
+  }
+  .lv-motion-toggle:focus-visible {
+    outline: 2px solid var(--rq-accent);
+    outline-offset: 1px;
+  }
+  @media (pointer: coarse) {
+    .lv-motion-toggle {
+      width: 36px;
+      height: 36px;
+      inset-block-end: -10px;
+      inset-inline-end: -9px;
+    }
+  }
+  @container chat-heading (width<35rem) {
+    .lv-motion-toggle {
+      inset-block-end: auto;
+      inset-block-start: -15px;
+    }
+  }
+  .lv-scene .lv-flight {
+    transition: transform 0.95s cubic-bezier(0.25, 0.65, 0.29, 1);
+  }
+  .lv-scene .lv-sun {
+    transition: transform 1.95s cubic-bezier(0.25, 0.74, 0.21, 1);
+  }
+  [data-live-motion="finished"] .lv-flight {
+    transition-duration: 1.75s;
+  }
+  .lv-lift {
+    animation: lv-float var(--lv-rise) ease-in-out var(--lv-air) infinite;
+  }
+  .lv-sway {
+    animation: lv-cross var(--lv-cross) ease-in-out var(--lv-air) infinite;
+  }
+  .lv-wisp {
+    animation: lv-cloud 17s ease-in-out -2.3s infinite;
+  }
+  .lv-wisp.lv-east {
+    animation-duration: 23.1s;
+    animation-delay: -17.4s;
+  }
+  .lv-ripple {
+    animation: lv-glint 4.7s ease-in-out -2.1s infinite;
+  }
+  .lv-ripple.lv-near {
+    animation-duration: 3.8s;
+    animation-delay: -0.65s;
+    animation-direction: reverse;
+  }
+
+  [data-live-motion]:not([data-live-motion="running"])
+    .lv-scene
+    :is(.lv-sway, .lv-lift, .lv-wisp, .lv-ripple),
+  .lv-flight[data-rest="true"] :is(.lv-sway, .lv-lift) {
+    animation-play-state: paused;
+  }
+  @keyframes lv-float {
+    0%,
+    100% {
+      transform: translate3d(0, var(--lv-vertical), 0) rotate(-1.9deg);
+    }
+    50% {
+      transform: translate3d(0, calc(-1 * var(--lv-vertical)), 0) rotate(2.2deg);
+    }
+  }
+  @keyframes lv-cross {
+    0%,
+    100% {
+      transform: translate3d(calc(-1 * var(--lv-horizontal)), 0, 0);
+    }
+    50% {
+      transform: translate3d(var(--lv-horizontal), 0, 0);
+    }
+  }
+  @keyframes lv-cloud {
+    0%,
+    100% {
+      transform: translate3d(-4.3%, 0, 0);
+    }
+    50% {
+      transform: translate3d(4.3%, 0, 0);
+    }
+  }
+  @keyframes lv-glint {
+    0%,
+    100% {
+      transform: translate3d(-1.8%, 0, 0);
+      opacity: 0.14;
+    }
+    48% {
+      opacity: 1;
+    }
+    62% {
+      transform: translate3d(1.7%, 0, 0);
+    }
+  }
+}

@@ -1,0 +1,465 @@
+/* One approval, opened from the Inbox. Sizes are the design's at the default interface, whose root is
+   14px. Selectors carry two hooks, so they win over the shared letter styles and button resets. */
+[data-inbox-approval] {
+  --letter-bad: var(--fi-bad);
+  --approval-edge: color-mix(in srgb, var(--fi-edge) 55%, var(--fi-dim));
+  --approval-text: color-mix(in srgb, var(--fi-ink) 45%, var(--fi-sub));
+  container: inbox-approval / inline-size;
+  position: relative;
+  color: var(--fi-ink);
+}
+/* A short window gives up some of the picture to keep the decision in view. The children carry these
+   because a container query cannot restyle its own container. */
+[data-inbox-approval] > * {
+  --approval-scene: min(11rem, 22cqh);
+  --approval-top: min(5.5rem, 11cqh);
+}
+[data-inbox-approval] [data-part="scene"] {
+  position: absolute;
+  inset: 0 0 auto;
+  block-size: var(--approval-scene);
+  overflow: clip;
+  background: var(--fi-raised);
+}
+[data-inbox-approval] [data-part="layout"] {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 2.2rem;
+  padding: var(--approval-top) var(--fi-inset) 2.2rem;
+  overflow-wrap: break-word;
+}
+
+[data-inbox-approval] [data-part="card"] {
+  min-inline-size: 0;
+  padding: 1.93rem 2.28rem 2.14rem;
+  border: 1px solid color-mix(in srgb, var(--fi-line), var(--fi-edge));
+  border-radius: 1.28rem;
+  background: var(--fi-card);
+  box-shadow: 0 18px 44px -18px rgb(22 45 51 / 0.34);
+}
+.dark [data-inbox-approval] [data-part="card"] {
+  box-shadow: 0 18px 44px -16px rgb(4 9 20 / 0.6);
+}
+[data-inbox-approval] [data-part="source"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 1.07rem;
+  color: var(--fi-sub);
+  font-size: 0.93rem;
+  line-height: 1.43rem;
+}
+[data-inbox-approval] [data-part="agent"],
+[data-inbox-approval] [data-part="kind"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+[data-inbox-approval] [data-part="agent"] {
+  color: var(--fi-ink);
+  font-size: 0.964rem;
+  font-weight: 650;
+}
+[data-inbox-approval] [data-part="from"] {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-inbox-approval] [data-part="kind"] {
+  gap: 0.43rem;
+  color: var(--fi-warn);
+  font-weight: 620;
+}
+[data-inbox-approval] time {
+  color: var(--fi-dim);
+  font-variant-numeric: tabular-nums;
+}
+[data-inbox-approval] .cq-letter-heading {
+  max-width: none;
+  margin-block-start: 0.93rem;
+  font: 600 clamp(2rem, 1.35rem + 1.9cqi, 2.72rem) / 1.12 var(--fi-title);
+  letter-spacing: -0.036em;
+  color: inherit;
+}
+[data-inbox-approval] .cq-letter-prompt {
+  max-inline-size: 40rem;
+  margin-block-start: 0.64rem;
+  color: var(--approval-text);
+  font-size: 1.07rem;
+  line-height: 1.52;
+}
+
+/* The transparent border is what forced colors draw. */
+[data-inbox-approval] [data-part="command"] {
+  --approval-line: 2rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.86rem;
+  margin-block-start: 1.5rem;
+  padding: 1.14rem 1rem 1.14rem 1.36rem;
+  border: 1px solid transparent;
+  border-radius: 0.86rem;
+  background: var(--fi-well);
+  font: 540 1.43rem / var(--approval-line) var(--font-mono);
+  letter-spacing: -0.02em;
+}
+[data-inbox-approval] [data-part="command"][data-long] {
+  --approval-line: 1.65rem;
+  font-size: 1.07rem;
+  letter-spacing: -0.01em;
+}
+[data-inbox-approval] [data-part="command"] > code {
+  flex: 1;
+  min-inline-size: 0;
+  max-block-size: max(12rem, 38cqh);
+  overflow: auto;
+  border-radius: 0.2rem;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+  scrollbar-width: thin;
+  user-select: text;
+}
+[data-inbox-approval] [data-part="command"] > code:focus-visible {
+  outline: 2px solid var(--fi-accent);
+  outline-offset: 2px;
+}
+[data-inbox-approval] [data-part="mark"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  block-size: var(--approval-line);
+  color: var(--fi-warn);
+  font-weight: 500;
+  user-select: none;
+}
+[data-inbox-approval] [data-part="command"] > button {
+  margin-block: calc((var(--approval-line) - 33px) / 2);
+}
+
+[data-inbox-approval] [data-part="facts"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2.28rem;
+  margin-block-start: 1.43rem;
+}
+[data-inbox-approval] [data-part="facts"] > div {
+  min-inline-size: 0;
+}
+[data-inbox-approval] dt {
+  color: var(--fi-dim);
+  font-size: 0.893rem;
+  line-height: 1.21rem;
+}
+[data-inbox-approval] dd {
+  margin-block-start: 0.21rem;
+  font-size: 0.964rem;
+  font-weight: 560;
+  line-height: 1.43rem;
+  user-select: text;
+}
+[data-inbox-approval] dd code {
+  font: 500 0.893rem/1.43rem var(--font-mono);
+  letter-spacing: -0.014em;
+  overflow-wrap: anywhere;
+}
+
+[data-inbox-approval] [data-part="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.72rem;
+  margin-block-start: 1.79rem;
+}
+[data-inbox-approval] .cq-letter-note + [data-part="actions"] {
+  margin-block-start: 1rem;
+}
+[data-inbox-approval] :is(.cq-letter-primary, .cq-letter-decline) {
+  min-block-size: 2.86rem;
+  padding: 0.4rem 1.14rem;
+  border: 1px solid transparent;
+  border-radius: 0.72rem;
+  font-size: 1rem;
+}
+[data-inbox-approval] .cq-letter-primary {
+  box-shadow: none;
+  font-weight: 660;
+}
+[data-inbox-approval] .cq-letter-decline {
+  border-color: var(--approval-edge);
+  background: transparent;
+  color: var(--fi-ink);
+}
+[data-inbox-approval] .cq-letter-decline:enabled:hover {
+  background: var(--fi-raised);
+}
+[data-inbox-approval] .cq-letter-menu {
+  min-inline-size: 2.5rem;
+}
+[data-inbox-approval] [data-part="actions"] > [role="status"] {
+  color: var(--fi-sub);
+  font-size: 0.93rem;
+}
+/* Announced once it has words; until then it takes no gap in the row. */
+[data-inbox-approval] [data-part="actions"] > [role="status"]:empty {
+  position: absolute;
+}
+
+[data-inbox-approval] [data-part="note"] {
+  margin-block-start: 1.86rem;
+  padding-block-start: 1.43rem;
+  border-block-start: 1px solid color-mix(in srgb, var(--fi-line), var(--fi-edge) 22%);
+}
+[data-inbox-approval] [data-part="note"] > p:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.57rem;
+  color: var(--fi-sub);
+  font-size: 0.93rem;
+  line-height: 1.43rem;
+}
+[data-inbox-approval] [data-part="note"] label {
+  color: var(--fi-ink);
+  font-size: 1rem;
+  font-weight: 650;
+}
+[data-inbox-approval] [data-part="field"] {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.72rem;
+  margin-block-start: 0.72rem;
+  padding: 0.36rem 0.36rem 0.36rem 1.07rem;
+  border: 1px solid var(--approval-edge);
+  border-radius: 0.79rem;
+  background: color-mix(in srgb, var(--fi-card) 55%, var(--fi-well));
+}
+[data-inbox-approval] [data-part="field"]:has(> textarea:focus) {
+  border-color: var(--fi-accent);
+  outline: 1px solid var(--fi-accent);
+}
+[data-inbox-approval] [data-part="field"] > textarea {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 2.28rem;
+  max-block-size: 9.5rem;
+  padding-block: 0.43rem;
+  background: none;
+  color: var(--fi-ink);
+  font-size: 1rem;
+  line-height: 1.43rem;
+  field-sizing: content;
+  resize: none;
+  outline: none;
+}
+[data-inbox-approval] [data-part="field"] > textarea::placeholder {
+  color: var(--fi-dim);
+  opacity: 1;
+}
+[data-inbox-approval] [data-part="field"] > textarea:disabled {
+  opacity: 0.7;
+}
+/* Without content sizing the field keeps one height, so it starts with room for two lines. */
+@supports not (field-sizing: content) {
+  [data-inbox-approval] [data-part="field"] > textarea {
+    block-size: 3.72rem;
+  }
+}
+[data-inbox-approval] [data-part="send"],
+[data-inbox-approval] [data-part="open"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 2.28rem;
+  padding-inline: 0.86rem;
+  border: 1px solid transparent;
+  border-radius: 0.57rem;
+  color: var(--fi-ink);
+  font-size: 0.93rem;
+  font-weight: 610;
+  white-space: nowrap;
+}
+[data-inbox-approval] [data-part="send"] {
+  flex: none;
+  background: var(--fi-raised);
+}
+[data-inbox-approval] [data-part="send"]:disabled {
+  color: var(--fi-dim);
+}
+[data-inbox-approval] [data-part="send"]:enabled {
+  background: var(--fi-accent);
+  color: var(--fi-on-accent);
+}
+[data-inbox-approval] [data-part="send"]:enabled:hover {
+  background: color-mix(in srgb, var(--fi-accent) 91%, var(--fi-ink));
+}
+
+[data-inbox-approval] aside {
+  min-inline-size: 0;
+}
+[data-inbox-approval] aside > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+[data-inbox-approval] h4 {
+  font: 600 1.43rem/1.25 var(--fi-title);
+  letter-spacing: -0.027em;
+}
+/* Its words line up with the column; the press area reaches past them. */
+[data-inbox-approval] [data-part="open"] {
+  flex: none;
+  margin-inline-end: -0.72rem;
+  padding-inline: 0.72rem;
+  color: var(--approval-text);
+}
+[data-inbox-approval] [data-part="open"]:hover {
+  background: var(--ib-hover);
+  color: var(--fi-ink);
+}
+[data-inbox-approval] [data-part="open"] kbd {
+  min-inline-size: 1.34rem;
+  padding: 0.1rem 0.3rem;
+  border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
+  border-radius: 0.34rem;
+  font: 500 0.78rem/1.25 var(--font-mono);
+  text-align: center;
+}
+[data-inbox-approval] ol {
+  display: grid;
+  gap: 1.21rem;
+  margin-block-start: 0.93rem;
+}
+[data-inbox-approval] ol > li > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+  font-size: 0.893rem;
+  line-height: 1.29rem;
+}
+[data-inbox-approval] ol strong {
+  font-size: 0.964rem;
+  font-weight: 650;
+}
+[data-inbox-approval] ol > li > p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  margin-block-start: 0.21rem;
+  color: var(--approval-text);
+  font-size: 1rem;
+  line-height: 1.5rem;
+  text-wrap: pretty;
+  user-select: text;
+}
+[data-inbox-approval] h5 {
+  margin-block-start: 1.57rem;
+  font-size: 0.964rem;
+  font-weight: 650;
+}
+[data-inbox-approval] aside > ul {
+  margin-block-start: 0.57rem;
+  border-block-start: 1px solid var(--fi-line);
+}
+[data-inbox-approval] aside > ul > li {
+  display: flex;
+  align-items: center;
+  gap: 0.64rem;
+  min-block-size: 2.64rem;
+  border-block-end: 1px solid var(--fi-line);
+  color: var(--approval-text);
+  font-size: 0.893rem;
+}
+[data-inbox-approval] aside > ul svg {
+  flex: none;
+  color: var(--fi-dim);
+}
+[data-inbox-approval] aside > ul code {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  font: 500 0.893rem/1.5 var(--font-mono);
+  letter-spacing: -0.014em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-inbox-approval] aside > ul small {
+  flex: 1 2 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--fi-dim);
+  font-size: 0.857rem;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-inbox-approval] aside > ul + p {
+  margin-block-start: 0.57rem;
+  color: var(--fi-dim);
+  font-size: 0.893rem;
+}
+
+/* The card overlaps the scene, and the conversation starts under it. */
+@container inbox-approval (inline-size >= 66rem) {
+  [data-inbox-approval] > * {
+    --approval-scene: min(15rem, 30cqh);
+    --approval-top: 2rem;
+  }
+  [data-inbox-approval] [data-part="layout"] {
+    grid-template-columns: minmax(0, 700fr) minmax(0, 362fr);
+    column-gap: clamp(1.75rem, 3.6cqi, 3.15rem);
+  }
+  [data-inbox-approval] aside {
+    padding-block-start: calc(var(--approval-scene) - var(--approval-top) + 2.4rem);
+  }
+}
+@container inbox-approval (inline-size < 47rem) {
+  [data-inbox-approval] [data-part="card"] {
+    padding: 1.36rem 1.21rem 1.43rem;
+    border-radius: 1.14rem;
+  }
+  [data-inbox-approval] [data-part="agent"] {
+    flex: 1;
+  }
+  [data-inbox-approval] [data-part="from"] {
+    order: 1;
+    flex-basis: 100%;
+    white-space: normal;
+  }
+  [data-inbox-approval] [data-part="command"] {
+    --approval-line: 1.79rem;
+    padding-inline: 1rem 0.72rem;
+    font-size: 1.21rem;
+  }
+  [data-inbox-approval] [data-part="facts"] {
+    gap: 0.86rem 1.57rem;
+  }
+}
+
+@media (pointer: coarse) {
+  [data-inbox-approval]
+    :is(.cq-letter-primary, .cq-letter-decline, [data-part="send"], [data-part="open"]) {
+    min-block-size: 44px;
+  }
+  [data-inbox-approval] :is(.cq-letter-menu, [data-part="command"] > button) {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+  [data-inbox-approval] [data-part="command"] > button {
+    margin-block: calc((var(--approval-line) - 44px) / 2);
+  }
+  [data-inbox-approval] [data-part="field"] > textarea {
+    min-block-size: 44px;
+    padding-block: calc((44px - 1.43rem) / 2);
+    font-size: max(1rem, 16px);
+  }
+}

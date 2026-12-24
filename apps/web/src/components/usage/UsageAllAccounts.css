@@ -1,0 +1,140 @@
+/* The pooled limits, drawn like the Thread details meters. Only inside the console. */
+[data-uc-tools]:has([data-uc-scope]) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem 0.75rem;
+  overflow: visible;
+}
+[data-uc-stage][data-uc-pooled] {
+  grid-template-rows: auto auto;
+  align-content: start;
+  height: auto;
+  min-height: 0;
+}
+[data-uc-pooled] > [data-uc-display] {
+  min-height: 0;
+  overflow: visible;
+}
+[data-uc-all] {
+  --uc-pool-fill: color-mix(in oklab, var(--info) 74%, var(--contrast-muted-foreground));
+}
+[data-uc-all] > header {
+  padding-inline: 0;
+}
+/* Room for the refresh button's larger touch area, which would otherwise scroll the tab sideways. */
+@media (pointer: coarse) {
+  [data-uc-all] > header {
+    padding-inline-end: 0.375rem;
+  }
+}
+/* The tab scrolls, so the report's scroller must not clip or hold on to the wheel. */
+[data-uc-all] > div {
+  flex: none;
+  height: auto;
+  overflow: visible;
+}
+[data-uc-all] > div > [data-slot="scroll-area-viewport"] {
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+
+[data-uc-all] [data-pool-card] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.3rem;
+  border: 0;
+  padding: 0;
+}
+[data-uc-all] [data-pool-head] {
+  position: relative;
+  z-index: 1;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+  line-height: 1.2rem;
+}
+[data-uc-all] [data-pool-value] {
+  margin-inline-start: auto;
+}
+[data-uc-all] [data-pool-value] > * {
+  font: 500 0.775rem/1.2rem var(--font-mono);
+}
+[data-uc-all] [data-pool-grid] {
+  column-gap: 0.75rem;
+}
+[data-uc-all] [data-pool-segment] {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  min-height: 1.75rem;
+  padding-block-end: 0.55rem;
+  border-radius: 0.25rem;
+  background-color: transparent;
+  /* The pace gap is cut from the track below, not from the whole segment. */
+  background-size: 0 0;
+}
+[data-uc-all] [data-pool-segment][data-tone="warning"] {
+  --uc-pool-fill: var(--warning);
+}
+[data-uc-all] [data-pool-segment][data-tone="error"] {
+  --uc-pool-fill: var(--error);
+}
+[data-uc-all] [data-pool-track] {
+  top: auto;
+  height: 0.3rem;
+  border-radius: 1rem;
+}
+[data-uc-all] [data-pool-track] > div {
+  background: color-mix(in oklab, var(--contrast-muted-foreground) 28%, transparent);
+}
+[data-uc-all] [data-pool-fill] {
+  opacity: 1;
+  background-color: var(--uc-pool-fill) !important;
+}
+[data-uc-all] [data-pool-tick] {
+  top: auto;
+  bottom: -0.125rem;
+  height: 0.55rem;
+  background: var(--contrast-foreground);
+  box-shadow: 0 0 0 1px var(--background);
+}
+[data-uc-all] [data-pool-index] {
+  bottom: 0.55rem;
+}
+[data-uc-all] [data-pool-text] {
+  width: 100%;
+  height: auto;
+  min-height: 1.2rem;
+  padding-inline: 0;
+}
+[data-uc-all] [data-pool-reset] {
+  padding: 0;
+  background: none;
+  color: var(--contrast-muted-foreground);
+}
+/* One account: its reset time sits on the label's line. */
+@container uc-display (min-width: 42rem) {
+  [data-uc-all] [data-pool-solo] [data-pool-head] {
+    width: fit-content;
+    max-width: calc(100% - 9rem);
+  }
+  [data-uc-all] [data-pool-solo] [data-pool-value] {
+    margin-inline-start: 0;
+  }
+}
+@container pool (min-width: 42rem) {
+  [data-uc-all] [data-pool-solo] [data-pool-grid]:has(> [data-pool-segment]) {
+    margin-block-start: -1.55rem;
+  }
+}
+@media (forced-colors: active) {
+  [data-uc-all] [data-pool-track] > div {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+  [data-uc-all] [data-pool-fill] {
+    background-color: Highlight !important;
+  }
+}

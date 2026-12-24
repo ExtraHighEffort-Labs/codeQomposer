@@ -1,0 +1,222 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  type ConnectionDiagnosis,
+  connectionDiagnosisText,
+  connectionRoutes,
+  hasRelayRoute,
+  presentConnectionDiagnosis,
+} from "@t3tools/client-runtime/connection";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { ChevronRightIcon } from "lucide-react";
+
+import { APP_VERSION } from "~/branding";
+import { environmentCatalog } from "~/connection/catalog";
+import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
+import { useNowSecond } from "../../hooks/useNowSecond";
+import { Button } from "../ui/button";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+
+/**
+ * What failed on the way to an environment, or null while it is connected, off,
+ * or has not failed. Reads the supervisor state itself so callers that only need
+ * the headline do not re-render on every attempt.
+ */
+export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
+  const m = useMessages();
+  const environmentId = environment.environmentId;
+  const state = AsyncResult.getOrElse(
+    useAtomValue(environmentCatalog.stateAtom(environmentId)),
+    () => AVAILABLE_CONNECTION_STATE,
+  );
+  const relayStatus = useRelayEnvironmentDiscovery().environments.get(environmentId)?.status;
+  const routes = connectionRoutes(environment.entry);
+  const relayOnly = routes.length === 1 && hasRelayRoute(environment.entry);
+  const phase = environment.connection.phase;
+  const diagnosis =
+    environment.entry.enabled && phase !== "connected" && phase !== "unsupported"
+      ? presentConnectionDiagnosis(
+          {
+            hostLabel: environment.label,
+            state,
+            via: relayOnly ? "relay" : "direct",
+            // With a direct route as well, the relay's health says nothing about the route in use.
+            relayStatus: relayOnly ? Option.getOrNull(relayStatus ?? Option.none()) : null,
+            clientVersion: APP_VERSION,
+            serverVersion: environment.serverConfig?.environment.serverVersion,
+          },
+          m,
+        )
+      : null;
+  return { diagnosis, state, relayOnly };
+}
+
+/** The failure headline alone, for banners outside Settings. */
+export function ConnectionDiagnosisHeadline({
+  environment,
+}: {
+  readonly environment: EnvironmentPresentation;
+}) {
+  return useConnectionDiagnosis(environment).diagnosis?.headline ?? null;
+}
+
+const HOP_MARK = { ok: "✓", failed: "✕", unchecked: "–" } as const;
+const HOP_NOTE = {
+  ok: "",
+  failed: msg({ context: "connection hop status" })`Failed`,
+  unchecked: msg("Not checked"),
+} as const;
+
+/** Ticks once per second, and only while a retry is scheduled, so the list around it does not re-render. */
+function RetryCountdown({ retryAt }: { readonly retryAt: number }) {
+  const gt = useGT();
+  return useDeadlinePassed(retryAt) ? gt`Retrying` : <RetryCountdownTicker retryAt={retryAt} />;
+}
+
+function RetryCountdownTicker({ retryAt }: { readonly retryAt: number }) {
+  const gt = useGT();
+  const seconds = Math.ceil((retryAt - useNowSecond()) / 1_000);
+  return <>{seconds > 0 ? gt`Retrying in ${{ seconds }}s` : gt`Retrying`}</>;
+}
+
+/** The collapsed failure: the full headline, then the retry state and a Details toggle. */
+export function ConnectionDiagnosisSummary({
+  diagnosis,
+  retryAt,
+  attempt,
+  expanded,
+  onToggle,
+}: {
+  readonly diagnosis: ConnectionDiagnosis;
+  readonly retryAt: number | null;
+  readonly attempt: number;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
+  return (
+    <div className="mh-set-item-note">
+      <p data-tone="bad">{diagnosis.headline}</p>
+      <p className="mh-set-machine-links">
+        {retryAt !== null ? (
+          <span>
+            <RetryCountdown retryAt={retryAt} />
+          </span>
+        ) : null}
+        {attempt > 0 ? (
+          <span>
+            <T>
+              Attempt <Var>{attempt}</Var>
+            </T>
+          </span>
+        ) : null}
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={onToggle}
+          className="mh-set-machine-more"
+        >
+          <T>Details</T>
+          <ChevronRightIcon aria-hidden />
+        </button>
+      </p>
+    </div>
+  );
+}
+
+/** Hops in order, what to try, the facts, and the actions. */
+export function ConnectionDiagnosisPanel({
+  hostLabel,
+  diagnosis,
+  onRetry,
+  onAddRoute,
+}: {
+  readonly hostLabel: string;
+  readonly diagnosis: ConnectionDiagnosis;
+  readonly onRetry: () => void;
+  readonly onAddRoute: (() => void) | null;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { copyToClipboard } = useCopyToClipboard({
+    target: {
+      target: "connection diagnostics",
+      unavailableMessage: msg("Clipboard API is unavailable while copying connection diagnostics."),
+      failureMessage: msg("Failed to copy connection diagnostics to the clipboard."),
+    },
+    onError: (error) =>
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not copy diagnostics`,
+          description: thrownErrorMessage(error, m) ?? error.message,
+        }),
+      ),
+  });
+  return (
+    <div className="mh-set-machine-diagnosis">
+      <ol className="mh-set-machine-hops">
+        {diagnosis.hops.map((hop) => (
+          <li key={hop.hop} data-result={hop.result}>
+            <span aria-hidden>{HOP_MARK[hop.result]}</span>
+            <span>{hop.label}</span>
+            <span>{m(HOP_NOTE[hop.result])}</span>
+          </li>
+        ))}
+      </ol>
+      <div>
+        <p>
+          <T>What to try</T>
+        </p>
+        <ol className="mh-set-machine-steps">
+          {diagnosis.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+        {diagnosis.moreInfoUrl ? (
+          <a
+            href={diagnosis.moreInfoUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="mh-set-machine-link"
+          >
+            <T>More info</T>
+          </a>
+        ) : null}
+      </div>
+      <dl className="mh-set-facts">
+        {diagnosis.facts.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="xs" variant="outline" onClick={onRetry}>
+          <T>Retry now</T>
+        </Button>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            const text = connectionDiagnosisText(hostLabel, diagnosis);
+            copyToClipboard(text, undefined);
+          }}
+        >
+          <T>Copy diagnostics</T>
+        </Button>
+        {onAddRoute ? (
+          <Button type="button" size="xs" variant="outline" onClick={onAddRoute}>
+            <T>Add direct route</T>
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}

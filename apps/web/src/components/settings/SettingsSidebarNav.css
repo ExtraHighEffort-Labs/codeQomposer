@@ -1,0 +1,352 @@
+[data-settings-nav] {
+  --nav-ink: var(--foreground);
+  --nav-sub: var(--muted-foreground);
+  --nav-mut: var(--contrast-muted-foreground);
+  --nav-leaf: var(--sidebar);
+  --nav-rule: var(--border);
+  --nav-cap: var(--card);
+  --nav-deep: var(--contrast-foreground);
+  --nav-shoot: color-mix(in oklab, var(--foreground) 80%, var(--muted-foreground));
+  --nav-edge: var(--input);
+  --nav-sel: var(--accent);
+  --nav-emph: var(--accent-foreground);
+  --nav-focus: var(--ring);
+  --nav-match: var(--warning-surface);
+  --nav-match-ink: var(--warning-foreground);
+  isolation: isolate;
+  border-inline-end-color: var(--nav-rule);
+  background: var(--nav-leaf);
+  color: var(--nav-ink);
+}
+
+[data-settings-nav-title] {
+  flex: none;
+  margin: 0.75rem 1rem 0.857rem 1.571rem;
+  font-family: Newsreader, Georgia, serif;
+  font-size: 2rem;
+  font-weight: 610;
+  line-height: 1.06;
+  letter-spacing: -0.032em;
+  color: var(--nav-deep);
+}
+
+[data-settings-nav-search] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.643rem;
+  height: 2.5rem;
+  margin: 0 1.214rem 0.25rem;
+  padding-inline: 0.786rem 0.5rem;
+  border: 1px solid var(--nav-edge);
+  border-radius: 0.571rem;
+  background: var(--nav-cap);
+  box-shadow: 0 1px 2px rgb(20 45 70 / 6%);
+  color: var(--nav-mut);
+  font-size: 0.95rem;
+}
+[data-settings-nav-search]:focus-within {
+  outline: 2px solid var(--nav-focus);
+  outline-offset: 2px;
+}
+[data-settings-nav-search] > svg {
+  flex: none;
+  inline-size: 1.071rem;
+  block-size: 1.071rem;
+}
+[data-settings-nav-search] > input {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--nav-ink);
+  font: inherit;
+  font-size: 1rem;
+  outline: none;
+}
+[data-settings-nav-search] > input::placeholder {
+  color: var(--nav-mut);
+  opacity: 1;
+}
+
+[data-settings-nav-list] {
+  display: grid;
+  /* An auto track grows to fit a long label and its match count, past the sidebar. */
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0 0.857rem 1.714rem 1rem;
+}
+[data-settings-nav-group] > h3 {
+  margin: 1.429rem 0.714rem 0.5rem;
+  font-size: 0.786rem;
+  font-weight: 710;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--nav-mut);
+}
+[data-settings-nav-group]:first-child > h3 {
+  margin-block-start: 1.143rem;
+}
+[data-settings-nav-group] ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+}
+/* Clear of the faded edge, and of a group's heading, when a row is brought into view. */
+[data-settings-nav-group] li {
+  scroll-margin-block: 2.5rem;
+}
+
+[data-settings-nav-entry] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.786rem;
+  inline-size: 100%;
+  min-block-size: 2.5rem;
+  padding: 0 0.714rem 0 0.643rem;
+  border-radius: 0.5rem;
+  color: var(--nav-shoot);
+  font-size: 0.979rem;
+  font-weight: 525;
+  text-align: start;
+}
+[data-settings-nav-entry] > svg {
+  flex: none;
+  inline-size: 1.143rem;
+  block-size: 1.143rem;
+  color: var(--nav-sub);
+}
+[data-settings-nav-label] {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  [data-settings-nav-entry]:hover {
+    background: color-mix(in oklab, var(--nav-sel) 65%, transparent);
+    color: var(--nav-deep);
+  }
+}
+[data-settings-nav-entry]:focus-visible {
+  outline: 2px solid var(--nav-focus);
+  outline-offset: -2px;
+}
+[data-settings-nav-entry][aria-current="page"] {
+  background: var(--nav-sel);
+  color: var(--nav-emph);
+  font-weight: 680;
+}
+[data-settings-nav-entry][aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  inline-size: 3px;
+  block-size: 1.357rem;
+  border-radius: 3px;
+  background: var(--nav-emph);
+}
+[data-settings-nav-entry][aria-current="page"] > svg {
+  color: var(--nav-emph);
+  stroke-width: 1.95;
+}
+[data-settings-nav-entry][data-match] {
+  color: var(--nav-deep);
+  font-weight: 660;
+}
+/* The entry whose sub-page is open. */
+[data-settings-nav-entry][data-within] {
+  color: var(--nav-deep);
+  font-weight: 680;
+}
+[data-settings-nav-entry][data-within] > svg {
+  color: var(--nav-emph);
+  stroke-width: 1.95;
+}
+/* The guide line runs under the entry's icon, and the labels line up with its label. */
+[data-settings-nav-group] ul ul {
+  margin-block: 1px 0.25rem;
+  margin-inline-start: 1.214rem;
+  padding-inline-start: 0.714rem;
+  border-inline-start: 1px solid var(--nav-rule);
+}
+[data-settings-nav-sub] {
+  min-block-size: 2.143rem;
+  font-size: 0.929rem;
+}
+[data-settings-nav-issues] {
+  display: grid;
+  gap: 1px;
+  margin-block-start: 0.857rem;
+}
+[data-settings-nav-issue] {
+  padding-block: 0.357rem;
+  color: var(--nav-deep);
+}
+[data-settings-nav-issue] > svg {
+  color: var(--nav-match-ink);
+}
+[data-settings-nav-issue] > [data-settings-nav-label] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+[data-settings-nav-issue-machine] {
+  display: block;
+  color: var(--nav-mut);
+  font-size: 0.857rem;
+}
+@media (620px <= width < 900px) {
+  [data-settings-nav-list] {
+    padding-inline: 0.5rem;
+  }
+  [data-settings-nav-entry] {
+    gap: 0.5rem;
+    padding-inline: 0.5rem;
+  }
+  [data-settings-nav-label] {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (height < 710px) and (pointer: fine) {
+  [data-settings-nav-group] > h3 {
+    margin-block: 0.857rem 0.286rem;
+  }
+  [data-settings-nav-entry] {
+    min-block-size: 2.143rem;
+  }
+}
+
+[data-settings-nav-count] {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-inline-size: 1.429rem;
+  block-size: 1.357rem;
+  padding-inline: 0.25rem;
+  border-radius: 0.429rem;
+  background: var(--nav-match);
+  color: var(--nav-match-ink);
+  font-size: 0.857rem;
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+}
+/* A page with a preference changed from its default. */
+[data-settings-nav-dot] {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--info) 80%, var(--nav-ink));
+}
+
+/* Results inside the sheet, where the page beside it is covered. */
+[data-settings-nav-results] {
+  display: grid;
+  gap: 1px;
+  padding: 0.5rem 0.857rem 1.714rem 1rem;
+}
+[data-settings-nav-results] [role="option"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.786rem;
+  inline-size: 100%;
+  padding: 0.5rem 0.714rem 0.5rem 0.643rem;
+  border-radius: 0.5rem;
+  color: var(--nav-shoot);
+  text-align: start;
+}
+[data-settings-nav-results] [role="option"] > svg {
+  flex: none;
+  inline-size: 1.143rem;
+  block-size: 1.143rem;
+  margin-block-start: 0.143rem;
+  color: var(--nav-sub);
+}
+[data-settings-nav-results] [aria-selected="true"] {
+  background: var(--nav-sel);
+}
+[data-settings-nav-result-text] {
+  flex: 1;
+  min-inline-size: 0;
+}
+[data-settings-nav-result-title],
+[data-settings-nav-result-page] {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-settings-nav-result-title] {
+  color: var(--nav-deep);
+  font-size: 0.979rem;
+  font-weight: 600;
+}
+[data-settings-nav-result-page] {
+  color: var(--nav-mut);
+  font-size: 0.857rem;
+}
+[data-settings-nav-empty] {
+  padding: 1rem 1.571rem;
+  color: var(--nav-mut);
+  font-size: 0.93rem;
+}
+
+/* The fern at the foot of the list, behind it. */
+[data-settings-nav-foot] {
+  position: relative;
+  flex: none;
+}
+[data-settings-nav-art] {
+  position: absolute;
+  z-index: -1;
+  inset-inline-start: 0;
+  inset-block-end: 0;
+  inline-size: 12.429rem;
+  block-size: 9rem;
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, #000 58%, transparent);
+}
+
+@media (width < 620px), (pointer: coarse) {
+  [data-settings-nav-search] > [data-slot="kbd"] {
+    display: none;
+  }
+}
+@media (width < 620px) {
+  [data-settings-nav-title] {
+    margin-block: 0.25rem 0.571rem;
+    font-size: 1.571rem;
+  }
+}
+@media (pointer: coarse) {
+  [data-settings-nav-entry] {
+    min-block-size: 2.75rem;
+  }
+  /* Smaller text makes mobile browsers zoom in on focus. */
+  [data-settings-nav-search] > input {
+    font-size: max(1rem, 16px);
+  }
+}
+@media (forced-colors: active) {
+  [data-settings-nav-entry][aria-current="page"]::before,
+  [data-settings-nav-dot] {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  [data-settings-nav-count] {
+    border: 1px solid CanvasText;
+  }
+  [data-settings-nav-results] [aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  [data-settings-nav-art] {
+    display: none;
+  }
+}

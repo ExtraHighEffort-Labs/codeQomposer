@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="360 430 90 54">
+  <g transform="translate(408,470) scale(0.62)">
+    <path d="M-48,0 L50,0 L42,12 L-44,12Z" fill="#193732"/><path d="M-48,0 L50,0 L49,3 L-47,3Z" fill="#b34f32"/>
+    <rect x="-26" y="-12" width="40" height="12" fill="#faf3e3"/>
+    <rect x="-22" y="-9" width="4" height="4" fill="#ffd58a" stroke="#193732" stroke-width=".5"/><rect x="-14" y="-9" width="4" height="4" fill="#ffd58a" stroke="#193732" stroke-width=".5"/><rect x="-6" y="-9" width="4" height="4" fill="#ffd58a" stroke="#193732" stroke-width=".5"/><rect x="2" y="-9" width="4" height="4" fill="#ffd58a" stroke="#193732" stroke-width=".5"/>
+    <rect x="-4" y="-28" width="7" height="16" fill="#b34f32"/><rect x="-4" y="-28" width="7" height="3" fill="#193732"/>
+    <path d="M-1,-30 c-8,-6 -2,-12 -12,-16 c-8,-3 -14,-2 -22,-8" stroke="#faf3e3" stroke-width="4" fill="none" opacity=".5" stroke-linecap="round"/>
+    <rect x="22" y="-10" width="16" height="10" fill="#e3a33a"/><path d="M22,-10 l8,-5 l8,5Z" fill="#c78a2a"/>
+    <path d="M30,-15 V-10" stroke="#193732" stroke-width=".6"/>
+    <path d="M-70,14 q60,6 130,0" stroke="#e9d2b3" stroke-width="1.6" fill="none" opacity=".6"/>
+  </g>
+</svg>

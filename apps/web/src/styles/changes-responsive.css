@@ -1,0 +1,482 @@
+@container cr (max-width:1110px) {
+  .cr-hero {
+    gap: 20px;
+  }
+  .cr-head-text {
+    gap: 11px;
+  }
+  .cr-heading-title {
+    gap: 12px;
+  }
+  .cr-meta {
+    gap: 9px;
+    font-size: 13px;
+  }
+  .cr-compare {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .cr-meta .cr-counts {
+    font-size: 12.5px;
+    gap: 7px;
+  }
+  .cr-toolstrip {
+    gap: 3px;
+  }
+  .cr-tree-list {
+    padding-inline: 9px;
+  }
+  .cr-node {
+    padding-left: 21px;
+    font-size: 13px;
+    gap: 7px;
+  }
+}
+@container cr (max-width:907px) {
+  .cr-progress {
+    display: none;
+  }
+  .cr-hero {
+    height: 126px;
+    gap: 10px;
+  }
+  .cr-head-text {
+    max-width: 62%;
+  }
+  .cr-hero .cr-outlook {
+    flex-basis: 43%;
+    width: 43%;
+  }
+  .cr-toolstrip,
+  .cr-tree-head {
+    --strip: 47px;
+  }
+  .cr-segment .cr-btn {
+    padding: 5px 8px;
+  }
+  .cr-toolstrip {
+    padding: 0 13px;
+    gap: 1px;
+  }
+  .cr-toolstrip .cr-btn,
+  .cr-checks {
+    padding-inline: 8px;
+  }
+  .cr-tree-head {
+    padding: 0 12px 0 18px;
+  }
+  .cr-mobile-drawer .cr-node {
+    min-height: 39px;
+    font-size: 14px;
+  }
+  .cr-mobile-drawer .cr-group-toggle {
+    font-size: 14px;
+  }
+  .cr-pop {
+    max-height: calc(100% - 16px);
+  }
+}
+@container cr (max-width:700px) {
+  .cr-toolstrip .cr-wrap-button,
+  .cr-toolstrip .cr-fold-button,
+  .cr-toolstrip .cr-checks > span {
+    display: none;
+  }
+  .cr-hero {
+    height: 113px;
+    padding: 8px 20px;
+  }
+  .cr-heading-title h1 {
+    font-size: 39px;
+  }
+  .cr-head-text {
+    gap: 9px;
+  }
+  .cr-hero .cr-meta {
+    gap: 8px;
+    font-size: 12.5px;
+  }
+  .cr-meta .cr-counts {
+    font-size: 11.8px;
+  }
+  .cr-compare {
+    font-size: 11.5px;
+  }
+  .cr-heading-title .cr-scope {
+    min-height: 29px;
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+  .cr-segment {
+    margin-inline-end: 2px;
+  }
+}
+@container cr (max-width:540px) {
+  .cr-hero {
+    height: 112px;
+    display: block;
+    position: relative;
+    padding: 17px 16px;
+  }
+  .cr-hero .cr-head-text {
+    max-width: 100%;
+    width: 100%;
+    gap: 11px;
+  }
+  .cr-hero .cr-outlook {
+    width: 37%;
+    position: absolute;
+    top: 14px;
+    right: 9px;
+  }
+  .cr-heading-title {
+    gap: 8px;
+    z-index: 1;
+  }
+  .cr-heading-title h1 {
+    font-size: clamp(32px, 9.3cqw, 41px);
+  }
+  .cr-scope svg:first-child {
+    display: none;
+  }
+  .cr-heading-title .cr-scope {
+    gap: 4px;
+  }
+  .cr-hero .cr-meta {
+    width: 100%;
+    justify-content: flex-start;
+    white-space: nowrap;
+  }
+  .cr-meta .cr-compare {
+    min-width: 0;
+    gap: 5px;
+    margin-inline-start: -6px;
+  }
+  .cr-meta .cr-compare span:first-child {
+    flex-shrink: 0;
+    max-width: 20cqw;
+  }
+  .cr-meta .cr-compare span:only-of-type {
+    max-width: 51cqw;
+  }
+  .cr-meta .cr-counts {
+    gap: 6px;
+  }
+  .cr-toolstrip {
+    padding-inline: 9px;
+  }
+  .cr-toolstrip .cr-segment .cr-btn {
+    min-width: 31px;
+    min-height: 27px;
+  }
+  .cr-toolstrip .cr-segment span {
+    display: none;
+  }
+  .cr-toolstrip .cr-segment svg {
+    height: 16px;
+    width: 16px;
+  }
+  .cr-toolstrip .cr-overview,
+  .cr-toolstrip .cr-tree-toggle {
+    font-size: 13px;
+    gap: 5px;
+    padding: 6px;
+  }
+  .cr-toolstrip .cr-checks,
+  .cr-toolstrip .cr-mobile-pins {
+    padding: 6px;
+    min-width: 28px;
+  }
+  .cr-toolstrip .cr-checks svg {
+    width: 16px;
+    height: 16px;
+  }
+  .cr-root .cr-mini-nav {
+    padding-inline: 7px;
+    gap: 2px;
+  }
+  .cr-mini-file {
+    font-size: 13px;
+    padding-inline: 4px;
+  }
+  .cr-mini-nav .cr-ink {
+    padding: 8px 11px;
+    gap: 6px;
+  }
+  .cr-no-data h2 {
+    font-size: 29px;
+  }
+  .cr-no-data {
+    padding: 18px;
+  }
+  .cr-modal-top,
+  .cr-modal-body {
+    padding: 16px;
+  }
+  .cr-modal-top h2 {
+    font-size: 29px;
+  }
+  .cr-modal-foot {
+    padding: 12px;
+  }
+  .cr-modal-foot .cr-btn,
+  .cr-modal-foot .cr-ink {
+    font-size: 12.6px;
+    padding: 8px 9px;
+    gap: 6px;
+    min-height: 36px;
+  }
+  .cr-modal-body .cr-risk,
+  .cr-modal-body .cr-overview-files button {
+    gap: 9px;
+  }
+  .cr-overview-files button > svg:last-child,
+  .cr-modal-foot .cr-btn svg {
+    display: none;
+  }
+  .cr-dialog.cr-modal {
+    max-width: calc(100vw - 18px);
+    max-height: 91dvh;
+  }
+  .cr-root .cr-mobile-pins {
+    gap: 3px;
+  }
+  .cr-mini-nav .cr-icon {
+    width: 29px;
+  }
+  .cr-modal-body .cr-lead {
+    font-size: 14px;
+  }
+  .cr-root .cr-filterbar {
+    padding-inline: 11px;
+  }
+  .cr-file-tools {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .cr-file-tools .cr-segment {
+    margin-inline-start: 0;
+  }
+}
+@container cr (max-width:370px) {
+  .cr-hero {
+    padding-inline: 11px;
+  }
+  .cr-hero .cr-outlook {
+    width: 32%;
+    top: 18px;
+    right: 3px;
+  }
+  .cr-toolstrip .cr-overview span {
+    display: none;
+  }
+  .cr-hero .cr-meta {
+    gap: 7px;
+  }
+  .cr-meta .cr-compare {
+    font-size: 11px;
+  }
+  .cr-heading-title {
+    gap: 7px;
+  }
+  .cr-mini-nav .cr-ink {
+    font-size: 12px;
+  }
+  .cr-modal-foot .cr-ink svg {
+    display: none;
+  }
+}
+@container cr (max-height:675px) and (min-width:541px) {
+  .cr-hero {
+    height: 103px;
+    padding-block: 3px;
+  }
+  .cr-head-text {
+    gap: 5px;
+  }
+  .cr-hero h1 {
+    font-size: 37px;
+  }
+  .cr-segments {
+    margin: 6px 0 9px;
+  }
+  .cr-toolstrip,
+  .cr-tree-head {
+    --strip: 47px;
+  }
+}
+@container cr (max-height:490px) {
+  .cr-hero {
+    height: 55px;
+    padding: 6px 12px;
+    position: relative;
+  }
+  .cr-hero .cr-head-text {
+    flex-direction: row;
+    max-width: 100%;
+    align-items: center;
+    width: auto;
+    gap: 17px;
+  }
+  .cr-hero .cr-heading-title h1,
+  .cr-hero .cr-outlook,
+  .cr-progress,
+  .cr-meta > .cr-counts,
+  .cr-meta i,
+  .cr-meta > span {
+    display: none;
+  }
+  .cr-hero .cr-scope {
+    min-height: 32px;
+  }
+  .cr-toolstrip,
+  .cr-tree-head {
+    --strip: 43px;
+  }
+  .cr-mini-nav {
+    padding-block: 4px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cr-telescope {
+    transition: transform 1.15s var(--ease);
+  }
+  .cr-aim,
+  .cr-constellation {
+    animation: cr-star 0.85s var(--ease) both;
+    transform-origin: center;
+    transform-box: fill-box;
+  }
+  .cr-outlook {
+    animation: cr-sky 0.7s var(--ease) both;
+  }
+  .cr-segments i::after {
+    transition: transform 0.45s var(--ease);
+  }
+  .cr-root .cr-ink,
+  .cr-done .cr-checkbox {
+    transition:
+      transform 0.22s var(--ease),
+      opacity 0.18s,
+      background 0.2s,
+      color 0.2s,
+      border-color 0.2s,
+      box-shadow 0.2s;
+  }
+  .cr-ink:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .cr-finish svg {
+    transition: transform 0.28s var(--ease);
+  }
+  .cr-finish:hover svg {
+    transform: translateX(2px);
+  }
+  .cr-pop,
+  .cr-dialog[open] {
+    animation: cr-rise 0.22s var(--ease);
+  }
+  .cr-dialog[open]::backdrop {
+    animation: cr-fade 0.18s ease-out;
+  }
+  .cr-dialog.cr-mobile-drawer[open] {
+    animation: cr-slide 0.29s var(--ease);
+  }
+  .cr-notice {
+    animation: cr-snack 0.27s var(--ease);
+  }
+  .cr-tree-list,
+  .cr-notes-list,
+  .cr-tree {
+    animation: cr-fade 0.25s ease-out;
+  }
+  .cr-done.is-done svg {
+    animation: cr-star 0.3s var(--ease);
+  }
+  .cr-refresh {
+    animation: cr-spin 0.62s var(--ease);
+  }
+  .cr-group .cr-node {
+    animation: cr-row-in 0.21s var(--ease);
+  }
+}
+@keyframes cr-sky {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.983);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes cr-star {
+  from {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.13);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes cr-rise {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes cr-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes cr-row-in {
+  from {
+    opacity: 0.2;
+    transform: translateY(-3px);
+  }
+}
+@keyframes cr-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes cr-snack {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+@keyframes cr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cr-root *,
+  .cr-root *::before,
+  .cr-root *::after {
+    scroll-behavior: auto !important;
+    animation: none !important;
+    transition: none !important;
+  }
+}

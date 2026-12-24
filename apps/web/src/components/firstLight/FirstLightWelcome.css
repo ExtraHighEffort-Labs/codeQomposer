@@ -1,0 +1,50 @@
+.fl-welcome-head {
+  position: relative;
+  cursor: pointer;
+}
+
+.fl-welcome-head > span:last-child {
+  min-width: 0;
+}
+
+.fl-welcome-block {
+  display: block;
+}
+
+.ap-choice:has(.fl-welcome-sr:focus-visible) .ap-radio {
+  outline: 2px solid var(--ap-sea);
+  outline-offset: 2px;
+}
+
+.fl-welcome-btn {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.fl-welcome-btn:focus-visible {
+  outline: 2px solid var(--ap-sea);
+  outline-offset: 2px;
+}
+
+.fl-welcome-preview-single {
+  grid-template-columns: 1fr;
+}
+
+.fl-welcome-wrap {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fl-welcome-projects {
+  min-width: 0;
+}
+
+.fl-welcome-projects li {
+  column-gap: 8px;
+}
+
+.fl-welcome-projects .ap-pc {
+  flex-shrink: 0;
+  white-space: nowrap;
+}

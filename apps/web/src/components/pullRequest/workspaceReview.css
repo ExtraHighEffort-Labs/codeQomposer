@@ -1,0 +1,102 @@
+[data-workspace-tools] .cq-pr-detail {
+  --pr-gutter: 1.125rem;
+  .cq-pr-hero .pr-bridge {
+    display: none;
+  }
+  .cq-pr-title h1 {
+    font-size: 1.25rem;
+    letter-spacing: -0.025em;
+  }
+  .cq-pr-number {
+    font-size: 1rem;
+  }
+  .cq-pr-branch {
+    margin-top: 0.45rem;
+    font-size: 0.75rem;
+  }
+}
+[data-cq-workspace-review] {
+  container-type: inline-size;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border);
+  [data-cq-review-links],
+  [data-cq-review-row] {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    justify-content: space-between;
+  }
+  [data-cq-review-links] {
+    flex-wrap: wrap;
+    padding: 0.8rem 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+  [data-cq-review-row] {
+    min-height: 1.7rem;
+    color: var(--muted-foreground);
+  }
+  [data-cq-review-row] code,
+  [data-cq-review-row] strong {
+    color: var(--foreground);
+  }
+  [data-cq-review-grid] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-cq-review-grid] > * {
+    min-width: 0;
+    padding: 0.85rem 1rem;
+  }
+  aside {
+    border-bottom: 1px solid var(--border);
+  }
+  aside > button {
+    margin-top: 0.8rem;
+  }
+  article {
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: 0.7rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+  article[data-selected="true"] {
+    border-color: #f2a26b;
+  }
+  article[data-selected="true"] > span {
+    color: #f2a26b;
+  }
+  [data-cq-review-comment] {
+    padding: 0.65rem;
+    margin-block: 0.4rem;
+    border-radius: 0.5rem;
+    background: var(--muted);
+    max-height: 16rem;
+    overflow: auto;
+    font-size: 0.8125rem;
+  }
+  @container (min-width: 34rem) {
+    [data-cq-review-grid] {
+      grid-template-columns: minmax(12rem, 28%) minmax(0, 1fr);
+    }
+    aside {
+      border-bottom: none;
+      border-right: 1px solid var(--border);
+    }
+  }
+}
+[data-cq-review-draft] {
+  display: grid;
+  gap: 0.45rem;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0.75rem;
+  border: 1px solid #f2a26b;
+  border-radius: 0.8rem;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+  max-height: 40dvh;
+  overflow: auto;
+}

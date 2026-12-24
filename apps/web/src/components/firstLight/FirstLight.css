@@ -1,0 +1,1696 @@
+/* Scoped under .fl-shell so First Light runs offline and stays isolated from Almanac.css .ap-* rules. */
+dialog[data-first-light-review] {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+dialog[data-first-light-review]::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+[data-first-light-error] {
+  position: absolute;
+  bottom: 104px;
+  background: #fffdf8;
+  color: #9f4329;
+  padding: 8px;
+}
+.fl-shell {
+  --fl-sans: "Figtree", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --fl-serif: "Newsreader", Georgia, serif;
+  --fl-mono: "Geist Mono", "Cascadia Mono", Consolas, monospace;
+  position: relative;
+  display: grid;
+  grid-template-columns: min(40cqi, 62.44cqh, calc(100cqi - 640px)) minmax(0, 1fr);
+  width: 100%;
+  height: 100dvh;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  container: fl-shell / size;
+  background: #faf7ef;
+  color: #193732;
+  color-scheme: light;
+  text-align: left;
+  font-family: var(--fl-sans);
+  font-size: max(14px, 0.875rem);
+  font-weight: 400;
+  line-height: 1.45;
+  text-rendering: optimizeLegibility;
+}
+
+.fl-shell,
+.fl-shell *,
+.fl-shell *::before,
+.fl-shell *::after {
+  box-sizing: border-box;
+}
+
+.fl-shell :where(h1, h2, h3, h4, h5, h6, ul, ol, li, dl, dd, dt, p, pre, hr, figure, blockquote) {
+  margin: 0;
+  padding: 0;
+}
+
+.fl-shell :where(code, kbd, pre, samp) {
+  font-family: var(--fl-mono);
+}
+
+.fl-shell :where(a, button, input, select, textarea) {
+  font: inherit;
+  color: inherit;
+}
+
+.fl-shell :where(button) {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.fl-shell :where(button:disabled) {
+  cursor: not-allowed;
+}
+
+.fl-shell :where(svg) {
+  display: block;
+  flex-shrink: 0;
+}
+
+.fl-shell .ap-sr,
+.fl-shell .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Illustrated left pane (art.cjs + check/A-fit.css) */
+.fl-shell .aa-root {
+  container-type: size;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #25344f;
+  color: #193732;
+}
+
+.fl-shell[data-step="2"] .aa-root {
+  background: #adcac3;
+}
+
+.fl-shell[data-step="3"] .aa-root {
+  background: #a2d1cb;
+}
+
+.fl-shell[data-step="4"] .aa-root {
+  background: #dfbb90;
+}
+
+.fl-shell[data-step="5"] .aa-root {
+  background: #121c33;
+}
+
+/* Crop the painted harbour and its moving parts together in the same 512 × 820 view. */
+.fl-shell .aa-motion-stage {
+  position: absolute;
+  width: max(100cqw, 100cqh * 512 / 820);
+  aspect-ratio: 512 / 820;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+
+@container (aspect-ratio < 9 / 20) {
+  .fl-shell .aa-dark .aa-motion-stage {
+    left: 16%;
+    translate: -21% -50%;
+  }
+}
+
+.fl-shell .aa-scene {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  user-select: none;
+}
+
+.fl-shell .aa-brand {
+  position: absolute;
+  top: 26px;
+  left: 28px;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  color: #193732;
+}
+
+.fl-shell .aa-dark .aa-brand {
+  color: #faf7ef;
+}
+
+.fl-shell .aa-q {
+  display: block;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 30%;
+  box-shadow: 0 1px 2px rgba(10, 24, 22, 0.24);
+}
+
+/* Cap/baseline trim centres the caps on the mark; the Q and p descenders overhang the box. */
+.fl-shell .aa-word {
+  font-family: var(--fl-serif);
+  font-size: 1.375rem;
+  font-weight: 500;
+  font-kerning: normal;
+  line-height: 1;
+  letter-spacing: -0.012em;
+  text-box: trim-both cap alphabetic;
+  text-shadow: 0 1px 0 rgba(255, 253, 248, 0.55);
+}
+
+.fl-shell .aa-dark .aa-word {
+  text-shadow: 0 1px 2px rgba(6, 18, 16, 0.4);
+}
+
+.fl-shell .aa-wq {
+  font-weight: 600;
+}
+
+.fl-shell,
+.fl-shell .ap-root {
+  --ap-paper: #faf7ef;
+  --ap-slip: #fffdf8;
+  --ap-ink: #193732;
+  --ap-mute: #4e6760;
+  --ap-faint: #546b64;
+  --ap-rule: rgba(25, 55, 50, 0.13);
+  --ap-sea: #116457;
+  --ap-seaw: rgba(17, 100, 87, 0.08);
+  --ap-terra: #9f4329;
+  --ap-ochre: #c08a2c;
+}
+
+/* Right paper pane (A/page.css + check/A-fit.css) */
+.fl-shell .ap-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  container: fl-paper / inline-size;
+  scroll-padding-top: 0;
+  background: var(--ap-paper);
+  color: var(--ap-ink);
+  font-family: var(--fl-sans);
+  font-size: max(14px, 0.875rem);
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: 0;
+}
+
+.fl-shell :where(ul, ol) {
+  list-style: none;
+}
+
+.fl-shell .ap-mono {
+  font-family: var(--fl-mono);
+  font-size: max(13px, 0.8125rem);
+  letter-spacing: -0.01em;
+}
+
+.fl-shell .ap-s12 {
+  font-size: max(12px, 0.75rem);
+}
+
+.fl-shell .ap-logo {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* Window controls */
+.fl-shell .ap-cap {
+  position: absolute;
+  top: 0;
+  right: max(0px, calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)));
+  z-index: 3;
+  display: flex;
+  color: rgba(25, 55, 50, 0.72);
+}
+
+.fl-shell .ap-cap > button,
+.fl-shell .ap-cap > span {
+  -webkit-app-region: no-drag;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 32px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+}
+
+.fl-shell .ap-cap > button:hover:not(:disabled) {
+  background: rgba(25, 55, 50, 0.08);
+  color: var(--ap-ink);
+}
+
+.fl-shell .ap-cap > button:active:not(:disabled) {
+  background: rgba(25, 55, 50, 0.14);
+}
+
+.fl-shell .ap-cap > button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.fl-shell .ap-cap > .ap-capx {
+  border-top-right-radius: 0;
+}
+
+.fl-shell .ap-cap > button.ap-capx:hover:not(:disabled) {
+  background: var(--ap-terra);
+  color: #fbf8f0;
+}
+
+.fl-shell .ap-cap > button.ap-capx:active:not(:disabled) {
+  background: #883721;
+  color: #fbf8f0;
+}
+
+/* Shared page structure */
+.fl-shell .ap-main {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 768px;
+  min-width: 0;
+  min-height: 0;
+  margin-inline: auto;
+  padding: 84px 64px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.fl-shell .ap-head {
+  margin-bottom: 34px;
+}
+
+.fl-shell .ap-kick {
+  font-family: var(--fl-serif);
+  font-style: italic;
+  font-size: max(16px, 1rem);
+  color: var(--ap-sea);
+  letter-spacing: 0.005em;
+}
+
+.fl-shell .ap-h {
+  margin-top: 8px;
+  font-family: var(--fl-serif);
+  font-weight: 440;
+  font-size: max(40px, 2.5rem);
+  line-height: 1.08;
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+}
+
+.fl-shell .ap-lede {
+  margin-top: 11px;
+  max-width: 540px;
+  font-size: max(15px, 0.9375rem);
+  line-height: 1.55;
+  color: var(--ap-mute);
+  text-wrap: balance;
+}
+
+.fl-shell .ap-sub {
+  margin-top: 4px;
+  font-size: max(13px, 0.8125rem);
+  line-height: 1.45;
+  color: var(--ap-mute);
+  text-wrap: pretty;
+}
+
+.fl-shell .ap-val {
+  font-size: max(15px, 0.9375rem);
+  font-weight: 550;
+}
+
+.fl-shell .ap-colh {
+  font-size: max(12px, 0.75rem);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ap-faint);
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ap-rule);
+}
+
+.fl-shell .ap-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: min(calc(100% - 128px), 640px);
+  min-height: 104px;
+  margin-inline: auto;
+  border-top: 1px solid var(--ap-rule);
+}
+
+.fl-shell .ap-footl,
+.fl-shell .ap-footr {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.fl-shell .ap-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  height: auto;
+  min-height: 44px;
+  padding: 10px 20px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font-size: max(15px, 0.9375rem);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.fl-shell .ap-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.fl-shell .ap-pri {
+  background: var(--ap-sea);
+  color: #fbf8f0;
+  padding-inline: 24px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.18) inset,
+    0 1px 2px rgba(17, 60, 52, 0.22),
+    0 6px 16px -6px rgba(17, 100, 87, 0.45);
+}
+
+.fl-shell .ap-pri:hover:not(:disabled) {
+  background: #0d5549;
+}
+
+.fl-shell .ap-pri:active:not(:disabled) {
+  background: #0b4a40;
+}
+
+.fl-shell .ap-ghost {
+  color: var(--ap-ink);
+  border: 1px solid rgba(25, 55, 50, 0.2);
+  background: rgba(255, 255, 255, 0.4);
+}
+
+.fl-shell .ap-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(25, 55, 50, 0.34);
+}
+
+.fl-shell .ap-ghost:active:not(:disabled) {
+  background: rgba(25, 55, 50, 0.05);
+}
+
+.fl-shell .ap-note,
+.fl-shell .ap-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: max(13px, 0.8125rem);
+  color: var(--ap-mute);
+}
+
+.fl-shell .ap-note svg {
+  color: var(--ap-sea);
+}
+
+.fl-shell .ap-slip {
+  position: relative;
+  background: var(--ap-slip);
+  border: 1px solid rgba(25, 55, 50, 0.11);
+  border-radius: 12px;
+  box-shadow:
+    0 1px 1px rgba(25, 55, 50, 0.04),
+    0 10px 24px -14px rgba(25, 55, 50, 0.22);
+}
+
+.fl-shell .ap-sliph {
+  font-family: var(--fl-serif);
+  font-style: italic;
+  font-size: 19px;
+  color: var(--ap-ink);
+}
+
+/* Native and custom check/radio controls */
+.fl-shell .ap-check {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1.5px solid rgba(25, 55, 50, 0.34);
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.fl-shell .ap-check.ap-on,
+.fl-shell input[type="checkbox"].ap-check:checked {
+  background: var(--ap-sea);
+  border-color: var(--ap-sea);
+  color: #fff;
+}
+
+.fl-shell input[type="checkbox"].ap-check {
+  appearance: none;
+  margin: 0;
+  cursor: pointer;
+}
+
+.fl-shell input[type="checkbox"].ap-check:checked::after {
+  content: "";
+  width: 5px;
+  height: 9px;
+  margin-top: -1px;
+  border-right: 2.2px solid #fff;
+  border-bottom: 2.2px solid #fff;
+  transform: rotate(45deg);
+}
+
+.fl-shell .ap-opt > input,
+.fl-shell .ap-chead > input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: inherit;
+  opacity: 0;
+}
+
+.fl-shell .ap-radio {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(25, 55, 50, 0.34);
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.fl-shell .ap-radio.ap-on,
+.fl-shell input[type="radio"].ap-radio:checked {
+  border: 5.5px solid var(--ap-sea);
+}
+
+.fl-shell input[type="radio"].ap-radio {
+  appearance: none;
+  margin: 0;
+  cursor: pointer;
+}
+
+.fl-shell .ap-tick {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--ap-seaw);
+  color: var(--ap-sea);
+  flex-shrink: 0;
+}
+
+.fl-shell
+  .ap-root
+  :is(button, a, input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--ap-sea);
+  outline-offset: 2px;
+}
+
+.fl-shell .ap-cap > button:focus-visible {
+  outline: 2px solid var(--ap-sea);
+  outline-offset: -2px;
+}
+
+.fl-shell .ap-opt:has(input:focus-visible) .ap-check,
+.fl-shell .ap-chead:has(input:focus-visible) .ap-radio,
+.fl-shell .ap-pline:has(input:focus-visible) .ap-radio {
+  outline: 2px solid var(--ap-sea);
+  outline-offset: 2px;
+}
+
+/* 1 install */
+.fl-shell .ap-p1grid {
+  display: grid;
+  grid-template-columns: 1fr 212px;
+  gap: 36px;
+  align-items: start;
+  margin-top: 12px;
+}
+
+.fl-shell .ap-row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 16px;
+  align-items: start;
+  padding: 20px 0;
+  border-top: 1px solid var(--ap-rule);
+}
+
+.fl-shell .ap-p1 .ap-row {
+  grid-template-columns: 80px 1fr;
+  gap: 12px;
+}
+
+.fl-shell .ap-row:last-child {
+  border-bottom: 1px solid var(--ap-rule);
+}
+
+.fl-shell .ap-lab {
+  font-size: max(13px, 0.8125rem);
+  font-weight: 500;
+  color: var(--ap-mute);
+  padding-top: 2px;
+}
+
+.fl-shell .ap-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 60px;
+  padding: 6px 6px 6px 12px;
+  background: #fff;
+  border: 1px solid rgba(25, 55, 50, 0.2);
+  border-radius: 9px;
+  box-shadow: 0 1px 0 rgba(25, 55, 50, 0.04) inset;
+}
+
+.fl-shell .ap-field > svg {
+  color: var(--ap-sea);
+}
+
+.fl-shell .ap-field .ap-mono {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  letter-spacing: -0.02em;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.fl-shell .ap-mini {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  height: auto;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--ap-seaw);
+  color: var(--ap-sea);
+  font-size: max(13px, 0.8125rem);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.fl-shell .ap-mini:hover:not(:disabled) {
+  background: rgba(17, 100, 87, 0.14);
+}
+
+.fl-shell .ap-mini:active:not(:disabled) {
+  background: rgba(17, 100, 87, 0.2);
+}
+
+.fl-shell .ap-mini:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.fl-shell .ap-p1 .ap-field + .ap-sub {
+  margin-top: 4px;
+}
+
+.fl-shell .ap-opts {
+  display: flex;
+  gap: 18px;
+  padding-top: 1px;
+}
+
+.fl-shell .ap-opt {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: max(15px, 0.9375rem);
+  cursor: pointer;
+}
+
+.fl-shell .ap-opt:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.fl-shell .ap-receipt {
+  padding: 20px 20px 22px;
+  border-radius: 4px 4px 12px 12px;
+  border-top: 0;
+  background:
+    radial-gradient(circle at 7px 0, transparent 4px, var(--ap-slip) 4.5px) top/14px 8px repeat-x,
+    var(--ap-slip);
+  background-origin: border-box;
+}
+
+.fl-shell .ap-receipt::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  top: -1px;
+  height: 1px;
+  background: repeating-linear-gradient(90deg, rgba(25, 55, 50, 0.2) 0 3px, transparent 3px 7px);
+}
+
+.fl-shell .ap-dl {
+  margin-top: 12px;
+}
+
+.fl-shell .ap-dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px dotted rgba(25, 55, 50, 0.22);
+  font-size: max(13px, 0.8125rem);
+}
+
+.fl-shell .ap-dl dt {
+  color: var(--ap-mute);
+}
+
+.fl-shell .ap-dl dd {
+  font-weight: 600;
+}
+
+.fl-shell .ap-good {
+  color: var(--ap-sea);
+}
+
+.fl-shell .ap-hash {
+  margin-top: 14px;
+  display: grid;
+  gap: 2px;
+  font-family: var(--fl-mono);
+  font-size: max(11px, 0.6875rem);
+  letter-spacing: 0.02em;
+  color: var(--ap-faint);
+}
+
+.fl-shell .ap-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 18px;
+  padding: 5px 10px;
+  background: none;
+  filter: none;
+  border: 1.5px solid rgba(17, 100, 87, 0.7);
+  border-radius: 6px;
+  outline: 1px solid rgba(17, 100, 87, 0.3);
+  outline-offset: 2px;
+  color: var(--ap-sea);
+  font-size: max(11px, 0.6875rem);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  transform: rotate(-4deg);
+  transform-origin: left center;
+}
+
+/* 2 welcome */
+.fl-shell .ap-p2 .ap-head {
+  margin-bottom: 28px;
+}
+
+.fl-shell .ap-choices {
+  display: grid;
+  gap: 12px;
+}
+
+.fl-shell .ap-choice {
+  padding: 18px 20px;
+}
+
+.fl-shell button.ap-choice,
+.fl-shell label.ap-choice {
+  display: block;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fl-shell .ap-choice:not(.ap-sel):hover {
+  border-color: rgba(17, 100, 87, 0.32);
+}
+
+.fl-shell .ap-choice.ap-sel {
+  border-color: rgba(17, 100, 87, 0.55);
+  box-shadow:
+    0 0 0 3px rgba(17, 100, 87, 0.08),
+    0 12px 28px -16px rgba(25, 55, 50, 0.3);
+}
+
+.fl-shell .ap-chead {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  width: 100%;
+}
+
+.fl-shell button.ap-chead,
+.fl-shell label.ap-chead {
+  cursor: pointer;
+}
+
+.fl-shell .ap-chead .ap-radio {
+  margin-top: 2px;
+}
+
+.fl-shell .ap-ct {
+  font-size: max(16px, 1rem);
+  font-weight: 600;
+}
+
+.fl-shell .ap-preview {
+  margin: 16px 0 0 32px;
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ap-rule);
+}
+
+.fl-shell .ap-proj {
+  font-family: var(--fl-sans);
+  font-size: max(14px, 0.875rem);
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: 0;
+  color: var(--ap-ink);
+}
+
+.fl-shell .ap-proj li {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 9px 10px;
+  border-radius: 8px;
+  font-size: max(14px, 0.875rem);
+}
+
+.fl-shell .ap-proj li > button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  width: 100%;
+  text-align: left;
+}
+
+.fl-shell .ap-proj li + li {
+  margin-top: 2px;
+}
+
+.fl-shell .ap-pc {
+  font-size: max(12px, 0.75rem);
+  color: var(--ap-faint);
+}
+
+.fl-shell .ap-psel {
+  background: var(--ap-seaw);
+  flex-wrap: wrap;
+}
+
+.fl-shell .ap-psel .ap-pn {
+  font-weight: 600;
+  color: var(--ap-sea);
+}
+
+.fl-shell .ap-ring {
+  flex-basis: auto;
+  margin-top: 6px;
+  margin-right: auto;
+  align-self: flex-start;
+  width: max-content;
+  font-family: var(--fl-serif);
+  font-style: italic;
+  font-size: max(13px, 0.8125rem);
+  line-height: 1.3;
+  color: var(--ap-terra);
+  padding: 3px 6px 1px;
+  border: 1px solid rgba(179, 79, 50, 0.5);
+  border-radius: 5px;
+  transform: rotate(-2deg);
+  transform-origin: left;
+}
+
+.fl-shell .ap-resume {
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--ap-paper);
+  border: 1px solid var(--ap-rule);
+}
+
+.fl-shell .ap-rt {
+  font-family: var(--fl-serif);
+  font-size: max(18px, 1.125rem);
+  line-height: 1.2;
+}
+
+.fl-shell .ap-branch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 0;
+  color: var(--ap-mute);
+}
+
+.fl-shell .ap-branch .ap-mono {
+  font-size: max(12px, 0.75rem);
+  overflow-wrap: anywhere;
+}
+
+.fl-shell .ap-draft {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px dashed rgba(192, 138, 44, 0.7);
+  border-radius: 8px;
+}
+
+.fl-shell .ap-draft p {
+  font-size: max(14px, 0.875rem);
+}
+
+.fl-shell .ap-draft span {
+  display: block;
+  margin-top: 4px;
+  font-size: max(12px, 0.75rem);
+  color: #8a6420;
+}
+
+.fl-shell .ap-choices .ap-draft span {
+  color: #795515;
+}
+
+/* 3 sign in */
+.fl-shell .ap-index {
+  display: grid;
+  gap: 10px;
+}
+
+.fl-shell .ap-prov {
+  border: 1px solid var(--ap-rule);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.fl-shell .ap-prov:not(.ap-sel):hover {
+  border-color: rgba(17, 100, 87, 0.32);
+}
+
+.fl-shell .ap-prov.ap-sel {
+  background: var(--ap-slip);
+  border-color: rgba(17, 100, 87, 0.55);
+  box-shadow:
+    0 0 0 3px rgba(17, 100, 87, 0.08),
+    0 12px 28px -16px rgba(25, 55, 50, 0.3);
+}
+
+.fl-shell button.ap-prov,
+.fl-shell label.ap-prov {
+  display: block;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fl-shell .ap-pline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 18px;
+}
+
+.fl-shell button.ap-pline,
+.fl-shell label.ap-pline {
+  cursor: pointer;
+}
+
+.fl-shell .ap-plogo {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid var(--ap-rule);
+  flex-shrink: 0;
+}
+
+.fl-shell .ap-plogo.ap-dark {
+  background: #1b1b1b;
+  color: #fff;
+  border-color: #1b1b1b;
+}
+
+.fl-shell .ap-pname {
+  font-size: max(16px, 1rem);
+  font-weight: 600;
+}
+
+.fl-shell .ap-pacct {
+  font-size: max(13px, 0.8125rem);
+  color: var(--ap-mute);
+}
+
+.fl-shell .ap-lead {
+  flex: 1;
+  align-self: center;
+  height: 1px;
+  min-height: 3px;
+  margin: 0 4px;
+  background: radial-gradient(circle, rgba(25, 55, 50, 0.3) 0.8px, transparent 1.2px) center/6px 3px
+    repeat-x;
+}
+
+.fl-shell .ap-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: max(13px, 0.8125rem);
+  color: var(--ap-mute);
+}
+
+.fl-shell .ap-warn {
+  color: var(--ap-terra);
+  font-weight: 600;
+}
+
+.fl-shell .ap-ok {
+  background: none;
+  color: var(--ap-sea);
+  font-weight: 600;
+}
+
+.fl-shell .ap-pbody {
+  margin: 0 18px 0 62px;
+  padding: 14px 0 18px;
+  border-top: 1px solid var(--ap-rule);
+}
+
+.fl-shell .ap-acct {
+  font-size: max(14px, 0.875rem);
+  color: var(--ap-mute);
+}
+
+.fl-shell .ap-acct strong {
+  color: var(--ap-ink);
+  font-weight: 600;
+}
+
+.fl-shell .ap-steps {
+  margin-top: 12px;
+  display: grid;
+  gap: 9px;
+}
+
+.fl-shell .ap-steps li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: max(14px, 0.875rem);
+}
+
+.fl-shell .ap-steps span {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(17, 100, 87, 0.4);
+  color: var(--ap-sea);
+  font-family: var(--fl-serif);
+  font-size: max(13px, 0.8125rem);
+  flex-shrink: 0;
+}
+
+.fl-shell .ap-add {
+  border-style: dashed;
+  background: transparent;
+}
+
+.fl-shell .ap-add .ap-pname {
+  font-weight: 500;
+  color: var(--ap-mute);
+}
+
+.fl-shell .ap-plus {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px dashed rgba(25, 55, 50, 0.3);
+  color: var(--ap-mute);
+  flex-shrink: 0;
+}
+
+.fl-shell .ap-ident {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: auto;
+  padding-top: 16px;
+  font-size: max(13px, 0.8125rem);
+  color: var(--ap-mute);
+}
+
+.fl-shell .ap-main > .ap-ident {
+  margin-top: 28px;
+}
+
+/* 4 update */
+.fl-shell .ap-p4grid {
+  display: grid;
+  grid-template-columns: 1fr 240px;
+  gap: 30px;
+  align-items: start;
+  margin-top: 12px;
+}
+
+.fl-shell .ap-book {
+  position: relative;
+  display: flex;
+  border-radius: 6px 12px 12px 6px;
+  background: var(--ap-slip);
+  border: 1px solid rgba(25, 55, 50, 0.11);
+  box-shadow:
+    0 1px 1px rgba(25, 55, 50, 0.04),
+    0 14px 30px -16px rgba(25, 55, 50, 0.3),
+    4px 4px 0 -1px #f1ecdf,
+    4px 4px 0 0 rgba(25, 55, 50, 0.1);
+}
+
+.fl-shell .ap-spine {
+  position: relative;
+  width: 26px;
+  flex-shrink: 0;
+  border-radius: 6px 0 0 6px;
+  background: linear-gradient(90deg, #193732, #24493f 70%, #1f4038);
+}
+
+.fl-shell .ap-spine::after {
+  content: "";
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 12px;
+  width: 2px;
+  background: repeating-linear-gradient(180deg, #d9b46a 0 6px, transparent 6px 14px);
+}
+
+.fl-shell .ap-leaf {
+  flex: 1;
+  min-width: 0;
+  padding: 22px 24px 24px;
+}
+
+.fl-shell .ap-vers {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 0;
+  color: var(--ap-mute);
+}
+
+.fl-shell .ap-vers span {
+  display: inline-flex;
+  color: var(--ap-ochre);
+}
+
+.fl-shell .ap-notes {
+  margin-top: 16px;
+  border-top: 1px solid var(--ap-rule);
+}
+
+.fl-shell .ap-notes li {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  gap: 8px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--ap-rule);
+}
+
+.fl-shell .ap-notes li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.fl-shell .ap-num {
+  font-family: var(--fl-serif);
+  font-style: italic;
+  font-size: max(16px, 1rem);
+  color: var(--ap-terra);
+  padding-top: 1px;
+}
+
+.fl-shell .ap-nt {
+  font-family: var(--fl-serif);
+  font-size: max(19px, 1.1875rem);
+  line-height: 1.25;
+}
+
+.fl-shell .ap-ready ul {
+  display: grid;
+}
+
+.fl-shell .ap-ready li {
+  display: flex;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--ap-rule);
+}
+
+.fl-shell .ap-ready li:last-child {
+  border-bottom: 0;
+}
+
+.fl-shell .ap-ready .ap-tick {
+  margin-top: 1px;
+}
+
+/* 5 rollback */
+.fl-shell .ap-p5 .ap-head {
+  margin-bottom: 18px;
+}
+
+.fl-shell .ap-line {
+  position: relative;
+  flex: none;
+  height: 142px;
+}
+
+.fl-shell .ap-arc {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 640px;
+}
+
+.fl-shell .ap-arcl {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  right: 0;
+  width: fit-content;
+  margin: auto;
+  padding-inline: 9px;
+  background: var(--ap-paper);
+  text-align: center;
+  font-family: var(--fl-serif);
+  font-style: italic;
+  font-size: max(15px, 0.9375rem);
+  color: var(--ap-terra);
+}
+
+.fl-shell .ap-node {
+  position: absolute;
+  top: 94px;
+  width: 180px;
+  text-align: center;
+}
+
+.fl-shell .ap-n1 {
+  left: 62px;
+}
+
+.fl-shell .ap-n2 {
+  left: 398px;
+}
+
+.fl-shell .ap-nv {
+  font-size: max(14px, 0.875rem);
+  font-weight: 600;
+}
+
+.fl-shell .ap-n1 .ap-nv {
+  color: var(--ap-sea);
+}
+
+.fl-shell .ap-ledger {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 36px;
+  margin-top: 12px;
+}
+
+.fl-shell .ap-chg {
+  padding-top: 14px;
+}
+
+.fl-shell .ap-chg .ap-sub {
+  margin-top: 4px;
+  text-wrap: wrap;
+}
+
+.fl-shell .ap-keep > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: baseline;
+  padding: 10px 0;
+  border-bottom: 1px dotted rgba(25, 55, 50, 0.22);
+  font-size: max(14px, 0.875rem);
+}
+
+.fl-shell .ap-keep > div:last-child {
+  border-bottom: 0;
+}
+
+.fl-shell .ap-keep dt {
+  font-weight: 550;
+}
+
+.fl-shell .ap-keep dd {
+  color: var(--ap-mute);
+  font-size: max(13px, 0.8125rem);
+  text-align: right;
+}
+
+.fl-shell .ap-caution {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 26px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(179, 79, 50, 0.07);
+  border: 1px solid rgba(179, 79, 50, 0.2);
+  font-size: max(13px, 0.8125rem);
+  color: #7d3622;
+}
+
+.fl-shell .ap-caution svg {
+  color: var(--ap-terra);
+}
+
+/* Short side-by-side windows keep art ratio and ease vertical spacing before scrolling */
+@container fl-shell (max-height: 740px) {
+  .fl-shell .ap-main {
+    padding-top: clamp(44px, 8cqh, 84px);
+  }
+
+  .fl-shell .ap-head,
+  .fl-shell .ap-p2 .ap-head,
+  .fl-shell .ap-p5 .ap-head {
+    margin-bottom: clamp(18px, 3.6cqh, 34px);
+  }
+
+  .fl-shell .ap-foot {
+    min-height: clamp(72px, 12.5cqh, 104px);
+    padding-block: 12px;
+  }
+}
+
+/* Narrow windows stack a compact art banner above the scrollable paper pane */
+@media (max-width: 919px) {
+  .fl-shell {
+    display: flex;
+    flex-direction: column;
+  }
+}
+
+@container fl-shell (max-width: 919px) {
+  .fl-shell .aa-root {
+    flex: 0 0 auto;
+    width: 100%;
+    height: clamp(112px, 22cqh, 176px);
+  }
+
+  /* Frame the lamp at night and the moving boats by day in the short header. */
+  .fl-shell .aa-motion-stage {
+    top: 66%;
+    translate: -50% -25.7%;
+  }
+
+  .fl-shell[data-step="2"] .aa-motion-stage {
+    translate: -50% -55%;
+  }
+
+  .fl-shell[data-step="3"] .aa-motion-stage {
+    translate: -50% -64%;
+  }
+
+  .fl-shell[data-step="4"] .aa-motion-stage {
+    translate: -50% -80%;
+  }
+
+  .fl-shell[data-step="5"] .aa-motion-stage {
+    translate: -50% -23.6%;
+  }
+
+  .fl-shell .aa-brand {
+    top: 12px;
+    left: 12px;
+    padding: 6px 10px 6px 6px;
+    border-radius: 10px;
+    background: rgba(250, 247, 239, 0.96);
+  }
+
+  .fl-shell .aa-dark .aa-brand {
+    background: rgba(21, 34, 52, 0.88);
+  }
+
+  .fl-shell .ap-root {
+    flex: 1 1 auto;
+    height: auto;
+  }
+
+  .fl-shell .ap-cap {
+    background: rgba(250, 247, 239, 0.9);
+    color: #193732;
+    border-bottom-left-radius: 10px;
+    box-shadow:
+      0 1px 0 rgba(25, 55, 50, 0.1),
+      -1px 0 0 rgba(25, 55, 50, 0.1);
+  }
+
+  .fl-shell .ap-main {
+    padding-top: 28px;
+  }
+}
+
+/* Responsive paper interior */
+@container fl-paper (max-width: 719px) {
+  .fl-shell .ap-main {
+    padding-inline: 32px;
+  }
+
+  .fl-shell .ap-foot {
+    width: min(calc(100% - 64px), 640px);
+  }
+
+  .fl-shell .ap-h {
+    font-size: clamp(1.85rem, 6.2cqi, 2.5rem);
+  }
+
+  .fl-shell .ap-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    row-gap: 6px;
+    column-gap: 12px;
+    height: auto;
+  }
+
+  .fl-shell .ap-arc {
+    position: relative;
+    grid-column: 1 / -1;
+    grid-row: 1;
+    width: 100%;
+    max-width: 640px;
+    height: auto;
+  }
+
+  .fl-shell .ap-arcl {
+    position: relative;
+    top: 0;
+    grid-column: 1 / -1;
+    grid-row: 1;
+    align-self: start;
+    z-index: 1;
+  }
+
+  .fl-shell .ap-node {
+    position: static;
+    width: auto;
+  }
+
+  .fl-shell .ap-n1 {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .fl-shell .ap-n2 {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
+@container fl-paper (max-width: 599px) {
+  .fl-shell .ap-main {
+    padding-inline: 20px;
+  }
+
+  .fl-shell .ap-foot {
+    width: calc(100% - 40px);
+    flex-wrap: wrap;
+    min-height: 0;
+    padding-block: 16px;
+    gap: 12px;
+  }
+
+  .fl-shell .ap-footl,
+  .fl-shell .ap-footr {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .fl-shell .ap-p1grid,
+  .fl-shell .ap-p4grid,
+  .fl-shell .ap-preview,
+  .fl-shell .ap-ledger {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+
+  .fl-shell .ap-p1 .ap-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 16px 0;
+  }
+
+  .fl-shell .ap-opts {
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  .fl-shell .ap-field {
+    flex-wrap: wrap;
+    min-height: 48px;
+  }
+
+  .fl-shell .ap-field .ap-mini {
+    margin-left: auto;
+  }
+
+  .fl-shell .ap-preview {
+    margin-left: 0;
+  }
+
+  .fl-shell .ap-pline {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .fl-shell .ap-lead {
+    display: none;
+  }
+
+  .fl-shell .ap-stat {
+    margin-left: auto;
+  }
+
+  .fl-shell .ap-pbody {
+    margin-inline: 14px;
+  }
+}
+
+@container fl-paper (max-width: 419px) {
+  .fl-shell .ap-keep > div {
+    flex-wrap: wrap;
+    gap: 4px 16px;
+  }
+
+  .fl-shell .ap-keep dd {
+    text-align: left;
+  }
+}
+
+/* Windows High Contrast / forced colors */
+@media (forced-colors: active) {
+  .fl-shell .aa-brand {
+    padding: 6px 10px;
+    border-radius: 10px;
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .fl-shell .ap-cap {
+    background: Canvas;
+    color: ButtonText;
+    border-left: 1px solid ButtonBorder;
+    border-bottom: 1px solid ButtonBorder;
+  }
+
+  .fl-shell .ap-cap > button:hover:not(:disabled),
+  .fl-shell .ap-cap > button.ap-capx:hover:not(:disabled) {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .fl-shell .ap-slip,
+  .fl-shell .ap-prov,
+  .fl-shell .ap-book,
+  .fl-shell .ap-field,
+  .fl-shell .ap-draft,
+  .fl-shell .ap-resume,
+  .fl-shell .ap-caution,
+  .fl-shell .ap-stamp,
+  .fl-shell .ap-ring,
+  .fl-shell .ap-tick,
+  .fl-shell .ap-plogo,
+  .fl-shell .ap-plus {
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+
+  .fl-shell .ap-receipt {
+    border-top: 1px dashed CanvasText;
+  }
+
+  .fl-shell .ap-receipt::before {
+    display: none;
+  }
+
+  .fl-shell .ap-spine {
+    background: CanvasText;
+    border-right: 2px solid CanvasText;
+  }
+
+  .fl-shell .ap-choice.ap-sel,
+  .fl-shell .ap-prov.ap-sel,
+  .fl-shell .ap-psel {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .fl-shell .ap-lead {
+    height: 0;
+    min-height: 0;
+    background: none;
+    border-bottom: 1px dotted CanvasText;
+  }
+
+  .fl-shell .ap-arcl {
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .fl-shell .ap-pri {
+    background: Highlight;
+    color: HighlightText;
+    border: 1px solid Highlight;
+    box-shadow: none;
+    forced-color-adjust: none;
+  }
+
+  .fl-shell .ap-ghost,
+  .fl-shell .ap-mini {
+    background: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonBorder;
+  }
+
+  .fl-shell .ap-check,
+  .fl-shell .ap-radio {
+    border-color: ButtonText;
+    background: Canvas;
+  }
+
+  .fl-shell .ap-check.ap-on,
+  .fl-shell input[type="checkbox"].ap-check:checked {
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .fl-shell input[type="checkbox"].ap-check:checked::after {
+    border-color: HighlightText;
+  }
+
+  .fl-shell .ap-radio.ap-on,
+  .fl-shell input[type="radio"].ap-radio:checked {
+    border-color: Highlight;
+    background: Canvas;
+    forced-color-adjust: none;
+  }
+
+  .fl-shell
+    .ap-root
+    :is(button, a, input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible,
+  .fl-shell .ap-opt:has(input:focus-visible) .ap-check,
+  .fl-shell .ap-chead:has(input:focus-visible) .ap-radio,
+  .fl-shell .ap-pline:has(input:focus-visible) .ap-radio {
+    outline: 2px solid Highlight;
+  }
+}

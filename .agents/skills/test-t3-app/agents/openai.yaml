@@ -1,0 +1,4 @@
+interface:
+  display_name: "codeQomposer App Testing"
+  short_description: "Test web and desktop in codeQomposer's Browser panel"
+  default_prompt: "Use $test-t3-app to verify the affected web or desktop flow through codeQomposer's Browser panel."

@@ -1,0 +1,191 @@
+/* Compact rows: threads and drafts inside a project panel, and the drafts at the list root.
+   This sheet has no fixed order against conversation-rows.css, so its selectors outrank the ones
+   they change instead of relying on coming later. */
+.cq-conversations :is(.cq-postcard-rows .cq-thread-item, [data-draft-row]) {
+  --postcard-row-accent: light-dark(#1b5a68, #9dd3df);
+  --postcard-row-active: light-dark(#e3eef0, #273f47);
+  --sidebar-row-active: var(--postcard-row-active);
+  --sidebar-row-selected: var(--postcard-row-active);
+  --postcard-row-height: 34px;
+  contain-intrinsic-block-size: auto 34px;
+
+  &[data-double] {
+    contain-intrinsic-block-size: auto 47px;
+  }
+
+  .cq-thread-row {
+    min-height: var(--postcard-row-height);
+    gap: 8px;
+    padding-block: 5px;
+    border-radius: 8px;
+    font-weight: 470;
+
+    &[aria-pressed="true"] {
+      box-shadow: none;
+    }
+    &:is([aria-current="page"], [aria-pressed="true"]) .cq-thread-title {
+      font-weight: 650;
+    }
+  }
+  /* An open reply colors the whole item, so the row inside it gives up its own fill. */
+  &:not([data-reply-open]) .cq-thread-row:is([aria-current="page"], [aria-pressed="true"]) {
+    --cq-ink: var(--postcard-row-accent);
+    background: var(--postcard-row-active);
+
+    .cq-thread-marker {
+      color: var(--postcard-row-accent);
+    }
+  }
+
+  .cq-thread-marker {
+    width: 14px;
+    height: 14px;
+
+    > * {
+      color: inherit;
+    }
+    > button {
+      margin: -5px;
+    }
+    svg {
+      width: 13px;
+      height: 13px;
+    }
+  }
+  .cq-thread-box {
+    width: 15px;
+    height: 15px;
+    border-color: currentcolor;
+    border-radius: 4px;
+    background: none;
+
+    svg {
+      width: 11px;
+      height: 11px;
+    }
+  }
+
+  .cq-thread-end {
+    display: flex;
+    align-items: center;
+    max-width: 50%;
+    font-size: 0.78rem;
+    font-weight: 480;
+    white-space: nowrap;
+  }
+}
+
+/* A panel has the color the list gives its active row, so hover starts from that. It stays opaque
+   because a dragged row passes over others. */
+.cq-conversations .cq-postcard-rows .cq-thread-item {
+  --cq-over: color-mix(in srgb, var(--cq-ink) 5%, var(--cq-active));
+  /* The panel's gap is the only space between rows. */
+  padding-block: 0;
+}
+
+html[data-theme-id]:not([data-theme-id="t3-chat"])
+  .cq-conversations
+  :is(.cq-postcard-rows .cq-thread-item, [data-draft-row]) {
+  --postcard-row-accent: var(--cq-ink);
+  --postcard-row-active: color-mix(in srgb, var(--cq-ink) 12%, var(--cq-active));
+}
+
+.cq-conversations [data-draft-row] .cq-thread-subtitle {
+  max-width: 40%;
+}
+/* The panel already names the project. */
+.cq-conversations .cq-postcard-rows [data-draft-row] .cq-thread-subtitle {
+  display: none;
+}
+
+[data-row-tag] {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  font-size: 0.797rem;
+  font-weight: 595;
+  color: var(--cq-text);
+
+  > svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    stroke-width: 1.8;
+  }
+  &:is([data-row-tag="draft"], [data-row-tag="stopped"], [data-row-tag="waiting"]) {
+    font-weight: 545;
+  }
+  &:is([data-row-tag="working"], [data-row-tag="preparing"]) {
+    color: var(--info-foreground);
+  }
+  &:is(
+    [data-row-tag="approval"],
+    [data-row-tag="input"],
+    [data-row-tag="action"],
+    [data-row-tag="request"],
+    [data-row-tag="limited"]
+  ) {
+    color: light-dark(#8e5308, #ffcd72);
+  }
+  &[data-row-tag="unread"] {
+    color: var(--success-foreground);
+  }
+  &[data-row-tag="failed"] {
+    color: var(--error-foreground);
+  }
+}
+
+/* A row clips whatever it draws outside its own box, so a nested row reaches up over the panel's
+   row gap to keep its connector in one piece. */
+.cq-conversations .cq-postcard-rows .cq-thread-item:is([data-nested], [data-in-group]) {
+  margin-block-start: calc(-1 * var(--postcard-gap));
+  padding-block-start: var(--postcard-gap);
+
+  &::before {
+    inset-block-end: calc(50% - var(--postcard-gap) / 2);
+  }
+}
+.cq-conversations .cq-postcard-rows .cq-thread-item[data-nested] {
+  padding-inline-start: 22px;
+
+  &::before,
+  &:has(+ [data-nested])::after {
+    content: "";
+    position: absolute;
+    inset-inline-start: 17px;
+    border-inline-start: 1px solid var(--cq-line);
+    pointer-events: none;
+  }
+  &::before {
+    inset-block-start: 0;
+    width: 9px;
+    border-block-end: 1px solid var(--cq-line);
+    border-end-start-radius: 6px;
+  }
+  &:has(+ [data-nested])::after {
+    inset-block: calc(50% + var(--postcard-gap) / 2 - 6px) 0;
+  }
+  /* With a reply open below the row, the connector still meets the row. */
+  &[data-reply-open]::before {
+    inset-block-end: calc(100% - var(--postcard-row-height) / 2 - var(--postcard-gap));
+  }
+  &[data-reply-open]:has(+ [data-nested])::after {
+    inset-block-start: calc(var(--postcard-row-height) / 2 + var(--postcard-gap) - 6px);
+  }
+}
+
+@media (pointer: coarse) {
+  .cq-conversations :is(.cq-postcard-rows .cq-thread-item, [data-draft-row]) {
+    --postcard-row-height: 46px;
+  }
+}
+
+@media (forced-colors: active) {
+  .cq-conversations
+    :is(.cq-postcard-rows .cq-thread-item, [data-draft-row])
+    .cq-thread-row[aria-current="page"]:not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}

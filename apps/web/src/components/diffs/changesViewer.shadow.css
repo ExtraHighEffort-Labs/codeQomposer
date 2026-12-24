@@ -1,0 +1,301 @@
+[data-diffs-header] {
+  height: var(--cr-header-height) !important;
+  min-height: var(--cr-header-height) !important;
+  background-color: var(--cr-filebar-background, var(--paper)) !important;
+  padding-inline: 17px 13px !important;
+  gap: 10px;
+  font-size: 13px !important;
+  font-weight: 470;
+  color: var(--ink) !important;
+  cursor: pointer;
+}
+
+[data-diffs-header]:hover {
+  background-color: var(--cr-filebar-background, var(--paper)) !important;
+}
+
+[data-diffs-header]:has(~ [data-diff]) {
+  box-shadow: inset 0 -1px var(--edge);
+}
+
+[data-diffs-header] :is([data-additions-count], [data-deletions-count], [data-change-icon]) {
+  display: none;
+}
+
+[data-header-content] {
+  gap: 10px;
+}
+
+[data-metadata] {
+  flex: none;
+}
+
+[data-diff] [data-diff-span] {
+  background: color-mix(in srgb, var(--diffs-hover-mix-target) 21%, transparent);
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--diffs-hover-mix-target) 45%, transparent);
+  border-radius: 3px;
+}
+[data-title] {
+  font-weight: 635;
+}
+
+[data-title]:hover {
+  color: var(--teal) !important;
+}
+
+[data-prev-name] {
+  color: var(--muted-ink);
+}
+
+[data-diff] {
+  --cr-gutter: max(43px, calc(25px + var(--diffs-min-number-column-width-default)));
+  --diffs-grid-number-column-width: var(--cr-gutter);
+  --diffs-fg: var(--code-foreground);
+  --diffs-fg-number: light-dark(#68727d, #949faa);
+  --diffs-fg-number-addition-override: var(--cr-added-ink);
+  --diffs-fg-number-deletion-override: var(--cr-deleted-ink);
+  --diffs-addition-base: var(--cr-added-ink);
+  --diffs-deletion-base: var(--cr-deleted-ink);
+  --diffs-gap-style: none;
+  --diffs-gap-inline: 0px;
+  --diffs-bg-context: var(--paper);
+  --diffs-bg-context-gutter: var(--paper);
+  font-weight: 425;
+  font-variant-ligatures: none;
+  letter-spacing: -0.018em;
+}
+
+/* The shared Highlights worker emits inline colors for t3-light and pierre-dark.
+   Keep this palette local to Changes so other viewers can reuse the same cached tokens. */
+[data-line] span:is([style^="color:#b12251"], [style^="color:#ff678d"]) {
+  color: light-dark(#9155a2, #d4a7f0) !important;
+}
+[data-line] span:is([style^="color:#693acf"], [style^="color:#9d6afb"]) {
+  color: light-dark(#235db0, #91c9ff) !important;
+}
+[data-line] span:is([style^="color:#912ba7"], [style^="color:#d568ea"]) {
+  color: light-dark(#975603, #ffcc88) !important;
+}
+[data-line] span:is([style^="color:#0b5267"], [style^="color:#68cdf2"]) {
+  color: light-dark(#99592c, #f0b276) !important;
+}
+[data-line] span:is([style^="color:#106a2b"], [style^="color:#5ecc71"]) {
+  color: light-dark(#126954, #98dcc6) !important;
+}
+[data-line] span:is([style^="color:#006781"], [style^="color:#08c0ef"]) {
+  color: light-dark(#8f4876, #e1a0ca) !important;
+}
+[data-line] span:is([style^="color:#5c5c5c"], [style^="color:#737373"]) {
+  color: light-dark(#606b74, #97a4b0) !important;
+}
+[data-line]
+  span:is(
+    [style^="color:#8f4e17"],
+    [style^="color:#ffa359"],
+    [style^="color:#4b4b4b"],
+    [style^="color:#636363"]
+  ) {
+  color: var(--code-foreground) !important;
+}
+
+[data-gutter] :is([data-column-number], [data-gutter-buffer]) {
+  padding-inline: 18px 5px;
+}
+
+[data-column-number] {
+  scroll-margin-top: var(--cr-header-height);
+}
+
+[data-line-number-content] {
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+  vertical-align: top;
+}
+
+[data-diff-type="split"] [data-additions] [data-gutter],
+[data-diff-type="split"][data-overflow="scroll"] [data-additions] {
+  border-left-color: var(--edge);
+}
+
+[data-diff] [data-line-type="change-addition"] {
+  --diffs-computed-diff-line-bg: color-mix(
+    in srgb,
+    var(--cr-addition),
+    var(--cr-added-ink) calc(var(--appearance-contrast-boost, 0%) / 4)
+  );
+  --diffs-hover-mix-target: var(--cr-added-ink);
+}
+
+[data-diff] [data-line-type="change-deletion"] {
+  --diffs-computed-diff-line-bg: color-mix(
+    in srgb,
+    var(--cr-deletion),
+    var(--cr-deleted-ink) calc(var(--appearance-contrast-boost, 0%) / 4)
+  );
+  --diffs-hover-mix-target: var(--cr-deleted-ink);
+}
+
+[data-indicators="classic"] [data-line] {
+  padding-inline: 22px 10px;
+}
+
+[data-indicators="classic"] [data-line]::before {
+  width: 19px;
+  font-weight: 530;
+  text-align: center;
+}
+
+[data-indicators="classic"] [data-line][data-line-type="change-deletion"]::before {
+  content: "−";
+}
+
+[data-content-buffer],
+[data-gutter-buffer="buffer"] {
+  background: repeating-linear-gradient(
+      130deg,
+      transparent,
+      transparent 5px,
+      var(--line) 5px,
+      var(--line) 6px
+    )
+    var(--subtle);
+}
+
+[data-gutter-utility-slot] {
+  left: 2px;
+  right: auto;
+  align-items: flex-start;
+}
+
+[data-utility-button] {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  border-radius: 5px;
+  background-color: var(--click);
+  color: var(--click-text);
+  box-shadow: 0 1px 3px #34281616;
+}
+
+[data-utility-button] svg {
+  width: 13px;
+  height: 13px;
+}
+
+[data-diff] :is([data-column-number], [data-line])[data-selected-line] {
+  --diffs-line-bg: color-mix(in srgb, var(--hint) 35%, var(--straw)) !important;
+}
+
+[data-column-number][data-selected-line] {
+  box-shadow: inset 3px 0 var(--focus);
+  color: var(--warm);
+}
+
+[data-diff] :is([data-separator="line-info"], [data-separator="line-info-basic"]) {
+  --diffs-bg-separator: var(--cr-separator);
+  height: var(--cr-separator-height) !important;
+  background: var(--cr-separator);
+}
+
+[data-separator] :is([data-separator-content], [data-separator-wrapper], [data-expand-button]) {
+  border-radius: 0 !important;
+  color: var(--cr-separator-text) !important;
+  font-size: 12.5px !important;
+}
+
+[data-separator] [data-separator-wrapper] {
+  background-color: var(--cr-separator);
+}
+
+[data-separator-first] [data-separator-content]::before {
+  content: var(--cr-hunk-range, none);
+  font: 450 11.8px/1.35 var(--font-mono);
+  letter-spacing: -0.022em;
+  margin-inline-end: 15px;
+  white-space: nowrap;
+}
+
+[data-separator] [data-unmodified-lines] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+[data-line-annotation],
+[data-gutter-buffer="annotation"] {
+  background-color: var(--paper);
+}
+
+/* Each half owns its annotations. Span the shared grid only when the opposite side is empty. */
+[data-overflow="wrap"] [data-line-annotation]:has(slot) {
+  z-index: 4;
+}
+
+[data-overflow="wrap"] [data-annotation-content]:has(slot) {
+  width: 100cqi;
+  margin-left: calc(100% - 100cqi);
+}
+
+[data-overflow="wrap"] [data-deletions] [data-annotation-content]:has(slot) {
+  margin-left: calc(-1 * var(--cr-gutter));
+}
+
+[data-overflow="wrap"]:has(
+    [data-deletions] [data-line-annotation]:not([data-line-annotation="-1,-1"]) slot
+  ):has([data-additions] [data-line-annotation]:not([data-line-annotation="-1,-1"]) slot)
+  [data-line-annotation]:not([data-line-annotation="-1,-1"])
+  [data-annotation-content]:has(slot) {
+  width: auto;
+  margin-left: calc(-1 * var(--cr-gutter));
+}
+
+@container (max-width: 750px) {
+  [data-diffs-header] {
+    padding-inline: 11px !important;
+    font-size: 13.5px !important;
+    gap: 6px;
+  }
+  [data-header-content] {
+    gap: 7px;
+  }
+}
+
+@container (max-width: 700px) {
+  /* A deliberately selected split stays readable even when the automatic layout would stack. */
+  [data-diff-type="split"][data-overflow="wrap"] {
+    --diffs-code-grid: var(--cr-gutter) minmax(calc(350px - var(--cr-gutter)), 1fr);
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: thin;
+    padding-bottom: max(0px, calc(8px - var(--diffs-scrollbar-gutter)));
+  }
+}
+
+@container (max-width: 525px) {
+  [data-separator-first] [data-separator-content]::before {
+    font-size: 10.7px;
+    margin-inline-end: 9px;
+  }
+
+  [data-diffs-header] {
+    padding-inline: 11px 9px !important;
+    gap: 4px;
+  }
+  [data-diff] {
+    --cr-gutter: max(33px, calc(21px + var(--diffs-min-number-column-width-default)));
+  }
+  [data-indicators="classic"] [data-line] {
+    padding-inline: 17px 5px;
+  }
+  [data-gutter] :is([data-column-number], [data-gutter-buffer]) {
+    padding-inline: 16px 3px;
+  }
+  [data-utility-button] {
+    width: 16px;
+    height: 16px;
+    margin-top: 3px;
+  }
+  [data-gutter-utility-slot] {
+    left: 0;
+  }
+}

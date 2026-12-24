@@ -1,0 +1,332 @@
+[data-panorama] {
+  --panorama-height: clamp(14rem, 27cqi, 19.5rem);
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-start;
+  min-block-size: var(--panorama-height);
+  padding-block: clamp(2rem, 4.6cqi, 3.4rem) 5rem;
+  color: #123936;
+  background: #dfebdb url("./Railway.svg") right center / 100% 100% no-repeat;
+}
+[data-panorama-content] {
+  width: var(--panorama-width, 87%);
+  margin-inline: auto;
+  min-width: 0;
+  position: relative;
+  z-index: 1;
+}
+[data-panorama] [data-panorama-content] h1 {
+  font:
+    600 clamp(2.05rem, 1.45rem + 2.1cqi, 3.15rem)/1.06 "Newsreader",
+    Georgia,
+    serif;
+  letter-spacing: -0.05em;
+  margin: 0.84rem 0 0.68rem;
+  text-wrap: balance;
+  max-inline-size: 53%;
+  overflow-wrap: anywhere;
+  color: inherit;
+}
+[data-panorama-kicker] {
+  font: 600 0.76rem/1.4 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.145em;
+  margin: 0;
+}
+[data-panorama-meta],
+[data-panorama-meta] > span {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+[data-panorama-meta] {
+  gap: 0.55rem 1.2rem;
+  font-size: 0.92rem;
+  font-weight: 500;
+  max-width: 54%;
+}
+[data-panorama-meta] svg {
+  width: 1.08rem;
+  height: 1.08rem;
+}
+[data-panorama="project"] {
+  --panorama-height: clamp(13.5rem, 23cqi, 17.5rem);
+  background: var(--card);
+  color: var(--foreground);
+  padding-block: clamp(1.55rem, 3.8cqi, 2.9rem) 3.55rem;
+}
+[data-panorama="project"] [data-panorama-content] h1 {
+  font-size: clamp(1.95rem, 1.35rem + 1.8cqi, 2.8rem);
+  max-width: 51%;
+}
+[data-panorama-picture][data-postcard] {
+  --postcard-fade: linear-gradient(transparent, transparent);
+  flex: none;
+  display: block;
+  inline-size: 4.85rem;
+  block-size: 3.4rem;
+  background-position:
+    center,
+    right center;
+  background-size:
+    100% 100%,
+    cover;
+  border-radius: 0.66rem;
+  overflow: clip;
+}
+[data-panorama-picture][data-postcard] [data-postcard-art] {
+  mask-image: none;
+  inset: auto 0 0 auto;
+  min-width: 100%;
+  height: 100%;
+}
+[data-panorama] > [data-panorama-picture][data-postcard] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  --postcard-fade: linear-gradient(90deg, var(--postcard-wash) 43%, transparent 67%);
+  background-size:
+    100% 100%,
+    auto 100%;
+  color: var(--postcard-ink);
+}
+[data-panorama] > [data-panorama-picture][data-postcard] > [data-postcard-art] {
+  min-width: 0;
+  mask-image: linear-gradient(90deg, transparent, black 39%);
+}
+[data-panorama] > [data-panorama-picture=""][data-postcard="shop"] {
+  background-image: url("./Florist.svg");
+  background-size: cover;
+  background-position: right center;
+}
+.dark [data-panorama] > [data-panorama-picture=""][data-postcard="shop"] {
+  background-image: url("./FloristNight.svg");
+}
+[data-panorama="project"] {
+  color: #192e31;
+}
+.dark [data-panorama="project"],
+.dark [data-draft-hero] [data-panorama="railway"] {
+  color: #fff7eb;
+}
+.dark [data-draft-hero] [data-panorama="railway"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #11262eef 10%, #11262ec9 52%, #11262e42 88%);
+  pointer-events: none;
+}
+@container (max-width: 45rem) {
+  [data-panorama] {
+    --panorama-height: 14rem;
+    background-size: cover;
+    background-position: 62% center;
+  }
+  [data-panorama]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, #f8f4d9e6 10%, transparent 90%);
+    pointer-events: none;
+  }
+  [data-panorama="project"]::after {
+    background: linear-gradient(90deg, light-dark(#fffbefd9, #152632ea) 15%, transparent 90%);
+  }
+  [data-panorama] [data-panorama-content] h1 {
+    max-inline-size: 73%;
+    max-width: 73%;
+  }
+  [data-panorama-meta] {
+    max-width: 70%;
+  }
+  .dark [data-draft-hero] [data-panorama="railway"]::after {
+    background: linear-gradient(90deg, #11262eef, #11262ebf);
+  }
+}
+@container (max-width: 31rem) {
+  [data-panorama] [data-panorama-content] h1 {
+    max-width: 90%;
+    max-inline-size: 90%;
+    font-size: 1.95rem;
+  }
+  [data-panorama] [data-panorama-meta] {
+    max-width: 92%;
+    font-size: 0.875rem;
+  }
+  [data-panorama]::after {
+    background: linear-gradient(90deg, #f8f4d9f5 15%, #f8f4d9cc 48%, transparent 100%);
+  }
+  [data-panorama="project"]::after {
+    background: linear-gradient(
+      90deg,
+      light-dark(#fffaf3f5, #142733f5) 20%,
+      light-dark(#fffaf3cc, #142733cc) 58%,
+      transparent
+    );
+  }
+}
+
+[data-start-page] {
+  --panorama-width: min(87%, 78rem);
+  container: start / inline-size;
+  background: light-dark(#faf9f5, #121a1c);
+  padding: 0 0 max(2rem, env(safe-area-inset-bottom));
+}
+[data-start-page] [data-panorama] {
+  padding-block-start: clamp(1.8rem, 4cqi, 3rem);
+}
+[data-welcome-choices],
+[data-start-agents] {
+  position: relative;
+  width: var(--panorama-width);
+  max-inline-size: none;
+  margin-inline: auto;
+}
+[data-welcome-choices] {
+  margin-block: -2.5rem 2rem;
+}
+[data-welcome-choices] > div:first-child {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.45rem;
+}
+[data-welcome-choices] > div:first-child button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+  align-content: start;
+  text-align: start;
+  background: var(--card);
+  border: 1px solid var(--contrast-border);
+  border-radius: 1.12rem;
+  padding: clamp(1.15rem, 2.45cqi, 1.85rem);
+  box-shadow:
+    0 2px 4px #183f3606,
+    0 9px 24px #183f3609;
+  color: var(--foreground);
+  cursor: pointer;
+  transition:
+    box-shadow 150ms,
+    border-color 150ms;
+}
+[data-welcome-choices] > div:first-child button:enabled:hover {
+  border-color: light-dark(#81aaa1, #7dac9e);
+  box-shadow: 0 4px 20px #183f3615;
+}
+[data-welcome-choices] button:disabled {
+  cursor: default;
+}
+[data-welcome-choices] button:disabled svg:last-of-type {
+  display: none;
+}
+[data-welcome-choices] button:disabled strong {
+  color: var(--contrast-muted-foreground);
+}
+[data-welcome-choices] > div:first-child button svg:first-child {
+  width: 2.7rem;
+  height: 2.7rem;
+  border-radius: 0.75rem;
+  display: block;
+  padding: 0.62rem;
+  background: light-dark(#e0f1e9, #184033);
+  color: light-dark(#15564d, #c0f5e4);
+  stroke-width: 1.7;
+}
+[data-welcome-choices] > div:first-child button + button svg:first-child {
+  background: light-dark(#e0eff1, #243f49);
+  color: light-dark(#265168, #cae5fc);
+}
+[data-welcome-choices] > div:first-child button svg + svg {
+  width: 1rem;
+  align-self: center;
+}
+[data-welcome-choices] strong,
+[data-start-agents] h2 {
+  grid-column: 1/-1;
+  margin-top: 0.8rem;
+  font:
+    600 1.68rem/1.14 "Newsreader",
+    Georgia,
+    serif;
+  letter-spacing: -0.04em;
+}
+[data-welcome-choices] span,
+[data-start-agents] p {
+  grid-column: 1/-1;
+  color: var(--contrast-muted-foreground);
+  font-size: 0.97rem;
+  line-height: 1.45;
+}
+[data-welcome-choices] > div + div {
+  display: flex;
+  justify-content: center;
+  gap: 1.4rem;
+  flex-wrap: wrap;
+  margin-top: 1.15rem;
+}
+[data-start-agents] p {
+  margin-block: 0.8rem;
+}
+[data-no-scratch] {
+  font-size: 0.88rem;
+  color: var(--contrast-muted-foreground);
+}
+[data-no-scratch] summary {
+  cursor: pointer;
+  min-height: 2rem;
+  line-height: 2rem;
+}
+[data-no-scratch] p {
+  max-width: 25rem;
+  margin-block: 0.5rem;
+}
+:is([data-home-live], .cq-project-work) [data-postcard-request] {
+  --cq-ink: var(--foreground);
+  --cq-active: var(--card);
+  --cq-text: var(--contrast-muted-foreground);
+  --cq-line: var(--contrast-border);
+  padding: 1.1rem 1.25rem;
+  background: light-dark(#fff5da, #362d1b);
+  border: 1px solid light-dark(#f4dbaa, #624e26);
+  border-radius: 0.95rem;
+}
+:is([data-home-live], .cq-project-work) [data-postcard-request] + [data-postcard-request] {
+  margin-top: 0.7rem;
+}
+@container start (max-width:43rem) {
+  [data-welcome-choices] > div:first-child {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.7rem;
+  }
+  [data-welcome-choices] strong {
+    font-size: 1.4rem;
+    margin-top: 0.35rem;
+  }
+  [data-welcome-choices] > div + div {
+    gap: 0.25rem 0.95rem;
+    margin-block-start: 0.65rem;
+  }
+  [data-welcome-choices] {
+    width: 92%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-welcome-choices] > div:first-child button {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  [data-panorama] [data-panorama-content] {
+    background: Canvas;
+    color: CanvasText;
+  }
+  [data-panorama] > [data-panorama-picture] {
+    display: none;
+  }
+}

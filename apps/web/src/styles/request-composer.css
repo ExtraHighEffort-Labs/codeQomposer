@@ -1,0 +1,169 @@
+.mh-composer-card.cq-rq-answer[data-chat-composer-main-surface] {
+  --chat-composer-outline: color-mix(in srgb, var(--rq-edge) 80%, var(--rq-sub));
+  border-radius: 20px;
+  background: var(--rq-sheet);
+  border-color: var(--chat-composer-outline);
+  box-shadow:
+    0 2px 4px #2b251707,
+    0 12px 33px -15px #141e1e20;
+}
+.mh-composer-card.cq-rq-answer[data-chat-composer-main-surface]:focus-within {
+  border-color: color-mix(in srgb, var(--rq-accent) 42%, var(--rq-edge));
+}
+.dark .mh-composer-card.cq-rq-answer[data-chat-composer-main-surface] {
+  box-shadow: 0 9px 28px -11px #0003;
+}
+.cq-rq-answer.mh-composer-card::after {
+  display: none;
+}
+.cq-rq-answer [data-chat-composer-body] {
+  padding: 0 var(--rq-pad);
+}
+.cq-rq-field {
+  border: 1px solid var(--rq-edge);
+  border-radius: 12px;
+  background: var(--rq-paper);
+  padding: 6px 9px 6px 13px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 45px;
+  color: var(--rq-ink);
+}
+.cq-rq-field:focus-within {
+  border-color: var(--rq-accent);
+}
+.cq-rq-field > .flow-root {
+  min-width: 0;
+  flex: 1;
+}
+.cq-rq-field [data-testid="composer-editor"] {
+  min-height: 1.5em;
+  max-height: 13dvh;
+  line-height: 1.5;
+}
+.cq-rq-field .text-placeholder {
+  color: var(--rq-sub);
+  line-height: 1.5;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.cq-rq-field > button {
+  flex: none;
+  color: var(--rq-sub);
+}
+.cq-rq-answer-actions {
+  margin: 0;
+  padding: var(--mh-space-lg) var(--rq-pad);
+  padding-inline-start: calc(var(--rq-pad) - 7px);
+}
+.cq-rq-answer-actions .cq-rq-primary {
+  min-width: 94px;
+}
+.cq-rq-answer-actions .cq-rq-pin {
+  color: var(--rq-accent);
+}
+.cq-rq-answer-actions .cq-rq-send {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+.cq-rq-send:has([aria-live]) {
+  flex-wrap: wrap;
+}
+.cq-rq-answer:has([data-chat-composer-body].hidden) .cq-rq-answer-actions {
+  padding-top: 0;
+}
+.mh-composer-form > .cq-rq-mini {
+  margin-bottom: var(--mh-space-sm);
+}
+.cq-rq-next {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--rq-accent);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 540;
+  min-height: 1.75rem;
+  padding-inline: 9px;
+}
+.cq-rq-next:only-child {
+  margin-inline-start: auto;
+}
+@media (pointer: coarse) {
+  .cq-rq-next {
+    position: relative;
+  }
+  .cq-rq-next::after {
+    content: "";
+    position: absolute;
+    inset: -0.5rem 0;
+  }
+}
+.cq-rq-next:hover {
+  background: var(--rq-hover);
+}
+@container request (width < 635px) {
+  .cq-rq-answer [data-chat-composer-body],
+  .cq-rq-answer-actions {
+    --rq-pad: 17px;
+  }
+}
+@container request (width < 431px) {
+  .cq-rq-answer [data-chat-composer-body],
+  .cq-rq-answer-actions {
+    --rq-pad: 13px;
+  }
+  .cq-rq-answer-actions .cq-rq-primary {
+    min-width: 0;
+  }
+  .cq-rq-answer-actions .cq-rq-pin {
+    order: 1;
+    width: 100%;
+    justify-content: start;
+  }
+}
+@media (max-height: 560px) {
+  .cq-rq-answer .cq-rq-question .cq-rq-page {
+    max-block-size: max(88px, calc(100dvh - 290px));
+  }
+}
+
+/* Align a short exchange with its answer. A full timeline keeps its bottom inset. */
+@supports (bottom: anchor(--cq-answer-end bottom)) and (anchor-scope: --cq-answer-end) {
+  [data-cq-requests] [data-chat-canvas] {
+    anchor-scope: --cq-answer-end;
+  }
+  [data-cq-requests] [data-composer-spacer] {
+    anchor-name: --cq-answer-end;
+  }
+  [data-cq-requests] [data-chat-composer-overlay]:has(.cq-rq-answer):not(:has(.cq-inbox-return)) {
+    bottom: max(0px, anchor(--cq-answer-end bottom, 0px));
+  }
+}
+
+[data-cq-requests] [data-timeline-row-kind="work"]:has(.cq-rq-approval),
+[data-cq-requests] [data-timeline-row-kind="work-live"]:has(.cq-rq-approval) {
+  padding-inline-start: 0;
+}
+[data-cq-requests] [data-timeline-root] .cq-rq-approval {
+  margin-top: var(--mh-space-lg);
+}
+[data-cq-requests]
+  [data-chat-canvas]:has(.cq-rq-private, .cq-rq-machine, .cq-rq-redirect, .cq-rq-feedback)
+  [data-request-resting] {
+  display: none;
+}
+@media (width < 365px) {
+  .cq-split-actions > button.rq-toggle span {
+    display: none;
+  }
+  .cq-split-actions > button.rq-toggle {
+    gap: 4px;
+  }
+}

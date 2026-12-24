@@ -1,0 +1,103 @@
+/* Each picture fills a positioned wrapper, under the positioned words that share it. */
+[data-fi-harbor],
+[data-fi-scene][data-postcard] {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+[data-fi-harbor] {
+  --harbor-sky: #dcecea;
+  --harbor-hull: #153f3c;
+  --harbor-sail: #fffdf4;
+  --harbor-jib: #e3ece0;
+  --harbor-wake: rgb(246 251 243 / 85%);
+  container-type: size;
+  overflow: clip;
+  background: var(--harbor-sky);
+}
+.dark [data-fi-harbor] {
+  --harbor-sky: #141e33;
+  --harbor-hull: #0e182b;
+  --harbor-sail: #dcdbe0;
+  --harbor-jib: #a9b2ca;
+  --harbor-wake: rgb(16 26 46 / 50%);
+  --harbor-glow: #ffd27a;
+  --harbor-lamp: #ffe2a1;
+}
+/* The scenery is the boats' own background, so they keep their moorings at every size. It fills a
+   wide wrapper, lies along the foot of a tall one, and dissolves into plain sky under the words. */
+[data-fi-harbor] > svg {
+  --harbor-height: min(100cqh, max(38.6cqi, 13rem));
+  --harbor-width: calc(var(--harbor-height) * 1234 / 476);
+  --harbor-spare: calc(100cqi - var(--harbor-width));
+  --harbor-left: max(var(--harbor-spare), var(--harbor-spare) * 0.8);
+  --harbor-clear: max(min(46rem, 78cqi), 100cqi - 1.04 * var(--harbor-height));
+  --harbor-haze: linear-gradient(
+    90deg,
+    var(--harbor-sky) max(0px, -1 * var(--harbor-left)),
+    color-mix(in srgb, var(--harbor-sky) 84%, transparent),
+    transparent calc(var(--harbor-clear) - var(--harbor-left))
+  );
+  position: absolute;
+  bottom: 0;
+  left: var(--harbor-left);
+  width: var(--harbor-width);
+  height: var(--harbor-height);
+  overflow: visible;
+  background-image: var(--harbor-haze), url("./InboxArtDay.svg");
+  background-size: 100% 100%;
+}
+.dark [data-fi-harbor] > svg {
+  background-image: var(--harbor-haze), url("./InboxArtNight.svg");
+}
+/* These pines frame the left edge, so they go once the scenery stops short of it. */
+@container (aspect-ratio > 1234 / 476) {
+  [data-fi-copse] {
+    display: none;
+  }
+}
+
+[data-fi-scene][data-postcard] {
+  --postcard-fade: linear-gradient(transparent, transparent);
+}
+/* A banner's picture lies along its foot, so a tall one has room for words above. */
+[data-fi-scene="banner"][data-postcard] {
+  --scene-height: clamp(9rem, 26cqi, 17rem);
+  background-size:
+    100% 100%,
+    auto min(100%, var(--scene-height));
+}
+[data-fi-scene="banner"] > [data-postcard-art] {
+  top: auto;
+  height: min(100%, var(--scene-height));
+}
+/* A banner has room for the whole street. The wash is the top of its sky, and covers its quiet side,
+   which is paler and would show where the picture stops. */
+[data-fi-scene="banner"][data-postcard="shop"] {
+  --postcard-wash: #fae4bc;
+  --postcard-fade: linear-gradient(
+    90deg,
+    var(--postcard-wash) calc(100% - 2 * var(--scene-height)),
+    transparent calc(100% - 1.63 * var(--scene-height))
+  );
+  background-image: var(--postcard-fade), url("../Florist.svg");
+}
+.dark [data-fi-scene="banner"][data-postcard="shop"] {
+  --postcard-wash: #273858;
+  background-image: var(--postcard-fade), url("../FloristNight.svg");
+}
+/* A drawing's own sky goes on around it. Its nearer ground is cut off square on the quiet side. */
+[data-fi-scene]:has(> [data-postcard-art]) {
+  background-color: var(--art-sky);
+}
+[data-fi-scene] > [data-postcard-art] {
+  mask-image: linear-gradient(90deg, transparent 23%, #000 47%);
+}
+
+@media (forced-colors: active) {
+  [data-fi-harbor] {
+    display: none;
+  }
+}

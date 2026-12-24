@@ -1,0 +1,80 @@
+/* Fade once into the whole dock so cards can't reappear between the buttons and the composer. */
+[data-chat-composer-overlay]:has([data-dock-actions]:not(:empty)):not(:has([data-draft-hero])) {
+  background: linear-gradient(transparent, var(--background) var(--chat-stack-gap));
+}
+
+/* The request link always shares a row, so side answers move above it and scrolling keeps its arrow. */
+[data-dock-actions]:has(.cq-rq-next) {
+  flex-wrap: nowrap;
+
+  > :is(.rq-toggle, .cq-rq-next) {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
+@container cq-conversation (width < 720px) {
+  [data-dock-actions]:has(.cq-rq-next) [data-scroll-to-end] > span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  [data-dock-actions]:has(.cq-rq-next):has([data-side-history]) {
+    flex-wrap: wrap;
+
+    > [data-side-history] {
+      order: -1;
+      flex-basis: 100%;
+    }
+
+    > [data-run-actions] {
+      flex: 1 1 0;
+    }
+  }
+}
+
+[data-composer-dock]:empty {
+  display: none;
+}
+
+/* A settled thread is closed: nothing above its bar continues it. */
+[data-composer-dock]:has(~ * [data-settled-composer]) [data-stopped-dock] > [data-part="next"] {
+  display: none;
+}
+
+[data-composer-dock] {
+  position: relative;
+  max-block-size: min(39dvh, 24rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block-end: 1.25rem;
+  margin-block-end: -16px;
+  border-radius: 1.15rem 1.15rem 0 0;
+}
+
+[data-composer-dock] > * + * {
+  position: relative;
+  margin-block-start: -16px;
+}
+
+@media (width >= 48rem) and (height <= 56.25rem) {
+  [data-chat-page] {
+    --chat-stack-gap: var(--mh-space-sm);
+  }
+  [data-chat-page] [data-agent-run-target] {
+    padding-block: 0.32rem;
+  }
+  [data-chat-page] .cq-pcf .mh-composer-card:not(.cq-rq-answer) [data-chat-composer-body] {
+    min-height: 0;
+    padding-block: 0.55rem 0.2rem;
+  }
+  [data-chat-page] .cq-pcf .mh-composer-card:not(.cq-rq-answer) .mh-composer-footer {
+    padding-block: 0.1rem 0.45rem;
+  }
+  [data-chat-page] [data-chat-safe-inset] {
+    height: calc(env(safe-area-inset-bottom) + 0.35rem);
+  }
+}

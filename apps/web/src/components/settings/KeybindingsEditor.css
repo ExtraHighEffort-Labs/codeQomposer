@@ -1,0 +1,829 @@
+/* Keyboard shortcuts: rows, the editor that opens in place of one, the saved card, and the editor
+   docked beside a chat. Sizes are the design's at the compact interface, whose root is 14px. Colors
+   follow the theme, and take the design's own on the default one. */
+:where([data-keybindings], [data-shortcut-editor="dock"]) {
+  --kb-ink: var(--foreground);
+  --kb-sub: var(--muted-foreground);
+  --kb-heading: var(--set-heading, var(--foreground));
+  --kb-display: var(--set-display, Newsreader, Georgia, serif);
+  --kb-rule: var(--mh-line, var(--border));
+  --kb-edge: var(--set-edge, var(--input));
+  --kb-cap: var(--card);
+  --kb-cell: var(--muted);
+  --kb-action: var(--primary);
+  --kb-on-action: var(--primary-foreground);
+  --kb-emph: var(--foreground);
+  --kb-focus: var(--ring);
+  --kb-good: var(--success-foreground);
+  --kb-undo: var(--foreground);
+  --kb-undo-line: var(--muted-foreground);
+  --kb-summary: var(--card);
+  --kb-summary-key: var(--muted);
+  --kb-summary-key-line: var(--input);
+  --kb-clash: var(--warning-foreground);
+  --kb-clash-key: var(--warning-foreground);
+  --kb-clash-key-line: color-mix(in srgb, var(--warning) 50%, var(--card));
+  --kb-clash-key-ground: color-mix(in srgb, var(--warning) 10%, var(--card));
+  --kb-alert-line: var(--kb-clash-key-line);
+  --kb-alert-ground: var(--kb-clash-key-ground);
+  --kb-alert-ring: color-mix(in srgb, var(--warning) 60%, transparent);
+  --kb-disabled: var(--muted-foreground);
+  --kb-disabled-ground: var(--muted);
+}
+
+[data-keybindings] {
+  container: keybindings / inline-size;
+}
+
+/* Key caps */
+[data-key-caps] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.29rem;
+}
+[data-key-caps] > kbd {
+  display: inline-grid;
+  place-items: center;
+  height: 1.71rem;
+  min-width: 1.79rem;
+  padding: 0.07rem 0.43rem 0;
+  border: 1px solid var(--kb-edge);
+  border-radius: 0.36rem;
+  box-shadow: 0 1px 0 var(--kb-edge);
+  font-family: inherit;
+  font-size: 0.857rem;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--kb-ink);
+  background: var(--kb-cap);
+}
+[data-key-caps="large"] > kbd {
+  height: 2.07rem;
+  min-width: 2.07rem;
+  padding: 0 0.57rem;
+  border-radius: 0.43rem;
+  font-size: 0.95rem;
+  font-weight: 610;
+}
+[data-key-caps="small"] > kbd {
+  height: 1.36rem;
+  min-width: 1.29rem;
+  padding: 0 0.36rem;
+  border-color: var(--kb-rule);
+  box-shadow: none;
+  font-size: 0.82rem;
+  color: var(--kb-sub);
+}
+[data-held] > kbd {
+  border-style: dashed;
+  box-shadow: none;
+  color: var(--kb-sub);
+}
+
+/* Rows */
+[data-shortcut-row] {
+  min-width: 0;
+  border-bottom: 1px solid var(--kb-rule);
+  color: var(--kb-ink);
+  outline: none;
+}
+[data-shortcut-row]:last-child,
+[data-shortcut-row]:has(+ :not([data-shortcut-row="idle"])),
+[data-shortcut-row]:not([data-shortcut-row="idle"]) {
+  border-bottom-color: transparent;
+}
+[data-shortcut-row="idle"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 12.07rem) minmax(0, 16.29rem);
+  align-items: center;
+  column-gap: 0.71rem;
+  min-height: 3.36rem;
+  padding-block: 0.43rem;
+}
+[data-shortcut-row]:not([data-shortcut-row="idle"]) {
+  padding-block: 0.36rem;
+}
+[data-row-name] {
+  min-width: 0;
+}
+[data-row-title] {
+  display: flex;
+  align-items: center;
+  gap: 0.43rem;
+  min-width: 0;
+  margin: 0;
+  font-size: 1.043rem;
+  font-weight: 625;
+  line-height: 1.25;
+}
+[data-row-title] > svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  color: var(--kb-clash);
+}
+[data-row-when] {
+  display: block;
+  margin-top: 0.29rem;
+  font-size: 0.936rem;
+  font-weight: 480;
+  color: var(--kb-sub);
+}
+[data-row-when]::first-letter {
+  text-transform: uppercase;
+}
+[data-shortcut-scope] {
+  display: flex;
+  align-items: center;
+  gap: 0.57rem;
+  min-width: 0;
+  font-size: 0.957rem;
+  font-weight: 520;
+  color: var(--kb-sub);
+}
+[data-shortcut-scope] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is([data-shortcut-scope], [data-scope-choice], [data-segments]) svg {
+  flex: none;
+  width: 1.07rem;
+  height: 1.07rem;
+}
+[data-row-keys] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.43rem;
+  min-width: 0;
+}
+[data-row-edit] {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.14rem;
+  margin: -0.21rem;
+  padding: 0.21rem;
+  border: 0;
+  border-radius: 0.57rem;
+  color: inherit;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+[data-row-edit]:hover:not(:disabled) {
+  background: var(--kb-cell);
+}
+[data-row-edit]:focus-visible {
+  outline: 2px solid var(--kb-focus);
+  outline-offset: 1px;
+}
+[data-row-edit]:disabled {
+  cursor: default;
+}
+[data-unassigned] {
+  font-size: 0.93rem;
+  color: var(--kb-sub);
+}
+[data-row-menu] {
+  display: flex;
+}
+[data-shortcut-row][data-clash] [data-row-keys] {
+  color: var(--kb-clash);
+}
+[data-shortcut-row][data-clash] [data-key-caps] > kbd {
+  color: var(--kb-clash-key);
+  border-color: var(--kb-clash-key-line);
+  box-shadow: 0 1px 0 var(--kb-clash-key-line);
+  background: var(--kb-clash-key-ground);
+}
+/* The editor in place of a row, and the card a saved change leaves */
+:is([data-shortcut-editor="inline"], [data-shortcut-saved]) {
+  position: relative;
+  min-width: 0;
+  padding: 0 1.36rem;
+  border: 1px solid var(--kb-edge);
+  border-radius: 0.86rem;
+  box-shadow: 0 6px 12px -10px rgb(17 36 56 / 18%);
+  color: var(--kb-ink);
+  background: var(--kb-cap);
+}
+[data-editor-head] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.36rem 0.71rem;
+  min-height: 4rem;
+  padding-block: 0.43rem;
+  font-size: 0.93rem;
+  color: var(--kb-sub);
+}
+:is([data-shortcut-editor="inline"], [data-shortcut-saved]) h3 {
+  min-width: 0;
+  margin: 0;
+  font-family: var(--kb-display);
+  font-size: 1.18rem;
+  font-weight: 690;
+  line-height: 1.2;
+  letter-spacing: -0.02rem;
+  color: var(--kb-heading);
+}
+[data-grow] {
+  flex: 1;
+}
+[data-editor-current] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.57rem;
+  white-space: nowrap;
+}
+[data-editor-current] > [data-key-caps] {
+  color: var(--kb-ink);
+}
+/* The conflict explanation goes under the keys, and sets its keyboard beside its words once the
+   editor is wide enough: the keys keep to the width of those words. */
+[data-editor-entry] {
+  --recorder-height: 3.29rem;
+  --recorder-gap: 1.21rem;
+  container: shortcut-entry / inline-size;
+  display: grid;
+  gap: var(--recorder-gap);
+  padding-bottom: 1.21rem;
+}
+[data-editor-keys] {
+  display: grid;
+  align-content: start;
+  gap: 0.79rem;
+  min-width: 0;
+}
+@container shortcut-entry (width >= 49rem) {
+  [data-editor-keys]:has(+ [data-shortcut-conflict] [data-part="keyboard"]) {
+    margin-inline-end: 31.36rem;
+  }
+  [data-shortcut-conflict] [data-part="keyboard"] {
+    margin-block-start: calc(-1 * (var(--recorder-height) + var(--recorder-gap)));
+  }
+}
+[data-editor-bottom] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.71rem;
+  min-height: 4.71rem;
+  padding-block: 0.57rem;
+  border-top: 1px solid var(--kb-rule);
+}
+
+/* Recording keys */
+[data-shortcut-recorder] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.86rem;
+  min-width: 0;
+  border: 1px solid var(--kb-edge);
+  color: var(--kb-sub);
+  background: var(--kb-cap);
+  cursor: text;
+}
+[data-shortcut-recorder]:focus-within {
+  outline: 2px solid var(--kb-focus);
+  outline-offset: 1px;
+}
+[data-shortcut-recorder="inline"] {
+  height: var(--recorder-height);
+  padding: 0 0.79rem 0 0.57rem;
+  border-radius: 0.57rem;
+  font-size: 0.93rem;
+}
+[data-shortcut-recorder="dock"] {
+  gap: 0.29rem;
+  padding: 0.5rem 0.64rem;
+  border-radius: 0.71rem;
+}
+[data-shortcut-recorder][data-tone="clash"] {
+  border-color: var(--kb-alert-line);
+  background: var(--kb-alert-ground);
+}
+[data-shortcut-recorder][data-tone="clash"]:focus-within {
+  outline-color: var(--kb-alert-ring);
+}
+[data-shortcut-recorder] input {
+  flex: 1;
+  min-width: 0;
+  height: 2.07rem;
+  padding: 0;
+  border: 0;
+  outline: none;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  caret-color: var(--kb-focus);
+}
+[data-shortcut-recorder][data-tone="clash"] input {
+  caret-color: var(--kb-clash);
+}
+[data-shortcut-recorder] input::placeholder {
+  color: var(--kb-sub);
+  opacity: 1;
+}
+[data-shortcut-recorder="dock"] input {
+  flex: none;
+  width: 0.5rem;
+}
+[data-shortcut-recorder="dock"][data-empty] input {
+  width: 8.5rem;
+}
+[data-recorder-clear] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.57rem;
+  height: 1.57rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.36rem;
+  color: var(--kb-sub);
+  background: none;
+  cursor: pointer;
+}
+[data-recorder-clear]:hover {
+  color: var(--kb-ink);
+  background: var(--kb-cell);
+}
+[data-recorder-clear]:focus-visible {
+  outline: 2px solid var(--kb-focus);
+  outline-offset: 1px;
+}
+[data-recorder-clear] > svg {
+  width: 1.07rem;
+  height: 1.07rem;
+}
+:is([data-editor-free], [data-editor-saved], [data-editor-clash], [data-editor-blocked]) {
+  display: flex;
+  align-items: center;
+  gap: 0.36rem;
+  margin: 0;
+  font-size: 0.93rem;
+  font-weight: 560;
+}
+:is([data-editor-free], [data-editor-saved], [data-editor-clash], [data-editor-blocked]) > svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+:is([data-editor-free], [data-editor-saved]) {
+  color: var(--kb-good);
+}
+[data-editor-clash] {
+  gap: 0.5rem;
+  font-size: 0.96rem;
+  font-weight: 595;
+  color: var(--kb-clash);
+}
+[data-editor-blocked] {
+  font-weight: 500;
+  color: var(--kb-sub);
+}
+
+/* Where a change applies */
+[data-scope-choice] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  min-width: 0;
+  font-size: 0.96rem;
+  font-weight: 560;
+  color: var(--kb-ink);
+}
+[data-scope-static] {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 570;
+  color: var(--kb-sub);
+}
+[data-segments] {
+  display: flex;
+  min-width: 0;
+  padding: 0.21rem;
+  border: 1px solid var(--kb-rule);
+  border-radius: 0.64rem;
+  background: var(--kb-cell);
+}
+[data-segments] > label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  height: 1.93rem;
+  padding: 0 0.79rem;
+  border-radius: 0.43rem;
+  font-size: 0.93rem;
+  font-weight: 570;
+  white-space: nowrap;
+  color: var(--kb-sub);
+  cursor: pointer;
+}
+[data-segments] > label > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-segments] > label[data-checked] {
+  font-weight: 640;
+  color: var(--kb-ink);
+  background: var(--kb-cap);
+  box-shadow: 0 1px 3px rgb(24 52 85 / 15%);
+}
+[data-segments] > label[data-disabled] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+[data-segments] > label:has(:focus-visible) {
+  outline: 2px solid var(--kb-focus);
+  outline-offset: 1px;
+}
+[data-segments] input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+/* Buttons */
+[data-kb-button] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 2.36rem;
+  padding: 0 0.86rem;
+  border: 1px solid var(--kb-edge);
+  border-radius: 0.57rem;
+  box-shadow: 0 1px 1px rgb(17 36 55 / 3%);
+  font: inherit;
+  font-size: 0.957rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--kb-ink);
+  background: var(--kb-cap);
+  cursor: pointer;
+}
+[data-kb-button]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--kb-cell) 70%, var(--kb-cap));
+}
+[data-kb-button]:focus-visible {
+  outline: 2px solid var(--kb-focus);
+  outline-offset: 2px;
+}
+[data-kb-button="primary"] {
+  border-color: var(--kb-action);
+  color: var(--kb-on-action);
+  background: var(--kb-action);
+}
+[data-kb-button="primary"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--kb-action) 88%, var(--kb-ink));
+}
+[data-kb-button="text"] {
+  height: 2.14rem;
+  padding: 0 0.07rem;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--kb-emph);
+  background: none;
+}
+[data-kb-button="text"]:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+}
+[data-kb-button]:disabled {
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--kb-disabled);
+  background: var(--kb-disabled-ground);
+  cursor: default;
+}
+[data-kb-button="text"]:disabled {
+  background: none;
+}
+[data-kb-button] > svg {
+  flex: none;
+  width: 1.07rem;
+  height: 1.07rem;
+}
+
+/* After a save */
+[data-shortcut-saved] {
+  padding: 0 1.43rem;
+  background: var(--kb-summary);
+}
+[data-shortcut-saved] [data-editor-head] {
+  min-height: 4.36rem;
+}
+[data-saved-keys] {
+  display: inline-flex;
+  margin-inline-end: 0.29rem;
+  padding: 0.29rem;
+  border: 0;
+  border-radius: 0.57rem;
+  background: none;
+  cursor: pointer;
+}
+[data-saved-keys]:focus-visible {
+  outline: 2px solid var(--kb-focus);
+  outline-offset: 1px;
+}
+[data-shortcut-saved] [data-key-caps] > kbd {
+  border-color: var(--kb-summary-key-line);
+  box-shadow: 0 1px 1px rgb(8 22 39 / 37%);
+  background: var(--kb-summary-key);
+}
+[data-saved-ack] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding-bottom: 1.07rem;
+  font-size: 0.96rem;
+}
+[data-saved-ack] [data-shortcut-scope] {
+  font-weight: 550;
+  color: var(--kb-ink);
+}
+[data-saved-ack] > b {
+  display: flex;
+  align-items: center;
+  gap: 0.36rem;
+  padding-inline-start: 1.07rem;
+  border-inline-start: 1px solid var(--kb-edge);
+  font-weight: 625;
+  color: var(--kb-good);
+}
+[data-saved-ack] > b > svg {
+  width: 1rem;
+  height: 1rem;
+}
+[data-saved-undo] {
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  font: inherit;
+  font-weight: 615;
+  text-decoration: underline;
+  text-decoration-color: var(--kb-undo-line);
+  text-underline-offset: 3px;
+  color: var(--kb-undo);
+  background: none;
+  cursor: pointer;
+}
+[data-saved-undo]:focus-visible {
+  outline: 2px solid var(--kb-focus);
+  outline-offset: 2px;
+}
+[data-saved-undo]:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+[data-other-projects] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.86rem;
+  min-width: 0;
+  font-size: 0.96rem;
+  color: var(--kb-sub);
+}
+[data-other-projects="saved"] {
+  min-height: 3.64rem;
+  border-top: 1px solid var(--kb-edge);
+}
+[data-other-projects="saved"] > [data-key-caps] {
+  margin-inline-start: auto;
+}
+[data-other-projects="dock"] {
+  gap: 0.57rem;
+  margin-top: 0.93rem;
+  font-size: 0.957rem;
+}
+[data-project-stack] {
+  display: flex;
+  margin-inline-start: 0.43rem;
+}
+[data-project-stack] > span {
+  display: grid;
+  margin-inline-start: -0.43rem;
+  border-radius: 50%;
+  overflow: hidden;
+  outline: 2px solid var(--kb-summary);
+}
+
+/* What the keys do here */
+[data-shortcut-hints] {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.57rem;
+  min-height: 4.07rem;
+  border-top: 1px solid var(--kb-rule);
+  font-size: 0.914rem;
+  color: var(--kb-sub);
+  background: var(--background);
+}
+[data-shortcut-hints] > span {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+@media (pointer: coarse) {
+  [data-shortcut-hints] {
+    display: none;
+  }
+}
+
+/* The editor docked beside a chat */
+[data-shortcut-editor="dock"] {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  padding: 0 1.71rem;
+  color: var(--kb-ink);
+}
+[data-shortcut-editor="dock"] > [data-editor-head] {
+  gap: 0.86rem;
+  min-height: 0;
+  margin-bottom: 1.64rem;
+  padding: 0.93rem 0 0;
+}
+[data-shortcut-editor="dock"] h2 {
+  margin: 0;
+  padding-top: 0.29rem;
+  font-family: var(--kb-display);
+  font-size: 1.64rem;
+  font-weight: 595;
+  line-height: 1.15;
+  letter-spacing: -0.037rem;
+  color: var(--kb-heading);
+}
+[data-shortcut-editor="dock"] [data-editor-free] {
+  margin-top: 0.14rem;
+}
+[data-shortcut-editor="dock"] > :is([data-shortcut-conflict], [data-editor-clash]) {
+  margin-bottom: 1.14rem;
+}
+[data-shortcut-editor="dock"] > [data-editor-blocked] {
+  margin-top: 0.93rem;
+}
+[data-editor-actions] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.86rem;
+  min-height: 5.29rem;
+  margin-top: 1.64rem;
+  border-top: 1px solid var(--kb-rule);
+}
+[data-editor-actions] > [data-kb-button]:not([data-kb-button="text"]) {
+  height: 2.5rem;
+}
+
+@container keybindings (width < 40rem) {
+  [data-shortcut-row="idle"] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0.29rem;
+  }
+  [data-shortcut-row="idle"] > [data-shortcut-scope] {
+    grid-row: 2;
+  }
+  [data-shortcut-row="idle"] > [data-row-keys] {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  [data-shortcut-hints] {
+    display: none;
+  }
+  :is([data-shortcut-editor="inline"], [data-shortcut-saved]) {
+    padding-inline: 0.86rem;
+  }
+}
+
+[data-keybindings] .mh-set-tools-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.65rem 1rem;
+  border-bottom: 1px solid var(--kb-rule);
+}
+[data-shortcut-filters] {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+[data-shortcut-filters] button {
+  color: var(--kb-sub);
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  min-height: 2.15rem;
+  padding-inline: 0.7rem;
+  font-size: 0.925rem;
+  cursor: pointer;
+}
+[data-shortcut-filters] button:hover {
+  background: var(--kb-cell);
+}
+[data-shortcut-filters] button[aria-pressed="true"] {
+  color: var(--accent-foreground);
+  background: var(--accent);
+  border-color: var(--kb-edge);
+  font-weight: 650;
+}
+[data-shortcut-row] {
+  scroll-margin-top: 7.5rem;
+  overflow-wrap: anywhere;
+}
+[data-row-conflict] {
+  display: block;
+  margin-block-start: 0.2rem;
+  color: var(--kb-clash);
+  font-size: 0.875rem;
+}
+[data-row-edit] > svg {
+  width: 1rem;
+  height: 1rem;
+  margin-inline-end: 0.4rem;
+}
+[data-shortcut-advanced] {
+  min-width: 0;
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--kb-rule);
+  padding-block: 0.5rem;
+}
+[data-shortcut-advanced] summary {
+  cursor: pointer;
+  font-size: 0.93rem;
+  font-weight: 600;
+  min-height: 2.15rem;
+  padding-block: 0.4rem;
+  overflow-wrap: anywhere;
+}
+[data-shortcut-advanced] summary span {
+  margin-inline-start: 0.5rem;
+  font-weight: 450;
+  color: var(--kb-sub);
+}
+[data-shortcut-options] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding-block: 0.5rem;
+}
+[data-shortcut-options] .mh-set-tools-field {
+  max-width: 100%;
+}
+[data-shortcut-filters] button:focus-visible,
+[data-shortcut-advanced] summary:focus-visible,
+[data-shortcut-row]:focus-visible {
+  outline: 2px solid var(--kb-focus);
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  [data-shortcut-filters] button,
+  [data-shortcut-advanced] summary,
+  [data-row-edit],
+  [data-segments] > label {
+    min-height: 44px;
+  }
+}
+@container keybindings (width < 27rem) {
+  [data-shortcut-row="idle"] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.35rem;
+  }
+  [data-shortcut-row="idle"] > [data-row-keys] {
+    grid-column: 1;
+    grid-row: 3;
+    justify-content: flex-start;
+  }
+  [data-shortcut-filters] button {
+    padding-inline: 0.45rem;
+  }
+  [data-segments] {
+    flex-wrap: wrap;
+  }
+  [data-keybindings] .mh-set-tools-search {
+    position: static;
+  }
+}

@@ -1,0 +1,110 @@
+[data-cq-about-build] {
+  --about-sky: #fbf0d8;
+  --about-scene: url("../sidebar/InboxArtDay.svg");
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 16px;
+  padding: 28px 5%;
+  min-height: clamp(210px, 28cqi, 284px);
+  border-radius: 14px;
+  background:
+    linear-gradient(
+      90deg,
+      var(--about-sky),
+      color-mix(in srgb, var(--about-sky) 90%, transparent) 40%,
+      transparent 72%
+    ),
+    var(--about-scene) center 33% / cover no-repeat;
+  color: #183732;
+}
+.dark [data-cq-about-build] {
+  --about-sky: #102333;
+  --about-scene: url("../sidebar/InboxArtNight.svg");
+  color: #fcf6e8;
+}
+[data-cq-about-brand] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font:
+    600 clamp(1.75rem, 4.5cqi, 2.7rem)/1.1 "Newsreader",
+    Georgia,
+    serif;
+  letter-spacing: -0.045em;
+}
+[data-cq-about-brand] .mh-mark {
+  --mh-mark-ground: var(--about-sky);
+  color: inherit;
+  inline-size: 1.27em;
+  block-size: 1.27em;
+}
+[data-cq-about-version] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  max-inline-size: 62%;
+  gap: 8px;
+  font: 500 0.8125rem/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+[data-cq-about-version] strong {
+  border-radius: 6px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  padding: 2px 7px;
+}
+[data-cq-about-links] {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-block: 8px;
+}
+[data-cq-about-history] {
+  padding: 8px 0 12px;
+  font-size: 0.8125rem;
+}
+[data-cq-about-history] li {
+  display: grid;
+  gap: 4px;
+  padding: 0 0 18px 18px;
+  position: relative;
+  border-inline-start: 1px solid var(--mh-line);
+}
+[data-cq-about-history] li::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-start: -4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+[data-cq-about-history] li:last-child {
+  padding-bottom: 0;
+}
+[data-cq-about-history] p {
+  color: var(--contrast-muted-foreground);
+}
+[data-cq-about-history] span {
+  font: 500 0.75rem var(--font-mono);
+}
+@container (max-width: 40rem) {
+  [data-cq-about-build] {
+    background:
+      linear-gradient(
+        180deg,
+        var(--about-sky),
+        color-mix(in srgb, var(--about-sky) 88%, transparent) 56%,
+        transparent 88%
+      ),
+      var(--about-scene) center bottom / cover no-repeat;
+    padding-block: 24px 84px;
+    gap: 10px;
+  }
+  [data-cq-about-version] {
+    max-inline-size: 100%;
+  }
+}

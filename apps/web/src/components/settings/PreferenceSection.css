@@ -1,0 +1,111 @@
+[data-cq-preference] {
+  min-width: 0;
+  border-block-end: 1px solid var(--mh-line);
+}
+[data-cq-preference-toggle] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: start;
+  inline-size: 100%;
+  padding: 14px 8px;
+  color: var(--foreground);
+  border-radius: 8px;
+}
+[data-cq-preference-toggle]:hover {
+  background: var(--muted);
+}
+[data-cq-preference-toggle]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+[data-cq-preference-toggle] > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--contrast-muted-foreground);
+}
+[data-cq-preference-toggle][aria-expanded="true"] > svg {
+  rotate: 90deg;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-cq-preference-toggle] > svg {
+    transition: rotate var(--motion-turn) var(--ease-out);
+  }
+}
+[data-cq-preference-icon] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 34px;
+  block-size: 34px;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-radius: 9px;
+}
+[data-cq-preference-icon] svg {
+  inline-size: 17px;
+  block-size: 17px;
+}
+[data-cq-preference-label] {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+[data-cq-preference-label] > :last-child {
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--contrast-muted-foreground);
+}
+[data-cq-preference-body] {
+  margin: 0 8px 12px 35px;
+}
+[data-cq-preference-body] > .mh-set-section {
+  padding-block: 12px;
+}
+[data-cq-preference-body] > .mh-set-section .mh-set-section-head h2 {
+  font: 600 0.9375rem/1.4 var(--font-sans);
+}
+[data-cq-preference-body] > .mh-set-section .mh-set-section-head {
+  border: none;
+}
+[data-cq-preference-body] > .mh-set-row:focus-visible {
+  outline-offset: 2px;
+}
+[data-cq-health] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  background: var(--card);
+  border: 1px solid var(--mh-line);
+  border-radius: 12px;
+  font-size: 0.8125rem;
+}
+[data-cq-health] > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+[data-cq-health] h2 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+[data-cq-health] p {
+  color: var(--contrast-muted-foreground);
+  margin-block-start: 4px;
+}
+@container (max-width: 32rem) {
+  [data-cq-preference-body] {
+    margin-inline: 4px;
+  }
+  [data-cq-preference-toggle] {
+    gap: 8px;
+    padding-inline: 2px;
+  }
+}

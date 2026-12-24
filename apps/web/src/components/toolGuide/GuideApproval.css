@@ -1,0 +1,32 @@
+[data-guide-approval] {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 10px 16px;
+  background: light-dark(#f5e9c6, var(--ap-gold-soft));
+  color: light-dark(#382916, #ffe8bb);
+  font: 600 13px/1.4 var(--font-sans);
+  border-block: 1px solid light-dark(#cdc098, #937a4f);
+  overflow-wrap: anywhere;
+}
+[data-guide-approval] > span:first-child {
+  flex: 1 1 13rem;
+}
+[data-guide-approval] button {
+  background: var(--ap-paper);
+  color: var(--ap-ink);
+  padding: 6px 10px;
+  border-radius: 4px;
+  border: 1px solid light-dark(#827356, #c4aa78);
+  cursor: pointer;
+}
+[data-guide-approval] button:last-of-type {
+  background: var(--ap-teal);
+  color: light-dark(white, var(--ap-on-accent));
+}
+[data-guide-approval] button:focus-visible {
+  outline: 2px solid var(--ap-ink);
+  outline-offset: 2px;
+}

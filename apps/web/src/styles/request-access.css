@@ -1,0 +1,287 @@
+:is(.cq-rq-machine, .cq-rq-private) :is(.cq-rq-title, .cq-rq-copy, .rq-access-note) {
+  user-select: text;
+}
+:is(.cq-rq-machine, .cq-rq-private) .cq-rq-title {
+  outline: none;
+  scroll-margin-block-start: 80px;
+}
+.cq-rq-machine .cq-rq-label {
+  flex: none;
+}
+.rq-access-stage,
+.rq-access-note,
+.rq-access-error {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--rq-sub);
+}
+.rq-access-stage {
+  font-weight: 540;
+  font-variant-numeric: tabular-nums;
+}
+.rq-access-note,
+.rq-access-error {
+  display: block;
+  margin-top: var(--mh-space-sm);
+}
+.cq-rq-private .rq-access-note {
+  display: flex;
+  align-items: start;
+  gap: 6px;
+}
+.rq-access-note svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--rq-accent);
+}
+.rq-access-error {
+  color: var(--destructive);
+}
+.rq-access-decline {
+  color: #b2332a;
+  background: var(--rq-sheet);
+  border: 1px solid var(--rq-edge);
+  padding-inline: 13px;
+}
+.dark .rq-access-decline {
+  color: #ffa295;
+}
+.rq-access-back {
+  margin-inline-end: auto;
+}
+.rq-access-reference {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 12px;
+  margin-top: var(--mh-space-sm);
+  font: 12px/1.45 var(--rq-mono);
+  color: var(--rq-sub);
+}
+.rq-access-reference a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+  color: var(--rq-accent);
+  font: 580 13px/1.35 var(--font-sans);
+}
+.rq-access-reference a:hover {
+  text-decoration: underline;
+}
+.rq-access-reference a svg {
+  flex: none;
+}
+.rq-access-source {
+  display: flex;
+  gap: 3px;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: var(--mh-space-xl);
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--rq-tray);
+}
+.rq-access-source button {
+  min-width: 0;
+  padding: 7px 13px;
+  border-radius: 9px;
+  color: var(--rq-sub);
+  font-size: 13.5px;
+  line-height: 1.3;
+  font-weight: 540;
+}
+.rq-access-source button:enabled:hover {
+  color: var(--rq-ink);
+}
+.rq-access-source button[aria-pressed="true"] {
+  background: var(--rq-sheet);
+  box-shadow: 0 1px 4px #171e1b17;
+  color: var(--rq-ink);
+}
+.rq-access-source button:disabled {
+  opacity: 0.65;
+}
+.rq-access-source button:focus-visible,
+.rq-access-reference a:focus-visible,
+.cq-rq-machine .cq-rq-option:has(input:focus-visible) {
+  outline: 2px solid var(--rq-accent);
+  outline-offset: 2px;
+}
+.rq-access-fields {
+  display: grid;
+  gap: var(--mh-space-md);
+  margin-top: 14px;
+}
+.rq-access-field {
+  display: block;
+  min-width: 0;
+}
+.cq-rq-machine .rq-access-field {
+  margin-top: 14px;
+}
+.rq-access-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+  color: var(--rq-sub);
+  font-weight: 560;
+  font-size: 13px;
+}
+.rq-access-label > span {
+  margin-inline-start: auto;
+  font-weight: 500;
+}
+.rq-access-input {
+  position: relative;
+}
+.rq-access-input > svg {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 50%;
+  inset-inline-start: 12px;
+  translate: 0 -50%;
+  pointer-events: none;
+  color: var(--rq-sub);
+}
+.rq-access-input input {
+  padding-inline-start: 39px;
+}
+.rq-access-field > [data-slot="input-group"],
+.rq-access-field > [data-slot="input-control"],
+.rq-access-input > [data-slot="input-control"] {
+  align-items: center;
+  min-height: 46px;
+  border: 1px solid var(--rq-edge);
+  border-radius: 11px;
+  background: var(--rq-sheet);
+  color: var(--rq-ink);
+}
+.rq-access-field > :is([data-slot="input-group"], [data-slot="input-control"]):focus-within,
+.rq-access-input > [data-slot="input-control"]:focus-within {
+  border-color: var(--rq-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--rq-accent) 22%, transparent);
+}
+.rq-access-field > [data-slot="input-group"]:has(input[aria-invalid="true"]),
+.rq-access-input > [data-slot="input-control"]:has(input[aria-invalid="true"]) {
+  border-color: var(--destructive);
+}
+.rq-access-field [data-slot="input-group-addon"] {
+  color: var(--rq-sub);
+}
+.rq-access-flow {
+  display: flex;
+  align-items: center;
+  padding: var(--mh-space-xl);
+  gap: 12px;
+  margin-top: var(--mh-space-lg);
+  border-radius: 11px;
+  font-size: 13.5px;
+  color: var(--rq-sub);
+  line-height: 1.4;
+  background: var(--rq-tint);
+}
+.rq-access-flow strong {
+  color: var(--rq-ink);
+  min-width: 0;
+}
+.rq-access-flow svg {
+  flex: none;
+  stroke-width: 1.8;
+}
+.rq-access-flow span {
+  flex: 1 0 12px;
+  border-top: 1px dashed var(--rq-accent);
+}
+.rq-access-warning {
+  margin-top: var(--mh-space-lg);
+}
+.cq-rq-machine .cq-rq-options {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.cq-rq-machine .cq-rq-choice > .cq-rq-check + span {
+  flex: 1;
+  min-width: 0;
+}
+.cq-rq-machine .cq-rq-choice:has(input:disabled) {
+  cursor: default;
+  opacity: 0.7;
+}
+.cq-rq-machine .cq-rq-option:has(input:enabled):hover:not([data-selected="true"]) {
+  border-color: color-mix(in srgb, var(--rq-edge) 45%, var(--rq-sub));
+}
+.cq-rq-machine input:checked + .cq-rq-check {
+  background: var(--rq-accent);
+  border-color: var(--rq-accent);
+}
+.cq-rq-machine .cq-rq-check svg {
+  stroke-width: 2.8;
+}
+.cq-rq-machine .cq-rq-summary dt {
+  font-size: 13px;
+  color: var(--rq-sub);
+  line-height: 1.25;
+  font-weight: 650;
+}
+.cq-rq-machine .cq-rq-summary dd {
+  min-width: 0;
+  text-align: end;
+  user-select: text;
+}
+@container request (width < 431px) {
+  .rq-access-flow {
+    padding: var(--mh-space-md);
+    gap: 7px;
+    font-size: 13px;
+  }
+  .rq-access-flow svg {
+    width: 18px;
+  }
+  .rq-access-source button {
+    padding-inline: 9px;
+    font-size: 13px;
+  }
+  .rq-access-stage {
+    font-size: 12px;
+  }
+  .cq-rq-machine .cq-rq-actions button {
+    gap: 4px;
+  }
+}
+@container request (width < 340px) {
+  .rq-access-flow {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .rq-access-flow > span,
+  .rq-access-flow > svg:last-of-type {
+    display: none;
+  }
+  .cq-rq-machine .cq-rq-actions > button svg {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cq-rq-machine .cq-rq-page,
+  .cq-rq-private .rq-access-field {
+    animation: cq-rq-reveal 0.24s cubic-bezier(0.22, 0.75, 0.25, 1);
+  }
+  .rq-access-source button {
+    transition:
+      background-color 0.18s,
+      color 0.18s,
+      box-shadow 0.18s;
+  }
+}
+@media (forced-colors: active) {
+  .cq-rq-machine input:checked + .cq-rq-check {
+    border-color: Highlight;
+    color: Highlight;
+  }
+  .rq-access-source button[aria-pressed="true"] {
+    border: 1px solid Highlight;
+  }
+}

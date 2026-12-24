@@ -1,0 +1,310 @@
+/* The panel behind the composer once a reply stopped or failed. Sizes are the design's at the default
+   compact interface, whose root is 14px. Selectors carry two hooks, so they win over button resets. */
+[data-stopped-dock] {
+  --dock-from: light-dark(#e9eeef, #1d272b);
+  --dock-to: light-dark(#f2f4f5, #222c30);
+  --dock-edge: light-dark(#d1dade, #37464c);
+  --dock-tile: light-dark(#fff, #2b373c);
+  --dock-icon: light-dark(#43616b, #a9c3cc);
+  --dock-ink: light-dark(#354b53, #dbe6ea);
+  --dock-text: light-dark(#405257, #b5c4c9);
+  --dock-muted: light-dark(#4d5f66, #a3b4ba);
+  --dock-bad: light-dark(#b02a25, #ff9d97);
+  --dock-main: light-dark(#163f3c, #aaddcf);
+  --dock-on-main: light-dark(#fff, #162c29);
+  container: stopped-dock / inline-size;
+  display: flex;
+  flex-direction: column;
+  /* As tall as its wrapper allows, so long details scroll here and the actions stay in view. */
+  max-block-size: inherit;
+  /* The composer covers the last 16px. */
+  padding: 0.714rem 1.143rem max(26px, 1.857rem);
+  border: 1px solid var(--dock-edge);
+  border-block-end: 0;
+  border-radius: 1.214rem 1.214rem 0 0;
+  background: linear-gradient(120deg, var(--dock-from), var(--dock-to));
+  color: var(--dock-ink);
+  line-height: 1.4;
+}
+[data-stopped-dock]:is([data-outcome="failed"], [data-outcome="setup"]) {
+  --dock-icon: var(--dock-bad);
+}
+html[data-theme-id]:not([data-theme-id="t3-chat"]) [data-stopped-dock] {
+  --dock-from: color-mix(in srgb, var(--foreground) 6%, var(--card));
+  --dock-to: color-mix(in srgb, var(--foreground) 3%, var(--card));
+  --dock-edge: var(--contrast-border);
+  --dock-tile: var(--card);
+  --dock-icon: var(--foreground);
+  --dock-ink: var(--foreground);
+  --dock-text: var(--contrast-muted-foreground);
+  --dock-muted: var(--contrast-muted-foreground);
+  --dock-bad: var(--error-foreground);
+  --dock-main: var(--primary);
+  --dock-on-main: var(--primary-foreground);
+}
+
+[data-stopped-dock] > [data-part="head"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.714rem;
+  min-block-size: 2.571rem;
+}
+[data-stopped-dock] [data-part="symbol"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 2.143rem;
+  block-size: 2.143rem;
+  border-radius: 0.643rem;
+  background: var(--dock-tile);
+  color: var(--dock-icon);
+  box-shadow:
+    0 1px 3px #1b4c4010,
+    0 0 0 1px #00452f0c;
+}
+[data-stopped-dock] [data-part="symbol"] > svg {
+  stroke-width: 1.85;
+}
+[data-stopped-dock] [data-part="title"] {
+  flex: 1 1 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.429rem;
+  min-inline-size: 0;
+}
+[data-stopped-dock] [data-part="title"] > b {
+  font-size: 1.014rem;
+  font-weight: 665;
+}
+[data-stopped-dock] [data-part="title"] > span {
+  color: var(--dock-muted);
+  font-size: 0.886rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The padding makes a full-size target. The margin gives the space back to the row. */
+[data-stopped-dock] [data-part="toggle"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.429rem;
+  min-block-size: 1.857rem;
+  margin: -0.2rem -0.36rem;
+  padding: 0.2rem 0.36rem;
+  border-radius: 0.5rem;
+  color: var(--dock-text);
+  font-size: 0.857rem;
+  font-weight: 475;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+[data-stopped-dock] [data-part="head"] > [data-part="toggle"] {
+  margin-inline-end: 0.14rem;
+}
+[data-stopped-dock] [data-part="toggle"]:hover {
+  background: color-mix(in srgb, var(--dock-ink) 8%, transparent);
+  color: var(--dock-ink);
+}
+[data-stopped-dock] [data-part="toggle"][aria-expanded="true"] > svg:last-child {
+  rotate: 180deg;
+}
+
+[data-stopped-dock] > [data-part="next"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.714rem;
+  padding: 0.286rem 0.071rem 0.214rem 0.214rem;
+}
+[data-stopped-dock] [data-part="next"] > p {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  color: var(--dock-text);
+  font-size: 0.979rem;
+  text-wrap: pretty;
+}
+[data-stopped-dock] [data-part="actions"] {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.571rem;
+}
+[data-stopped-dock] [data-part="button"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-block-size: 2.357rem;
+  padding: 0.214rem 0.786rem;
+  border: 1px solid var(--cq-line);
+  border-radius: 0.571rem;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px #06221e06;
+  font-size: 0.929rem;
+  font-weight: 620;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+[data-stopped-dock] [data-part="button"][data-main] {
+  border-color: transparent;
+  background: var(--dock-main);
+  color: var(--dock-on-main);
+}
+[data-stopped-dock] [data-part="button"]:enabled:hover {
+  box-shadow: 0 0 0 2px var(--cq-line);
+}
+[data-stopped-dock] [data-part="button"]:disabled {
+  opacity: 0.56;
+  cursor: default;
+}
+[data-stopped-dock] :is([data-part="button"], [data-part="toggle"]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+[data-stopped-dock] :is([data-part="button"], [data-part="toggle"]) > svg {
+  flex: none;
+  stroke-width: 1.8;
+}
+
+[data-stopped-dock] > [data-part="details"] {
+  flex: 0 1 auto;
+  min-block-size: 0;
+  margin-block-start: 0.429rem;
+  /* The end and bottom leave room for a focus ring inside the scrolling edge. */
+  padding: 0.357rem 0.286rem 0.286rem 0.214rem;
+  border-block-start: 1px solid var(--dock-edge);
+  color: var(--dock-text);
+  font-size: 0.893rem;
+  line-height: 1.5;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+[data-stopped-dock] > [data-part="details"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+  border-radius: 0.5rem;
+}
+[data-stopped-dock] dl > div {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: 0.143rem 0.857rem;
+  padding-block: 0.286rem;
+}
+[data-stopped-dock] dt {
+  color: var(--dock-ink);
+  font-weight: 620;
+}
+[data-stopped-dock] dd {
+  overflow-wrap: anywhere;
+}
+[data-stopped-dock] dd[data-tone="bad"] {
+  color: var(--dock-bad);
+}
+[data-stopped-dock] [data-part="files"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.143rem 0.857rem;
+}
+[data-stopped-dock] [data-part="files"] code {
+  color: var(--dock-ink);
+  font: 475 0.843rem / 1.5 var(--font-mono);
+}
+
+[data-stopped-dock] [data-part="step"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.143rem 0.5rem;
+  min-block-size: 1.857rem;
+}
+[data-stopped-dock] [data-part="step"] > svg {
+  flex: none;
+  stroke-width: 1.85;
+  color: var(--dock-muted);
+}
+[data-stopped-dock] [data-part="step"] > span {
+  min-inline-size: 0;
+  color: var(--dock-ink);
+}
+[data-stopped-dock] [data-part="step"] > small {
+  flex: none;
+  color: var(--dock-muted);
+  font-size: 0.821rem;
+  font-weight: 550;
+}
+[data-stopped-dock] [data-part="step"] > [data-part="toggle"] {
+  margin-block: 0;
+  margin-inline: auto 0;
+}
+[data-stopped-dock] [data-part="output"] {
+  flex: 1 0 100%;
+  min-inline-size: 0;
+}
+[data-stopped-dock] [data-part="output"] .mh-out-text {
+  max-block-size: 9rem;
+}
+
+[data-stopped-dock] [data-part="option"] {
+  display: flex;
+  align-items: center;
+  gap: 0.357rem 0.857rem;
+  margin-block-start: 0.286rem;
+  padding-block-start: 0.571rem;
+  border-block-start: 1px solid var(--dock-edge);
+}
+[data-stopped-dock] [data-part="option"] > p {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  text-wrap: pretty;
+}
+[data-stopped-dock] [data-part="option"] > [data-part="button"] {
+  font-size: 0.886rem;
+}
+
+/* Narrow: the actions go under what they do and share the width. */
+@container stopped-dock (width < 34rem) {
+  [data-stopped-dock] > [data-part="next"],
+  [data-stopped-dock] [data-part="option"] {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  [data-stopped-dock] :is([data-part="next"], [data-part="option"]) > p {
+    flex: none;
+  }
+  [data-stopped-dock] [data-part="actions"] > [data-part="button"] {
+    flex: 1 1 auto;
+  }
+  [data-stopped-dock] dl > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Too little room to scroll only the details, so the wrapper scrolls the whole panel. */
+@media (height < 38rem), (width < 48rem) and (height < 48rem) {
+  [data-stopped-dock] {
+    max-block-size: none;
+  }
+}
+@media (pointer: coarse) {
+  [data-stopped-dock] :is([data-part="button"], [data-part="toggle"]) {
+    min-block-size: 44px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-stopped-dock] [data-part="toggle"] > svg:last-child {
+    transition: rotate 160ms ease;
+  }
+}
+@media (forced-colors: active) {
+  [data-stopped-dock] [data-part="symbol"] {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  [data-stopped-dock] [data-part="button"][data-main] {
+    border-color: ButtonText;
+  }
+}

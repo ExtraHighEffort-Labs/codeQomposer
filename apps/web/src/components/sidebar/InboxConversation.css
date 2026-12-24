@@ -1,0 +1,1013 @@
+/* The conversation behind an Inbox request, beside the answer it waits for. Sizes are the design's at
+   the default interface, whose root is 14px. Selectors carry two hooks, so they win over the shared
+   Inbox styles and the button resets. */
+[data-fi-chat] {
+  --chat-page: color-mix(in srgb, var(--fi-card) 50%, var(--fi-paper));
+  --chat-body: color-mix(in srgb, var(--fi-ink) 82%, var(--fi-sub));
+  --chat-ask: light-dark(#2a5b8f, #b6dbff);
+  --chat-lane: 1.43rem;
+  /* Messages keep the chat's own Markdown, in the Inbox palette. The contrast tokens are worked out
+     on the page itself, so they are named here one by one. */
+  --background: var(--chat-page);
+  --foreground: var(--fi-ink);
+  --card: var(--fi-card);
+  --popover: var(--fi-card);
+  --muted: var(--fi-well);
+  --muted-foreground: var(--fi-sub);
+  --border: var(--fi-line);
+  --input: var(--fi-edge);
+  --ring: var(--fi-accent);
+  --contrast-foreground: var(--fi-ink);
+  --contrast-message-foreground: var(--fi-ink);
+  --contrast-popover-foreground: var(--fi-ink);
+  --contrast-muted-foreground: var(--fi-sub);
+  --contrast-border: var(--fi-line);
+  flex: 1;
+  display: grid;
+  grid-template: minmax(0, 1fr) / clamp(17rem, 28.85%, 26rem) minmax(0, 1fr);
+  min-block-size: 0;
+  color: var(--fi-ink);
+  background: color-mix(in srgb, var(--fi-well) 50%, var(--fi-paper));
+}
+[data-fi-chat] :is([data-part="snapshot"], [data-part="stream"]) {
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* The answer, held as it was left. */
+[data-fi-chat] > [data-part="held"] {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+[data-fi-chat] [data-part="held"] > .fi-bar,
+[data-fi-chat] [data-part="held"] > .fi-primary {
+  flex: none;
+}
+[data-fi-chat] [data-part="snapshot"] {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  min-block-size: 0;
+  padding: 1.57rem 2rem 0;
+}
+[data-fi-chat] [data-part="who"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+  margin-block-end: -0.36rem;
+  font-size: 0.93rem;
+  line-height: 1.43rem;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="who"] > strong {
+  margin-inline-end: 0.57rem;
+  font-size: 0.965rem;
+  font-weight: 650;
+  color: var(--fi-ink);
+}
+[data-fi-chat] [data-part="snapshot"] > h2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+  padding-block-end: 0.06em;
+  font: 600 1.64rem/1.18 var(--fi-title);
+  letter-spacing: -0.033em;
+  text-wrap: balance;
+}
+[data-fi-chat] [data-part="snapshot"] > small {
+  font-size: 0.93rem;
+  line-height: 1.43rem;
+  color: var(--fi-dim);
+}
+[data-fi-chat] [data-part="reason"] {
+  margin-block-end: -0.29rem;
+  line-height: 1.5;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="given"],
+[data-fi-chat] [data-part="pick"] {
+  display: grid;
+  gap: 0.86rem;
+}
+[data-fi-chat] [data-part="given"] > p {
+  margin-block-end: -0.36rem;
+  font-size: 0.93rem;
+  line-height: 1.5;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="pick"] > [data-part="thumb"] {
+  aspect-ratio: 300 / 208;
+  max-block-size: 27cqh;
+}
+[data-fi-chat] [data-part="pick"] > p {
+  display: flex;
+  gap: 0.64rem;
+  line-height: 1.43rem;
+}
+[data-fi-chat] [data-part="pick"] i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 1.43rem;
+  block-size: 1.43rem;
+  border-radius: 50%;
+  background: var(--fi-accent);
+  color: var(--fi-on-accent);
+}
+[data-fi-chat] [data-part="pick"] strong {
+  min-inline-size: 0;
+  font-weight: 620;
+}
+[data-fi-chat] [data-part="draft"] {
+  display: grid;
+  justify-items: start;
+  gap: 0.36rem;
+  padding: 0.82rem 0.96rem 0.89rem;
+  border: 1px solid var(--fi-edge);
+  border-radius: 0.86rem;
+  background: color-mix(in srgb, var(--fi-card) 60%, var(--fi-paper));
+}
+[data-fi-chat] [data-part="draft"] > p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+[data-fi-chat] [data-part="draft"] > p:first-child {
+  justify-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 0.43rem;
+  font-size: 0.89rem;
+  line-height: 1.29rem;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="draft"] > p:first-child > :is(svg, strong) {
+  font-weight: 620;
+  color: var(--fi-warn);
+}
+[data-fi-chat] [data-part="draft"] > p:first-child > small {
+  margin-inline-start: auto;
+  font-size: inherit;
+}
+[data-fi-chat] [data-part="held"] > .fi-primary {
+  margin: 1rem 2rem 0;
+}
+[data-fi-chat] [data-part="held"] kbd {
+  margin-inline-start: 0.14rem;
+  padding: 0.1rem 0.3rem;
+  border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
+  border-radius: 0.34rem;
+  font: 500 0.78rem/1.25 var(--font-mono);
+}
+[data-fi-chat] [data-part="held"] > footer {
+  flex: none;
+  margin-block-start: auto;
+  padding: 1.29rem 2rem max(1.86rem, env(safe-area-inset-bottom));
+}
+[data-fi-chat] [data-part="held"] > footer > p {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.93rem;
+  line-height: 1.43rem;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="held"] > footer strong {
+  font-weight: 650;
+  color: var(--fi-ink);
+}
+[data-fi-chat] [data-part="scene"] {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  block-size: 3.57rem;
+  margin-block-start: 0.64rem;
+  overflow: clip;
+  border-radius: 0.64rem;
+  background: var(--fi-raised);
+}
+[data-fi-chat] [data-part="scene"] > [data-fi-scene] {
+  inset-inline-start: 30%;
+  mask-image: linear-gradient(90deg, transparent, #000 46%);
+}
+[data-fi-chat] [data-part="scene"] > span:last-child {
+  position: relative;
+  max-inline-size: 62%;
+  padding-inline: 1rem 0.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.93rem;
+  font-weight: 590;
+}
+
+/* The conversation, as a sheet over the held answer. */
+[data-fi-chat] > [data-part="thread"] {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  border-inline-start: 1px solid color-mix(in srgb, var(--fi-edge) 52%, transparent);
+  border-radius: 1.29rem 0 0 1.29rem;
+  background: var(--chat-page);
+  box-shadow: -1.29rem 0 2.86rem -1rem light-dark(rgb(22 45 51 / 18%), rgb(4 9 20 / 60%));
+}
+[data-fi-chat] [data-part="top"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.36rem;
+  min-block-size: 4.57rem;
+  padding: 0.5rem 1rem 0.5rem 1.71rem;
+  border-block-end: 1px solid var(--fi-line);
+  font-size: 0.93rem;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="stamp"] {
+  position: relative;
+  flex: none;
+  inline-size: 2.57rem;
+  block-size: 2.57rem;
+  margin-inline-end: 0.5rem;
+  overflow: clip;
+  border-radius: 0.71rem;
+  background: var(--fi-raised);
+}
+[data-fi-chat] [data-part="stamp"] > [data-fi-scene] {
+  background-position:
+    0 0,
+    76% 100%;
+}
+[data-fi-chat] [data-part="name"] {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.07rem;
+  min-inline-size: 0;
+}
+[data-fi-chat] [data-part="name"] > h2 {
+  font: 600 1.5rem/1.86rem var(--fi-title);
+  letter-spacing: -0.027em;
+  color: var(--fi-ink);
+}
+[data-fi-chat] [data-part="name"] > p {
+  display: flex;
+  gap: 0 1rem;
+  min-inline-size: 0;
+}
+[data-fi-chat] [data-part="name"] :is(h2, span) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-fi-chat] [data-part="name"] svg {
+  display: inline;
+  margin-inline-end: 0.43rem;
+  vertical-align: -0.14em;
+}
+[data-fi-chat] [data-part="top"] > .ib-ic:has(> span) {
+  inline-size: auto;
+  gap: 0.5rem;
+  padding-inline: 0.64rem;
+  font-size: 0.93rem;
+  font-weight: 540;
+}
+[data-fi-chat] [data-part="top"] > [data-opens] {
+  flex-direction: row-reverse;
+  color: var(--fi-ink);
+}
+[data-fi-chat] [data-part="top"] > [data-opens] > span {
+  font-weight: 600;
+}
+[data-fi-chat] [data-part="top"] > .ib-ic:last-child {
+  position: relative;
+  margin-inline-start: 0.64rem;
+}
+[data-fi-chat] [data-part="top"] > .ib-ic:last-child::before {
+  content: "";
+  position: absolute;
+  inset-block: 27%;
+  inset-inline-start: -0.5rem;
+  border-inline-start: 1px solid var(--fi-edge);
+}
+
+[data-fi-chat] [data-part="views"] {
+  flex: none;
+  display: flex;
+  gap: 0.29rem;
+  padding: 0.5rem 1.71rem;
+  overflow-x: auto;
+  border-block-end: 1px solid var(--fi-line);
+  scrollbar-width: thin;
+}
+[data-fi-chat] [data-part="views"] > button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.43rem;
+  max-inline-size: 20rem;
+  min-block-size: 2.21rem;
+  padding-inline: 0.71rem;
+  border: 1px solid transparent;
+  border-radius: 0.64rem;
+  font-size: 0.93rem;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="views"] > button:hover {
+  background: var(--ib-hover);
+}
+[data-fi-chat] [data-part="views"] > button[aria-pressed="true"] {
+  background: var(--fi-raised);
+  font-weight: 600;
+  color: var(--fi-ink);
+}
+[data-fi-chat] [data-part="views"] > button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-fi-chat] [data-part="views"] small {
+  flex: none;
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--fi-sub);
+}
+
+[data-fi-chat] [data-part="links"] {
+  flex: none;
+  max-block-size: 9rem;
+  padding: 0.57rem 1.71rem;
+  overflow: auto;
+  border-block-end: 1px solid var(--fi-line);
+  font-size: 0.93rem;
+}
+[data-fi-chat] [data-part="links"]:empty {
+  display: none;
+}
+[data-fi-chat] [data-part="links"] > section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.29rem 1rem;
+}
+[data-fi-chat] [data-part="links"] > section > strong {
+  font-weight: 600;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="links"] > section > :not(strong) {
+  flex: 1 1 19rem;
+  min-inline-size: 0;
+}
+[data-fi-chat] [data-part="links"] > section > a {
+  display: flex;
+  align-items: center;
+  gap: 0.43rem;
+}
+
+/* Find lies over the messages, so they do not move when it opens. */
+[data-fi-chat] [data-part="pages"] {
+  flex: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+[data-fi-chat] [data-part="finder"] > button {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 3.5rem;
+  inset-inline-end: 0.75rem;
+  min-block-size: 2.29rem;
+  padding-inline: 0.93rem;
+  border: 1px solid var(--fi-edge);
+  border-radius: 0.71rem;
+  background: var(--fi-card);
+  font-size: 0.93rem;
+  font-weight: 590;
+}
+[data-fi-chat] [data-part="finder"] > button:hover {
+  background: var(--fi-raised);
+}
+[data-fi-chat] [data-part="stream"] {
+  flex: 1;
+  min-block-size: 0;
+  padding-inline: 0.71rem;
+  border-end-start-radius: 1.29rem;
+  outline: none;
+  scroll-padding-block: 4.6rem 1.71rem;
+}
+[data-fi-chat] [data-part="stream"]:focus-visible {
+  outline: 2px solid var(--fi-accent);
+  outline-offset: -3px;
+}
+[data-fi-chat] [data-part="talk"] {
+  max-inline-size: clamp(52.3rem, 62%, 70rem);
+  margin-inline: auto;
+  padding: 1.14rem var(--chat-lane) max(2.86rem, env(safe-area-inset-bottom));
+}
+/* Room for Find above the first message. The button for earlier messages is clear of it. */
+[data-fi-chat] [data-part="talk"]:not(:has(> [data-part="earlier"]:first-child)) {
+  padding-block-start: 3.5rem;
+}
+[data-fi-chat] [data-part="talk"] > li {
+  position: relative;
+}
+[data-fi-chat] [data-part="earlier"] {
+  display: grid;
+  justify-items: center;
+  font-size: 0.89rem;
+  color: var(--fi-dim);
+}
+[data-fi-chat] [data-part="row"] + [data-part="earlier"] {
+  margin-block-start: 1.14rem;
+}
+[data-fi-chat] [data-part="earlier"] > button {
+  display: flex;
+  align-items: center;
+  gap: 0.43rem;
+  min-block-size: 2.14rem;
+  padding-inline: 0.86rem;
+  border-radius: 1.07rem;
+}
+[data-fi-chat] [data-part="earlier"] > button:hover {
+  background: var(--ib-hover);
+  color: var(--fi-ink);
+}
+/* New rows land below these two, and the browser would hold on to them instead of the reader. */
+[data-fi-chat] [data-part="earlier"],
+[data-fi-chat] [data-part="row"]:has(+ [data-part="earlier"]) {
+  overflow-anchor: none;
+}
+
+/* Messages. */
+[data-fi-chat] [data-part="row"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-fi-chat] [data-part="talk"] > * + [data-part="row"] {
+  margin-block-start: 1.57rem;
+}
+[data-fi-chat] [data-part="talk"] > * + [data-continues="true"] {
+  margin-block-start: 0.93rem;
+}
+[data-fi-chat] [data-part="row"][data-from="you"] {
+  justify-items: end;
+}
+[data-fi-chat] [data-part="author"] {
+  margin-block-end: 0.36rem;
+  font-size: 0.89rem;
+  font-weight: 590;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="bubble"] {
+  max-inline-size: min(100%, 33.2rem);
+  padding: 0.79rem 1.21rem;
+  border-radius: 1.21rem 1.21rem 0.36rem 1.21rem;
+  background: color-mix(in srgb, var(--fi-edge) 12%, var(--fi-raised));
+  font-size: 1.07rem;
+  line-height: 1.54;
+}
+[data-fi-chat] [data-part="bubble"]:has(> [data-part="files"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.57rem 1.07rem;
+  padding: 0.79rem;
+}
+[data-fi-chat] [data-part="files"] + [data-part="words"] {
+  flex: 1 1 13rem;
+  min-inline-size: 0;
+  padding-inline-end: 0.5rem;
+}
+[data-fi-chat] [data-part="files"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+[data-fi-chat] [data-part="files"] > button {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  inline-size: 10.7rem;
+  max-inline-size: 100%;
+  min-block-size: 0;
+  aspect-ratio: 150 / 86;
+  overflow: clip;
+  border-radius: 0.64rem;
+  background: var(--fi-well);
+  font-size: 0.86rem;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="files"] img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+[data-fi-chat] [data-part="file"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  min-inline-size: 0;
+  padding: 0.21rem 0.57rem;
+  border: 1px solid var(--fi-edge);
+  border-radius: 0.57rem;
+  font-size: 0.89rem;
+  font-weight: 490;
+  color: var(--fi-sub);
+}
+[data-fi-chat] dl[data-part="bubble"] {
+  display: grid;
+  gap: 0.64rem;
+}
+[data-fi-chat] dl[data-part="bubble"] dt {
+  font-size: 0.93rem;
+  color: var(--fi-sub);
+}
+[data-fi-chat] dl[data-part="bubble"] dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.29rem 0.5rem;
+  font-weight: 590;
+  white-space: pre-wrap;
+}
+
+[data-fi-chat] [data-part="by"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.64rem;
+  font-size: 0.89rem;
+  line-height: 1.43rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fi-dim);
+}
+[data-fi-chat] [data-part="by"] > h3 {
+  font-size: 1rem;
+  font-weight: 650;
+  color: var(--fi-ink);
+}
+[data-fi-chat] [data-part="said"] {
+  min-inline-size: 0;
+  padding-inline-start: 1.79rem;
+  font-size: 1.07rem;
+  line-height: 1.54;
+  color: var(--chat-body);
+}
+[data-fi-chat] [data-part="by"] + [data-part="said"] {
+  margin-block-start: 0.43rem;
+}
+[data-fi-chat] [data-part="said"] > strong {
+  font-size: 0.93rem;
+  font-weight: 620;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="said"] > [data-part="files"] {
+  margin-block-start: 0.71rem;
+}
+[data-fi-chat] :is([data-part="said"], [data-part="words"], [data-part="question"]) .chat-markdown {
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+[data-fi-chat] [data-part="fold"][data-folded="true"] {
+  max-block-size: 11rem;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 calc(100% - 1.75rem), transparent);
+}
+[data-fi-chat] [data-part="more"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.43rem;
+  min-block-size: 2rem;
+  font-size: 0.93rem;
+  font-weight: 590;
+  color: var(--fi-accent);
+}
+[data-fi-chat] [data-part="more"]:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+/* What waits. Its color says who it waits for, and its label says so in words. */
+[data-fi-chat] [data-part="request"] {
+  --chat-tone: var(--chat-ask);
+  padding: 1.07rem calc(var(--chat-lane) - 1px) 1.29rem;
+  margin-inline: calc(-1 * var(--chat-lane));
+  border: 1px solid var(--fi-edge);
+  border-radius: 1.07rem;
+  background: color-mix(in srgb, var(--fi-raised) 30%, var(--fi-card));
+}
+[data-fi-chat] [data-part="talk"] > * + [data-part="request"] {
+  margin-block-start: 1.57rem;
+}
+[data-fi-chat] [data-part="request"][data-kind="approval"] {
+  --chat-tone: var(--fi-warn);
+}
+[data-fi-chat] [data-part="request"]:is([data-kind="failed"], [data-kind="limited"]) {
+  --chat-tone: var(--fi-bad);
+}
+[data-fi-chat] [data-part="request"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 1.14rem;
+  inset-inline-start: -1px;
+  border-inline-start: 3px solid var(--fi-accent);
+  border-radius: 2px;
+}
+[data-fi-chat] [data-part="request"]:is([data-kind="failed"], [data-kind="limited"])::before {
+  border-color: var(--fi-bad);
+}
+[data-fi-chat] [data-part="state"] {
+  display: flex;
+  align-items: center;
+  gap: 0.43rem;
+  margin-inline-start: auto;
+  font-weight: 620;
+  color: var(--chat-tone);
+}
+[data-fi-chat] [data-part="request"] > [data-part="said"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+[data-fi-chat] [data-part="questions"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.71rem;
+  counter-reset: fi-chat-question;
+}
+[data-fi-chat] [data-part="questions"] > li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.64rem;
+  counter-increment: fi-chat-question;
+}
+[data-fi-chat] [data-part="question"] {
+  position: relative;
+}
+[data-fi-chat] [data-part="question"] > strong {
+  display: block;
+  font-weight: 620;
+  color: var(--fi-ink);
+}
+[data-fi-chat] [data-many="true"] :is([data-part="question"], [data-visual="false"] > ul) {
+  padding-inline-start: 1.29rem;
+}
+[data-fi-chat] [data-many="true"] [data-part="question"]::before {
+  content: counter(fi-chat-question);
+  content: counter(fi-chat-question) / "";
+  position: absolute;
+  inset-inline-start: 0;
+  font-weight: 540;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="question"] > :is(p, small, .chat-markdown) {
+  display: block;
+  margin-block-start: 0.29rem;
+  font-size: 1rem;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="command"] {
+  display: block;
+  padding: 0.71rem 0.93rem;
+  border: 1px solid var(--fi-line);
+  border-radius: 0.71rem;
+  background: var(--fi-well);
+  font: 500 0.93rem/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  color: var(--fi-ink);
+}
+[data-fi-chat] [data-part="question"] > [data-part="command"] {
+  margin-block: 0.71rem 0.43rem;
+}
+[data-fi-chat] [data-part="error"] {
+  white-space: pre-wrap;
+  color: var(--fi-bad);
+}
+[data-fi-chat] [data-part="request"] blockquote {
+  padding: 0.71rem 1rem;
+  border-inline-start: 3px solid var(--fi-edge);
+  border-radius: 0 0.57rem 0.57rem 0;
+  background: var(--fi-well);
+  white-space: pre-wrap;
+}
+[data-fi-chat] [data-part="request"] cite {
+  font-size: 0.93rem;
+  font-style: normal;
+  font-weight: 620;
+  color: var(--fi-ink);
+}
+
+/* Options are words here, not controls: choosing happens on the request's own page. */
+[data-fi-chat] [data-part="options"] {
+  display: grid;
+  gap: 0.43rem 0.93rem;
+  font-size: 1rem;
+}
+[data-fi-chat] [data-part="options"] p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.43rem;
+  line-height: 1.43rem;
+}
+[data-fi-chat] [data-part="options"] svg {
+  color: var(--fi-accent);
+}
+[data-fi-chat] [data-part="options"] em {
+  font-size: 0.86rem;
+  font-style: normal;
+  color: var(--fi-good);
+}
+[data-fi-chat] [data-part="options"] small {
+  display: block;
+  font-size: 0.89rem;
+  line-height: 1.45;
+  color: var(--fi-sub);
+}
+[data-fi-chat] [data-part="options"] > [data-picked="true"] {
+  font-weight: 620;
+  color: var(--fi-ink);
+}
+[data-fi-chat] [data-part="options"] > [data-picked="true"] > small {
+  font-weight: 490;
+}
+[data-fi-chat] [data-visual="false"] > [data-part="options"] > li {
+  position: relative;
+  padding-inline-start: 1.07rem;
+}
+[data-fi-chat] [data-visual="false"] > [data-part="options"] > li::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0.57rem;
+  inset-inline-start: 0.14rem;
+  border: 0.14rem solid var(--fi-edge);
+  border-radius: 50%;
+}
+[data-fi-chat] [data-visual="true"] > [data-part="options"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(12.6rem, 100%), 1fr));
+  gap: 1rem 0.93rem;
+}
+/* The pictures come before the questions, as the agent shows them and then asks. */
+[data-fi-chat] [data-part="questions"] > [data-visual="true"]:first-child {
+  gap: 1rem;
+}
+[data-fi-chat] [data-part="questions"] > [data-visual="true"]:first-child > [data-part="options"] {
+  order: -1;
+}
+
+/* A small picture of an option: its image alone, or its notes on a sheet. */
+[data-fi-chat] [data-part="thumb"] {
+  position: relative;
+  display: flow-root;
+  min-block-size: 0;
+  aspect-ratio: 202 / 140;
+  overflow: clip;
+  border-radius: 0.57rem;
+  background: var(--fi-raised);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fi-edge) 40%, transparent);
+  user-select: none;
+}
+[data-fi-chat] [data-part="options"] [data-part="thumb"] {
+  margin-block-end: 0.57rem;
+}
+[data-fi-chat] [data-part="thumb"]:not([data-picture]) > .chat-markdown {
+  inline-size: auto;
+  min-block-size: calc(100% - 0.79rem);
+  margin: 0.79rem 0.93rem 0;
+  padding: 0.71rem 0.79rem;
+  border-radius: 0.5rem 0.5rem 0 0;
+  background: var(--fi-card);
+  box-shadow: 0 0.2rem 0.9rem -0.3rem rgb(13 26 42 / 34%);
+  font-size: 0.79rem;
+  line-height: 1.35;
+  color: var(--fi-ink);
+}
+[data-fi-chat] [data-part="thumb"]:not([data-picture]) :is(h1, h2, h3, h4, p, ul, ol, pre) {
+  margin-block: 0 0.36rem;
+  font-size: inherit;
+  line-height: inherit;
+}
+/* The span stands in for a picture while it loads, and when it cannot be shown. */
+[data-fi-chat] [data-picture] img,
+[data-fi-chat] [data-picture] span[role] {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  max-inline-size: none;
+  block-size: 100%;
+  max-block-size: none;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  object-fit: cover;
+}
+[data-fi-chat] [data-picture="top"] img {
+  object-position: top;
+}
+[data-fi-chat] [data-picture="whole"] img {
+  object-fit: contain;
+}
+
+/* A private card, or a conversation that is not here yet. */
+[data-fi-chat] [data-part="note"] {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.71rem;
+  min-block-size: 100%;
+  padding: 2rem;
+  text-align: center;
+  color: var(--fi-sub);
+}
+
+/* Painted over the words, so the markup and copied text stay as they were. */
+[data-fi-chat] ::highlight(fi-chat-matches) {
+  color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
+  background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
+}
+.dark [data-fi-chat] ::highlight(fi-chat-matches) {
+  color: var(--app-theme-search-match-foreground, oklch(0.970151 0 0));
+  background-color: var(--app-theme-search-match-background, oklch(0.55 0.1 85));
+}
+[data-fi-chat] ::highlight(fi-chat-current),
+.dark [data-fi-chat] ::highlight(fi-chat-current) {
+  color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
+  background-color: var(
+    --app-theme-search-match-active-background,
+    oklch(0.774202 0.151946 74.331)
+  );
+  text-decoration: underline 2px;
+}
+/* The message that holds the current match, for browsers that paint nothing. */
+[data-fi-chat] [data-found]::after {
+  content: "";
+  position: absolute;
+  inset-block: 0.14rem;
+  inset-inline-end: -0.86rem;
+  border-inline-end: 3px solid var(--fi-accent);
+  border-radius: 2px;
+}
+[data-fi-chat] [data-part="request"][data-found]::after {
+  inset-block: 1.14rem;
+  inset-inline-end: -1px;
+}
+
+/* With no room beside it, the answer becomes a strip above the conversation. */
+@container inbox-surface (width < 56rem) {
+  [data-fi-chat] {
+    --chat-lane: 1rem;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  [data-fi-chat] > [data-part="held"] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 0.71rem 1rem;
+    padding: 0.79rem 1.14rem 0.86rem;
+  }
+  [data-fi-chat] [data-part="held"] > .fi-bar,
+  [data-fi-chat] [data-part="held"] > footer > p > strong,
+  [data-fi-chat] [data-part="scene"],
+  [data-fi-chat] [data-part="who"],
+  [data-fi-chat] [data-part="snapshot"] > :is([data-part="reason"], [data-part="command"]),
+  [data-fi-chat] [data-part="snapshot"] > [data-part="error"],
+  [data-fi-chat] [data-part="pick"] > [data-part="thumb"],
+  [data-fi-chat] [data-part="given"] ~ [data-part="given"],
+  [data-fi-chat] [data-part="pick"] ~ [data-part="pick"] {
+    display: none;
+  }
+  [data-fi-chat] [data-part="held"] > .fi-primary {
+    min-block-size: 2.65rem;
+    margin: 0;
+    padding-block: 0.36rem;
+  }
+  [data-fi-chat] [data-part="held"] > footer {
+    margin: 0;
+    padding: 0;
+    justify-self: end;
+  }
+  [data-fi-chat] [data-part="snapshot"] {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    gap: 0.36rem;
+    max-block-size: 30cqh;
+    padding: 0;
+  }
+  [data-fi-chat] [data-part="snapshot"] > h2 {
+    -webkit-line-clamp: 2;
+    font-size: 1.36rem;
+  }
+  [data-fi-chat] [data-part="draft"] {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0 0.71rem;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  [data-fi-chat] [data-part="draft"] > p {
+    -webkit-line-clamp: 1;
+  }
+  [data-fi-chat] > [data-part="thread"] {
+    border-block-start: 1px solid color-mix(in srgb, var(--fi-edge) 52%, transparent);
+    border-inline-start: 0;
+    border-radius: 1.29rem 1.29rem 0 0;
+    box-shadow: 0 -1rem 2.4rem -1.2rem light-dark(rgb(22 45 51 / 18%), rgb(4 9 20 / 60%));
+  }
+  [data-fi-chat] [data-part="stream"] {
+    border-radius: 0;
+  }
+  [data-fi-chat] [data-part="top"] {
+    padding-inline: 1.14rem 0.71rem;
+  }
+  [data-fi-chat] [data-part="top"] > .ib-ic:has(> span) {
+    inline-size: 33px;
+    padding: 0;
+  }
+  [data-fi-chat] [data-part="top"] > .ib-ic > span {
+    display: none;
+  }
+  [data-fi-chat] :is([data-part="views"], [data-part="links"]) {
+    padding-inline: 1.14rem;
+  }
+  [data-fi-chat] [data-part="said"] {
+    padding-inline-start: 0;
+  }
+}
+@container inbox-surface (width < 30rem) {
+  [data-fi-chat] [data-part="top"] {
+    gap: 0.22rem;
+    padding-inline: 0.8rem 0.55rem;
+  }
+  [data-fi-chat] [data-part="stamp"] {
+    inline-size: 2.1rem;
+    block-size: 2.1rem;
+    margin-inline-end: 0.35rem;
+  }
+  [data-fi-chat] [data-part="name"] > h2 {
+    font-size: 1.18rem;
+    line-height: 1.55rem;
+  }
+  [data-fi-chat] [data-part="name"] > p {
+    gap: 0.57rem;
+    font-size: 0.82rem;
+  }
+  [data-fi-chat] [data-part="name"] > p > span + span {
+    flex-shrink: 0;
+    max-inline-size: 45%;
+  }
+  [data-fi-chat] [data-part="name"] svg {
+    margin-inline-end: 0.25rem;
+    inline-size: 0.86rem;
+  }
+}
+@container inbox-surface (height < 36rem) {
+  [data-fi-chat] [data-part="scene"] {
+    display: none;
+  }
+}
+/* A phone with its keyboard up keeps the way back and the conversation. */
+@container inbox-surface (width < 56rem) and (height < 36rem) {
+  [data-fi-chat] [data-part="snapshot"] {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  [data-fi-chat] [data-part="held"] kbd {
+    display: none;
+  }
+  [data-fi-chat] [data-part="top"] > .ib-ic {
+    min-inline-size: 2.86rem;
+    min-block-size: 2.86rem;
+  }
+  [data-fi-chat] [data-part="views"] > button,
+  [data-fi-chat] [data-part="finder"] > button,
+  [data-fi-chat] [data-part="earlier"] > button,
+  [data-fi-chat] [data-part="more"] {
+    min-block-size: 2.86rem;
+  }
+}
+@media (forced-colors: active) {
+  [data-fi-chat] [data-part="views"] > button[aria-pressed="true"] {
+    border-color: Highlight;
+  }
+  [data-fi-chat] :is([data-part="bubble"], [data-part="thumb"], [data-part="pick"] i) {
+    border: 1px solid CanvasText;
+  }
+}

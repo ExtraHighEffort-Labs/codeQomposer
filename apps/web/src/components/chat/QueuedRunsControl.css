@@ -1,0 +1,383 @@
+/* The queue's rows inside the composer dock, and the notice for an edit whose message left the queue.
+   Sizes are the design's at the default compact interface, whose root is 14px. The dock draws the
+   frame, the line above the rows and the scrolling. */
+[data-queue="dock"],
+[data-queue="notices"] {
+  --queue-ink: light-dark(#1c3031, #e3eeea);
+  --queue-sub: light-dark(#59686e, #a9bdb6);
+  --queue-icon: light-dark(#6d817a, #8ba39b);
+  --queue-line: light-dark(#d9e5de, #2f4741);
+  --queue-tile: light-dark(#fff, #24403a);
+  --queue-accent: light-dark(#176c59, #93dcc4);
+  container: queue / inline-size;
+  /* Holds the visually hidden text, which would otherwise lengthen the scroller around the dock. */
+  position: relative;
+  color: var(--queue-ink);
+  font-size: 1rem;
+  font-weight: 475;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+html[data-theme-id]:not([data-theme-id="t3-chat"])
+  :is([data-queue="dock"], [data-queue="notices"]) {
+  --queue-ink: var(--foreground);
+  --queue-sub: var(--contrast-muted-foreground);
+  --queue-icon: var(--contrast-muted-foreground);
+  --queue-line: var(--contrast-border);
+  --queue-tile: var(--card);
+  --queue-accent: var(--foreground);
+}
+
+[data-queue="list"] {
+  /* A row dragged past the end would otherwise lengthen the dock's scroll area without end. */
+  overflow: clip;
+}
+[data-queue="row"] {
+  position: relative;
+  padding-block: 0.571rem 0.5rem;
+  border-radius: 0.571rem;
+}
+[data-queue="row"][data-lead] {
+  padding-block: 0.286rem 0.714rem;
+}
+[data-queue="row"] + [data-queue="row"] {
+  border-block-start: 1px solid var(--queue-line);
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+[data-queue="row"][data-drag] {
+  z-index: 1;
+  background: var(--queue-tile);
+  box-shadow: 0 0.286rem 1.071rem #0c2b2226;
+}
+
+[data-queue="line"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.714rem;
+  padding-inline: 0.143rem;
+}
+/* As tall as the line up to its first lines, so it stays beside them when the text opens. */
+[data-queue="line"] > :is([data-queue-handle], [data-queue="grip"]) {
+  flex: none;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  max-block-size: 1.75rem;
+  color: var(--queue-icon);
+}
+[data-lead] > [data-queue="line"] > :is([data-queue-handle], [data-queue="grip"]) {
+  max-block-size: 3rem;
+}
+/* Starts at the list's edge, which would cut a focus ring drawn past it. */
+[data-queue="line"] > [data-queue-handle] {
+  margin-inline: -0.143rem -0.357rem;
+  padding-inline: 0.143rem 0.357rem;
+  border-radius: 0.429rem;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+[data-queue="line"] > [data-queue-handle]:is(:disabled, [aria-disabled="true"]) {
+  cursor: default;
+  opacity: 0.45;
+  touch-action: auto;
+}
+[data-queue="line"] > [data-queue-handle]:enabled:not([aria-disabled="true"]):hover {
+  color: var(--queue-ink);
+}
+[data-queue="line"] > :is([data-queue-handle], [data-queue="grip"]) > svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+[data-queue="art"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 4.857rem;
+  block-size: 3rem;
+  border-radius: 0.429rem;
+  overflow: clip;
+  background: color-mix(in srgb, var(--queue-ink) 7%, transparent);
+  box-shadow: 0 0 0 1px #79632d19;
+  color: var(--queue-icon);
+}
+[data-queue="art"] > img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+:is([data-queue="art"], [data-queue="file"]):enabled {
+  cursor: pointer;
+}
+
+[data-queue="copy"] {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+/* The inline padding holds the focus ring beside the words. */
+[data-queue="text"] {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  inline-size: calc(100% + 0.286rem);
+  margin-inline: -0.143rem;
+  padding: 0.175rem 0.143rem;
+  border-radius: 0.357rem;
+  text-align: start;
+  cursor: pointer;
+}
+[data-queue="text"]:hover {
+  color: var(--queue-accent);
+}
+[data-queue="text"][aria-expanded="true"] {
+  align-items: flex-start;
+}
+[data-queue="text"] > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is([data-lead], [data-queue="departed"]) [data-queue="text"] > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+[data-queue="text"][aria-expanded="true"] > span {
+  display: block;
+  white-space: pre-wrap;
+}
+/* The first line sits level with the buttons beside it. */
+[data-lead] [data-queue="text"] {
+  padding-block: 0.295rem;
+  font-size: 1.007rem;
+  font-weight: 590;
+}
+
+[data-queue="meta"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.143rem 0.571rem;
+  color: var(--queue-sub);
+  font-size: 0.857rem;
+}
+[data-queue="meta"]:empty {
+  display: none;
+}
+[data-queue="copy"] > [data-queue="meta"] {
+  margin-block-start: -0.143rem;
+}
+/* The padding makes a full-size target. The margin gives the space back to the line. */
+:is([data-queue="file"], [data-queue="more"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.286rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: -0.286rem -0.143rem;
+  padding: 0.286rem 0.143rem;
+  border-radius: 0.357rem;
+  text-align: start;
+}
+[data-queue="more"] {
+  cursor: pointer;
+}
+[data-queue="file"] > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-queue="file"] > span + span {
+  flex: none;
+}
+[data-queue="file"] > span + span::before {
+  content: "· ";
+}
+:is([data-queue="file"], [data-queue="more"]):enabled:hover {
+  color: var(--queue-ink);
+}
+:is([data-queue="dock"], [data-queue="notices"]) small {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.286rem;
+  max-inline-size: 12rem;
+  color: var(--queue-sub);
+  font-size: 0.857rem;
+}
+:is([data-queue="dock"], [data-queue="notices"]) small > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(
+  [data-queue="text"],
+  [data-queue="file"],
+  [data-queue="more"],
+  [data-queue="line"] > [data-queue-handle]
+):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+[data-queue="actions"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  margin-inline-start: auto;
+}
+[data-queue="row"][data-lead] [data-queue="actions"] {
+  min-block-size: 2rem;
+}
+[data-queue="row"][data-lead] [data-queue="actions"] > * + * + * {
+  margin-inline-start: 0.429rem;
+}
+
+/* Level with the text, past the grip. */
+:is([data-queue="details"], [data-queue="row"] > [data-queue="failure"]) {
+  padding-inline: 1.857rem 0.143rem;
+}
+[data-queue="details"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.714rem;
+  padding-block: 0.571rem 0.286rem;
+}
+[data-queue="details"] > p {
+  font-size: 0.929rem;
+  white-space: pre-wrap;
+}
+:is([data-queue="files"], [data-queue="references"]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.429rem 1rem;
+  color: var(--queue-sub);
+  font-size: 0.857rem;
+}
+[data-queue="references"] {
+  column-gap: 0.357rem;
+}
+:is([data-queue="files"], [data-queue="references"]) > li {
+  display: flex;
+  align-items: center;
+  gap: 0.429rem;
+  min-inline-size: 0;
+}
+[data-queue="files"] [data-queue="art"] {
+  inline-size: 2.714rem;
+  block-size: 1.714rem;
+  border-radius: 0.286rem;
+}
+[data-queue="failure"] {
+  margin-block-start: 0.286rem;
+  color: var(--error-foreground);
+  font-size: 0.893rem;
+}
+[data-queue="failure"] > strong {
+  font-weight: 620;
+}
+
+/* Why nothing here moves: the queue is on hold, or this connection may only look. */
+[data-queue="note"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.143rem 0.857rem;
+  min-block-size: 2rem;
+  margin-block-end: 0.571rem;
+  padding: 0 0.143rem 0.429rem;
+  border-block-end: 1px solid var(--queue-line);
+  color: var(--queue-sub);
+  font-size: 0.893rem;
+}
+[data-queue="note"] > [data-queue="failure"] {
+  flex-basis: 100%;
+}
+
+[data-queue="notices"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.429rem;
+  inline-size: 100%;
+  max-inline-size: var(--chat-content-max-width);
+  margin: 0 auto var(--mh-space-lg);
+}
+[data-chat-composer-stack] [data-queue="notices"] {
+  margin-block-end: 0.571rem;
+  padding-inline: 7px;
+}
+[data-queue="dock"] > [data-queue="notices"] {
+  margin: 0.286rem 0 0.714rem;
+  padding-inline: 0;
+}
+[data-queue="departed"] {
+  padding: 0.571rem 0.714rem 0.643rem;
+  border: 1px solid var(--queue-line);
+  border-radius: 0.714rem;
+  background: var(--queue-tile);
+  font-size: 0.929rem;
+}
+[data-queue="departed"] > [data-queue="line"] {
+  padding-inline: 0;
+}
+[data-queue="departed"] [data-queue="grip"] > svg {
+  inline-size: 1.071rem;
+  block-size: 1.071rem;
+}
+[data-queue="departed"][data-outcome="failed"] [data-queue="grip"] {
+  color: var(--error-foreground);
+}
+[data-queue="departed"] strong {
+  display: block;
+  padding-block: 0.214rem 0.071rem;
+  font-size: 0.893rem;
+  font-weight: 640;
+}
+[data-queue="departed"] p {
+  color: var(--queue-sub);
+  font-size: 0.893rem;
+}
+[data-queue="departed"] [data-queue="files"] {
+  padding-block: 0.214rem 0.286rem;
+}
+[data-queue="unsent"] {
+  margin: 0.429rem 0 0 1.786rem;
+  padding-block-start: 0.286rem;
+  border-block-start: 1px solid var(--queue-line);
+}
+[data-queue="unsent"] > [data-queue="actions"] {
+  gap: 0.286rem;
+  margin-block-start: 0.429rem;
+}
+
+@container queue (width < 40rem) {
+  [data-queue="actions"] [data-queue="word"] {
+    display: none;
+  }
+}
+@container queue (width < 32rem) {
+  [data-lead] > [data-queue="line"] {
+    flex-wrap: wrap;
+  }
+  [data-queue="row"][data-lead] [data-queue="actions"] {
+    flex-basis: 100%;
+    justify-content: flex-end;
+    margin-block-start: -0.357rem;
+  }
+}
+@media (pointer: coarse) {
+  [data-queue="line"] > [data-queue-handle] {
+    margin-inline-end: -10px;
+    padding-inline-end: 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-queue="row"] {
+    transition: none !important;
+  }
+}

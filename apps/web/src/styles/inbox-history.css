@@ -1,0 +1,34 @@
+.cq-mail .cq-history-result,
+.cq-mail .cq-history-cleared {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ib-accent);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.cq-mail :is(.cq-history-result, .cq-history-cleared) svg {
+  flex: none;
+}
+
+.cq-mail .cq-history-result {
+  margin-top: var(--mh-space-lg);
+  align-items: flex-start;
+  padding: var(--mh-space-lg) var(--mh-space-xl);
+  border-radius: 14px;
+  background: var(--ib-tint);
+  border: 1px solid color-mix(in srgb, var(--ib-accent) 18%, var(--ib-tint));
+}
+
+.cq-mail .cq-history-result time {
+  display: block;
+  margin-top: 4px;
+  color: var(--ib-ink);
+}
+
+.cq-mail .cq-history-cleared {
+  gap: 8px;
+  font-weight: 600;
+}

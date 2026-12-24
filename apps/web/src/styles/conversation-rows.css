@@ -1,0 +1,377 @@
+.cq-project-scene {
+  --symbol-mist: #abe0cd;
+  --symbol-mountain: #286755;
+  --symbol-pine: #194e4a;
+  --symbol-snow: #fffcf2;
+  --symbol-peach: #ffbf98;
+  --symbol-clay: #cc734c;
+  --symbol-cream: #fff3db;
+  --symbol-sky: #abdaf4;
+  --symbol-sun: #ffdf78;
+  --symbol-sea: #427fad;
+  --symbol-deep: #245079;
+  border-radius: 30%;
+}
+
+.cq-conversations .cq-thread-tools > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 25px;
+  min-height: 25px;
+  cursor: pointer;
+  border-radius: 6px;
+  color: var(--cq-text);
+  touch-action: manipulation;
+}
+
+.cq-conversations .cq-thread-tools > button:hover {
+  color: var(--cq-ink);
+  background-color: color-mix(in srgb, var(--cq-ink) 8%, transparent);
+}
+
+.cq-conversations .cq-thread-tools > button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+
+.cq-conversations .cq-thread-item {
+  --cq-row-tail: 26px;
+  contain-intrinsic-block-size: auto 36px;
+  padding-block: 0.5px;
+}
+
+.cq-conversations .cq-thread-item[data-double] {
+  contain-intrinsic-block-size: auto 51px;
+}
+
+.cq-conversations .cq-thread-item[data-drawer] {
+  padding-inline-start: 19px;
+  contain-intrinsic-block-size: auto 48px;
+}
+
+.cq-conversations .cq-thread-item[data-drawer]::before,
+.cq-conversations .cq-thread-item[data-drawer]:has(+ .cq-thread-item[data-drawer])::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 14px;
+  border-inline-start: 1px solid var(--cq-line);
+  pointer-events: none;
+}
+
+.cq-conversations .cq-thread-item[data-drawer]::before {
+  inset-block: 0 50%;
+  width: 10px;
+  border-block-end: 1px solid var(--cq-line);
+  border-end-start-radius: 7px;
+}
+
+.cq-conversations .cq-thread-item[data-drawer]:has(+ .cq-thread-item[data-drawer])::after {
+  inset-block: calc(50% - 7px) 0;
+}
+
+/* A row clips whatever it draws outside its own box, so a grouped row reaches up over the list's
+   1px gap to keep the group's connector in one piece. */
+.cq-conversations .cq-thread-item[data-in-group] {
+  --cq-group-inset: 0px;
+  margin-block-start: -1px;
+  padding-block-start: 1.5px;
+  padding-inline-start: calc(20px + var(--cq-group-inset));
+
+  &::before,
+  &:has(+ [data-in-group])::after {
+    content: "";
+    position: absolute;
+    inset-inline-start: calc(12px + var(--cq-group-inset));
+    border-inline-start: 1px solid var(--cq-line);
+    pointer-events: none;
+  }
+  &::before {
+    inset-block: 0 50%;
+    width: 9px;
+    border-block-end: 1px solid var(--cq-line);
+    border-end-start-radius: 7px;
+  }
+  &:has(+ [data-in-group])::after {
+    inset-block: calc(50% - 7px) 0;
+  }
+}
+
+.cq-conversations .cq-library-drawers .cq-thread-item[data-in-group] {
+  --cq-group-inset: 19px;
+}
+
+.cq-conversations .cq-library-drawers .cq-thread-group {
+  padding-inline-start: 19px;
+}
+
+.cq-conversations .cq-thread-row,
+.cq-conversations .cq-thread-result {
+  min-height: 36px;
+  gap: 10px;
+  padding: 7px 10px 7px 11px;
+  border-radius: 11px;
+  font-size: 0.90625rem;
+  font-weight: 455;
+  line-height: 1.28;
+  color: var(--cq-ink);
+  touch-action: pan-y;
+}
+
+.cq-conversations .cq-thread-title {
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+
+.cq-conversations .cq-thread-row:not([aria-busy]) .cq-thread-title {
+  color: var(--cq-ink);
+}
+
+.cq-conversations .cq-thread-item:is([data-current], [data-unread]) .cq-thread-title {
+  font-weight: 650;
+}
+
+.cq-conversations .cq-thread-item:is(:hover, :focus-within, [data-menu]) .cq-thread-row,
+.cq-conversations .cq-thread-result:hover {
+  background: var(--cq-over);
+}
+
+.cq-conversations .cq-thread-item[data-current] .cq-thread-row,
+.cq-conversations .cq-thread-result:is([aria-selected="true"], [aria-current="page"]) {
+  background: var(--cq-active);
+  box-shadow:
+    inset 0 0 0 1px var(--cq-line),
+    0 1px 3px #23231c06,
+    0 4px 10px -6px #27241e1c;
+}
+
+.cq-conversations .cq-thread-item[data-current] .cq-thread-row {
+  padding-block: 9px;
+}
+
+.cq-conversations .cq-thread-item[data-selected] .cq-thread-row {
+  background: color-mix(in srgb, var(--cq-green) 10%, var(--cq-active));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cq-green) 40%, transparent);
+}
+
+.cq-conversations .cq-thread-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.cq-conversations .cq-thread-marker {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 19px;
+  flex: none;
+  color: var(--cq-text);
+}
+
+.cq-conversations .cq-thread-marker > svg:not(.mh-glyph) {
+  stroke-width: 1.65;
+}
+
+.cq-conversations .cq-thread-marker > button {
+  width: 24px;
+  height: 24px;
+  margin: -2.5px -3px;
+  justify-content: center;
+}
+
+.cq-conversations .cq-thread-marker > button svg {
+  width: 15px;
+  height: 15px;
+}
+
+.cq-conversations .cq-thread-flag {
+  fill: #ffcf33;
+  color: var(--cq-ink);
+}
+
+.cq-conversations .cq-thread-box {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  background: var(--cq-active);
+  border: 1px solid var(--cq-line);
+  border-radius: 5px;
+}
+
+.cq-conversations [data-selected] .cq-thread-box {
+  background: var(--cq-green);
+  color: var(--cq-paper);
+  border-color: transparent;
+}
+
+.cq-conversations .cq-thread-copy {
+  gap: 3px;
+}
+
+.cq-conversations .cq-thread-subtitle {
+  color: var(--cq-text);
+  font-size: 0.765625rem;
+  font-weight: 470;
+  line-height: 1.28;
+}
+
+.cq-conversations .cq-thread-subtitle[data-attention] {
+  color: var(--cq-amber);
+  font-weight: 550;
+}
+
+.cq-conversations .cq-thread-end {
+  flex: none;
+  max-width: 37%;
+  font-size: 0.75rem;
+  font-weight: 440;
+  line-height: 1.3;
+  color: var(--cq-text);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.cq-conversations .cq-thread-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  font-weight: 600;
+}
+
+.cq-conversations .cq-thread-wake {
+  text-wrap: balance;
+}
+
+.cq-conversations
+  .cq-thread-status:is(
+    [data-status="approval"],
+    [data-status="input"],
+    [data-status="action"],
+    [data-status="request"]
+  ) {
+  background: color-mix(in srgb, #ffcf33 16%, transparent);
+  color: var(--cq-amber);
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+
+.cq-conversations .cq-thread-item[data-drawer] .cq-thread-row {
+  font-size: 0.875rem;
+  padding: 6px 7px 6px 10px;
+}
+
+.cq-conversations .cq-thread-item[data-drawer] .cq-thread-marker {
+  width: 19px;
+}
+
+.cq-conversations .cq-thread-item[data-drawer] .cq-thread-copy {
+  gap: 2px;
+}
+
+.cq-conversations .cq-thread-tools {
+  display: flex;
+  position: absolute;
+  align-items: center;
+  top: 50%;
+  translate: 0 -50%;
+  inset-inline-end: 6px;
+  pointer-events: none;
+}
+
+.cq-conversations .cq-thread-tools > button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  opacity: 0;
+}
+
+.cq-conversations
+  .cq-thread-item:is(:hover, :has(:focus-visible), [data-menu])
+  .cq-thread-tools
+  > button,
+.cq-conversations .cq-thread-item[data-current] .cq-thread-more {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cq-conversations
+  .cq-thread-item:is(:hover, :has(:focus-visible), [data-menu]):has(
+    .cq-thread-tools > :nth-child(2)
+  ) {
+  --cq-row-tail: 52px;
+}
+
+.cq-conversations
+  .cq-thread-item:is(:hover, :has(:focus-visible), [data-menu]):has(
+    .cq-thread-tools > :nth-child(3)
+  ) {
+  --cq-row-tail: 78px;
+}
+
+.cq-conversations
+  .cq-thread-item:is(:hover, :has(:focus-visible), [data-menu]):has(
+    .cq-thread-tools > :nth-child(4)
+  ) {
+  --cq-row-tail: 104px;
+}
+
+.cq-conversations
+  .cq-thread-item:is(:hover, :has(:focus-visible), [data-menu], [data-current]):has(
+    .cq-thread-tools
+  )
+  .cq-thread-row {
+  padding-inline-end: calc(12px + var(--cq-row-tail));
+}
+
+.cq-conversations
+  .cq-thread-item:is(:hover, :has(:focus-visible), [data-menu], [data-current]):has(
+    .cq-thread-tools
+  )
+  .cq-thread-end:not([data-important]) {
+  display: none;
+}
+
+@media (max-height: 819px) {
+  .cq-conversations .cq-thread-row {
+    min-height: 34px;
+  }
+}
+
+@media (pointer: coarse) {
+  .cq-conversations .cq-thread-item .cq-thread-row {
+    min-height: 46px;
+  }
+  .cq-conversations .cq-thread-item:has(.cq-thread-tools) .cq-thread-row {
+    padding-inline-end: 48px;
+  }
+  .cq-conversations .cq-thread-tools .cq-thread-more {
+    width: 40px;
+    height: 44px;
+    pointer-events: auto;
+    opacity: 1;
+  }
+  .cq-conversations
+    .cq-thread-item:not(:has(:focus-visible), [data-menu])
+    .cq-thread-tools
+    > button:not(.cq-thread-more) {
+    pointer-events: none;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cq-conversations .cq-thread-row,
+  .cq-conversations .cq-thread-tools > button {
+    transition:
+      background-color 0.15s,
+      color 0.15s,
+      opacity 0.15s,
+      box-shadow 0.2s;
+  }
+}

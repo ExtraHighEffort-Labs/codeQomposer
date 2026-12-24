@@ -1,0 +1,301 @@
+/* General, conversations, composer, diffs, maintenance, archive, labs and About. */
+@layer components {
+  /* A menu choice with a line on what it does. */
+  .mh-set-general-choice {
+    display: grid;
+    gap: 1px;
+    max-width: 19rem;
+    padding-block: 2px;
+  }
+  .mh-set-general-choice > span:last-child {
+    font-size: 0.75rem;
+    line-height: 1.4;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+
+  /* A field with its unit, and what is wrong with it underneath. */
+  .mh-set-general-field {
+    display: grid;
+    justify-items: start;
+    gap: 4px;
+    min-width: 0;
+  }
+  .mh-set-general-unit {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8125rem;
+    color: var(--contrast-secondary-label);
+  }
+  .mh-set-general-problem {
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--bad);
+  }
+  @container settings-row (min-width: 32rem) {
+    .mh-set-general-field {
+      justify-items: end;
+    }
+    .mh-set-general-field > .mh-set-general-problem {
+      text-align: end;
+    }
+  }
+
+  /* Additions and deletions in the chosen colors, written the way change counts are. */
+  .mh-set-general-sample {
+    display: inline-flex;
+    flex: none;
+    gap: 5px;
+    font-size: 0.78125rem;
+    font-weight: 550;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Snooze options: one line each, the same columns on every line. */
+  .mh-set-general-snooze {
+    margin-top: var(--mh-space-md);
+  }
+  .mh-set-general-snooze-row {
+    display: grid;
+    grid-template-columns: 8.5rem 8rem 7rem minmax(0, 1fr) auto;
+    grid-template-areas: "when value unit now remove" "note note note note note";
+    align-items: center;
+    column-gap: 12px;
+    padding-block: var(--mh-space-xs);
+    border-top: 1px solid var(--mh-line);
+  }
+  .mh-set-general-snooze-row > * {
+    min-width: 0;
+  }
+  .mh-set-general-snooze-when {
+    display: flex;
+    grid-area: when;
+    margin-inline-start: -10px;
+  }
+  .mh-set-general-snooze-value {
+    grid-area: value;
+  }
+  .mh-set-general-snooze-unit {
+    display: flex;
+    grid-area: unit;
+    margin-inline-start: -8px;
+  }
+  .mh-set-general-snooze-now {
+    display: flex;
+    flex-wrap: wrap;
+    grid-area: now;
+    justify-content: flex-end;
+    gap: 0 8px;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-general-snooze-now > b {
+    font-weight: 450;
+    color: var(--contrast-foreground);
+  }
+  .mh-set-general-snooze-remove {
+    display: flex;
+    grid-area: remove;
+    margin-inline-end: -6px;
+  }
+  .mh-set-general-snooze-note {
+    grid-area: note;
+    padding-top: 4px;
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-general-snooze-note[data-tone="bad"] {
+    color: var(--bad);
+  }
+  .mh-set-general-snooze-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    padding-top: var(--mh-space-md);
+    border-top: 1px solid var(--mh-line);
+    font-size: 0.78125rem;
+    line-height: 1.5;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-general-snooze-foot > p {
+    flex: 1 1 18rem;
+    min-width: 0;
+    text-wrap: pretty;
+  }
+  @container settings-row (max-width: 39.99rem) {
+    .mh-set-general-snooze-row {
+      grid-template-columns: 8rem minmax(0, 1fr) auto;
+      grid-template-areas: "when when remove" "value unit unit" "now now now" "note note note";
+      row-gap: 4px;
+      padding-block: var(--mh-space-sm);
+    }
+    .mh-set-general-snooze-now {
+      justify-content: flex-start;
+    }
+  }
+  @container settings-row (max-width: 31.99rem) {
+    .mh-set-general-snooze-when {
+      margin-inline-start: 0;
+    }
+    .mh-set-general-snooze-unit {
+      margin-inline-start: 2px;
+    }
+  }
+
+  /* About: what this is, then which build of it. */
+  .mh-set-general-build {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--mh-space-lg) var(--mh-space-xl);
+    padding-block: 14px;
+  }
+  .mh-set-general-build > div {
+    flex: 1 1 14rem;
+    min-width: 0;
+  }
+  .mh-set-general-build-name {
+    font-size: 1.25rem;
+    line-height: 1.3;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .mh-set-general-build-fact {
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    color: var(--contrast-muted-foreground);
+  }
+
+  /* A file shown before it is saved. */
+  .mh-set-general-file {
+    max-height: 18rem;
+    margin-block: var(--mh-space-md);
+    padding: var(--mh-space-sm) var(--mh-space-md);
+    overflow: auto;
+    border-radius: 8px;
+    background: var(--mh-sunken);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 400;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .mh-set-general-file:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .mh-set-general-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-bottom: var(--mh-space-sm);
+  }
+
+  /* Privacy: what stays, what is sent, and to whom. */
+  .mh-set-general-privacy-box {
+    container: privacy / inline-size;
+    min-width: 0;
+  }
+  .mh-set-general-privacy {
+    display: grid;
+    grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
+    gap: var(--mh-space-md) var(--mh-space-3xl);
+    padding-block: var(--mh-space-lg);
+    font-size: 0.8125rem;
+    line-height: 1.55;
+  }
+  .mh-set-general-privacy dt {
+    font-weight: 550;
+  }
+  .mh-set-general-privacy dd {
+    max-width: 64ch;
+    min-width: 0;
+    text-wrap: pretty;
+    color: var(--contrast-muted-foreground);
+  }
+  .mh-set-general-privacy dd > p + p {
+    margin-top: 8px;
+  }
+  .mh-set-general-privacy code {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+    overflow-wrap: anywhere;
+  }
+  @container privacy (max-width: 34rem) {
+    .mh-set-general-privacy {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+      font-size: 0.78125rem;
+    }
+    .mh-set-general-privacy dd {
+      margin-bottom: var(--mh-space-sm);
+    }
+  }
+
+  /* Archive and database space: the actions drop under the name when there is no room beside it. */
+  .mh-set-general-wrap {
+    flex-wrap: wrap;
+    gap: 6px 16px;
+  }
+  .mh-set-general-wrap > .mh-set-item-body {
+    flex: 1 1 16rem;
+    gap: 1px;
+  }
+  .mh-set-general-wrap .mh-set-item-title {
+    overflow-wrap: anywhere;
+  }
+  .mh-set-general-count {
+    font-size: 0.78125rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--contrast-secondary-label);
+  }
+
+  /* Licenses: a long list, so lines out of sight are not laid out. */
+  .mh-set-general-license {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 44px;
+  }
+  .mh-set-general-license > .mh-set-item {
+    flex: 1;
+  }
+  .mh-set-general-license-arrow {
+    width: 14px;
+    height: 14px;
+    color: var(--contrast-icon-muted);
+    transition: rotate var(--motion-turn) var(--ease-out);
+  }
+  [data-panel-open] > .mh-set-general-license-arrow {
+    rotate: 90deg;
+  }
+  .mh-set-general-license-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+  }
+  .mh-set-general-license-text {
+    max-width: 76ch;
+    margin: 2px 0 var(--mh-space-lg) 26px;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--contrast-muted-foreground);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mh-set-general-license-arrow {
+      transition: none;
+    }
+  }
+}
