@@ -40,7 +40,7 @@ replace your organization's software policy.
 
 Quit any running copy and run Setup as your normal Windows user. Review the folder, space and
 shortcuts before choosing **Install**. The default folder is
-`%LOCALAPPDATA%\Programs\myharness-preview`. Upgrades keep the existing folder. Open
+`%LOCALAPPDATA%\Programs\codeQomposer`. Upgrades keep the existing folder. Open
 **Start → codeQomposer** if you kept the Start shortcut, or run **myHarness Preview.exe**
 in that folder.
 
@@ -84,12 +84,12 @@ before reloading.
 
 | What                             | Where                                                    |
 | -------------------------------- | -------------------------------------------------------- |
-| The application                  | `%LOCALAPPDATA%\Programs\myharness-preview`              |
+| The application                  | `%LOCALAPPDATA%\Programs\codeQomposer`                   |
 | Conversations and settings       | `%USERPROFILE%\.myharness-preview`                       |
 | Window state and browser storage | `%APPDATA%\myharness-preview`                            |
 | Your repositories                | Where they already are; codeQomposer opens them in place |
 
-codeQomposer used to be called myHarness. The folders above, the executable `myHarness Preview.exe`,
+codeQomposer used to be called myHarness. Its data folders above, the executable `myHarness Preview.exe`,
 the app identifier `com.myharness.preview` and the `myharness-preview://` and `myharness://` links
 keep that name; do not delete them as leftovers. Task Manager and Windows firewall prompts show
 **myHarness Preview** too. Setup registers `myharness://` for your Windows user, so a thread link that
