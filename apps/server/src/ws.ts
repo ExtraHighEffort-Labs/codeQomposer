@@ -3733,6 +3733,8 @@ const layerWsRpc = (
           [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
+          [ORCHESTRATION_V2_WS_METHODS.stopToolCall]: (input) =>
+            threadManagement.stopToolCall(input),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
             threadManagement.forceStopThread(input),
           [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>

@@ -7,7 +7,7 @@ The Welcome page runs on a fresh local installation to help you verify an agent,
 
 ## Agents
 
-Claude Code, Codex, and Antigravity are always listed first. Other agents on the computer follow (ready ones on top), then **Add more agents** for everything else.
+Claude Code, Codex, DeepSeek Harness, ZCode, and Antigravity are always listed first. Other agents on the computer follow (ready ones on top), then **Add more agents** for everything else.
 
 **Set up** opens one agent and walks you through numbered steps. Only one agent is open at a time.
 
@@ -18,8 +18,9 @@ Claude Code, Codex, and Antigravity are always listed first. Other agents on the
 Codex on another device shows a code instead: copy it, then enter it on the page that **Open** shows. **Other ways to sign in** lists other methods, such as an API key, and a terminal. **Cancel** stops the agent's install or sign-in.
 
 - **Codex**: **Set up** first offers **Continue with ChatGPT** or your Codex CLI (**Install Codex CLI**, or **Use existing CLI** when it is installed).
+- **DeepSeek Harness and ZCode**: codeQomposer downloads these itself. Each row says what gets installed and how big it is, and **Set up** turns the agent on, installs it and signs in. See [DeepSeek Harness](./providers-deepseek.md) and [ZCode](./providers-zcode.md).
 - **Turn on**: Enables a disabled provider and checks its install and sign-in status.
-- **Set up all**: Installs every listed agent that is not ready at the same time, then opens them one by one. When one is ready, the next one opens.
+- **Set up all**: Installs every listed agent that is not ready at the same time, then opens them one by one. When one is ready, the next one opens. DeepSeek Harness and ZCode join only once they are installed.
 - **Older servers**: When the computer cannot install or sign in for you, the step opens a terminal with the command typed in.
 - **Outdated or other agents**: **Update** or selecting the agent opens its page in **Settings → Providers & models**. **Browse** opens the ACP Registry.
 - **From a chat**: When an agent is not installed or not signed in, its banner offers **Set up**, which opens this page with that agent's setup started.

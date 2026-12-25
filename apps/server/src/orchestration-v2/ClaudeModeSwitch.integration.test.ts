@@ -374,6 +374,7 @@ it.effect("keeps the plan process when a person switches the thread to build", (
       assert.deepEqual(agent.counts(), SWITCHED);
       assert.isUndefined(planned.interactionModeSource);
       assert.equal(built.interactionModeSource, "client_command");
+      assert.isTrue(planned.sentByPerson);
       assert.equal(
         built.providerThread.nativeThreadRef?.nativeId,
         planned.providerThread.nativeThreadRef?.nativeId,
@@ -448,6 +449,7 @@ it.effect.each([
       );
       assert.deepEqual(agent.counts(), REPLACED);
       assert.isUndefined(automatic.interactionModeSource);
+      assert.isUndefined(automatic.sentByPerson);
       // The toggle was used up, so the person's next message carries no source either.
       const next = yield* h.turn(h.send("message:next", "Build it."));
       assert.isUndefined(next.interactionModeSource);
@@ -484,6 +486,7 @@ it.effect("replaces the process for a steer the server queued again", () =>
       assert.equal(requeued.message.creationSource, "web");
       assert.deepEqual(agent.counts(), REPLACED);
       assert.isUndefined(requeued.interactionModeSource);
+      assert.isUndefined(requeued.sentByPerson);
       const next = yield* h.turn(h.send("message:next", "Carry on."));
       assert.isUndefined(next.interactionModeSource);
       assert.deepEqual(agent.counts(), { ...REPLACED, prompts: [1, 2] });

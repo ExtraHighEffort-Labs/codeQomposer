@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import type * as V2 from "./_generated/schema.gen.ts";
+import * as V1 from "./_generated/schema-v1.gen.ts";
 
 type Meta = AcpMeta | null;
 type AcpMeta = NonNullable<V2.InitializeRequest["_meta"]>;
@@ -101,8 +102,9 @@ export type AgentCapabilities = {
     readonly close?: Meta;
     readonly delete?: Meta;
     readonly additionalDirectories?: Meta;
+    readonly title?: Meta;
   };
-  readonly auth?: { readonly logout?: Meta };
+  readonly auth?: { readonly logout?: Meta; readonly status?: Meta };
   readonly providers?: Meta;
   readonly _meta?: Meta;
 };
@@ -134,6 +136,10 @@ export type InitializeResponse = {
   readonly agentInfo?: V2.Implementation | null;
   readonly _meta?: Meta;
 };
+
+// Unstable and newer than the v2 schema release we generate from; both generations use these shapes.
+export const AuthStatusResponse = V1.AuthStatusResponse;
+export type AuthStatusResponse = V1.AuthStatusResponse;
 
 export type AuthenticateRequest = V2.LoginAuthRequest;
 export type AuthenticateResponse = V2.LoginAuthResponse;
@@ -244,6 +250,11 @@ export interface SetSessionModeResponse {
 export type PromptRequest = Omit<V2.PromptRequest, "prompt"> & {
   readonly prompt: ReadonlyArray<ContentBlock>;
 };
+/** What an ACP v2 agent answers `session/prompt` with once it took the message. */
+export interface PromptAccepted {
+  readonly messageId?: string;
+  readonly _meta?: Meta;
+}
 export interface PromptResponse {
   readonly stopReason: StopReason;
   readonly usage?: V2.Usage | null;
@@ -273,6 +284,9 @@ export type ToolCallContent =
       readonly raw: unknown;
     };
 
+/** What a running tool call or terminal takes. `null`, or no `cancel`, withdraws it. */
+export type WorkCapabilities = { readonly cancel?: Schema.Json | null };
+
 export interface ToolCallUpdate {
   readonly toolCallId: string;
   readonly name?: string | null;
@@ -283,6 +297,7 @@ export interface ToolCallUpdate {
   readonly locations?: ReadonlyArray<ToolCallLocation> | null;
   readonly rawInput?: unknown;
   readonly rawOutput?: unknown;
+  readonly capabilities?: WorkCapabilities | null;
   readonly _meta?: Meta;
 }
 
@@ -337,7 +352,9 @@ export type SessionUpdate =
       readonly background?: ReadonlyArray<BackgroundWork> | null;
       readonly _meta?: Meta;
     }
-  | Extract<V2.SessionUpdate, { readonly sessionUpdate: "terminal_update" }>
+  | (Extract<V2.SessionUpdate, { readonly sessionUpdate: "terminal_update" }> & {
+      readonly capabilities?: WorkCapabilities | null;
+    })
   | Extract<V2.SessionUpdate, { readonly sessionUpdate: "terminal_output_chunk" }>
   | Extract<V2.SessionUpdate, { readonly sessionUpdate: "plan_update" }>
   | Extract<V2.SessionUpdate, { readonly sessionUpdate: "plan_removed" }>

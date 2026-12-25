@@ -11,6 +11,7 @@ import {
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
+  canStopNativeSubagent,
   isOrchestrationV2WorkActive,
   PROVIDER_DISPLAY_NAMES,
   type OrchestrationV2Subagent,
@@ -147,13 +148,7 @@ export function canStopLiveAgent(child: OrchestrationV2Subagent) {
     !isOrchestrationV2WorkActive(child.status)
   )
     return false;
-  return (
-    child.origin === "app_owned" ||
-    (child.driver === "claudeAgent" &&
-      child.runId !== null &&
-      child.nativeTaskRef?.strength === "strong" &&
-      child.nativeTaskRef.nativeId !== null)
-  );
+  return child.origin === "app_owned" || canStopNativeSubagent(child);
 }
 
 export function liveRunAgents(

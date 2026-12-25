@@ -54,6 +54,7 @@ import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
+import { StopToolCallButton, useStoppableToolCall } from "./StopToolCallButton";
 import {
   ChevronDownIcon,
   CircleAlertIcon,
@@ -426,6 +427,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const gt = useGT();
   const m = useMessages();
   const liveRunId = use(TimelineLiveRunCtx);
+  const stoppable = useStoppableToolCall(workEntry.projectedItem);
   const { threadRef, onImageExpand, timestampFormat } = ctx;
   const { retryableWorkspacePreparationRunIds, onRetryWorkspacePreparation } = ctx;
   const threadTarget = useThreadReadTarget(
@@ -949,9 +951,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         </div>
       }
       beside={
-        threadNames.unnamed.length === 0
-          ? undefined
-          : threadNames.unnamed.map((reference) => (
+        threadNames.unnamed.length === 0 && stoppable === null ? undefined : (
+          <>
+            {threadNames.unnamed.map((reference) => (
               <span
                 key={`${reference.environmentId ?? ""}:${reference.threadId}`}
                 className="flex max-w-full min-w-0"
@@ -960,7 +962,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   ? answeredBy(reference)
                   : threadLink(reference)}
               </span>
-            ))
+            ))}
+            {stoppable ? (
+              <StopToolCallButton environmentId={ctx.activeThreadEnvironmentId} row={stoppable} />
+            ) : null}
+          </>
+        )
       }
       trailing={
         <>

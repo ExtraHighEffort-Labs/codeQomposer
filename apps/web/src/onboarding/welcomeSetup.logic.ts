@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 
 import { readCodexSetupMode } from "../components/settings/CodexSetupSection.logic";
+import { providerSetupGuide } from "./providerSetupGuide";
 import { isBrokenVersion, turnedOnInstance, welcomeAgentState } from "./welcomePage.logic";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
@@ -18,7 +19,7 @@ const INSTALL_RUNNING = new Set<ProviderInstallState["phase"]>([
   "extracting",
   "verifying",
 ]);
-const REPORTS_SIGNED_OUT = new Set<string>(["claudeAgent", "codex"]);
+const REPORTS_SIGNED_OUT = new Set<string>(["claudeAgent", "codex", "deepseekHarness", "zcode"]);
 const AUTH_RUNNING = new Set<ProviderAuthState["phase"]>(["starting", "waiting", "verifying"]);
 
 export const isInstallRunning = (state: ProviderInstallState | null | undefined) =>
@@ -80,6 +81,14 @@ export function welcomeSetupStep(
   return "done";
 }
 
+/**
+ * Whether Set up all includes an agent. One that installs whole programs of its own, not one
+ * command line tool, joins only once it is installed, so its download is always asked for by name.
+ */
+export const joinsSetUpAll = (provider: ServerProvider, step: WelcomeSetupStep) =>
+  (step === "turnOn" || step === "install" || step === "signIn") &&
+  (provider.installed || providerSetupGuide(provider.driver) === null);
+
 /** The instance Set up saves: turned on, and out of ChatGPT account mode unless policy holds it. */
 export function setUpInstance(
   instance: ProviderInstanceConfig,
@@ -137,6 +146,8 @@ export type AgentSetupStep =
       readonly status: "idle" | "starting" | "verifying" | "failed" | "stopped";
       readonly message: string | null;
     }
+  // A sign-in that goes on in another program on the server's computer, with nothing to do here.
+  | { readonly kind: "waiting"; readonly message: string | null }
   // A vendor page the user opens.
   | { readonly kind: "openPage"; readonly url: string; readonly host: string | null }
   | {
@@ -151,6 +162,8 @@ export type AgentSetupStep =
             readonly fields: CredentialFields;
           };
     }
+  // The address the vendor's page ended on, for a browser that can't reach the server's localhost.
+  | { readonly kind: "pasteAddress" }
   | { readonly kind: "copyCode"; readonly code: string }
   | { readonly kind: "enterCode"; readonly url: string; readonly host: string | null }
   | {
@@ -213,9 +226,11 @@ function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupSt
   switch (interaction?.type) {
     case "browser": {
       const host = signInHost(interaction.url);
-      const awaitsCode = interaction.acceptsCallback === true;
       const open = { kind: "openPage", url: interaction.url, host } as const;
-      return awaitsCode ? [open, { kind: "pasteCode", host, via: { type: "complete" } }] : [open];
+      if (interaction.acceptsCallback !== true) return [open];
+      return interaction.callbackKind === "url"
+        ? [open, { kind: "pasteAddress" }]
+        : [open, { kind: "pasteCode", host, via: { type: "complete" } }];
     }
     case "deviceCode":
       return [
@@ -239,6 +254,7 @@ function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupSt
     case "terminal":
       return [{ kind: "terminalSignIn" }];
     default:
+      if (auth.phase === "waiting") return [{ kind: "waiting", message: auth.message }];
       return [
         {
           kind: "signIn",

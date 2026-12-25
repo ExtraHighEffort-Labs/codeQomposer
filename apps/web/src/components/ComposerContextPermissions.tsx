@@ -4,6 +4,7 @@ import { use } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { shortcutLabelForCommand } from "../keybindings";
+import { useEnvironmentProvidersIgnoringCheckedAt } from "../state/environments";
 import { useManagedPolicy } from "../state/managedPolicy";
 import {
   RuntimeModeLimitsTargetContext,
@@ -49,12 +50,21 @@ export function ComposerContextPermissions(props: {
     props.runtimeMode,
     props.supportedRuntimeModes,
   );
+  const providers = useEnvironmentProvidersIgnoringCheckedAt();
+  // A multi-model send names no provider, so it keeps the shared descriptions.
+  const provider =
+    props.environmentId === null
+      ? undefined
+      : providers
+          .get(props.environmentId)
+          ?.find(({ instanceId }) => instanceId === props.instanceId);
   const limitsFor = runtimeModeLimitsTarget(props.environmentId, props.instanceId, props.cwd);
   const options = resolveRuntimeModeOptions(
     modes,
     useManagedPolicy(props.environmentId),
     messages,
     useProviderRuntimeModeLimits(limitsFor),
+    provider?.runtimeModeDescriptions,
   );
   const composerMenuProps = useComposerMenuProps();
   const [open, setOpen] = useComposerMenuState(use(HiddenThreadContext));

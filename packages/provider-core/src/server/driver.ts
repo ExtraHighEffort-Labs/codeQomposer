@@ -20,6 +20,7 @@ import type * as Stream from "effect/Stream";
 import type * as ProviderAdapter from "./ProviderAdapter.ts";
 import type { ProviderAuthController } from "./auth.ts";
 import type { ProviderDriverError } from "./errors.ts";
+import type { ProviderInstallationController } from "./installation.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import type { ProviderUsageReader } from "./usage.ts";
@@ -80,6 +81,8 @@ export interface ProviderInstance {
   /** Its text generation can investigate a checkout read-only, which review guides need. */
   readonly investigatesCheckout?: boolean;
   readonly auth?: ProviderAuthController;
+  /** Shared by the driver's instances. Leave out where codeQomposer cannot install this provider. */
+  readonly installation?: ProviderInstallationController;
   /** When the login's allowance is narrower than the session credential binding. */
   readonly usageLimitKey?: string;
   readonly acpSessionManagement?: {

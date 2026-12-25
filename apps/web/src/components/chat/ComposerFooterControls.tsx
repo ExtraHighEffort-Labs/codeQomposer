@@ -1,5 +1,6 @@
 import {
   type ModelSelection,
+  PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ProviderInstanceId,
   RuntimeMode,
@@ -103,7 +104,7 @@ function providerModeNoteText(
     case "antigravity-full-access":
       return gt`Antigravity can still send its own approval requests.`;
     case "supervised-and-full-access-only":
-      return gt`${{ provider: details.driver === "muse" ? "Muse Code" : "Kiro" }} offers only Supervised and Full access.`;
+      return gt`${{ provider: (details.driver && PROVIDER_DISPLAY_NAMES[details.driver]) ?? details.providerName ?? gt`This provider` }} offers only Supervised and Full access.`;
     case "kiro-supervised":
       return gt`Kiro also asks you to review a turn's file changes.`;
     case "fx-auto":

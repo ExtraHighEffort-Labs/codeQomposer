@@ -24,6 +24,13 @@ export function UsageAccessReads({ driver }: { readonly driver: ProviderDriverKi
       return (
         <T>Asks Grok Build for your account's usage, using the API key you gave codeQomposer.</T>
       );
+    case "zcode":
+      return (
+        <T>
+          Uses the ZCode Desktop sign-in to ask Z.ai how much of your plan is left. No session
+          history is read, and asking does not use your plan.
+        </T>
+      );
     default:
       return <T>Reads its session history.</T>;
   }

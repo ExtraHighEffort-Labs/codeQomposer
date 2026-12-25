@@ -469,3 +469,42 @@ it.effect("profile import stops owned sessions and gates access until credential
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect("waiting for another program takes back what was asked for before", () =>
+  Effect.gen(function* () {
+    const elsewhere = yield* Deferred.make<void>();
+    const controller = yield* ProviderAuthFlow.make({
+      instanceId,
+      credentialBinding: { owner: "provider", key: "other-program" },
+      methods: Effect.succeed([method]),
+      authenticate: (_, context) =>
+        Effect.gen(function* () {
+          yield* context.setInteraction(
+            { type: "browser", id: "consent", url: "https://example.com", requiresConsent: true },
+            () => Effect.void,
+          );
+          yield* context.waiting("Sign in in the other program.");
+          yield* Deferred.await(elsewhere);
+        }),
+      logout: Effect.void,
+    });
+    const reach = (matches: (state: ProviderAuthState) => boolean) =>
+      controller
+        .subscribe("owner")
+        .pipe(Stream.filter(matches), Stream.runHead, Effect.map(Option.getOrThrow));
+    const { flowId } = yield* controller.start("owner");
+    const waiting = yield* reach((state) => state.message === "Sign in in the other program.");
+    assert.strictEqual(waiting.phase, "waiting");
+    assert.isNull(waiting.interaction);
+    assert.isNull(waiting.authorizationUrl);
+    const late = yield* controller.respond!("owner", {
+      instanceId,
+      flowId: flowId!,
+      interactionId: "consent",
+      response: { type: "browser", action: "accept" },
+    }).pipe(Effect.result);
+    assert.strictEqual(late._tag, "Failure");
+    yield* Deferred.succeed(elsewhere, undefined);
+    yield* reach((state) => state.phase === "succeeded");
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

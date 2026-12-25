@@ -1,6 +1,7 @@
 import { ConversationLayoutContext } from "./conversationLayoutContext";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
+import { providerRuntimeModeDescription } from "@t3tools/client-runtime/contract-labels";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
@@ -13,6 +14,7 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 import { isPreviewFocused } from "../../lib/previewFocus";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
+  draftRuntimeModeDescriptions,
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
   resolveCompatibleRuntimeMode,
@@ -1421,11 +1423,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   // Modes above an administrator's ceiling, or that the provider cannot run in this folder,
   // stay listed, disabled with the reason.
+  const runtimeModeDescriptions = draftRuntimeModeDescriptions(
+    selectedProviderEntry?.instanceId,
+    multipleModelSelections,
+    providerStatuses,
+  );
   const compatibleRuntimeModeOptions = resolveRuntimeModeOptions(
     compatibleRuntimeModes,
     managedPolicy,
     m,
     runtimeModeLimits,
+    runtimeModeDescriptions,
   );
   // A thread or draft already above the ceiling would be refused; offer the broadest mode left.
   const runtimeModeCeilingDenial =
@@ -5174,6 +5182,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     },
   );
+  const nextActionRuntimeMode = runtimeModeCeilingFallback ?? compatibleRuntimeMode;
   const nextActionModel = selectedProviderModels.find((model) => model.slug === selectedModel);
   const nextActionModelName = nextActionModel
     ? getDisplayModelName(nextActionModel, { preferShortName: true })
@@ -5230,7 +5239,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerNextAction
         agent={selectedProviderEntry?.displayName ?? null}
         model={nextActionModelName}
-        runtimeMode={runtimeModeCeilingFallback ?? compatibleRuntimeMode}
+        runtimeMode={nextActionRuntimeMode}
+        permissions={providerRuntimeModeDescription(runtimeModeDescriptions, nextActionRuntimeMode)}
         working={(phase === "running" || phase === "connecting") && !draftRunsLocally}
         // A running turn that cannot take steering input queues the message instead.
         followUp={canSteer ? followUpBehavior : "queue"}

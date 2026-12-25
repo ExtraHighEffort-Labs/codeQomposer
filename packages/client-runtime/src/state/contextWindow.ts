@@ -52,8 +52,10 @@ const TURN_COUNT_DRIVERS: ReadonlySet<string> = new Set([
   "acpRegistry",
   "antigravity",
   "cursor",
+  "deepseekHarness",
   "fx",
   "kiro",
+  "zcode",
 ]);
 
 /** The latest turn's measured speeds and why one is missing, or null when nothing timed it. */

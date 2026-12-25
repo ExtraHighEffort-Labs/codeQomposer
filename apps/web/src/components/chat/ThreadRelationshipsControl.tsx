@@ -33,6 +33,7 @@ import {
   resolveLatestMergeBackRun,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
+  canStopNativeSubagent,
   isProviderNativeSubagentThread,
   NodeId,
   type EnvironmentId,
@@ -639,8 +640,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           ...byId.get(subagent.id)!,
           id: subagent.id,
           threadId: subagent.threadId,
-          runId: subagent.runId,
-          nativeTaskRef: subagent.nativeTaskRef,
+          canStopNative: canStopNativeSubagent(subagent),
           nativeStatus: subagent.status,
           parked: subagent.status === "idle" && subagent.parked === true,
           driver: subagent.driver,
@@ -966,12 +966,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     const canStop =
       agent &&
       (agent.origin === "app_owned" ||
-        (agent.origin === "provider_native" &&
-          agent.driver === "claudeAgent" &&
-          agent.runId != null &&
-          agent.nativeTaskRef?.strength === "strong" &&
-          agent.nativeTaskRef.nativeId !== null &&
-          ["pending", "running", "waiting"].includes(agent.nativeStatus))) &&
+        (agent.canStopNative && ["pending", "running", "waiting"].includes(agent.nativeStatus))) &&
       agent.startedAt &&
       ["pending", "running", "waiting"].includes(agent.status);
     const threadTitle = relationshipThreadTitle({

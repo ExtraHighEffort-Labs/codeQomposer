@@ -85,7 +85,7 @@ body:
     attributes:
       label: Version or commit
       description: Release version, commit SHA, or branch name if known.
-      placeholder: 0.0.034b (0.0.34-myharness-b)
+      placeholder: 0.0.034c (0.0.34-myharness-c)
 
   - type: input
     id: environment

@@ -277,6 +277,66 @@ describe("EnvironmentProviderSettings routing", () => {
     await expect.element(page.getByText("ChatGPT Pro", { exact: true })).toBeVisible();
   });
 
+  it("says what a provider can do, who is billed, and lists its sessions", async () => {
+    await setup();
+    const driver = ProviderDriverKind.make("deepseekHarness");
+    const instanceId = ProviderInstanceId.make("deepseekHarness");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [instanceId]: { driver, enabled: true } },
+    };
+    const { versionAdvisory: _advisory, ...ready } = provider();
+    await setProviders([
+      {
+        ...ready,
+        instanceId,
+        driver,
+        setup: { canInstall: true, canAuthenticate: true },
+        nativeSessions: { canList: true, canLoad: true, canResume: true },
+        featureSupport: [
+          { id: "chat", label: "Chat", status: "available" },
+          { id: "plan", label: "Plans", status: "available" },
+          { id: "team", label: "Teamwork", status: "available", detail: "Uses your plan." },
+          { id: "titles", label: "Titles", status: "unavailable", detail: "It cannot write them." },
+        ],
+      },
+    ]);
+    await using _screen = await render(panel({ targetInstanceId: instanceId }));
+
+    await expect.element(page.getByText(/Chat · Plans/)).toBeVisible();
+    await expect.element(page.getByText(/Uses your plan\./)).toBeVisible();
+    await expect.element(page.getByText(/It cannot write them\./)).toBeVisible();
+    await expect.element(page.getByRole("tab", { name: "Sessions" })).toBeVisible();
+    await expect
+      .element(page.getByText(/Conversations use your DeepSeek account\. API keys are not used\./))
+      .toBeVisible();
+    const allowKeys = page.getByRole("switch", { name: "Allow API key billing" });
+    await expect.element(allowKeys).toBeVisible();
+    await act(async () => (allowKeys.element() as HTMLElement).click());
+    expect(state.mutateProviderInstance.mock.calls[0]![0].instance.config).toEqual({
+      allowApiKeyBilling: true,
+    });
+  });
+
+  it("lets usage access be taken back from a provider that only reads limits", async () => {
+    await setup();
+    const driver = ProviderDriverKind.make("zcode");
+    const instanceId = ProviderInstanceId.make("zcode");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [instanceId]: { driver, enabled: true, usageAccess: "allowed" } },
+    };
+    await setProviders([{ ...provider(), instanceId, driver }]);
+    await using _screen = await render(panel({ targetInstanceId: instanceId }));
+
+    await expect
+      .element(page.getByText(/to ask Z\.ai how much of your plan is left/))
+      .toBeVisible();
+    const access = page.getByRole("switch", { name: /^Usage access for/ });
+    await act(async () => (access.element() as HTMLElement).click());
+    expect(state.mutateProviderInstance.mock.calls[0]![0].instance.usageAccess).toBe("denied");
+  });
+
   it("opens the selected OpenCode account's Go key from another tab without editing it", async () => {
     await setup();
     const driver = ProviderDriverKind.make("opencode");

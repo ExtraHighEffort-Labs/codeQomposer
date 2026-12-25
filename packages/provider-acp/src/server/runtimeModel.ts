@@ -32,6 +32,10 @@ export interface AcpToolCallState {
   readonly kind?: string;
   readonly title?: string;
   readonly status?: "pending" | "inProgress" | "requiresAction" | "completed" | "failed";
+  /** The agent ended the call as cancelled; `status` is then `failed`. */
+  readonly cancelled?: true;
+  /** The agent takes `tool_call/cancel` for this call alone. */
+  readonly cancellable?: boolean;
   readonly command?: string;
   readonly detail?: string;
   readonly data: Record<string, unknown>;
@@ -51,6 +55,8 @@ export interface AcpAgentTerminalState {
   /** UTF-8 byte length of `output`, so appending a chunk never re-encodes the buffer. */
   readonly outputBytes: number;
   readonly exitStatus?: EffectAcpSchema.TerminalExitStatus;
+  /** The agent takes `terminal/cancel` for this terminal alone. */
+  readonly cancellable?: boolean;
   readonly pendingOutputBytes?: Uint8Array;
 }
 
@@ -203,6 +209,9 @@ export function applyAcpAgentTerminalUpdate(
       ...appendTerminalOutput(next.output, next.outputBytes, pendingText),
       exitStatus: update.exitStatus,
     };
+  }
+  if (update.capabilities !== undefined) {
+    next = { ...next, cancellable: update.capabilities?.cancel != null };
   }
   return next;
 }
@@ -737,6 +746,7 @@ function makeToolCallState(
     readonly rawOutput?: unknown;
     readonly content?: ReadonlyArray<EffectAcpSchema.ToolCallContent> | null | undefined;
     readonly locations?: ReadonlyArray<EffectAcpSchema.ToolCallLocation> | null | undefined;
+    readonly capabilities?: EffectAcpSchema.WorkCapabilities | null | undefined;
     readonly _meta?: unknown;
   },
   options?: {
@@ -828,10 +838,46 @@ function makeToolCallState(
     ...(kind ? { kind } : {}),
     ...(presentationTitle ? { title: presentationTitle } : {}),
     ...(status ? { status } : {}),
+    ...(input.status === "cancelled" ? { cancelled: true } : {}),
+    ...(input.capabilities === undefined
+      ? {}
+      : { cancellable: input.capabilities?.cancel != null }),
     ...(command ? { command } : {}),
     ...(presentation?.detail ? { detail: presentation.detail } : {}),
     data,
     ...changedPathsField(acpChangedPathsOfToolCall(input)),
+  };
+}
+
+/** The call a streamed chunk adds to: text extends the text before it, a diff or terminal is its own entry. */
+export function toolCallContentChunkState(
+  previous: AcpToolCallState | undefined,
+  {
+    toolCallId,
+    content,
+  }: Extract<EffectAcpSchema.SessionUpdate, { sessionUpdate: "tool_call_content_chunk" }>,
+): AcpToolCallState | undefined {
+  const next: Array<unknown> = Array.isArray(previous?.data.content)
+    ? [...previous.data.content]
+    : [];
+  if (content.type === "content") {
+    const text = acpContentBlockDisplayText(content.content);
+    if (!text) return undefined;
+    const last: unknown = next.at(-1);
+    const lastText =
+      isRecord(last) && last.type === "content" && isRecord(last.content)
+        ? last.content.text
+        : undefined;
+    if (typeof lastText === "string") next.pop();
+    next.push({ type: "content", content: { type: "text", text: `${lastText ?? ""}${text}` } });
+  } else {
+    next.push(...sanitizeAcpToolCallContent([content]));
+  }
+  return {
+    toolCallId,
+    data: { content: next },
+    // A diff chunk names files the call changes; the tracked call keeps them for policy.
+    ...changedPathsField(acpChangedPathsOfToolCall({ content: [content] })),
   };
 }
 
@@ -856,6 +902,7 @@ function parseTypedToolCallState(
       rawOutput: event.rawOutput,
       content: event.content,
       locations: event.locations,
+      capabilities: event.capabilities,
       _meta: event._meta,
     },
     options,
@@ -870,6 +917,8 @@ export function mergeToolCallState(
   const kind = next.data.kind === null ? nextKind : (nextKind ?? previous?.kind);
   const title = next.data.title === null ? next.title : (next.title ?? previous?.title);
   const status = next.data.status === null ? next.status : (next.status ?? previous?.status);
+  const cancelled = next.status === undefined ? previous?.cancelled : next.cancelled;
+  const cancellable = next.cancellable ?? previous?.cancellable;
   const command = next.command ?? previous?.command;
   const detail = next.detail ?? previous?.detail;
   const approvalCommand =
@@ -883,6 +932,8 @@ export function mergeToolCallState(
     ...(kind ? { kind } : {}),
     ...(title ? { title } : {}),
     ...(status ? { status } : {}),
+    ...(cancelled ? { cancelled } : {}),
+    ...(cancellable === undefined ? {} : { cancellable }),
     ...(command ? { command } : {}),
     ...(detail ? { detail } : {}),
     ...(approvalCommand ? { approvalCommand } : {}),
@@ -896,7 +947,9 @@ function toolCallContentTexts(state: AcpToolCallState): string {
   if (!Array.isArray(content)) return "";
   return content
     .map((entry) =>
-      isRecord(entry) ? (toolCallContentText(entry as EffectAcpSchema.ToolCallContent) ?? "") : "",
+      isRecord(entry)
+        ? (toolCallContentText(entry as EffectAcpSchema.ToolCallContent) ?? String(entry.type))
+        : "",
     )
     .join("\u0000");
 }
@@ -1196,8 +1249,22 @@ function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined
 /** Capture IDs before resolveEmbeddedTerminalContent replaces them with text, to recover commands later. */
 export function embeddedTerminalIdsFromSessionUpdate(
   notification: EffectAcpSchema.SessionNotification,
-): { readonly toolCallId: string; readonly terminalIds: ReadonlyArray<string> } | undefined {
+):
+  | {
+      readonly toolCallId: string;
+      readonly terminalIds: ReadonlyArray<string>;
+      /** A streamed terminal joins the ones its call already embeds. */
+      readonly streamed?: true;
+    }
+  | undefined {
   const update = notification.update;
+  if (update.sessionUpdate === "tool_call_content_chunk" && update.content.type === "terminal") {
+    return {
+      toolCallId: update.toolCallId,
+      terminalIds: [update.content.terminalId],
+      streamed: true,
+    };
+  }
   if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
     return undefined;
   }

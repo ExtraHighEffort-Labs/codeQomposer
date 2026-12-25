@@ -1,6 +1,6 @@
 # Install codeQomposer
 
-codeQomposer is a public beta for **Windows x64**, currently 0.0.034b. It is an unofficial fork of
+codeQomposer is a public beta for **Windows x64**, currently 0.0.034c. It is an unofficial fork of
 T3 Code that runs coding agents on your computer.
 
 ## Requirements
@@ -15,17 +15,17 @@ T3 Code that runs coding agents on your computer.
 1. Open [Releases](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases) and choose the
    version you want.
 2. Download its `codeQomposer-Setup-…-x64.exe` and `SHA256SUMS.txt` into the **same folder**. Keep
-   the original filenames. For example, to download 0.0.034b with the GitHub CLI, run
+   the original filenames. For example, to download 0.0.034c with the GitHub CLI, run
 
    ```powershell
-   gh release download v0.0.34-myharness-b -R ExtraHighEffort-Labs/codeQomposer -p codeQomposer-Setup-0.0.34-myharness-b-x64.exe -p SHA256SUMS.txt
+   gh release download v0.0.34-myharness-c -R ExtraHighEffort-Labs/codeQomposer -p codeQomposer-Setup-0.0.34-myharness-c-x64.exe -p SHA256SUMS.txt
    ```
 
 3. Compare the installer's SHA-256 with its line in `SHA256SUMS.txt`. Substitute the filename of
    your download in the following example.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.0.34-myharness-b-x64.exe
+   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.0.34-myharness-c-x64.exe
    Get-Content .\SHA256SUMS.txt
    ```
 
@@ -131,18 +131,20 @@ Open **Settings → Providers & models**, select the machine and turn on the age
 in opens a terminal, review the command and press Enter. You can also sign in directly on the computer
 that runs the provider: installation and sign-in always happen on that machine.
 
-| Provider         | Install and authenticate                                                                                                                                                        | Guide                                     |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| **Codex**        | Choose **Set up** on the Welcome page to continue with ChatGPT or install [Codex CLI](https://developers.openai.com/codex/cli) and sign in, or run `codex login --device-auth`. | [Codex](./providers-codex.md)             |
-| **Claude**       | **Set up** on the Welcome page installs [Claude Code](https://claude.com/product/claude-code) and signs in, or run `claude auth login`.                                         | [Claude](./providers-claude.md)           |
-| **Grok Build**   | Turn on Grok Build and choose **Sign in**, or set `CURSOR_API_KEY`.                                                                                                             | [Grok Build](./providers-grok.md)         |
-| **Antigravity**  | **Set up** on the Welcome page installs Google's CLI (or the managed runtime) and signs in with Google.                                                                         | [Antigravity](./providers-antigravity.md) |
-| **OpenCode**     | Install [OpenCode](https://opencode.ai) and run `opencode auth login`.                                                                                                          | [OpenCode](./providers-opencode.md)       |
-| **Kiro**         | Install [Kiro CLI](https://kiro.dev/docs/cli/) and run `kiro-cli login`.                                                                                                        | [Kiro](./providers-kiro.md)               |
-| **Pi**           | Install [Pi](./providers-pi.md) with Node.js 22.19 or newer, then run `pi` and `/login`.                                                                                        | [Pi](./providers-pi.md)                   |
-| **Muse Code**    | Install [Muse Code](https://dev.meta.ai/docs/muse-code), then choose **Sign in to Muse Code** or run `muse login`.                                                              | [Muse Code](./providers-muse.md)          |
-| **fx**           | Install [fx](https://fx.sh) and run `fx login`.                                                                                                                                 | [fx](./providers-fx.md)                   |
-| **ACP Registry** | Choose **Settings → Providers & models → Add provider → Show more** to add GitHub Copilot and other agents.                                                                     | [ACP](./providers-acp.md)                 |
+| Provider             | Install and authenticate                                                                                                                                                        | Guide                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| **Codex**            | Choose **Set up** on the Welcome page to continue with ChatGPT or install [Codex CLI](https://developers.openai.com/codex/cli) and sign in, or run `codex login --device-auth`. | [Codex](./providers-codex.md)               |
+| **Claude**           | **Set up** on the Welcome page installs [Claude Code](https://claude.com/product/claude-code) and signs in, or run `claude auth login`.                                         | [Claude](./providers-claude.md)             |
+| **DeepSeek Harness** | **Set up** on the Welcome page installs it (about 900 MB on disk) and signs in with your DeepSeek account.                                                                      | [DeepSeek Harness](./providers-deepseek.md) |
+| **ZCode**            | **Set up** on the Welcome page installs it, and ZCode Desktop if it is missing, then opens ZCode Desktop to sign in. Windows x64 only.                                          | [ZCode](./providers-zcode.md)               |
+| **Grok Build**       | Turn on Grok Build and choose **Sign in**, or set `CURSOR_API_KEY`.                                                                                                             | [Grok Build](./providers-grok.md)           |
+| **Antigravity**      | **Set up** on the Welcome page installs Google's CLI (or the managed runtime) and signs in with Google.                                                                         | [Antigravity](./providers-antigravity.md)   |
+| **OpenCode**         | Install [OpenCode](https://opencode.ai) and run `opencode auth login`.                                                                                                          | [OpenCode](./providers-opencode.md)         |
+| **Kiro**             | Install [Kiro CLI](https://kiro.dev/docs/cli/) and run `kiro-cli login`.                                                                                                        | [Kiro](./providers-kiro.md)                 |
+| **Pi**               | Install [Pi](./providers-pi.md) with Node.js 22.19 or newer, then run `pi` and `/login`.                                                                                        | [Pi](./providers-pi.md)                     |
+| **Muse Code**        | Install [Muse Code](https://dev.meta.ai/docs/muse-code), then choose **Sign in to Muse Code** or run `muse login`.                                                              | [Muse Code](./providers-muse.md)            |
+| **fx**               | Install [fx](https://fx.sh) and run `fx login`.                                                                                                                                 | [fx](./providers-fx.md)                     |
+| **ACP Registry**     | Choose **Settings → Providers & models → Add provider → Show more** to add GitHub Copilot and other agents.                                                                     | [ACP](./providers-acp.md)                   |
 
 Provider CLIs must be on your `PATH`. If codeQomposer cannot find one, set its **Binary path** in
 provider settings. Add another provider instance for a separate account or configuration;
@@ -166,18 +168,20 @@ time. Quit codeQomposer, set the variable for your user, and start it again:
 [Environment]::SetEnvironmentVariable("T3CODE_CLAUDE_PROBE_TIMEOUT_MS", "60000", "User")
 ```
 
-| Provider     | Environment variable                   |
-| ------------ | -------------------------------------- |
-| Codex        | `T3CODE_CODEX_PROBE_TIMEOUT_MS`        |
-| Claude       | `T3CODE_CLAUDE_PROBE_TIMEOUT_MS`       |
-| Grok Build   | `T3CODE_CURSOR_PROBE_TIMEOUT_MS`       |
-| Antigravity  | `T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
-| Kiro         | `T3CODE_KIRO_PROBE_TIMEOUT_MS`         |
-| fx           | `T3CODE_FX_PROBE_TIMEOUT_MS`           |
-| Pi           | `T3CODE_PI_PROBE_TIMEOUT_MS`           |
-| Muse Code    | `T3CODE_MUSE_PROBE_TIMEOUT_MS`         |
-| OpenCode     | `T3CODE_OPENCODE_PROBE_TIMEOUT_MS`     |
-| ACP Registry | `T3CODE_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
+| Provider         | Environment variable                       |
+| ---------------- | ------------------------------------------ |
+| Codex            | `T3CODE_CODEX_PROBE_TIMEOUT_MS`            |
+| Claude           | `T3CODE_CLAUDE_PROBE_TIMEOUT_MS`           |
+| DeepSeek Harness | `T3CODE_DEEPSEEK_HARNESS_PROBE_TIMEOUT_MS` |
+| ZCode            | `T3CODE_ZCODE_PROBE_TIMEOUT_MS`            |
+| Grok Build       | `T3CODE_CURSOR_PROBE_TIMEOUT_MS`           |
+| Antigravity      | `T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS`      |
+| Kiro             | `T3CODE_KIRO_PROBE_TIMEOUT_MS`             |
+| fx               | `T3CODE_FX_PROBE_TIMEOUT_MS`               |
+| Pi               | `T3CODE_PI_PROBE_TIMEOUT_MS`               |
+| Muse Code        | `T3CODE_MUSE_PROBE_TIMEOUT_MS`             |
+| OpenCode         | `T3CODE_OPENCODE_PROBE_TIMEOUT_MS`         |
+| ACP Registry     | `T3CODE_ACP_REGISTRY_PROBE_TIMEOUT_MS`     |
 
 Values are whole milliseconds. Longer deadlines also take longer to report a stalled check. The
 variable names keep their upstream `T3CODE_` prefix for compatibility.

@@ -13,7 +13,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 
 import * as ServerConfig from "../config.ts";
@@ -79,6 +81,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
   } = {},
 ) {
   const calls: string[] = [];
+  const refreshed = yield* Queue.unbounded<void>();
   const vendorStarts: VendorCliInstallation.VendorCliInstallInput[] = [];
   const observed = yield* Deferred.make<void>();
   let protectedPaths: ReadonlyArray<string> = [];
@@ -116,9 +119,9 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
         return ProviderRegistry.ProviderRegistry.of({
           ...registry,
           refreshInstance: () =>
-            Effect.sync(() => {
+            Effect.suspend(() => {
               calls.push("refresh");
-              return [];
+              return Effect.as(Queue.offer(refreshed, undefined), []);
             }),
         });
       }),
@@ -225,6 +228,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
     calls,
     vendorStarts,
     observed,
+    refreshed: Queue.take(refreshed),
     protectedPaths: () => protectedPaths,
   };
 });
@@ -364,11 +368,25 @@ describe("provider installation routing", () => {
   it.effect.each([
     { kind: "claudeAgent", binaryPath: "/opt/claude/bin/claude" },
     { kind: "codex", binaryPath: "~/bin/codex" },
-  ])("refuses to install $kind over a custom executable", ({ kind, binaryPath }) =>
+    { kind: "zcode", binaryPath: "C:\\zcode-acp.exe", ownInstaller: true },
+  ])("refuses to install $kind over a custom executable", ({ kind, binaryPath, ...row }) =>
     Effect.gen(function* () {
       const id = ProviderInstanceId.make(kind);
       const harness = yield* makeHarness({
-        instance: instance(ProviderDriverKind.make(kind), id),
+        instance: Object.assign(
+          instance(ProviderDriverKind.make(kind), id),
+          "ownInstaller" in row
+            ? {
+                installation: {
+                  state: Effect.succeed(state),
+                  changes: Stream.succeed(state),
+                  checkForUpdate: Effect.void,
+                  start: Effect.die("A custom executable must not be replaced."),
+                  cancel: () => Effect.succeed(state),
+                },
+              }
+            : {},
+        ),
         settings: {
           providerInstances: {
             [id]: { driver: ProviderDriverKind.make(kind), config: { binaryPath } },
@@ -378,6 +396,90 @@ describe("provider installation routing", () => {
       const error = yield* Effect.flip(harness.router.start({ instanceId: id }));
       assert.include(error.detail, "custom executable");
       assert.deepEqual(harness.calls, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each([
+    { installedVersion: null, expected: "start" },
+    { installedVersion: "1.0.0", expected: "start" },
+    { installedVersion: "1.1.0", expected: "reinstall" },
+  ])(
+    "asks an installer that works around custom paths to $expected over $installedVersion",
+    ({ installedVersion, expected }) =>
+      Effect.gen(function* () {
+        const kind = ProviderDriverKind.make("deepseekHarness");
+        const id = ProviderInstanceId.make("deepseekHarness");
+        const current = { ...state, driver: kind, version: "1.1.0", installedVersion };
+        const calls: string[] = [];
+        const run = (name: string) =>
+          Effect.sync(() => {
+            calls.push(name);
+            return current;
+          });
+        const harness = yield* makeHarness({
+          instance: Object.assign(instance(kind, id), {
+            installation: {
+              state: Effect.succeed(current),
+              changes: Stream.succeed(current),
+              checkForUpdate: Effect.void,
+              start: run("start"),
+              reinstall: run("reinstall"),
+              cancel: () => Effect.succeed(current),
+              installsAroundCustomPaths: true,
+            },
+          }),
+          settings: {
+            providerInstances: { [id]: { driver: kind, config: { binaryPath: "/opt/adapter" } } },
+          },
+        });
+        yield* harness.router.start({ instanceId: id });
+        assert.deepEqual(calls, [expected]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("uses a driver's own installer and refreshes its instances without a client", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const kind = ProviderDriverKind.make("deepseekHarness");
+      const id = ProviderInstanceId.make("deepseekHarness");
+      const idle = { ...state, driver: kind };
+      const current = yield* SubscriptionRef.make<ProviderInstallState>(idle);
+      const calls: string[] = [];
+      let protectedPaths: ReadonlyArray<string> = [];
+      const set = (next: Partial<ProviderInstallState>) =>
+        SubscriptionRef.updateAndGet(current, (value) => ({ ...value, ...next }));
+      const harnessPath = path.resolve("harness-package");
+      const configured: ProviderInstance = Object.assign(instance(kind, id), {
+        installation: {
+          state: SubscriptionRef.get(current),
+          changes: SubscriptionRef.changes(current),
+          checkForUpdate: Effect.void,
+          start: set({ operationId: "own-1", phase: "downloading" }),
+          cancel: (operationId: string) =>
+            Effect.suspend(() => {
+              calls.push(operationId);
+              return SubscriptionRef.get(current);
+            }),
+          remove: (paths: ReadonlyArray<string> = []) => {
+            protectedPaths = paths;
+            return SubscriptionRef.set(current, idle);
+          },
+        },
+      });
+      const harness = yield* makeHarness({
+        instance: configured,
+        settings: {
+          providerInstances: { [id]: { driver: kind, config: { binaryPath: "", harnessPath } } },
+        },
+      });
+      assert.strictEqual((yield* harness.router.start({ instanceId: id })).phase, "downloading");
+      yield* harness.router.cancel({ instanceId: id, operationId: "own-1" });
+      assert.deepEqual(calls, ["own-1"]);
+      yield* set({ phase: "succeeded", installedVersion: "1.0.0" });
+      yield* harness.refreshed;
+      yield* harness.router.remove({ instanceId: id });
+      yield* harness.refreshed;
+      assert.include(protectedPaths, harnessPath);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

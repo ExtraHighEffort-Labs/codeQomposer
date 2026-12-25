@@ -1,0 +1,1192 @@
+{
+  "source": "Recorded from deepseek-harness-acp 0.0.104 and DeepSeek Harness 0.3.0-rc.4 on Windows, with a scripted model and no account. Paths and ids are replaced.",
+  "initialize": {
+    "protocolVersion": 2,
+    "_meta": {
+      "steering": {
+        "supported": true,
+        "queuedReceipts": true
+      },
+      "deepseek-harness-acp/requiredRead": true,
+      "deepseek-harness-acp/fork": {
+        "by": "userMessageId"
+      }
+    },
+    "info": {
+      "name": "deepseek-harness-acp",
+      "title": "DeepSeek Harness",
+      "version": "0.0.104"
+    },
+    "capabilities": {
+      "auth": {
+        "status": {}
+      },
+      "session": {
+        "prompt": {
+          "image": {},
+          "embeddedContext": {}
+        },
+        "mcp": {
+          "stdio": {},
+          "http": {}
+        },
+        "title": {},
+        "delete": {},
+        "additionalDirectories": {},
+        "systemPrompt": {
+          "mode": {
+            "override": {}
+          }
+        }
+      }
+    },
+    "authMethods": []
+  },
+  "newSession": {
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "configOptions": [
+      {
+        "configId": "model",
+        "category": "model",
+        "name": "Model",
+        "type": "select",
+        "currentValue": "deepseek-flash",
+        "options": [
+          {
+            "value": "deepseek-flash",
+            "name": "DeepSeek V4.1 Flash"
+          },
+          {
+            "value": "deepseek-v4-pro",
+            "name": "DeepSeek V4 Pro"
+          }
+        ]
+      },
+      {
+        "configId": "mode",
+        "category": "mode",
+        "name": "Mode",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default"
+          },
+          {
+            "value": "plan",
+            "name": "Plan"
+          }
+        ]
+      },
+      {
+        "configId": "thought_level",
+        "category": "thought_level",
+        "name": "Reasoning",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "off",
+            "name": "Off"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "configId": "permissions",
+        "category": "_permissions",
+        "name": "Harness permissions",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "Harness default",
+            "description": "Use the default permission preset in Harness."
+          },
+          {
+            "value": "read-only",
+            "name": "Read-only",
+            "description": "Harness requests approval for writes."
+          },
+          {
+            "value": "workspace-write",
+            "name": "Workspace write",
+            "description": "Write in the workspace. Wider access requires approval."
+          },
+          {
+            "value": "danger-full-access",
+            "name": "Full access",
+            "description": "Run commands and change files without the Harness sandbox."
+          }
+        ]
+      },
+      {
+        "configId": "teamwork",
+        "category": "_teamwork",
+        "name": "Agent teamwork",
+        "type": "boolean",
+        "description": "Let Harness agents share a task board and work in this checkout. This can use more tokens.",
+        "currentValue": false
+      }
+    ],
+    "availableCommands": [
+      {
+        "type": "command",
+        "name": "status",
+        "description": "Show current session settings"
+      },
+      {
+        "type": "command",
+        "name": "model",
+        "description": "Refresh models or select a model by ID"
+      },
+      {
+        "type": "command",
+        "name": "skills",
+        "description": "List user-invocable Harness skills"
+      },
+      {
+        "type": "command",
+        "name": "compact",
+        "description": "Compact session history (may use model tokens)"
+      },
+      {
+        "type": "command",
+        "name": "plan",
+        "description": "Enter plan mode or use /plan default to leave"
+      }
+    ]
+  },
+  "steer": {
+    "outcome": "queued",
+    "messageId": "steer-00000000-0000-4000-8000-000000000008"
+  },
+  "turns": {
+    "meter": [
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "running",
+          "background": []
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "config_option_update",
+          "configOptions": [
+            {
+              "configId": "model",
+              "category": "model",
+              "name": "Model",
+              "type": "select",
+              "currentValue": "deepseek-flash",
+              "options": [
+                {
+                  "value": "deepseek-flash",
+                  "name": "DeepSeek V4.1 Flash"
+                },
+                {
+                  "value": "deepseek-v4-pro",
+                  "name": "DeepSeek V4 Pro"
+                },
+                {
+                  "value": "deepseek-fixture",
+                  "name": "deepseek-fixture"
+                }
+              ]
+            },
+            {
+              "configId": "mode",
+              "category": "mode",
+              "name": "Mode",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "Default"
+                },
+                {
+                  "value": "plan",
+                  "name": "Plan"
+                }
+              ]
+            },
+            {
+              "configId": "thought_level",
+              "category": "thought_level",
+              "name": "Reasoning",
+              "type": "select",
+              "currentValue": "high",
+              "options": [
+                {
+                  "value": "off",
+                  "name": "Off"
+                },
+                {
+                  "value": "low",
+                  "name": "Low"
+                },
+                {
+                  "value": "high",
+                  "name": "High"
+                },
+                {
+                  "value": "max",
+                  "name": "Max"
+                }
+              ]
+            },
+            {
+              "configId": "permissions",
+              "category": "_permissions",
+              "name": "Harness permissions",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "Harness default",
+                  "description": "Use the default permission preset in Harness."
+                },
+                {
+                  "value": "read-only",
+                  "name": "Read-only",
+                  "description": "Harness requests approval for writes."
+                },
+                {
+                  "value": "workspace-write",
+                  "name": "Workspace write",
+                  "description": "Write in the workspace. Wider access requires approval."
+                },
+                {
+                  "value": "danger-full-access",
+                  "name": "Full access",
+                  "description": "Run commands and change files without the Harness sandbox."
+                }
+              ]
+            },
+            {
+              "configId": "teamwork",
+              "category": "_teamwork",
+              "name": "Agent teamwork",
+              "type": "boolean",
+              "description": "Let Harness agents share a task board and work in this checkout. This can use more tokens.",
+              "currentValue": false
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "user_message",
+          "messageId": "00000000-0000-4000-8000-000000000002",
+          "content": [
+            {
+              "text": "meter",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:6",
+          "content": {
+            "type": "text",
+            "text": "Answer "
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:6",
+          "content": {
+            "type": "text",
+            "text": "meter"
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "usage_update",
+          "used": 6363,
+          "size": 1048576,
+          "_meta": {
+            "deepseek-harness-acp/turnUsage": {
+              "inputTokens": 112,
+              "outputTokens": 16,
+              "totalTokens": 128
+            }
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "session_info_update",
+          "updatedAt": "2026-12-24T20:16:32.662Z"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "idle",
+          "background": [],
+          "stopReason": "end_turn"
+        }
+      }
+    ],
+    "edit": [
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "running",
+          "background": []
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "user_message",
+          "messageId": "00000000-0000-4000-8000-000000000005",
+          "content": [
+            {
+              "text": "edit",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "fixture-edit:56",
+          "title": "edit sample.txt",
+          "name": "edit",
+          "kind": "edit",
+          "rawInput": {
+            "file_path": "sample.txt",
+            "old_string": "orchard-617",
+            "new_string": "orchard-922",
+            "sandbox_permissions": "workspace-write",
+            "justification": "Update the test marker."
+          },
+          "locations": [
+            {
+              "path": "<workspace>/sample.txt"
+            }
+          ],
+          "status": "pending"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "fixture-edit:56",
+          "status": "in_progress"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_content_chunk",
+          "toolCallId": "fixture-edit:56",
+          "content": {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "The file <workspace>/sample.txt has been updated successfully."
+            }
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_content_chunk",
+          "toolCallId": "fixture-edit:56",
+          "content": {
+            "type": "diff",
+            "changes": [
+              {
+                "path": "<workspace>/sample.txt",
+                "operation": "modify",
+                "fileType": "text"
+              }
+            ],
+            "patch": {
+              "format": "git_patch",
+              "text": "diff --git \"<workspace>/sample.txt\" \"<workspace>/sample.txt\"\n--- \"<workspace>/sample.txt\"\n+++ \"<workspace>/sample.txt\"\n@@ -1,1 +1,1 @@\n-orchard-617\n+orchard-922\n"
+            }
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "fixture-edit:56",
+          "status": "completed",
+          "rawOutput": "The file <workspace>/sample.txt has been updated successfully."
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:60",
+          "content": {
+            "type": "text",
+            "text": "Answer "
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:60",
+          "content": {
+            "type": "text",
+            "text": "The file <workspace>/sample.txt has been updated successfully."
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "session_info_update",
+          "updatedAt": "2026-12-24T20:16:33.225Z"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "idle",
+          "background": [],
+          "stopReason": "end_turn"
+        }
+      }
+    ],
+    "shell": [
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "running",
+          "background": []
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "user_message",
+          "messageId": "00000000-0000-4000-8000-000000000020",
+          "content": [
+            {
+              "text": "shell",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "fixture-shell:40",
+          "title": "pwsh Write-Output 'shell-615'",
+          "name": "pwsh",
+          "kind": "execute",
+          "rawInput": {
+            "command": "Write-Output 'shell-615'",
+            "description": "Print the disposable shell test marker"
+          },
+          "locations": [],
+          "status": "pending"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "fixture-shell:40",
+          "status": "in_progress"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "fixture-shell:40",
+          "content": [
+            {
+              "type": "terminal",
+              "terminalId": "shell:fixture-shell:40"
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "terminal_update",
+          "terminalId": "shell:fixture-shell:40",
+          "command": "Write-Output 'shell-615'",
+          "cwd": "<workspace>",
+          "capabilities": {
+            "cancel": {}
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "fixture-shell:40",
+          "capabilities": {
+            "cancel": {}
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "terminal_update",
+          "terminalId": "shell:fixture-shell:40",
+          "exitStatus": {},
+          "capabilities": null
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "fixture-shell:40",
+          "capabilities": null
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_content_chunk",
+          "toolCallId": "fixture-shell:40",
+          "content": {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "Error: sandbox-local: windows-acl workspace grant failed: Win32Error: SetNamedSecurityInfoW failed (Win32 5): grantWrite(<workspace>). The command did not run; check that the current user can change permissions on the workspace and temp directories, or run with danger-full-access."
+            }
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "fixture-shell:40",
+          "status": "failed",
+          "rawOutput": "Error: sandbox-local: windows-acl workspace grant failed: Win32Error: SetNamedSecurityInfoW failed (Win32 5): grantWrite(<workspace>). The command did not run; check that the current user can change permissions on the workspace and temp directories, or run with danger-full-access.",
+          "capabilities": null
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:46",
+          "content": {
+            "type": "text",
+            "text": "Answer "
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:46",
+          "content": {
+            "type": "text",
+            "text": "refused"
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "session_info_update",
+          "updatedAt": "2026-12-24T20:16:33.037Z"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "idle",
+          "background": [],
+          "stopReason": "end_turn"
+        }
+      }
+    ],
+    "steer": [
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "running",
+          "background": []
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "user_message",
+          "messageId": "00000000-0000-4000-8000-000000000007",
+          "content": [
+            {
+              "text": "steer-window",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:81",
+          "content": {
+            "type": "text",
+            "text": "Answer "
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:81",
+          "content": {
+            "type": "text",
+            "text": "steer-window"
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "user_message",
+          "messageId": "steer-00000000-0000-4000-8000-000000000008",
+          "content": [
+            {
+              "type": "text",
+              "text": "steered text"
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:87",
+          "content": {
+            "type": "text",
+            "text": "Answer "
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:87",
+          "content": {
+            "type": "text",
+            "text": "steered text"
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "session_info_update",
+          "updatedAt": "2026-12-24T20:16:34.099Z"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "idle",
+          "background": [],
+          "stopReason": "end_turn",
+          "_meta": {
+            "deepseek-harness-acp/steering": [
+              {
+                "messageId": "steer-00000000-0000-4000-8000-000000000008",
+                "state": "inserted"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "teammate": [
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "running",
+          "background": []
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "user_message",
+          "messageId": "00000000-0000-4000-8000-000000000012",
+          "content": [
+            {
+              "text": "call [\"subagent\",{\"description\":\"Inspect\",\"prompt\":\"team-fixture-report\"}]",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call-29:113",
+          "title": "subagent",
+          "name": "subagent",
+          "kind": "other",
+          "rawInput": {
+            "description": "Inspect",
+            "prompt": "team-fixture-report"
+          },
+          "locations": [],
+          "status": "pending"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call-29:113",
+          "status": "in_progress"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "subagent_update",
+          "sessionId": "00000000-0000-4000-8000-000000000013",
+          "title": "agent-1",
+          "cwd": "<workspace>",
+          "capabilities": {
+            "cancel": {}
+          },
+          "state": {
+            "state": "running"
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000013",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "running"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_content_chunk",
+          "toolCallId": "call-29:113",
+          "content": {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "started subagent agent-1"
+            }
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call-29:113",
+          "status": "completed",
+          "rawOutput": "started subagent agent-1"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:118",
+          "content": {
+            "type": "text",
+            "text": "Answer "
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:118",
+          "content": {
+            "type": "text",
+            "text": "started subagent agent-1"
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000013",
+        "update": {
+          "sessionUpdate": "session_message",
+          "senderSessionId": "00000000-0000-4000-8000-000000000001",
+          "recipientSessionId": "00000000-0000-4000-8000-000000000013",
+          "messageId": "00000000-0000-4000-8000-000000000014",
+          "content": [
+            {
+              "type": "text",
+              "text": "team-fixture-report"
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000013",
+        "update": {
+          "sessionUpdate": "agent_message",
+          "messageId": "reply-00000000-0000-4000-8000-000000000015",
+          "content": [
+            {
+              "type": "text",
+              "text": "TEAM-RESULT {\"tools\":true,\"instructions\":false,\"denied\":false}"
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000013",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "idle",
+          "stopReason": "end_turn"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "subagent_update",
+          "sessionId": "00000000-0000-4000-8000-000000000013",
+          "title": "agent-1",
+          "cwd": "<workspace>",
+          "capabilities": {},
+          "state": {
+            "state": "idle",
+            "stopReason": "end_turn"
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "agent_message:126",
+          "content": {
+            "type": "text",
+            "text": "TEAM-RESULT {\"tools\":true,\"instructions\":false,\"denied\":false}"
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "session_info_update",
+          "updatedAt": "2026-12-24T20:16:39.009Z"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "idle",
+          "background": [],
+          "stopReason": "end_turn"
+        }
+      }
+    ],
+    "compact": [
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "running",
+          "background": []
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "user_message",
+          "messageId": "00000000-0000-4000-8000-000000000016",
+          "content": [
+            {
+              "type": "text",
+              "text": "/compact"
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "00000000-0000-4000-8000-000000000017",
+          "content": {
+            "type": "text",
+            "text": "Compacted 35 history items."
+          }
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "idle",
+          "background": [],
+          "stopReason": "end_turn",
+          "_meta": {
+            "deepseek-harness-acp/compact": {
+              "outcome": "compacted",
+              "items": 35,
+              "retried": false
+            }
+          }
+        }
+      }
+    ]
+  },
+  "fork": {
+    "result": {
+      "sessionId": "00000000-0000-4000-8000-000000000010",
+      "count": 1
+    },
+    "replay": [
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000010",
+        "update": {
+          "sessionUpdate": "user_message",
+          "messageId": "00000000-0000-4000-8000-000000000011",
+          "content": [
+            {
+              "type": "text",
+              "text": "meter"
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000010",
+        "update": {
+          "sessionUpdate": "agent_message",
+          "messageId": "agent_message:1",
+          "content": [
+            {
+              "type": "text",
+              "text": "Answer meter"
+            }
+          ]
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000010",
+        "update": {
+          "sessionUpdate": "replay_complete"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000010",
+        "update": {
+          "sessionUpdate": "state_update",
+          "state": "idle",
+          "background": [],
+          "stopReason": "end_turn"
+        }
+      },
+      {
+        "sessionId": "00000000-0000-4000-8000-000000000010",
+        "update": {
+          "sessionUpdate": "session_info_update",
+          "updatedAt": "2026-12-24T20:16:36.232Z"
+        }
+      }
+    ],
+    "resume": {
+      "configOptions": [
+        {
+          "configId": "model",
+          "category": "model",
+          "name": "Model",
+          "type": "select",
+          "currentValue": "deepseek-flash",
+          "options": [
+            {
+              "value": "deepseek-flash",
+              "name": "DeepSeek V4.1 Flash"
+            },
+            {
+              "value": "deepseek-v4-pro",
+              "name": "DeepSeek V4 Pro"
+            },
+            {
+              "value": "deepseek-fixture",
+              "name": "deepseek-fixture"
+            }
+          ]
+        },
+        {
+          "configId": "mode",
+          "category": "mode",
+          "name": "Mode",
+          "type": "select",
+          "currentValue": "default",
+          "options": [
+            {
+              "value": "default",
+              "name": "Default"
+            },
+            {
+              "value": "plan",
+              "name": "Plan"
+            }
+          ]
+        },
+        {
+          "configId": "thought_level",
+          "category": "thought_level",
+          "name": "Reasoning",
+          "type": "select",
+          "currentValue": "high",
+          "options": [
+            {
+              "value": "off",
+              "name": "Off"
+            },
+            {
+              "value": "low",
+              "name": "Low"
+            },
+            {
+              "value": "high",
+              "name": "High"
+            },
+            {
+              "value": "max",
+              "name": "Max"
+            }
+          ]
+        },
+        {
+          "configId": "permissions",
+          "category": "_permissions",
+          "name": "Harness permissions",
+          "type": "select",
+          "currentValue": "default",
+          "options": [
+            {
+              "value": "default",
+              "name": "Harness default",
+              "description": "Use the default permission preset in Harness."
+            },
+            {
+              "value": "read-only",
+              "name": "Read-only",
+              "description": "Harness requests approval for writes."
+            },
+            {
+              "value": "workspace-write",
+              "name": "Workspace write",
+              "description": "Write in the workspace. Wider access requires approval."
+            },
+            {
+              "value": "danger-full-access",
+              "name": "Full access",
+              "description": "Run commands and change files without the Harness sandbox."
+            }
+          ]
+        },
+        {
+          "configId": "teamwork",
+          "category": "_teamwork",
+          "name": "Agent teamwork",
+          "type": "boolean",
+          "description": "Let Harness agents share a task board and work in this checkout. This can use more tokens.",
+          "currentValue": false
+        }
+      ],
+      "availableCommands": [
+        {
+          "type": "command",
+          "name": "status",
+          "description": "Show current session settings"
+        },
+        {
+          "type": "command",
+          "name": "model",
+          "description": "Refresh models or select a model by ID"
+        },
+        {
+          "type": "command",
+          "name": "skills",
+          "description": "List user-invocable Harness skills"
+        },
+        {
+          "type": "command",
+          "name": "compact",
+          "description": "Compact session history (may use model tokens)"
+        },
+        {
+          "type": "command",
+          "name": "plan",
+          "description": "Enter plan mode or use /plan default to leave"
+        }
+      ]
+    }
+  }
+}

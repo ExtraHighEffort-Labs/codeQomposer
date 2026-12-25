@@ -2,6 +2,7 @@ import type * as AcpCompat from "./compat.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
@@ -10,6 +11,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Stdio from "effect/Stdio";
@@ -133,11 +135,23 @@ export const AcpOutgoingQueued = Context.Reference<Deferred.Deferred<void> | und
   { defaultValue: () => undefined },
 );
 
+export interface AcpRequestOptions {
+  /**
+   * An interrupted request also tells the agent with `$/cancel_request`, then waits this long for
+   * its answer, so a process closed right after has had time to stop the work.
+   */
+  readonly cancelOnInterrupt?: Duration.Input;
+}
+
 export interface AcpPatchedProtocol {
   readonly clientProtocol: RpcClient.Protocol["Service"];
   readonly serverProtocol: RpcServer.Protocol["Service"];
   readonly incoming: Stream.Stream<AcpIncomingNotification>;
-  readonly request: (method: string, payload: unknown) => Effect.Effect<unknown, AcpError.AcpError>;
+  readonly request: (
+    method: string,
+    payload: unknown,
+    options?: AcpRequestOptions,
+  ) => Effect.Effect<unknown, AcpError.AcpError>;
   readonly notify: (method: string, payload: unknown) => Effect.Effect<void, AcpError.AcpError>;
 }
 
@@ -179,6 +193,36 @@ const backgroundSnapshot = Schema.optionalKey(
     ),
   ),
 );
+// ACP v2 agents announce here which running work takes its own cancel; alpha.3 drops the field.
+const workCapabilities = Schema.NullOr(
+  Schema.Struct({ cancel: Schema.optionalKey(Schema.NullOr(Schema.Json)) }),
+);
+// Agents can leave out the JSON-RPC code of a failed turn, or name it in words. Refusing the error
+// would drop the reason the person needs, so it gets the generic code and keeps its own in `data`.
+const idleError = Schema.Struct({
+  message: Schema.String,
+  code: Schema.optionalKey(Schema.Json),
+  data: Schema.optionalKey(Schema.Json),
+}).pipe(
+  Schema.decodeTo(
+    Schema.toType(AcpSchema.Error),
+    SchemaTransformation.transform({
+      decode: ({ message, code, data }) => {
+        if (typeof code === "number" && Number.isInteger(code)) {
+          return { code, message, ...(data === undefined ? {} : { data }) };
+        }
+        const details =
+          code === undefined || code === null
+            ? data
+            : typeof data === "object" && data !== null && !Array.isArray(data)
+              ? { code, ...data }
+              : { code, ...(data === undefined ? {} : { data }) };
+        return { code: -32603, message, ...(details === undefined ? {} : { data: details }) };
+      },
+      encode: (error) => error,
+    }),
+  ),
+);
 // Agent-specific shapes the generated schemas reject, tried before them for these update kinds.
 const sessionUpdateExtensions = [
   {
@@ -191,7 +235,7 @@ const sessionUpdateExtensions = [
         state: Schema.Literal("idle"),
         stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
         usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
-        error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
+        error: Schema.optionalKey(Schema.NullOr(idleError)),
         background: backgroundSnapshot,
         _meta: AcpSchema.UpdateSessionNotification.fields._meta,
       }),
@@ -218,6 +262,33 @@ const sessionUpdateExtensions = [
         ...AcpSchemaV1.ToolCallUpdate.fields,
         sessionUpdate: Schema.Literals(["tool_call", "tool_call_update"]),
         command_result: Schema.Json,
+      }),
+    }),
+  },
+  {
+    kinds: ["tool_call_update"],
+    schema: Schema.Struct({
+      ...AcpSchema.UpdateSessionNotification.fields,
+      update: Schema.Struct({
+        ...AcpSchema.ToolCallUpdate.fields,
+        sessionUpdate: Schema.Literal("tool_call_update"),
+        capabilities: workCapabilities,
+      }),
+    }),
+  },
+  {
+    kinds: ["terminal_update"],
+    schema: Schema.Struct({
+      ...AcpSchema.UpdateSessionNotification.fields,
+      update: Schema.Struct({
+        sessionUpdate: Schema.Literal("terminal_update"),
+        terminalId: Schema.String,
+        command: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        cwd: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        output: Schema.optionalKey(Schema.NullOr(AcpSchema.TerminalOutput)),
+        exitStatus: Schema.optionalKey(Schema.NullOr(AcpSchema.TerminalExitStatus)),
+        capabilities: workCapabilities,
+        _meta: AcpSchema.UpdateSessionNotification.fields._meta,
       }),
     }),
   },
@@ -1211,13 +1282,29 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     );
   });
 
-  const sendRequest = Effect.fn("sendRequest")(function* (method: string, payload: unknown) {
+  const sendRequest = Effect.fn("sendRequest")(function* (
+    method: string,
+    payload: unknown,
+    requestOptions?: AcpRequestOptions,
+  ) {
     yield* ensureActive;
     const requestId = yield* Ref.modify(
       nextRequestId,
       (current) => [current, current + 1] as const,
     );
     const deferred = yield* Deferred.make<unknown, AcpError.AcpError>();
+    const cancelGrace = requestOptions?.cancelOnInterrupt;
+    const cancel =
+      cancelGrace === undefined
+        ? Effect.void
+        : sendNotification("$/cancel_request", { requestId }).pipe(
+            Effect.andThen(
+              Effect.interruptible(Deferred.await(deferred)).pipe(
+                Effect.timeoutOption(cancelGrace),
+              ),
+            ),
+            Effect.ignore,
+          );
     return yield* Effect.acquireUseRelease(
       Ref.update(extPending, (pending) =>
         new Map(pending).set(acpRequestIdentity(requestId), { deferred, method }),
@@ -1229,7 +1316,10 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
           tag: method,
           payload,
           headers: [],
-        }).pipe(Effect.andThen(Deferred.await(deferred))),
+        }).pipe(
+          Effect.andThen(Deferred.await(deferred)),
+          Effect.onInterrupt(() => cancel),
+        ),
       () => removeExtPending(requestId),
     );
   });

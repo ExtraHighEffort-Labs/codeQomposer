@@ -15,6 +15,7 @@ codeQomposer supports running parallel agents—either spawned natively by a pro
 
 - **Inspect**: Choose **Follow** on a run in the conversation, or open **Agents** and select one, to view its timeline. **Add to composer** puts a direction in your draft to review before sending. **Main** returns to the parent. On mobile, tap the agent count beside the collapsed work duration to open **Agents**.
 - **Side panel vs. main view**: On web and desktop, subagents open as a tab in the right panel by default (`Cmd`/`Ctrl`-click or middle-click opens in the main view). Change the default in **Settings → Conversations → Composer and messages → Open subagents and side chats in**.
+- **Stop one subagent or command**: Stop on a running subagent ends it and leaves the parent working. Claude and agents that announce support for it offer this. Where the agent supports it, a running command has its own **Stop** in the conversation and **Stop command** in the bar above the composer on web and desktop, so you can end a stuck command without ending the turn.
 - **Stopping & archiving**: Pressing **Stop** on a parent thread also stops its delegated subagents. Wait for or cancel active delegated tasks before archiving the parent thread.
 - **Permissions**: A delegated subagent can never exceed its parent thread's [permission mode](./permission-modes.md).
 - **PR watching**: Subagents cannot watch pull requests—the parent thread watches PRs instead.

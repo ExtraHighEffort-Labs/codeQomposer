@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import {
+  canStopNativeSubagent,
   isOrchestrationV2WorkActive,
   type EnvironmentId,
   type NodeId,
@@ -242,6 +243,7 @@ export function resolveSubagentStopTarget(
     | "driver"
     | "runId"
     | "nativeTaskRef"
+    | "stoppable"
     | "workflow"
   >,
 ) {
@@ -263,13 +265,7 @@ export function resolveSubagentStopTarget(
       input: { threadId: subagent.threadId, subagentId: subagent.id },
     };
   }
-  if (
-    subagent.origin === "provider_native" &&
-    subagent.driver === "claudeAgent" &&
-    subagent.runId !== null &&
-    subagent.nativeTaskRef?.strength === "strong" &&
-    subagent.nativeTaskRef.nativeId !== null
-  ) {
+  if (canStopNativeSubagent(subagent)) {
     return {
       kind: "subagent" as const,
       input: { threadId: subagent.threadId, subagentId: subagent.id },

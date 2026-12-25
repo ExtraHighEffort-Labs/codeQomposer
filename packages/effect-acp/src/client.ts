@@ -67,7 +67,7 @@ type AcpClientRaw = {
    * connection.
    */
   readonly notifications: Stream.Stream<AcpProtocol.AcpIncomingNotification>;
-  readonly request: (method: string, payload: unknown) => Effect.Effect<unknown, AcpError.AcpError>;
+  readonly request: AcpProtocol.AcpPatchedProtocol["request"];
   readonly notify: (method: string, payload: unknown) => Effect.Effect<void, AcpError.AcpError>;
 };
 
@@ -84,6 +84,8 @@ export class AcpClient extends Context.Service<
       readonly authenticate: (
         payload: AcpSchema.AuthenticateRequest,
       ) => Effect.Effect<AcpSchema.AuthenticateResponse, AcpError.AcpError>;
+      /** Only for agents that advertise `auth.status`; others answer method-not-found. */
+      readonly authStatus: Effect.Effect<AcpSchema.AuthStatusResponse, AcpError.AcpError>;
       readonly logout: (
         payload: AcpSchema.LogoutRequest,
       ) => Effect.Effect<AcpSchema.LogoutResponse, AcpError.AcpError>;
@@ -100,8 +102,10 @@ export class AcpClient extends Context.Service<
       readonly listSessions: (
         payload: AcpSchema.ListSessionsRequest,
       ) => Effect.Effect<AcpSchema.ListSessionsResponse, AcpError.AcpError>;
+      /** `params` are extra top-level request fields, for agents that name the fork point there. */
       readonly forkSession: (
         payload: AcpSchema.ForkSessionRequest,
+        params?: Readonly<Record<string, Schema.Json>>,
       ) => Effect.Effect<AcpSchema.ForkSessionResponse, AcpError.AcpError>;
       readonly resumeSession: (
         payload: AcpSchema.ResumeSessionRequest,
@@ -134,8 +138,10 @@ export class AcpClient extends Context.Service<
       readonly setSessionConfigOption: (
         payload: AcpSchema.SetSessionConfigOptionRequest,
       ) => Effect.Effect<AcpSchema.SetSessionConfigOptionResponse, AcpError.AcpError>;
+      /** On ACP v2, `onAccepted` runs once the agent took the message, before the turn's updates end. */
       readonly prompt: (
         payload: AcpSchema.PromptRequest,
+        onAccepted?: (accepted: AcpSchema.PromptAccepted) => Effect.Effect<void>,
       ) => Effect.Effect<AcpSchema.PromptResponse, AcpError.AcpError>;
       readonly cancel: (
         payload: AcpSchema.CancelNotification,
@@ -209,6 +215,9 @@ export class AcpClient extends Context.Service<
       handler: (
         notification: AcpSchema.CompleteElicitationNotification,
       ) => Effect.Effect<void, AcpError.AcpError>,
+    ) => Effect.Effect<void>;
+    readonly handleAuthStatusUpdate: (
+      handler: (status: AcpSchema.AuthStatusResponse) => Effect.Effect<void, AcpError.AcpError>,
     ) => Effect.Effect<void>;
     readonly handleUnknownExtRequest: (
       handler: (
@@ -315,7 +324,9 @@ function normalizeToolCallContent(content: AcpSchemaV2.ToolCallContent): AcpSche
   return content as Extract<AcpSchemaV2.ToolCallContent, { readonly type: "diff" }>;
 }
 
-function normalizeToolCallUpdate(update: AcpSchemaV2.ToolCallUpdate): AcpSchema.ToolCallUpdate {
+function normalizeToolCallUpdate(
+  update: AcpSchemaV2.ToolCallUpdate & Pick<AcpSchema.ToolCallUpdate, "capabilities">,
+): AcpSchema.ToolCallUpdate {
   return {
     toolCallId: update.toolCallId,
     ...(update.name === undefined ? {} : { name: update.name }),
@@ -330,6 +341,7 @@ function normalizeToolCallUpdate(update: AcpSchemaV2.ToolCallUpdate): AcpSchema.
     ...(update.locations === undefined ? {} : { locations: update.locations }),
     ...(update.rawInput === undefined ? {} : { rawInput: update.rawInput }),
     ...(update.rawOutput === undefined ? {} : { rawOutput: update.rawOutput }),
+    ...(update.capabilities === undefined ? {} : { capabilities: update.capabilities }),
     ...(update._meta === undefined ? {} : { _meta: update._meta }),
   };
 }
@@ -617,9 +629,11 @@ function toV2ForkRequest(request: AcpSchema.ForkSessionRequest): AcpSchemaV2.For
 }
 
 function normalizeInitializeResponse(
-  response: AcpSchemaV2.InitializeResponse,
+  response: AcpRpcs.ExtendedInitializeResponse,
 ): AcpSchema.InitializeResponse {
   const session = response.capabilities?.session;
+  const authStatus = response.capabilities?.auth?.status;
+  const signsIn = response.authMethods !== undefined && response.authMethods.length > 0;
   const prompt = session?.prompt;
   const mcp = session?.mcp;
   return {
@@ -645,14 +659,21 @@ function normalizeInitializeResponse(
               resume: {},
               close: {},
               ...(session.delete == null ? {} : { delete: {} }),
-              ...(session.fork == null ? {} : { fork: {} }),
+              ...(session.fork == null ? {} : { fork: session.fork }),
               ...(session.additionalDirectories == null ? {} : { additionalDirectories: {} }),
+              ...(session.title == null ? {} : { title: session.title }),
             },
           }),
       ...(response.capabilities?.providers == null ? {} : { providers: {} }),
-      ...(response.authMethods === undefined || response.authMethods.length === 0
-        ? {}
-        : { auth: { logout: {} } }),
+      ...(signsIn || authStatus != null
+        ? {
+            auth: {
+              ...(signsIn ? { logout: {} } : {}),
+              ...(authStatus == null ? {} : { status: authStatus }),
+            },
+          }
+        : {}),
+      ...(response.capabilities?._meta == null ? {} : { _meta: response.capabilities._meta }),
     },
     ...(response.authMethods === undefined
       ? {}
@@ -750,8 +771,8 @@ function toNegotiatingInitializeRequest(
 }
 
 function isV2InitializeResponse(
-  response: AcpSchemaV1.InitializeResponse | AcpSchemaV2.InitializeResponse,
-): response is AcpSchemaV2.InitializeResponse {
+  response: AcpSchemaV1.InitializeResponse | AcpRpcs.ExtendedInitializeResponse,
+): response is AcpRpcs.ExtendedInitializeResponse {
   return "info" in response;
 }
 
@@ -798,6 +819,33 @@ function normalizePermissionRequest(
   };
 }
 const decodeMessageMcpNotification = Schema.decodeUnknownEffect(AcpSchemaV2.MessageMcpNotification);
+const decodeAuthStatus = Schema.decodeUnknownEffect(AcpSchema.AuthStatusResponse);
+const decodeForkedSession = Schema.decodeUnknownEffect(
+  Schema.Union([AcpSchemaV2.ForkSessionResponse, AcpSchemaV1.ForkSessionResponse]),
+);
+const decodeLogin = Schema.decodeUnknownEffect(AcpSchemaV2.LoginAuthResponse);
+
+const AUTH_STATUS_METHOD = "auth/status";
+const AUTH_STATUS_UPDATE_METHOD = "auth/status_update";
+// Long enough for an agent to end its own sign-in page before the connection closes.
+const LOGIN_CANCEL_GRACE = "2 seconds";
+
+const decodeReply =
+  <A>(method: string, decode: (reply: unknown) => Effect.Effect<A, Schema.SchemaError>) =>
+  (reply: Effect.Effect<unknown, AcpError.AcpError>): Effect.Effect<A, AcpError.AcpError> =>
+    reply.pipe(
+      Effect.flatMap((value) =>
+        decode(value).pipe(
+          Effect.mapError((cause) =>
+            AcpError.AcpProtocolParseError.fromSchemaError(
+              "decode-response-payload",
+              method,
+              cause,
+            ),
+          ),
+        ),
+      ),
+    );
 
 export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
   stdio: AcpProtocol.AcpStdio,
@@ -1162,7 +1210,13 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
               AcpRpcs.V1_AGENT_METHODS.authenticate,
               rpc[AcpRpcs.V1_AGENT_METHODS.authenticate](payload),
             )
-          : callRpc(AGENT_METHODS.auth_login, rpc[AGENT_METHODS.auth_login](payload)),
+          : // The agent goes on with a sign-in the user gave up on unless it is told.
+            transport
+              .request(AGENT_METHODS.auth_login, payload, { cancelOnInterrupt: LOGIN_CANCEL_GRACE })
+              .pipe(decodeReply(AGENT_METHODS.auth_login, decodeLogin)),
+      authStatus: transport
+        .request(AUTH_STATUS_METHOD, {})
+        .pipe(decodeReply(AUTH_STATUS_METHOD, decodeAuthStatus)),
       logout: (payload) =>
         negotiatedProtocolGeneration === 1
           ? callRpc(AcpRpcs.V1_AGENT_METHODS.logout, rpc[AcpRpcs.V1_AGENT_METHODS.logout](payload))
@@ -1208,8 +1262,22 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
         callRpc(AGENT_METHODS.session_list, rpc[AGENT_METHODS.session_list](payload)).pipe(
           Effect.map((response) => response as AcpSchema.ListSessionsResponse),
         ),
-      forkSession: (payload) =>
-        negotiatedProtocolGeneration === 1
+      forkSession: (payload, params) => {
+        if (params !== undefined) {
+          // The typed request drops fields its schema does not know.
+          const request = negotiatedProtocolGeneration === 1 ? payload : toV2ForkRequest(payload);
+          return transport.request(AGENT_METHODS.session_fork, { ...request, ...params }).pipe(
+            decodeReply(AGENT_METHODS.session_fork, decodeForkedSession),
+            Effect.map((response) =>
+              negotiatedProtocolGeneration === 1
+                ? (response as AcpSchema.ForkSessionResponse)
+                : (normalizeV2SessionSetupResponse(
+                    response as AcpSchemaV2.ForkSessionResponse,
+                  ) as AcpSchema.ForkSessionResponse),
+            ),
+          );
+        }
+        return negotiatedProtocolGeneration === 1
           ? callRpc(
               AGENT_METHODS.session_fork,
               rpc[AGENT_METHODS.session_fork](payload as AcpSchemaV1.ForkSessionRequest),
@@ -1224,7 +1292,8 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                     response as AcpSchemaV2.ForkSessionResponse,
                   ) as AcpSchema.ForkSessionResponse,
               ),
-            ),
+            );
+      },
       resumeSession: (payload) =>
         negotiatedProtocolGeneration === 1
           ? callRpc(
@@ -1306,7 +1375,7 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                   ) ?? [],
               })),
             ),
-      prompt: (payload) =>
+      prompt: (payload, onAccepted) =>
         negotiatedProtocolGeneration === 1
           ? callRpc(
               AGENT_METHODS.session_prompt,
@@ -1328,6 +1397,11 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                 AGENT_METHODS.session_prompt,
                 rpc[AGENT_METHODS.session_prompt](payload as AcpSchemaV2.PromptRequest),
               ).pipe(
+                Effect.tap((accepted) =>
+                  onAccepted === undefined || "stopReason" in accepted
+                    ? Effect.void
+                    : onAccepted(accepted),
+                ),
                 Effect.andThen(Deferred.await(completion)),
                 Effect.ensuring(
                   Effect.sync(() => {
@@ -1422,6 +1496,18 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
       return Effect.suspend(() => {
         notificationHandlers.elicitationComplete.handlers.push(handler);
         return flushBufferedNotifications(notificationHandlers.elicitationComplete);
+      });
+    }),
+    handleAuthStatusUpdate: Effect.fn("AcpClient.handleAuthStatusUpdate")(function (handler) {
+      return Effect.sync(() => {
+        extNotificationHandlers.set(
+          AUTH_STATUS_UPDATE_METHOD,
+          decodeExtNotificationRegistration(
+            AUTH_STATUS_UPDATE_METHOD,
+            AcpSchema.AuthStatusResponse,
+            handler,
+          ),
+        );
       });
     }),
     handleUnknownExtRequest: Effect.fn("AcpClient.handleUnknownExtRequest")(function (handler) {

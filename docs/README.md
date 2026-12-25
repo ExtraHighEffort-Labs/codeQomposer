@@ -45,7 +45,7 @@ The **[User guide and index](./user/README.md)** explains how codeQomposer works
 
 ### Providers
 
-[Codex](./user/providers-codex.md) · [Claude](./user/providers-claude.md) · [Grok Build](./user/providers-grok.md) · [Antigravity](./user/providers-antigravity.md) · [OpenCode](./user/providers-opencode.md) · [Kiro](./user/providers-kiro.md) · [Pi](./user/providers-pi.md) · [Muse Code](./user/providers-muse.md) · [fx](./user/providers-fx.md) · [ACP providers](./user/providers-acp.md)
+[Codex](./user/providers-codex.md) · [Claude](./user/providers-claude.md) · [DeepSeek Harness](./user/providers-deepseek.md) · [ZCode](./user/providers-zcode.md) · [Grok Build](./user/providers-grok.md) · [Antigravity](./user/providers-antigravity.md) · [OpenCode](./user/providers-opencode.md) · [Kiro](./user/providers-kiro.md) · [Pi](./user/providers-pi.md) · [Muse Code](./user/providers-muse.md) · [fx](./user/providers-fx.md) · [ACP providers](./user/providers-acp.md)
 
 ### Not in the Windows beta, kept for reference
 

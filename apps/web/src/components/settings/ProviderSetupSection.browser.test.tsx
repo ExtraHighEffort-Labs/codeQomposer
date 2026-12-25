@@ -377,6 +377,64 @@ describe("Antigravity setup", () => {
     );
     expect(screen.occurrences("Signed in.")).toBe(1);
   });
+
+  it("asks for a code only when the sign-in page gives one", async () => {
+    resetSetup();
+    const browser = {
+      type: "browser",
+      id: "browser",
+      url: "https://example.com/sign-in",
+      requiresConsent: false,
+      acceptsCallback: true,
+    } as const;
+    setup.auth = authState({ interaction: { ...browser, callbackKind: "code" } });
+    await using screen = await renderSetup();
+    await expect.element(screen.getByText("Paste the code that page shows.")).toBeVisible();
+    expect(screen.callbackInput().type).toBe("password");
+
+    setup.auth = authState({ interaction: { ...browser, callbackKind: "url" } });
+    await publish();
+    await expect.element(screen.getByText("Address of the last page")).toBeVisible();
+    expect(screen.callbackInput().type).toBe("url");
+  });
+
+  it("restarts a sign-in that goes on in another program", async () => {
+    resetSetup();
+    setup.auth = authState({ authorizationUrl: null, interaction: null });
+    await using screen = await renderSetup({
+      provider: { ...provider, driver: ProviderDriverKind.make("zcode") },
+    });
+    await expect.element(screen.getByText(/Sign in to Z\.ai in ZCode Desktop/)).toBeVisible();
+    await screen.click("Open ZCode Desktop again");
+    expect(setup.cancelAuth).toHaveBeenCalledWith({
+      environmentId,
+      input: { instanceId, flowId: "flow-1" },
+    });
+    await vi.waitFor(() => expect(setup.startAuth).toHaveBeenCalledOnce());
+  });
+
+  it("leaves an account another program owns to it, and says who else a sign-out affects", async () => {
+    resetSetup();
+    setup.auth = authState({ phase: "idle", flowId: null, authorizationUrl: null });
+    const signedIn = (driver: string, canLogout: boolean): ServerProvider => ({
+      ...provider,
+      driver: ProviderDriverKind.make(driver),
+      status: "ready",
+      auth: { status: "authenticated", canLogout },
+    });
+    await using screen = await renderSetup({ provider: signedIn("zcode", false) });
+    await expect.element(screen.getByText(/account in ZCode Desktop/)).toBeVisible();
+    expect(screen.button("Change account")).toBeNull();
+
+    await screen.rerender(section({ provider: signedIn("deepseekHarness", true) }));
+    expect(screen.button("Change account")).not.toBeNull();
+    await screen.click("Sign out");
+    expect(setup.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("Other apps on that computer that use DeepSeek Harness"),
+    );
+    expect(setup.logoutAuth).not.toHaveBeenCalled();
+  });
+
   it("changes nothing when a runtime question is declined or goes stale", async () => {
     resetSetup();
     setup.auth = authState({ phase: "idle", flowId: null, authorizationUrl: null });

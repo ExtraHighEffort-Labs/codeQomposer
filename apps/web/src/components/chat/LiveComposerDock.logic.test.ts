@@ -123,7 +123,11 @@ it("takes the last command from the run's own attempt", () => {
   const work = liveDockWork(projection, runId, "showAll");
   expect(work.command).toEqual({ text: "npm run lint", state: "passed", verified: true });
   expect(work.rows.map(({ item }) => item.id)).toEqual(["current"]);
-  expect(liveDockWork(projection, historyRunId, "showAll")).toEqual({ rows: [], command: null });
+  expect(liveDockWork(projection, historyRunId, "showAll")).toEqual({
+    rows: [],
+    command: null,
+    stoppable: null,
+  });
 });
 
 it("says a check passed only when its exit code proves it", () => {
@@ -223,7 +227,7 @@ it("orders finished actions by completion and keeps hidden failures reachable in
   );
   const ids = (list: typeof rows) => list.map((row) => row.item.id);
   const recent = dockDetails(rows, "activity", 2);
-  expect(ids(recent.visible)).toEqual(["second", "late"]);
+  expect(ids(recent.visible)).toEqual(["second", "late", "running"]);
   expect(ids(recent.failures)).toEqual(["failed"]);
   expect(recent.earlier).toBe(3);
   const files = dockDetails(rows, "files", 100);
@@ -236,6 +240,26 @@ it("orders finished actions by completion and keeps hidden failures reachable in
   expect(dockDetails(rows, null, 2).failures).toEqual([]);
   // The closed dock counts every failure, including those its open list would show as recent.
   expect(dockDetails(rows, "activity", rows.length)).toMatchObject({ failures: [], failed: 1 });
+});
+
+it("lists a first command while it still runs, and offers to stop it whatever Settings hides", () => {
+  const projection = projectionOf([
+    command("ended", "npm test", { cancellable: true }),
+    command("sleep", "Start-Sleep 60", { ...running, cancellable: true }),
+    command("locked", "git fetch", running),
+  ]);
+  const work = liveDockWork(projection, runId, "hideAll");
+  expect(work.rows).toEqual([]);
+  expect(work.stoppable?.item.id).toBe("sleep");
+
+  const first = liveDockWork(
+    projectionOf([command("sleep", "Start-Sleep 60", running)]),
+    runId,
+    "showAll",
+  );
+  const details = dockDetails(first.rows, "activity", 2);
+  expect(details.visible.map((row) => row.item.id)).toEqual(["sleep"]);
+  expect(details.earlier).toBe(0);
 });
 
 it("marks each step, and a long plan as one bar", () => {

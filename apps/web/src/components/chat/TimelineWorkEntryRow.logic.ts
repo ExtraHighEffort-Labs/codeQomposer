@@ -2,6 +2,7 @@ import { type M, mSource, msg } from "gt-react";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { getQuestionAnswerText } from "@t3tools/shared/questionAnswers";
 import type {
+  OrchestrationV2TurnItem,
   OrchestrationV2UserInputQuestion,
   UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
@@ -10,6 +11,20 @@ import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";
 import { type TimelineWorkEntry } from "./timelineRowContext";
+
+const STOP_NAME_MAX_CHARS = 80;
+
+/** What a step's Stop button names: a command's description or first line, else the tool. */
+export function stopToolCallName(item: OrchestrationV2TurnItem): string {
+  const name =
+    item.type === "command_execution"
+      ? item.description?.trim() || item.input
+      : (item.title ?? (item.type === "dynamic_tool" ? item.toolName : null) ?? "");
+  const line = name.trim().split("\n", 1)[0]!.trim();
+  if (line.length <= STOP_NAME_MAX_CHARS) return line;
+  const end = STOP_NAME_MAX_CHARS - 1;
+  return `${line.slice(0, splitsSurrogatePair(line, end) ? end - 1 : end)}…`;
+}
 
 export function questionHistoryRows(
   answer: UserInputAttachmentAnswerPayload,

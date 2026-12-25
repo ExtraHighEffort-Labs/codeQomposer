@@ -174,7 +174,25 @@ div[data-live-action] {
   display: flex;
   flex-direction: column;
 }
-[data-live-action] ~ [data-live-action] {
+[data-live-row] {
+  display: flex;
+  align-items: flex-start;
+  min-inline-size: 0;
+}
+[data-live-row] > [data-live-action] {
+  flex: 1;
+  min-inline-size: 0;
+}
+[data-live-row-stop],
+[data-live-stop-step] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+[data-live-row-stop] {
+  min-block-size: 2.14rem;
+}
+[data-live-row] ~ [data-live-row] {
   border-block-start: 1px solid var(--border);
 }
 [data-live-dock-log] > div > p {

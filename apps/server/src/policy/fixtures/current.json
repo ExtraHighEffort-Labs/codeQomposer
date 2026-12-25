@@ -171,6 +171,8 @@
       "allowedDrivers": [
         "codex",
         "claudeAgent",
+        "deepseekHarness",
+        "zcode",
         "cursor",
         "fx",
         "opencode",

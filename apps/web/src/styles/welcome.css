@@ -473,6 +473,10 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+/* What Set up installs is said in full, since the click after it starts the download. */
+.s2-a02 .s2-a02-reason[data-full] {
+  display: block;
+}
 .s2-a02 .s2-a02-details > summary {
   inline-size: fit-content;
   cursor: pointer;

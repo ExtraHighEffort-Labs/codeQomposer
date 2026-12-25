@@ -106,6 +106,10 @@ function fieldAcceptsString(
 // also imports. Keyed by that English; text not listed here shows as authored.
 const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Binary path", msg("Binary path")],
+  ["Allow API key billing", msg("Allow API key billing")],
+  ["Adapter path", msg("Adapter path")],
+  ["DeepSeek Harness folder", msg("DeepSeek Harness folder")],
+  ["DSH_HOME path", msg("DSH_HOME path")],
   ["CODEX_HOME path", msg("CODEX_HOME path")],
   ["Shadow home path", msg("Shadow home path")],
   ["Launch arguments", msg("Launch arguments")],
@@ -219,6 +223,32 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg(
       "The fx program this provider runs. Every fx provider on this machine shares one fx sign-in.",
     ),
+  ],
+  [
+    "Lets DeepSeek Harness use a DeepSeek API key when there is one. API keys are charged for every request, separately from your DeepSeek account. Leave this off to use only your account.",
+    msg(
+      "Lets DeepSeek Harness use a DeepSeek API key when there is one. DeepSeek charges a key for every request, separately from your account. Leave this off to use only your account.",
+    ),
+  ],
+  [
+    "Use your own copy of the deepseek-harness-acp adapter. Leave empty to let codeQomposer choose.",
+    msg(
+      "Your own copy of the deepseek-harness-acp adapter. Leave empty and codeQomposer chooses one.",
+    ),
+  ],
+  [
+    "Use your own copy of the @deepseek-ai/dsh package folder. Leave empty to let codeQomposer choose.",
+    msg(
+      "Your own copy of the @deepseek-ai/dsh package folder. Leave empty and codeQomposer chooses one.",
+    ),
+  ],
+  [
+    "Folder that holds the DeepSeek sign-in, settings, and conversations.",
+    msg("The folder that holds the DeepSeek sign-in, settings, and conversations."),
+  ],
+  [
+    "Use your own copy of zcode-acp.exe. Leave empty to let codeQomposer choose.",
+    msg("Your own copy of zcode-acp.exe. Leave empty and codeQomposer chooses one."),
   ],
   ["Path to the Kiro CLI binary.", msg("The Kiro CLI program this provider runs.")],
   [

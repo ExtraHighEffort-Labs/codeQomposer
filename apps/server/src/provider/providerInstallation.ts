@@ -9,14 +9,17 @@ import {
   ProviderSetupError,
   type ProviderSetupInput,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -31,6 +34,11 @@ import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
+import type {
+  ProviderInstallationController,
+  ProviderInstallationError,
+} from "@t3tools/provider-core/server/installation";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
@@ -63,9 +71,10 @@ export class ProviderInstallation extends Context.Service<
 type InstallationError =
   | AntigravityInstallation.AntigravityInstallationError
   | CodexInstallation.CodexInstallationError
+  | ProviderInstallationError
   | VendorCliInstallation.VendorCliInstallationError;
 
-/** One instance's installer: T3's managed download, or the vendor's own script. */
+/** One instance's installer: the driver's own, T3's managed download, or the vendor's script. */
 interface InstallRoute {
   readonly start: Effect.Effect<ProviderInstallState, InstallationError>;
   readonly cancel: (operationId: string) => Effect.Effect<ProviderInstallState, InstallationError>;
@@ -88,6 +97,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const scope = yield* Effect.scope;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
 
   const readEntries = Effect.fn("ProviderInstallation.readEntries")(function* (
     instanceId: ProviderInstanceId,
@@ -113,15 +123,19 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     readonly changes: Stream.Stream<ProviderInstallState>;
     readonly checkForUpdate: Effect.Effect<void>;
     readonly state: Effect.Effect<ProviderInstallState>;
-    readonly remove: (protectedPaths?: ReadonlyArray<string>) => Effect.Effect<void, E>;
-  }): InstallRoute => ({
-    start: installation.start,
-    cancel: installation.cancel,
-    changes: installation.changes,
-    checkForUpdate: installation.checkForUpdate,
-    remove: (protectedPaths) =>
-      installation.remove(protectedPaths).pipe(Effect.andThen(installation.state)),
-  });
+    readonly remove?: (protectedPaths?: ReadonlyArray<string>) => Effect.Effect<void, E>;
+  }): InstallRoute => {
+    const { remove } = installation;
+    return {
+      start: installation.start,
+      cancel: installation.cancel,
+      changes: installation.changes,
+      checkForUpdate: installation.checkForUpdate,
+      remove: remove
+        ? (protectedPaths) => remove(protectedPaths).pipe(Effect.andThen(installation.state))
+        : undefined,
+    };
+  };
 
   const vendorRoute = (driver: VendorCliInstallDriver, env: NodeJS.ProcessEnv): InstallRoute => ({
     start: vendorInstallation.start({ driver, env }),
@@ -201,6 +215,42 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   ) {
     const instance = yield* instances.getInstance(instanceId);
     const driver = instance?.driverKind;
+    const customExecutable = () =>
+      new ProviderSetupError({
+        instanceId,
+        operation,
+        detail:
+          "This instance uses a custom executable. Clear its binary path to manage installation in codeQomposer.",
+      });
+    if (instance?.installation) {
+      const { installation } = instance;
+      const config = (yield* readEntries(instanceId, operation))[instanceId]?.config;
+      if (
+        refuseCustomExecutable &&
+        !installation.installsAroundCustomPaths &&
+        hasBinaryPath(config) &&
+        config.binaryPath.trim()
+      ) {
+        return yield* customExecutable();
+      }
+      const { reinstall } = installation;
+      return {
+        driver: instance.driverKind,
+        route: managedRoute({
+          ...installation,
+          // With nothing to install or update, the user asks to repair what is there.
+          start: reinstall
+            ? installation.state.pipe(
+                Effect.flatMap(({ version, installedVersion }) =>
+                  installedVersion !== null && installedVersion === version
+                    ? reinstall
+                    : installation.start,
+                ),
+              )
+            : installation.start,
+        }),
+      };
+    }
     if (driver !== ANTIGRAVITY && driver !== CODEX && driver !== CLAUDE) {
       return yield* new ProviderSetupError({
         instanceId,
@@ -215,13 +265,6 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         instanceId,
         operation,
         detail: "The provider instance configuration is invalid.",
-      });
-    const customExecutable = () =>
-      new ProviderSetupError({
-        instanceId,
-        operation,
-        detail:
-          "This instance uses a custom executable. Clear its binary path to manage installation in codeQomposer.",
       });
     // The vendor scripts install into these folders, so their verify step must look there too.
     const env = yield* withVendorCliInstallPath(
@@ -322,6 +365,59 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     );
   }
 
+  // The same watch for every driver that brings its own installer. Those instances come and go
+  // with settings, so the watch follows the registry instead of one instance.
+  const settledInstalls = new Map<ProviderDriverKind, string>();
+  const watchDriverInstallation = (
+    driver: ProviderDriverKind,
+    installation: ProviderInstallationController,
+  ) =>
+    installation.changes.pipe(
+      Stream.runForEach((state) => {
+        const previous = settledInstalls.get(driver);
+        const settled =
+          state.phase === "idle" || isTerminal(state)
+            ? JSON.stringify([
+                state.installedVersion,
+                state.phase === "succeeded" ? state.operationId : null,
+              ])
+            : (previous ?? "installing");
+        settledInstalls.set(driver, settled);
+        return previous === undefined || previous === settled
+          ? Effect.void
+          : refreshDriverInstances(driver).pipe(Effect.ignore({ log: true }));
+      }),
+    );
+  const installationWatches = yield* FiberMap.make<ProviderDriverKind>();
+  const watched = new Map<ProviderDriverKind, ProviderInstallationController>();
+  const watchDriverInstallations = Effect.fn("ProviderInstallation.watchDriverInstallations")(
+    function* () {
+      const current = new Map<ProviderDriverKind, ProviderInstallationController>();
+      for (const { driverKind, installation } of yield* instances.listInstances) {
+        if (installation && !current.has(driverKind)) current.set(driverKind, installation);
+      }
+      for (const [driver, installation] of current) {
+        if (watched.get(driver) === installation) continue;
+        yield* FiberMap.run(
+          installationWatches,
+          driver,
+          watchDriverInstallation(driver, installation),
+        );
+      }
+      for (const driver of watched.keys()) {
+        if (!current.has(driver)) yield* FiberMap.remove(installationWatches, driver);
+      }
+      watched.clear();
+      for (const [driver, installation] of current) watched.set(driver, installation);
+    },
+  );
+  const instanceChanges = yield* instances.subscribeChanges;
+  yield* watchDriverInstallations();
+  yield* Stream.fromSubscription(instanceChanges).pipe(
+    Stream.runForEach(watchDriverInstallations),
+    Effect.forkIn(scope),
+  );
+
   const start = Effect.fn("ProviderInstallation.start")(function* (input: ProviderSetupInput) {
     const { route } = yield* requireRoute(input.instanceId, "install", true);
     return yield* route.start.pipe(Effect.mapError(failure(input.instanceId)));
@@ -380,8 +476,18 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         return resolved === null ? [binaryPath] : [binaryPath, resolved];
       }),
     );
+    const instance = yield* instances.getInstance(input.instanceId);
+    // A driver with its own installer can have more path settings than its executable.
+    const configuredPaths = instance?.installation
+      ? Object.values(entries)
+          .filter((entry) => entry.driver === driver && Predicate.isObject(entry.config))
+          .flatMap((entry) => Object.values(entry.config as object))
+          .filter((value) => typeof value === "string")
+          .map((value) => expandHomePath(value.trim(), homeDirectory))
+          .filter((value) => path.isAbsolute(value))
+      : [];
     const state = yield* route
-      .remove(protectedPaths.flat())
+      .remove([...protectedPaths.flat(), ...configuredPaths])
       .pipe(Effect.mapError(failure(input.instanceId)));
     yield* refreshDriverInstances(driver);
     return state;

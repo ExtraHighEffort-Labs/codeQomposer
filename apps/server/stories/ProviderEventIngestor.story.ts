@@ -540,7 +540,7 @@ describe("Regressions: Provider Event Ingestion", () => {
         ],
       };
       return story(
-        Story.when(Thread.create(t1, { modelSelection: planned })),
+        Story.when(Thread.create(t1, { modelSelection: planned, interactionMode: "plan" })),
         Story.when(Thread.send(t1, "plan it, then build it")),
         Story.turnStarts(t1, "plan it, then build it"),
         Story.when(Thread.setModel(t1, saved)),
@@ -575,6 +575,11 @@ describe("Regressions: Provider Event Ingestion", () => {
             p.thread.modelSelection.options?.find((option) => option.id === "mode")?.value,
             "default",
           ),
+        ),
+        Story.emit(Provider.interactionModeChanged(t1, { from: "plan", to: "default" })),
+        Story.projection(t1, (p) => assert.equal(p.thread.interactionMode, "default")),
+        Story.emit(
+          Provider.noWait(Provider.interactionModeChanged(t1, { from: "plan", to: "default" })),
         ),
         Story.emit(Provider.turnCompleted(t1)),
       );

@@ -17,11 +17,13 @@ import {
 } from "@t3tools/contracts";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { cursorClient } from "@t3tools/provider-cursor/client";
+import { deepSeekHarnessClient } from "@t3tools/provider-deepseek/client";
 import { fxClient } from "@t3tools/provider-fx/client";
 import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
+import { zcodeClient } from "@t3tools/provider-zcode/client";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 
 interface KnownDriver {
@@ -43,11 +45,13 @@ const known = (
 
 const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
   cursorClient,
+  deepSeekHarnessClient,
   fxClient,
   kiroClient,
   museClient,
   openCodeClient,
   piClient,
+  zcodeClient,
   acpRegistryClient,
 ];
 
@@ -92,6 +96,7 @@ const LAUNCH_CONFIG_FIELDS = [
   "launchArgs",
   "homePath",
   "shadowHomePath",
+  "harnessPath",
   "commandPath",
   "commandArgs",
   "serverUrl",
@@ -197,6 +202,7 @@ const HOME_VARIABLES: ReadonlyMap<
     ProviderDriverKind.make("codex"),
     { variable: "CODEX_HOME", fields: ["homePath", "shadowHomePath"] },
   ],
+  [ProviderDriverKind.make("deepseekHarness"), { variable: "DSH_HOME", fields: ["homePath"] }],
 ]);
 
 const configRecord = (instance: ProviderInstanceConfig | undefined): Record<string, unknown> =>

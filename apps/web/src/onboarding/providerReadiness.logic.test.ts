@@ -167,7 +167,14 @@ describe("resolveOnboardingProviderLoginCommand", () => {
 describe("welcomeAgentStatus", () => {
   it("tells a failed read, an unsupported agent and an outdated CLI apart from a missing one", () => {
     const installed = { ...readyCodex, auth: { status: "authenticated" as const } };
-    expect(welcomeAgentStatus({ ...installed, installed: false }, "install")).toBe("missing");
+    const missing = { ...installed, installed: false };
+    expect(welcomeAgentStatus(missing, "install")).toBe("missing");
+    expect(welcomeAgentStatus(missing, "install", "installing")).toBe("installing");
+    // The next step's status wins once the program is there, and so does one that can't run here.
+    expect(welcomeAgentStatus(installed, "signIn", "installing")).toBe("signIn");
+    expect(
+      welcomeAgentStatus({ ...missing, availability: "unavailable" }, "attention", "installing"),
+    ).toBe("unsupported");
     expect(welcomeAgentStatus({ ...installed, status: "error" }, "attention")).toBe("failed");
     expect(
       welcomeAgentStatus(

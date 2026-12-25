@@ -7,7 +7,7 @@ The activity log shows what an agent is doing during a turn—shell commands, fi
 - Expand a summary group on web and desktop to inspect commands, tool inputs, status, and exit codes.
 - Expand an individual tool call to view its output. Running commands stream live, showing the most recent output for long logs.
 - Select **Open diff** on a file change to review the edit.
-- While the agent works on web and desktop, the bar above the composer lists nothing until you select **Activity**, **Files** or **Checks**. **Activity** shows how many actions failed.
+- While the agent works on web and desktop, the bar above the composer lists nothing until you select **Activity**, **Files** or **Checks**. **Activity** lists what is running and what just finished, and shows how many actions failed. While a command runs that the agent can end alone, **Stop command** in that bar ends it and the turn goes on. **Stop** in the message box ends the whole turn.
 
 ## Hide tool calls
 

@@ -12,11 +12,15 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
+import {
+  isVendorCliInstallDriver,
+  vendorCliInstallCommand,
+} from "@t3tools/shared/vendorCliInstall";
+import { Link } from "@tanstack/react-router";
 import type { Atom } from "effect/reactivity";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { isWebUrl } from "@t3tools/shared/url";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -35,7 +39,7 @@ import {
   type AgentSetupStep,
   type WelcomeSetupStep,
 } from "../../onboarding/welcomeSetup.logic";
-import { isFirstClassAgentDriver } from "../../onboarding/welcomePage.logic";
+import { installSummary, providerSetupGuide } from "../../onboarding/providerSetupGuide";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -44,6 +48,7 @@ import { waitForQuerySettled } from "../../state/waitForQuerySettled";
 import { CommandBlock } from "../CommandBlock";
 import { ProviderAuthCredentialsForm } from "../settings/ProviderAuthenticationSection";
 import { readProviderAuthCallbackMode } from "../settings/providerSignInRouting";
+import { BeforeSignInNote } from "../settings/BeforeSignInNote";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 
@@ -352,6 +357,8 @@ export function useWelcomeSetup({
 
   /** Starts the sign-in once per Set up, when its step becomes current. */
   const beginSignIn = (provider: ServerProvider) => {
+    // One that opens another program, or needs something said first, waits for the click.
+    if (asksBeforeSignIn(provider)) return;
     if (signInBegunRef.current.has(provider.instanceId)) return;
     signInBegunRef.current.add(provider.instanceId);
     void startSignIn(provider, methods.get(provider.instanceId));
@@ -390,6 +397,12 @@ export function useWelcomeSetup({
     if (!(await stopRunningSignIn(instanceId))) return;
     setMethods((current) => new Map(current).set(instanceId, methodId));
     await startSignIn(provider, methodId);
+  };
+
+  /** Stops a sign-in that still runs and starts it over, which opens its program or page again. */
+  const reopenSignIn = async (provider: ServerProvider) => {
+    if (!(await stopRunningSignIn(provider.instanceId))) return;
+    await startSignIn(provider, methods.get(provider.instanceId));
   };
 
   /** Stops the agent's install or sign-in and closes it, which opens the next queued agent. */
@@ -436,6 +449,7 @@ export function useWelcomeSetup({
     beginSignIn,
     restartSignIn: (provider: ServerProvider) =>
       void startSignIn(provider, methods.get(provider.instanceId)),
+    reopenSignIn: (provider: ServerProvider) => void reopenSignIn(provider),
     switchMethod: (provider: ServerProvider, methodId: string) =>
       void switchMethod(provider, methodId),
     stopSignIn,
@@ -449,6 +463,11 @@ function openSignInPage(url: string) {
   if (!isWebUrl(url)) return Promise.reject(new Error("Not a web address."));
   return ensureLocalApi().shell.openExternal(url);
 }
+
+const asksBeforeSignIn = (provider: ServerProvider) => {
+  const guide = providerSetupGuide(provider.driver);
+  return guide !== null && (guide.signInApp !== null || guide.beforeSignIn !== null);
+};
 
 const megabytes = (bytes: number) => Math.round(bytes / 1_000_000);
 
@@ -467,6 +486,17 @@ function useAgentInstall(
   );
   const started = setup.installs.get(instanceId);
   return started === undefined ? null : ownInstallState(started, query.data);
+}
+
+/** The driver's install as the server last reported it, whoever started it. Null for a CLI. */
+function useIdleInstall(environmentId: EnvironmentId, provider: ServerProvider) {
+  const { instanceId } = provider;
+  return useEnvironmentQuery(
+    provider.setup?.canInstall && providerSetupGuide(provider.driver) !== null
+      ? serverEnvironment.providerInstallState({ environmentId, input: { instanceId } })
+      : null,
+    useMessages(),
+  ).data;
 }
 
 /** What a queued agent's row says while another agent's setup is open. */
@@ -534,8 +564,17 @@ export function AgentSetupSteps(props: {
 
 function InstallProgressText({ install }: { readonly install: ProviderInstallState | null }) {
   const gt = useGT();
-  if (install === null || install.totalBytes === null) return gt`Installing…`;
-  return gt`Installing · ${{ downloaded: megabytes(install.downloadedBytes) }} of ${{ total: megabytes(install.totalBytes) }} MB`;
+  if (install === null) return gt`Installing…`;
+  // A setup of several parts names the one it is on.
+  const part =
+    providerSetupGuide(install.driver) === null ? null : install.message?.replace(/\.$/u, "");
+  if (part && (install.phase !== "downloading" || install.totalBytes === null)) return part;
+  if (install.totalBytes === null) return gt`Installing…`;
+  const downloaded = megabytes(install.downloadedBytes);
+  const total = megabytes(install.totalBytes);
+  return part
+    ? gt`${{ part }} · ${{ downloaded }} of ${{ total }} MB`
+    : gt`Installing · ${{ downloaded }} of ${{ total }} MB`;
 }
 
 // Keyed by the sign-in flow, so what the user did on one sign-in never carries to the next.
@@ -707,6 +746,8 @@ function StepBody({
   const { copyToClipboard, isCopied } = useCopyToClipboard({ onCopy: () => onMark("opened") });
   const [pending, setPending] = useState(false);
   const [showCommand, setShowCommand] = useState(false);
+  const guide = providerSetupGuide(provider.driver);
+  const idleInstall = useIdleInstall(environmentId, provider);
   const done = status === "done";
   const current = status === "current";
   const flowId = auth?.flowId ?? null;
@@ -781,6 +822,22 @@ function StepBody({
       </Button>
     ) : null;
 
+  // A key was found but is not used: the server says what it costs and how to allow it instead.
+  const billingChoice =
+    guide !== null &&
+    provider.auth.status === "unauthenticated" &&
+    provider.auth.type === "apiKey" &&
+    provider.message ? (
+      <StepText>
+        {provider.message}{" "}
+        <InlineButton
+          render={<Link to="/settings/providers" search={{ environmentId, instanceId }} />}
+        >
+          <T>Provider settings</T>
+        </InlineButton>
+      </StepText>
+    ) : null;
+
   switch (step.kind) {
     case "install":
     case "terminalInstall": {
@@ -813,7 +870,7 @@ function StepBody({
       const running = isInstallRunning(install);
       const startError = setup.installErrors.get(instanceId) ?? null;
       const failed = startError !== null || install?.phase === "failed";
-      const command = isFirstClassAgentDriver(provider.driver)
+      const command = isVendorCliInstallDriver(provider.driver)
         ? vendorCliInstallCommand(provider.driver, platform)
         : null;
       return (
@@ -835,6 +892,12 @@ function StepBody({
             <StepText>
               {running ? (
                 <InstallProgressText install={install} />
+              ) : guide !== null ? (
+                setup.preparing.has(instanceId) ? (
+                  gt`Getting ready to install…`
+                ) : (
+                  m(installSummary(guide, idleInstall))
+                )
               ) : setup.preparing.has(instanceId) ? (
                 gt`Starting the official installer…`
               ) : (
@@ -887,6 +950,30 @@ function StepBody({
       const failed = startError !== null || step.status === "failed";
       // An idle sign-in is about to start by itself; only a failed or cancelled one needs a click.
       const canRestart = !starting && (failed || step.status === "stopped");
+      const asks =
+        asksBeforeSignIn(provider) && !starting && !failed && step.status !== "verifying";
+      const signInApp = guide?.signInApp ?? null;
+      if (guide !== null && asks && authError === null && step.status !== "starting") {
+        return (
+          <>
+            {title}
+            <StepText>
+              {step.status === "stopped"
+                ? gt`Sign-in stopped.`
+                : signInApp
+                  ? m(signInApp.how)
+                  : gt`Sign in with your account.`}
+            </StepText>
+            <BeforeSignInNote guide={guide} />
+            <StepActions>
+              <Button size="xs" disabled={disabled} onClick={() => setup.restartSignIn(provider)}>
+                {signInApp ? gt`Open ${{ app: signInApp.name }}` : gt`Sign in`}
+              </Button>
+              {otherWays}
+            </StepActions>
+          </>
+        );
+      }
       if (authError !== null) {
         return (
           <>
@@ -906,6 +993,7 @@ function StepBody({
       return (
         <>
           {title}
+          {billingChoice}
           {failed ? (
             <p role="alert" className="mt-0.5 wrap-anywhere text-destructive">
               {startError ?? step.message ?? gt`Could not sign in.`}
@@ -928,6 +1016,38 @@ function StepBody({
             ) : null}
             {otherWays}
           </StepActions>
+        </>
+      );
+    }
+    case "waiting": {
+      const app = guide?.signInApp ?? null;
+      const starting = setup.startingSignIn.has(instanceId);
+      return (
+        <>
+          <StepTitle done={done}>{gt`Sign in to ${{ agent: name }}`}</StepTitle>
+          <StepText>
+            <span role="status">
+              {step.message ??
+                (app
+                  ? m(app.waiting)
+                  : gt`Finish signing in. This page updates when you are done.`)}
+            </span>
+          </StepText>
+          <StepActions>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={disabled || starting}
+              onClick={() => setup.reopenSignIn(provider)}
+            >
+              {app ? gt`Open ${{ app: app.name }} again` : gt`Start again`}
+            </Button>
+            <InlineButton tone="muted" onClick={() => void setup.stopSignIn(instanceId)}>
+              <T>Cancel sign-in</T>
+            </InlineButton>
+            {otherWays}
+          </StepActions>
+          {errorLine}
         </>
       );
     }
@@ -961,6 +1081,7 @@ function StepBody({
       return (
         <>
           {title}
+          {billingChoice}
           <StepText>
             {marks.opened
               ? gt`Finish signing in at ${{ host }}. This page updates when you are done.`
@@ -1036,6 +1157,32 @@ function StepBody({
               onSubmit={submit}
             />
           )}
+          <StepActions>{otherWays}</StepActions>
+          {errorLine}
+        </>
+      );
+    }
+    case "pasteAddress": {
+      const title = <StepTitle done={done}>{gt`Paste the last page's address`}</StepTitle>;
+      if (!current || flowId === null) return title;
+      return (
+        <>
+          {title}
+          <StepText>
+            <T>
+              After you approve, your browser ends on a page that does not load, because it points
+              to the computer that runs codeQomposer. That is expected. Copy everything in the
+              address bar and paste it here.
+            </T>
+          </StepText>
+          <AddressForm
+            disabled={disabled || auth?.phase === "verifying"}
+            onSubmit={(address) =>
+              send(() =>
+                complete({ environmentId, input: { instanceId, flowId, callbackUrl: address } }),
+              )
+            }
+          />
           <StepActions>{otherWays}</StepActions>
           {errorLine}
         </>
@@ -1216,6 +1363,70 @@ function CodeForm({
       <Button type="submit" size="sm" disabled={disabled || !code.trim()}>
         {gt`Finish`}
       </Button>
+    </form>
+  );
+}
+
+/** The address a sign-in ended on. It holds a one-time code, so it is only sent, never logged. */
+function AddressForm({
+  disabled,
+  onSubmit,
+}: {
+  readonly disabled: boolean;
+  readonly onSubmit: (address: string) => Promise<boolean>;
+}) {
+  const gt = useGT();
+  const id = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [address, setAddress] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <form
+      className="mt-2 grid max-w-md gap-1"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        const value = address.trim();
+        if (!isWebUrl(value)) {
+          setInvalid(true);
+          inputRef.current?.focus();
+          return;
+        }
+        void onSubmit(value).then((sent) => {
+          if (sent) setAddress("");
+        });
+      }}
+    >
+      <label htmlFor={id} className="text-xs text-muted-foreground">
+        <T>Address of the last page</T>
+      </label>
+      <div className="flex gap-2">
+        <Input
+          ref={inputRef}
+          id={id}
+          size="sm"
+          type="url"
+          autoComplete="off"
+          spellCheck={false}
+          aria-invalid={invalid}
+          aria-describedby={invalid ? `${id}-problem` : undefined}
+          value={address}
+          disabled={disabled}
+          maxLength={16_384}
+          onChange={(event) => {
+            setAddress(event.target.value);
+            setInvalid(false);
+          }}
+        />
+        <Button type="submit" size="sm" disabled={disabled}>
+          {gt`Finish`}
+        </Button>
+      </div>
+      {invalid ? (
+        <p id={`${id}-problem`} role="alert" className="text-xs text-destructive">
+          <T>Paste the whole address. It starts with http.</T>
+        </p>
+      ) : null}
     </form>
   );
 }

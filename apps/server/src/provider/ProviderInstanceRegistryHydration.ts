@@ -27,6 +27,8 @@ import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import { DeepSeekHarnessInstallation } from "@t3tools/provider-deepseek/server";
+import { ZCodeInstallation } from "@t3tools/provider-zcode/server";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -38,6 +40,8 @@ type ProviderInstanceRegistryHydrationEnv =
       BuiltInDriversEnv,
       | ProviderOrchestrationAdapterInfrastructure.ProviderOrchestrationAdapterInfrastructure
       | AcpRegistrySupport.AcpRegistryCatalog
+      | DeepSeekHarnessInstallation
+      | ZCodeInstallation
       | ProviderHost.ProviderHost
     >
   | Settings.ServerSettingsService
@@ -206,7 +210,13 @@ export const layer: Layer.Layer<
         ManagedProviders.disallowedDriverReason(serverSettings.managedPolicy, driver),
     }).pipe(
       Layer.provide(ProviderOrchestrationAdapterInfrastructure.layer),
-      Layer.provide(AcpRegistrySupport.layerFromHost),
+      Layer.provide(
+        Layer.mergeAll(
+          AcpRegistrySupport.layerFromHost,
+          DeepSeekHarnessInstallation.layerFromHost,
+          ZCodeInstallation.layerFromHost,
+        ),
+      ),
       Layer.provide(providerHostLayer),
       Layer.provide(Layer.succeed(HostProcess.Environment, hostEnvironment)),
       Layer.provide(SecretResolver.layer),

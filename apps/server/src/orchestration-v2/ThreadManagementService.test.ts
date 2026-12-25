@@ -25,6 +25,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -55,6 +56,7 @@ import {
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -928,6 +930,115 @@ it.effect("forceStopThread refuses once a newer run has started without killing 
     expect(killed).toBe(false);
   }).pipe(Effect.provide(layer));
 });
+
+it.effect(
+  "stopToolCall stops only a live command its provider can stop, in its own session",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:stop-tool");
+    const threadId = ThreadId.make("thread:thread-management:stop-tool");
+    const providerSessionId = ProviderSessionId.make("provider-session:stop-tool");
+    const providerThreadId = ProviderThreadId.make("provider-thread:stop-tool");
+    const stopped: Array<unknown> = [];
+    const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
+      ...makeStubAdapter(codexInstanceId),
+      openSession: () =>
+        Effect.map(
+          DateTime.now,
+          (now) =>
+            ({
+              instanceId: codexInstanceId,
+              driver,
+              providerSessionId,
+              providerSession: makeProviderSession(providerSessionId, now),
+              events: Stream.never,
+              stopToolCall: (input) =>
+                Effect.suspend(() => {
+                  stopped.push([input.providerThread.id, input.nativeItemId]);
+                  return input.nativeItemId === "native:stuck"
+                    ? Effect.fail(
+                        new ProviderAdapter.ProviderAdapterProtocolError({ driver, detail: "no" }),
+                      )
+                    : Effect.void;
+                }),
+            }) satisfies Partial<ProviderAdapter.ProviderAdapterSessionRuntime> as never,
+        ),
+    };
+
+    return Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const now = yield* DateTime.now;
+      const command = (
+        name: string,
+        status: OrchestrationV2TurnItem["status"],
+        cancellable: boolean,
+        ordinal: number,
+      ): OrchestrationV2TurnItem => ({
+        id: TurnItemId.make(name),
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: { driver, nativeId: `native:${name}`, strength: "strong" },
+        parentItemId: null,
+        ordinal,
+        status,
+        title: null,
+        ...(cancellable ? { cancellable: true } : {}),
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        type: "command_execution",
+        input: name,
+      });
+      const items = [
+        command("live", "running", true, 1),
+        command("stuck", "running", true, 2),
+        command("fixed", "running", false, 3),
+        command("ended", "interrupted", true, 4),
+      ];
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent("stop-tool:thread", makeThread(threadId, now, { projectId })),
+          providerThreadUpdatedEvent(
+            "stop-tool:provider-thread",
+            makeProviderThread(threadId, providerThreadId, now, { providerSessionId }),
+          ),
+          ...items.map((item) => turnItemUpdatedEvent(`stop-tool:${item.id}`, item)),
+        ],
+      });
+      const stop = (name: string) =>
+        threads.stopToolCall({ threadId, turnItemId: TurnItemId.make(name) });
+      const refusal = (name: string) =>
+        stop(name).pipe(
+          Effect.flip,
+          Effect.map((e) => e.reason),
+        );
+
+      expect(yield* refusal("live")).toBe("unavailable");
+      yield* sessions.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        },
+      });
+      yield* stop("live");
+      expect(yield* refusal("stuck")).toBe("stop-failed");
+      expect(yield* refusal("fixed")).toBe("unsupported");
+      expect(yield* refusal("ended")).toBe("not-running");
+      expect(stopped).toEqual([
+        [providerThreadId, "native:live"],
+        [providerThreadId, "native:stuck"],
+      ]);
+    }).pipe(Effect.provide(makeLayer({ adapters: [adapter] })));
+  },
+);
 
 it.effect("item, timeline and transcript reads carry a running command's live output", () => {
   const projectId = ProjectId.make("project:thread-management:live-output");

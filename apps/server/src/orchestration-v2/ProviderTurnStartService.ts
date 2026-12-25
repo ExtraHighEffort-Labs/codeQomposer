@@ -3680,12 +3680,8 @@ export const layer: Layer.Layer<
         projection.thread.id,
         projection.thread.interactionMode,
       );
-      // A client's change counts only for the person's own message. A turn anyone or anything
-      // else started runs without it, and the change is spent.
       const personsOwnTurn =
-        clientSetMode &&
-        message !== undefined &&
-        ClientModeChanges.isPersonsOwnTurn({ run, attempt, message })
+        message !== undefined && ClientModeChanges.isPersonsOwnTurn({ run, attempt, message })
           ? // A steer the server queued again keeps the person's labels; only the outbox shows
             // it was a steer. An unreadable outbox counts as unknown.
             yield* effectOutbox.firstSteers(projection.thread.id, [message.id]).pipe(
@@ -3693,8 +3689,12 @@ export const layer: Layer.Layer<
               Effect.orElseSucceed(() => false),
             )
           : false;
-      const interactionModeSource = personsOwnTurn ? ("client_command" as const) : undefined;
+      // A client's change counts only for the person's own message. A turn anyone or anything
+      // else started runs without it, and the change is spent.
+      const interactionModeSource =
+        clientSetMode && personsOwnTurn ? ("client_command" as const) : undefined;
       return runExecution.startRootRun({
+        ...(personsOwnTurn ? { sentByPerson: true as const } : {}),
         ...(interactionModeSource === undefined ? {} : { interactionModeSource }),
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

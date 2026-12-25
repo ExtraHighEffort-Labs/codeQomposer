@@ -1,4 +1,8 @@
-import { AuthOrchestrationOperateScope, isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  canStopNativeSubagent,
+  isOrchestrationV2WorkActive,
+} from "@t3tools/contracts";
 import { useGT, plural, part, n } from "gt-react";
 import { ArrowLeftIcon, ListTreeIcon, PlusIcon, PencilIcon, SquareIcon } from "lucide-react";
 import { useContext, useState } from "react";
@@ -25,12 +29,8 @@ function StopNativeRun({ family }: { family: AgentActions }) {
   if (
     !canOperate ||
     !selected ||
-    agent?.origin !== "provider_native" ||
-    agent.driver !== "claudeAgent" ||
-    !agent.runId ||
-    !agent.startedAt ||
-    agent.nativeTaskRef?.strength !== "strong" ||
-    agent.nativeTaskRef.nativeId === null ||
+    !agent?.startedAt ||
+    !canStopNativeSubagent(agent) ||
     !isOrchestrationV2WorkActive(agent.status) ||
     !isOrchestrationV2WorkActive(selected.status)
   )

@@ -33,8 +33,8 @@ export interface RuntimeView {
 }
 
 /**
- * Where the runtime comes from and what can be done with it. A runtime installed apart from
- * codeQomposer, by a binary path or as a local install, keeps Remove visible but unavailable.
+ * What can be done with the runtime. One installed apart from codeQomposer keeps Remove visible but
+ * unavailable. With a custom path, `canInstall` is true only for a provider that installs around it.
  * Without a managed runtime the vendor's installer puts the CLI on PATH, so it is only offered
  * while the CLI is missing: it stops at an installed one.
  */
@@ -72,6 +72,11 @@ export function describeRuntime(input: {
   const missing = !input.providerInstalled && !installation?.installedVersion;
   if (!active && (input.managedRuntime || missing)) {
     const failed = installation?.phase === "failed" || installation?.phase === "cancelled";
+    // The server runs a compatible local copy as it is, so a download would change nothing.
+    const runsLocalCopy =
+      installation?.source === "local" &&
+      installation.installedVersion !== null &&
+      !installation.canRemove;
     const start: RuntimeAction = installation?.installedVersion
       ? latest
         ? "update"
@@ -79,11 +84,13 @@ export function describeRuntime(input: {
       : failed
         ? "retry"
         : "install";
-    if (input.canInstall && customPath === null) actions.push({ id: start, unavailable: null });
+    if (input.canInstall && !runsLocalCopy) actions.push({ id: start, unavailable: null });
     else if (source === "none") actions.push({ id: "install", unavailable: "cannot-install" });
     // Removing deletes only codeQomposer's own download, even while a separate copy runs.
     if (installation?.canRemove) actions.push({ id: "remove", unavailable: null });
-    else if (source === "separate") actions.push({ id: "remove", unavailable: "separate" });
+    // With an install on offer nothing runs yet, so there is no copy to explain.
+    else if (source === "separate" && !(missing && actions.length > 0))
+      actions.push({ id: "remove", unavailable: "separate" });
   }
   return {
     source,

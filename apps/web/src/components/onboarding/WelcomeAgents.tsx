@@ -10,6 +10,7 @@ import {
   AuthProvidersManageScope,
   AuthTerminalOperateScope,
   isManagedDriverAllowed,
+  isProviderAvailable,
   ProviderDriverKind,
 } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -24,6 +25,7 @@ import {
   CircleDashedIcon,
   CircleOffIcon,
   CircleXIcon,
+  DownloadIcon,
   InfoIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -46,7 +48,9 @@ import {
   isFirstClassAgentDriver,
   welcomeAgentState,
 } from "../../onboarding/welcomePage.logic";
+import { providerSetupGuide, withHostSupport } from "../../onboarding/providerSetupGuide";
 import {
+  joinsSetUpAll,
   openSetupAgent,
   setUpInstance,
   welcomeSetupStep,
@@ -113,8 +117,12 @@ const welcomeServerConfigAtom = Atom.family((environmentId: EnvironmentId) =>
 
 /** Shared by the page (to choose its forward action) and this section, so both agree on what is ready. */
 export function useWelcomeAgents(environmentId: EnvironmentId) {
-  const providers = useAtomValue(environmentProvidersIgnoringCheckedAtAtom(environmentId));
+  const m = useMessages();
+  const reported = useAtomValue(environmentProvidersIgnoringCheckedAtAtom(environmentId));
   const serverConfig = useAtomValue(welcomeServerConfigAtom(environmentId));
+  const providers = reported?.map((provider) =>
+    withHostSupport(provider, serverConfig?.environment.platform, m),
+  );
   const managedPolicy = serverConfig?.managedPolicy;
   return {
     providers,
@@ -148,6 +156,7 @@ const STATUS_ICON = {
   outdated: CircleAlertIcon,
   failed: CircleXIcon,
   missing: CircleDashedIcon,
+  installing: DownloadIcon,
   disabled: CircleOffIcon,
   unsupported: BanIcon,
 } satisfies Record<WelcomeAgentStatus, unknown>;
@@ -317,6 +326,8 @@ export function WelcomeAgents({
     return terminal && !isInstallableDriver(provider.driver) ? "done" : step;
   };
   const setsUpHere = (provider: ServerProvider) => ["install", "signIn"].includes(stepOf(provider));
+  const setsUpWithDownloads = (provider: ServerProvider) =>
+    isFirstClassAgentDriver(provider.driver) && providerSetupGuide(provider.driver) !== null;
   // An installed agent whose check failed can still be fixed by signing in.
   const needsTerminal = (provider: ServerProvider) =>
     needsInstallOrSignIn(provider) ||
@@ -343,7 +354,7 @@ export function WelcomeAgents({
   // Codex waiting for a ChatGPT sign-in keeps its card, which Set up all leaves alone.
   const toSetUp = firstClass.filter(
     (provider) =>
-      ["turnOn", "install", "signIn"].includes(stepOf(provider)) &&
+      joinsSetUpAll(provider, stepOf(provider)) &&
       !(
         codexNeedsSetup(provider, serverConfig?.settings) &&
         readCodexSetupMode(
@@ -354,6 +365,14 @@ export function WelcomeAgents({
 
   const isQueued = (provider: ServerProvider) =>
     setup.queue.includes(provider.instanceId) && stepOf(provider) !== "done";
+
+  // An install that ended leaves the setup's list first; the check that finds the agent comes after.
+  const setupWorkOf = ({ instanceId }: ServerProvider) =>
+    !setup.preparing.has(instanceId)
+      ? null
+      : setup.installs.has(instanceId)
+        ? "installing"
+        : "checking";
 
   const cardOpen = terminalSession !== null || codexSetupProvider !== null;
   const setupActive = cardOpen || openId !== null;
@@ -482,7 +501,20 @@ export function WelcomeAgents({
         {actionLabel}
       </Button>
     );
+    const setUpAction = (
+      <Button
+        size="xs"
+        variant="outline"
+        aria-label={gt`Set up: ${{ agent: name }}`}
+        disabled={!canSetUp}
+        onClick={() => selectSetup({ kind: "steps", instanceIds: [provider.instanceId] })}
+      >
+        <T>Set up</T>
+      </Button>
+    );
     if (state === "disabled") {
+      // Its row says what gets installed, so one click turns it on, installs it and signs in.
+      if (setsUpWithDownloads(provider)) return setUpAction;
       return (
         <Button
           size="xs"
@@ -512,19 +544,7 @@ export function WelcomeAgents({
         </Button>
       );
     }
-    if (setsUpHere(provider) && (canSetUp || !needsInstallOrSignIn(provider))) {
-      return (
-        <Button
-          size="xs"
-          variant="outline"
-          aria-label={gt`Set up: ${{ agent: name }}`}
-          disabled={!canSetUp}
-          onClick={() => selectSetup({ kind: "steps", instanceIds: [provider.instanceId] })}
-        >
-          <T>Set up</T>
-        </Button>
-      );
-    }
+    if (setsUpHere(provider) && (canSetUp || !needsInstallOrSignIn(provider))) return setUpAction;
     if (needsInstallOrSignIn(provider)) {
       return (
         <TerminalAction
@@ -664,6 +684,7 @@ export function WelcomeAgents({
               key={provider.instanceId}
               provider={provider}
               state={stateOf(provider)}
+              setupWork={setupWorkOf(provider)}
               action={actionFor(provider)}
               {...setupViewOf(provider)}
             />
@@ -696,6 +717,7 @@ export function WelcomeAgents({
                   key={provider.instanceId}
                   provider={provider}
                   state={stateOf(provider)}
+                  setupWork={setupWorkOf(provider)}
                   compact
                   action={actionFor(provider)}
                   {...setupViewOf(provider)}
@@ -846,6 +868,8 @@ function useStatusWord() {
         return gt`Could not check`;
       case "missing":
         return gt`Not installed`;
+      case "installing":
+        return gt({ context: "agent status" })`Installing`;
       case "disabled":
         return gt`Turned off`;
       case "unsupported":
@@ -857,6 +881,7 @@ function useStatusWord() {
 function AgentRow({
   provider,
   state,
+  setupWork,
   action,
   note = null,
   steps = null,
@@ -864,6 +889,7 @@ function AgentRow({
 }: {
   readonly provider: ServerProvider;
   readonly state: ReturnType<typeof welcomeAgentState>;
+  readonly setupWork: "installing" | "checking" | null;
   readonly action: ReactNode;
   // What a queued agent waits for, in place of its status detail.
   readonly note?: ReactNode;
@@ -876,14 +902,26 @@ function AgentRow({
   const gt = useGT();
   const messages = useMessages();
   const statusWord = useStatusWord();
-  const status = welcomeAgentStatus(provider, state);
+  const status = welcomeAgentStatus(provider, state, setupWork);
   const StatusIcon = STATUS_ICON[status];
   // Claude Code and Codex tiles show Install or Set up; other agents that are on say why not.
   const brokenMessage = isBrokenVersion(provider)
     ? (provider.compatibilityAdvisory?.message ?? null)
     : null;
+  const guide = isProviderAvailable(provider) ? providerSetupGuide(provider.driver) : null;
+  // Set up starts the download, so the row says what that is before the click.
+  const setupDetail =
+    guide === null || steps
+      ? null
+      : (state === "disabled" && !provider.installed) ||
+          (state === "install" && provider.setup?.canInstall)
+        ? messages(guide.installs)
+        : state === "install" || state === "signIn"
+          ? (provider.message ?? null)
+          : null;
   const detail =
-    state === "install"
+    setupDetail ??
+    (state === "install"
       ? isInstallableDriver(provider.driver) || !compact
         ? null
         : gt`Not installed`
@@ -894,7 +932,7 @@ function AgentRow({
             brokenMessage ??
             provider.message ??
             getProviderSummary(provider, messages).headline)
-          : (brokenMessage ?? getProviderSummary(provider, messages).headline);
+          : (brokenMessage ?? getProviderSummary(provider, messages).headline));
   const account =
     state === "ready" && provider.auth.status === "authenticated"
       ? providerAuthLabel(provider.auth, messages)
@@ -933,7 +971,7 @@ function AgentRow({
           </details>
         ) : null}
         {!note && detail ? (
-          <span className="s2-a02-reason">
+          <span className="s2-a02-reason" data-full={setupDetail === null ? undefined : ""}>
             {vague ? gt`Open Providers & models to check the CLI path and sign-in.` : detail}
           </span>
         ) : null}

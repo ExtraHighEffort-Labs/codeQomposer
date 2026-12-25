@@ -6,7 +6,7 @@ codeQomposer is a public beta for Windows x64, and an unofficial fork of T3 Code
 
 No. A harness turns an LLM into an agent (tools, execution loop, and results)—like Claude Code's Agent SDK or Codex App Server. codeQomposer drives those harnesses through one interface; it does not work without at least one installed agent.
 
-Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Kiro, Pi, Muse Code, fx, or any [ACP agent](./providers-acp.md). See [Provider setup](./install.md#providers).
+Bring your own: Claude Code, Codex, DeepSeek Harness, ZCode, Grok Build, OpenCode, Google Antigravity, Kiro, Pi, Muse Code, fx, or any [ACP agent](./providers-acp.md). See [Provider setup](./install.md#providers).
 
 ## Can I use codeQomposer with my Claude Code subscription?
 

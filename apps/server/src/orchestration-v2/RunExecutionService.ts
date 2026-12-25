@@ -521,6 +521,7 @@ export function routeProviderEvent(
       ];
     }
     case "thread_model_selection.updated":
+    case "thread_interaction_mode.updated":
       return [event.threadId === input.threadId, state];
     case "provider_thread.updated": {
       const belongs =
@@ -769,6 +770,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly interactionModeSource?: ProviderAdapter.ProviderAdapterTurnInput["interactionModeSource"];
+  readonly sentByPerson?: ProviderAdapter.ProviderAdapterTurnInput["sentByPerson"];
 }
 
 type RunBaselineInput = Pick<
@@ -2745,6 +2747,7 @@ export const layer: Layer.Layer<
             ...(input.interactionModeSource === undefined
               ? {}
               : { interactionModeSource: input.interactionModeSource }),
+            ...(input.sentByPerson === undefined ? {} : { sentByPerson: input.sentByPerson }),
             ...(input.readLatestProviderTurnOrdinal === undefined
               ? {}
               : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),

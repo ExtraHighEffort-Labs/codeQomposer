@@ -1,9 +1,12 @@
+import { ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  draftRuntimeModeDescriptions,
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
   resolveCompatibleRuntimeMode,
+  resolveRuntimeModeOptions,
 } from "./runtimeModeConfig";
 
 describe("draftSupportedRuntimeModes", () => {
@@ -47,4 +50,27 @@ describe("draftRuntimeModeLimitsInstance", () => {
   ])("checks the limits of the provider every thread uses: $label", ({ selections, expected }) => {
     expect(draftRuntimeModeLimitsInstance("active", selections)).toBe(expected);
   });
+});
+
+it("describes a mode in the provider's words, and only for the provider that says so", () => {
+  const harness = {
+    instanceId: ProviderInstanceId.make("harness"),
+    runtimeModeDescriptions: [
+      { mode: "approval-required", description: "Commands run without asking." },
+    ],
+  } satisfies Pick<ServerProvider, "instanceId" | "runtimeModeDescriptions">;
+  const codex = { instanceId: ProviderInstanceId.make("codex") };
+  const describeModes = (selections: readonly (typeof codex)[] | null) =>
+    resolveRuntimeModeOptions(
+      ["approval-required", "full-access"],
+      undefined,
+      undefined,
+      undefined,
+      draftRuntimeModeDescriptions(harness.instanceId, selections, [codex, harness]),
+    ).map(({ description }) => description);
+
+  const shared = "Allow commands and edits without prompts.";
+  expect(describeModes(null)).toEqual(["Commands run without asking.", shared]);
+  expect(describeModes([codex])).toEqual(["Ask before commands and file changes.", shared]);
+  expect(describeModes([codex, harness])[0]).toBe("Ask before commands and file changes.");
 });

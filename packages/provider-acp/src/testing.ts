@@ -12,6 +12,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { ACP_PROTOCOL, type AcpAdapterRuntimeInput } from "./server/adapter.ts";
 import type {
+  AcpForkRequest,
   AcpSessionActivationOptions,
   AcpSessionRuntime,
   AcpSessionRuntimeEvent,
@@ -60,15 +61,12 @@ export interface FakeAcpRuntimeOptions {
     options: AcpSessionActivationOptions | undefined,
     meta: NonNullable<EffectAcpSchema.ForkSessionRequest["_meta"]> | undefined,
     controller: FakeAcpRuntimeController,
+    request: AcpForkRequest | undefined,
   ) => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
+  readonly authStatus?: EffectAcpSchema.AuthStatusResponse;
   readonly onPrompt?: (
     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
-    promptOptions:
-      | {
-          readonly dispatched?: Deferred.Deferred<void>;
-          readonly released?: Deferred.Deferred<void>;
-        }
-      | undefined,
+    promptOptions: Parameters<AcpSessionRuntime["Service"]["prompt"]>[1],
     controller: FakeAcpRuntimeController,
   ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
   readonly onCancel?: (
@@ -505,6 +503,9 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
       Effect.sync(
         () => void extNotificationHandlers.set(method, (params) => handler(params as never)),
       ),
+    authenticate: () => Effect.void,
+    authStatus: Effect.succeed(options.authStatus ?? { state: "not_required" }),
+    handleAuthStatusUpdate: () => Effect.void,
     initialize: () =>
       options.onInitialize ? options.onInitialize() : Effect.succeed(initializeResult),
     start: () =>
@@ -536,10 +537,10 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
           ? options.onResumeSession(targetSessionId, activation, controller)
           : makeStartResult(targetSessionId),
       ),
-    forkSession: (targetSessionId, activation, meta) =>
+    forkSession: (targetSessionId, activation, meta, request) =>
       trackActivatedSession(
         options.onForkSession
-          ? options.onForkSession(targetSessionId, activation, meta, controller)
+          ? options.onForkSession(targetSessionId, activation, meta, controller, request)
           : makeStartResult(`${targetSessionId}-fork`),
       ),
     listSessions: (cursor) =>
@@ -560,10 +561,7 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
     logout: Effect.succeed({}),
     prompt: Effect.fn("AcpTesting.prompt")(function* (
       payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
-      promptOptions?: {
-        readonly dispatched?: Deferred.Deferred<void>;
-        readonly released?: Deferred.Deferred<void>;
-      },
+      promptOptions?: Parameters<AcpSessionRuntime["Service"]["prompt"]>[1],
     ) {
       prompts.push(payload);
       if (options.manualDispatch !== true && promptOptions?.dispatched !== undefined) {

@@ -391,6 +391,35 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
           [...(codexHome.summary?.limits?.providers?.lockedInstanceFields?.[codex] ?? [])],
           ["config.homePath", "config.shadowHomePath"],
         );
+        const deepSeek = ProviderDriverKind.make("deepseekHarness");
+        const deepSeekHome = yield* ManagedPolicy.fromDocument("/test/policy.json", {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: {
+            providers: {
+              instances: {
+                [deepSeek]: {
+                  locked: true,
+                  environment: [{ name: "DSH_HOME", value: "/opt/dsh-home" }],
+                },
+              },
+            },
+          },
+        });
+        assert.include(
+          deepSeekHome.summary?.limits?.providers?.lockedInstanceFields?.[deepSeek] ?? [],
+          "config.homePath",
+        );
+        // Its Harness folder decides what launches, so a permission ceiling owns that too.
+        const deepSeekCeiling = yield* ManagedPolicy.fromDocument("/test/policy.json", {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { maxRuntimeMode: "approval-required" },
+        });
+        assert.include(
+          deepSeekCeiling.summary?.limits?.providers?.lockedInstanceFields?.[deepSeek] ?? [],
+          "config.harnessPath",
+        );
         // A server URL makes OpenCode skip the local launch a pin sets, so the pin owns it too.
         const opencode = ProviderDriverKind.make("opencode");
         const opencodePinned = yield* ManagedPolicy.fromDocument("/test/policy.json", {

@@ -142,12 +142,48 @@ export const AgentRpcs = RpcGroup.make(
   SetSessionConfigOptionRpc,
 );
 
+const Meta = Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Json)));
+const capability = <A, I>(schema: Schema.Codec<A, I>) => Schema.optionalKey(Schema.NullOr(schema));
+
+// Adds the capabilities that postdate the pinned ACP v2 schema, whose own shape would drop them.
+const ExtendedInitializeResponse = Schema.Struct({
+  protocolVersion: AcpSchema.ProtocolVersion,
+  info: AcpSchema.Implementation,
+  capabilities: Schema.optionalKey(
+    Schema.Struct({
+      session: capability(
+        Schema.Struct({
+          prompt: capability(AcpSchema.PromptCapabilities),
+          mcp: capability(AcpSchema.McpCapabilities),
+          delete: capability(AcpSchema.SessionDeleteCapabilities),
+          additionalDirectories: capability(AcpSchema.SessionAdditionalDirectoriesCapabilities),
+          fork: capability(AcpSchema.SessionForkCapabilities),
+          title: capability(AcpSchemaV1.SessionTitleCapabilities),
+          _meta: Meta,
+        }),
+      ),
+      auth: capability(
+        Schema.Struct({ status: capability(AcpSchemaV1.AuthStatusCapabilities), _meta: Meta }),
+      ),
+      providers: capability(AcpSchema.ProvidersCapabilities),
+      _meta: Meta,
+    }),
+  ),
+  authMethods: Schema.optionalKey(Schema.Array(AcpSchema.AuthMethod)),
+  _meta: Meta,
+});
+export type ExtendedInitializeResponse = typeof ExtendedInitializeResponse.Type;
+
 const CompatInitializeRpc = Rpc.make(AGENT_METHODS.initialize, {
   // The negotiation request intentionally carries both v1 and v2 capability
   // field names. A union encoder would select one branch and discard the
   // other generation's fields before they reach the agent.
   payload: Schema.Unknown,
-  success: Schema.Union([AcpSchema.InitializeResponse, AcpSchemaV1.InitializeResponse]),
+  success: Schema.Union([
+    ExtendedInitializeResponse,
+    AcpSchema.InitializeResponse,
+    AcpSchemaV1.InitializeResponse,
+  ]),
   error: AcpSchema.Error,
 });
 
@@ -282,6 +318,8 @@ const CompatPromptRpc = Rpc.make(AGENT_METHODS.session_prompt, {
     Schema.Struct({ stopReason: AcpSchemaV1.StopReason, usage: FxUsage }),
     // fx sends empty usage on cancellation; retain its stop reason when usage is invalid.
     Schema.Struct({ stopReason: AcpSchemaV1.StopReason }),
+    // Newer ACP v2 agents name the accepted user message.
+    Schema.Struct({ messageId: Schema.String, _meta: Meta }),
     AcpSchema.PromptResponse,
   ]),
   error: AcpSchema.Error,

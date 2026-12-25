@@ -85,9 +85,12 @@ import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { SettingsGroup } from "./SettingsGroup";
+import { billingText, providerSetupGuide } from "../../onboarding/providerSetupGuide";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
 import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
+import { managesAcpSessions } from "./AcpSessionManagementSection.logic";
+import { ProviderFeatureSupport } from "./ProviderFeatureSupport";
 import { ProviderAgentFoldedPart, ProviderAgentPart } from "./ProviderAgentPart";
 import {
   type CustomModelSave,
@@ -869,6 +872,7 @@ function useCustomModelSaves(
 
 /** Config fields that decide the account; the rest are under Runtime or Advanced. */
 const ACCOUNT_FIELD_KEYS = new Set([
+  "allowApiKeyBilling",
   "authMethod",
   "apiKey",
   "goApiKey",
@@ -1601,9 +1605,13 @@ function ProviderAgentPage(props: ProviderInstanceCardProps) {
     );
   };
 
-  const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
-    (presentation) => presentation.driverKind === instance.driver,
-  );
+  // An answer given anywhere can be taken back here, also for a provider that only reads limits.
+  const readsUsage =
+    instance.usageAccess !== undefined ||
+    liveProvider?.usageLimits?.needsUsageAccess === true ||
+    Object.values(PROVIDER_PRESENTATION).some(
+      (presentation) => presentation.driverKind === instance.driver,
+    );
   const updateUsageAccess = (allowed: boolean) =>
     onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
 
@@ -1690,19 +1698,18 @@ function ProviderAgentPage(props: ProviderInstanceCardProps) {
       {children}
     </div>
   );
+  const setupGuide = providerSetupGuide(instance.driver);
   // A managed runtime keeps its own settings, so only its facts are shown.
   const usesManagedRuntime = runtime !== undefined && runtime !== null;
   const hasRuntimePart = usesManagedRuntime || !driverOption || configParts.has("runtime");
-  const isAcpRegistry = liveProvider?.driver === "acpRegistry";
+  const hasSessions = managesAcpSessions(liveProvider);
 
   const tabsId = useId();
   const tabs: ReadonlyArray<readonly [ProviderAgentTab, string]> = [
     ["overview", gt({ context: "section of a provider's page" })`Overview`],
     ...(driverOption !== undefined ? [["models", gt`Models`] as const] : []),
     ["runtime", gt`Runtime`],
-    ...(environmentId !== undefined && liveProvider && isAcpRegistry
-      ? [["sessions", gt`Sessions`] as const]
-      : []),
+    ...(environmentId !== undefined && hasSessions ? [["sessions", gt`Sessions`] as const] : []),
   ];
   const [localTab, setLocalTab] = useState<ProviderAgentTab>("overview");
   const requestedTab = props.tab ?? localTab;
@@ -1838,6 +1845,12 @@ function ProviderAgentPage(props: ProviderInstanceCardProps) {
             environmentId={environmentId}
           />
         ))}
+        {setupGuide ? (
+          <SettingsRow
+            title={gt({ context: "who is charged for a provider's conversations" })`Billing`}
+            description={m(billingText(setupGuide, instance.config, liveProvider?.auth))}
+          />
+        ) : null}
         {configParts.has("account") ? (
           <SettingsGroup inert={readOnly} aria-disabled={readOnly || undefined}>
             {configFields("account")}
@@ -1880,6 +1893,10 @@ function ProviderAgentPage(props: ProviderInstanceCardProps) {
           )}
         />
       </ProviderAgentPart>
+
+      {enabled && liveProvider?.featureSupport?.length ? (
+        <ProviderFeatureSupport features={liveProvider.featureSupport} />
+      ) : null}
 
       {props.isBuiltIn ? (
         <div className="s2-b01-rowline">
@@ -1990,7 +2007,7 @@ function ProviderAgentPage(props: ProviderInstanceCardProps) {
   );
 
   const sessions =
-    environmentId !== undefined && liveProvider && isAcpRegistry ? (
+    environmentId !== undefined && liveProvider && hasSessions ? (
       <AcpSessionManagementSection
         environmentId={environmentId}
         instanceId={instanceId}

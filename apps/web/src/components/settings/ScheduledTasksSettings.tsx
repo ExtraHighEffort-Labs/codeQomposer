@@ -144,7 +144,7 @@ import { Skeleton } from "../ui/skeleton";
 import { ToggleGroup, Toggle } from "../ui/toggle-group";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import { runtimeModeConfig } from "../chat/runtimeModeConfig";
+import { resolveRuntimeModeOption } from "../chat/runtimeModeConfig";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import {
@@ -2079,6 +2079,11 @@ export function ScheduledTaskEditorForm({
   const runtimeMode =
     clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
     draft.runtimeMode;
+  const runtimeModeOption = resolveRuntimeModeOption(
+    runtimeMode,
+    messages,
+    activeEntry?.snapshot.runtimeModeDescriptions,
+  );
   const webhookRefused =
     draft.scheduleMode === "webhook" && webhookDenial !== undefined && draft.enabled;
   const sendWebhookSettings = cannotInheritWebhookSettings(
@@ -2843,7 +2848,7 @@ export function ScheduledTaskEditorForm({
               <p className="mh-set-tools-help">
                 {bound
                   ? gt`Runs use the conversation's model and permissions.`
-                  : gt`${{ mode: messages(runtimeModeConfig[runtimeMode].label) }}. ${{ description: messages(runtimeModeConfig[runtimeMode].description) }}`}
+                  : gt`${{ mode: runtimeModeOption.label }}. ${{ description: runtimeModeOption.description }}`}
               </p>
             </div>
           </FormSection>

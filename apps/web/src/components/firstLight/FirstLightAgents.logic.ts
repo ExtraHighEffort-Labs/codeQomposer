@@ -308,6 +308,7 @@ export function defaultFirstLightAction(
     case "ready":
       return "continue";
     case "checking":
+    case "installing":
       return "none";
     case "signIn":
       return isCliInstallable(driver) ? "signIn" : "more";

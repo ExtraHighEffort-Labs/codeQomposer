@@ -10,7 +10,7 @@ import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
-import { extractAcpSubagentSessionEvent } from "./subagentSessions.ts";
+import { extractAcpSubagentSessionEvent } from "@t3tools/provider-acp/server/subagentSessions";
 import {
   copilotClientCapabilitiesMeta,
   copilotModelRefusal,

@@ -13,6 +13,8 @@ export function ComposerNextAction(props: {
   agent: string | null;
   model: string | null;
   runtimeMode: RuntimeMode;
+  /** The provider's own words for this mode, when the shared text would be wrong for it. */
+  permissions?: string | undefined;
   working: boolean;
   followUp: "queue" | "steer";
   /** User messages already waiting for the agent's next turn. */
@@ -34,13 +36,14 @@ export function ComposerNextAction(props: {
   const receiver = props.model ? `${agent} · ${props.model}` : agent;
   const queued = props.queued ?? 0;
   const permissions =
-    props.runtimeMode === "approval-required"
+    props.permissions ??
+    (props.runtimeMode === "approval-required"
       ? gt`It asks before editing files or running commands.`
       : props.runtimeMode === "auto-accept-edits"
         ? gt`It edits files without asking and asks before running commands.`
         : props.runtimeMode === "auto"
           ? gt`It decides when to ask before acting.`
-          : gt`It can edit files and run commands without asking.`;
+          : gt`It can edit files and run commands without asking.`);
   // Names in bold, joined the way the locale joins a list. Nesting keeps each part in order without keys.
   const targetList =
     targets === null || targets.length === 0

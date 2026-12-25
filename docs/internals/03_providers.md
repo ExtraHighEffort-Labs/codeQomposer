@@ -31,6 +31,11 @@ The generic ACP integration excludes per-agent branches, private vendor RPC or H
 readers for a vendor CLI's credentials or history. A dedicated driver requires a maintainer's
 explicit decision to own that integration. Existing exceptions establish no precedent.
 
+We own the DeepSeek Harness and ZCode adapters, so both are dedicated drivers that codeQomposer
+installs itself. Three rules hold for them. An existing installation is used in place and never
+changed. An API key is never a fallback for the account that was signed in to. Installing, probing and
+signing in never send a prompt.
+
 Decline workarounds for agents that violate the ACP spec and ask the author to file an issue with
 the agent's maintainer, including a minimal protocol transcript and the relevant spec section.
 Missing portable capabilities belong upstream in ACP. Vendor-neutral primitives, including shared

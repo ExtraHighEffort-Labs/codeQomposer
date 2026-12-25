@@ -41,6 +41,8 @@ export interface ProviderClientDefinition {
   readonly settingsSchema: ProviderSettingsSchema;
   readonly environmentFields?: ReadonlyArray<ProviderEnvironmentField>;
   readonly hasDefaultInstance?: boolean;
+  /** codeQomposer downloads this provider's runtime itself, so it can update, reinstall and remove it. */
+  readonly managedRuntime?: boolean;
   readonly badgeLabel?: string;
   /** `false` lists the provider under Add provider's "Show more" instead of up front. */
   readonly featured?: boolean;

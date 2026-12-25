@@ -698,6 +698,24 @@ export const layer: Layer.Layer<
                 }),
               ];
             }
+            case "thread_interaction_mode.updated": {
+              const { from, to } = input.event;
+              const thread = yield* projections.getThread(input.event.threadId).pipe(
+                Effect.catchTags({
+                  ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+                }),
+              );
+              if (thread === null || thread.interactionMode !== from) return [];
+              const now = yield* DateTime.now;
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "thread.interaction-mode-updated",
+                  threadId: thread.id,
+                  payload: { ...thread, interactionMode: to, updatedAt: now },
+                  occurredAt: now,
+                }),
+              ];
+            }
             case "provider_session.updated":
               return [
                 yield* makeDomainEvent(input, {
@@ -1211,7 +1229,8 @@ export const layer: Layer.Layer<
               (effect) =>
                 input.event.type === "app_thread.created"
                   ? threadCommands.withLock(input.event.appThread.id, effect)
-                  : input.event.type === "thread_model_selection.updated"
+                  : input.event.type === "thread_model_selection.updated" ||
+                      input.event.type === "thread_interaction_mode.updated"
                     ? threadCommands.withLock(input.event.threadId, effect)
                     : opensLiveTurnQuestion(input.event)
                       ? // An agent's steer checks for this question under the same lock.

@@ -287,6 +287,23 @@ export const McpStartupFailure = Schema.Struct({
 });
 export type McpStartupFailure = typeof McpStartupFailure.Type;
 
+/** One thing a provider can or cannot do, as its running version reported it. */
+export const ServerProviderFeatureSupport = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  status: Schema.Literals(["available", "limited", "unavailable"]),
+  /** Why it is limited or unavailable, in words the user can act on. */
+  detail: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ServerProviderFeatureSupport = typeof ServerProviderFeatureSupport.Type;
+
+/** What a mode means for one provider, shown in place of the shared text where the mode is picked. */
+export const ServerProviderRuntimeModeDescription = Schema.Struct({
+  mode: RuntimeMode,
+  description: TrimmedNonEmptyString,
+});
+export type ServerProviderRuntimeModeDescription = typeof ServerProviderRuntimeModeDescription.Type;
+
 export const ServerProvider = Schema.Struct({
   mcpStartupFailures: Schema.optionalKey(Schema.Array(McpStartupFailure)),
   // Only instanceId is stable enough for provider routing.
@@ -301,6 +318,10 @@ export const ServerProvider = Schema.Struct({
   showInteractionModeToggle: Schema.optional(Schema.Boolean),
   reportsContextWindow: Schema.optional(Schema.Boolean),
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
+  /** Only the modes whose shared text is wrong for this provider. */
+  runtimeModeDescriptions: Schema.optionalKey(
+    ForwardCompatibleArray(ServerProviderRuntimeModeDescription),
+  ),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   /** Its text generation can read a checkout, which review guides need. */
@@ -321,6 +342,7 @@ export const ServerProvider = Schema.Struct({
     }),
   ),
   configurableProviders: Schema.optional(Schema.Boolean),
+  featureSupport: Schema.optionalKey(ForwardCompatibleArray(ServerProviderFeatureSupport)),
   runtimePaths: Schema.optionalKey(
     Schema.Struct({
       homePath: TrimmedNonEmptyString,

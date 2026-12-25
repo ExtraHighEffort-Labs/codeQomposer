@@ -33,6 +33,8 @@ export interface ProviderAuthFlowContext {
     respond?: (response: ProviderAuthResponse) => Effect.Effect<void, ProviderSetupError>,
     complete?: (callbackUrl: string) => Effect.Effect<void, ProviderSetupError>,
   ) => Effect.Effect<void>;
+  /** The user goes on in another program, so there is nothing to open or enter here. */
+  readonly waiting: (message: string) => Effect.Effect<void>;
   readonly verifying: Effect.Effect<void>;
 }
 
@@ -348,6 +350,16 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                       ? interaction.url
                       : null,
                   message: "Complete sign-in to continue.",
+                });
+              }),
+              waiting: Effect.fn("providerAuthFlow.waiting")(function* (message: string) {
+                flow.respond = undefined;
+                flow.complete = undefined;
+                yield* publish(flow, {
+                  phase: "waiting",
+                  interaction: null,
+                  authorizationUrl: null,
+                  message,
                 });
               }),
               verifying: Effect.gen(function* () {

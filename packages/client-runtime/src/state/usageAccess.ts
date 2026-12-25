@@ -83,6 +83,8 @@ export function usageAccessReadsLabel(driver: string, resolve: M = mSource): str
       return resolve(msg("Usage database and Go key"));
     case "cursor":
       return resolve(msg("Account usage from Cursor"));
+    case "zcode":
+      return resolve(msg("Plan allowance from Z.ai, using the ZCode Desktop sign-in"));
     default:
       return resolve(msg("Session history"));
   }

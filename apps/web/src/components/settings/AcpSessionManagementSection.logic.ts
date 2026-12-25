@@ -1,7 +1,12 @@
-import type { AcpRegistrySession } from "@t3tools/contracts";
+import type { AcpRegistrySession, ServerProvider } from "@t3tools/contracts";
 
 export const MASKED_HEADERS_EXAMPLE = '{"Authorization": "Bearer ••••••"}';
 const MAX_HEADERS = 32;
+
+/** Whether a provider's page has a Sessions tab: every ACP agent, and any driver that lists its own. */
+export const managesAcpSessions = (provider: ServerProvider | undefined) =>
+  provider !== undefined &&
+  (provider.driver === "acpRegistry" || provider.nativeSessions?.canList === true);
 
 export type HeaderProblem = "json" | "shape" | "count" | "name" | "value";
 

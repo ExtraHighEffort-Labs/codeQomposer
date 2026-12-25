@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
+  isProviderAvailable,
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 
 import { ensureLocalApi } from "../../localApi";
+import { installSummary, providerSetupGuide } from "../../onboarding/providerSetupGuide";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -43,7 +45,7 @@ interface ProviderSetupSectionProps {
   readonly readOnly: boolean;
   /** The name the user sees, such as "Antigravity" or "Claude Code". */
   readonly displayName: string;
-  /** Antigravity can also run a copy codeQomposer downloads, next to a CLI on PATH. */
+  /** Runs a copy codeQomposer downloads, or one that is already on the computer. */
   readonly managedRuntime?: boolean;
 }
 
@@ -51,6 +53,12 @@ interface ProviderSetupSectionProps {
 export function ProviderSetupSection(props: ProviderSetupSectionProps) {
   const gt = useGT();
   const name = props.displayName;
+  const unsupported =
+    props.provider &&
+    !isProviderAvailable(props.provider) &&
+    providerSetupGuide(props.provider.driver)
+      ? (props.provider.unavailableReason ?? null)
+      : null;
   return (
     <section aria-label={gt`${{ name }} setup`} className="s2-b03" data-stage2="B03">
       {props.readOnly ? (
@@ -58,6 +66,8 @@ export function ProviderSetupSection(props: ProviderSetupSectionProps) {
           title={gt`Sign-in`}
           description={gt`You can look at this provider here but not set it up.`}
         />
+      ) : unsupported !== null ? (
+        <SettingsRow title={gt`Not supported here`} description={unsupported} />
       ) : props.provider?.setup === undefined ? (
         <SettingsRow
           title={gt`Sign-in`}
@@ -100,6 +110,7 @@ function ProviderSetupActions({
   const m = useMessages();
   const gt = useGT();
   const uid = useId();
+  const guide = providerSetupGuide(provider.driver);
   const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
@@ -147,28 +158,39 @@ function ProviderSetupActions({
   useLayoutEffect(() => {
     latestSnapshot.current = snapshot;
   });
+  // The path below can be fine while other parts are missing, which this install adds.
+  const offersInstall =
+    !usesCustomBinary ||
+    runtime.actions.some(({ id, unavailable }) => id !== "remove" && unavailable === null);
   const queryError = authQuery.error ?? installQuery.error;
   const actionsDisabled = pendingLabel !== null || confirming || queryError !== null;
+  // A setup of several parts names the one it is on.
+  const installPart = guide !== null && installActive ? installation.message : null;
   const installationStatusMessage =
     installation === null
       ? gt`Checking ${{ name }}.`
-      : installation?.phase === "downloading"
-        ? installation.totalBytes === null
-          ? gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} MB.`
-          : gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} MB of ${{ total: megabytes.format(installation.totalBytes / 1_000_000) }} MB.`
-        : installation?.phase === "extracting"
-          ? gt`Unpacking ${{ name }}.`
-          : installation?.phase === "verifying"
-            ? gt`Checking ${{ name }}.`
-            : installed
-              ? gt`Installed.`
-              : usesCustomBinary
-                ? enabled
-                  ? gt`Nothing to run at the binary path below.`
-                  : gt`Turn the provider on to check its binary path.`
-                : installation?.totalBytes
-                  ? gt`${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download.`
-                  : gt`Not installed.`;
+      : installPart !== null &&
+          (installation.phase !== "downloading" || installation.totalBytes === null)
+        ? installPart
+        : installation?.phase === "downloading"
+          ? installation.totalBytes === null
+            ? gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} MB.`
+            : gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} MB of ${{ total: megabytes.format(installation.totalBytes / 1_000_000) }} MB.`
+          : installation?.phase === "extracting"
+            ? gt`Unpacking ${{ name }}.`
+            : installation?.phase === "verifying"
+              ? gt`Checking ${{ name }}.`
+              : installed
+                ? gt`Installed.`
+                : guide !== null && offersInstall
+                  ? m(installSummary(guide, installation))
+                  : usesCustomBinary
+                    ? enabled
+                      ? gt`Nothing to run at the binary path below.`
+                      : gt`Turn the provider on to check its binary path.`
+                    : installation?.totalBytes
+                      ? gt`${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download.`
+                      : gt`Not installed.`;
   const sizeText = installation?.totalBytes
     ? gt`About ${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB.`
     : "";
@@ -252,7 +274,9 @@ function ProviderSetupActions({
         : action === "remove"
           ? gt`Remove the downloaded ${{ name }} runtime from ${{ environment: environmentLabel }}? Your sign-in and conversations are kept.`
           : managedRuntime
-            ? gt`Download ${{ name }} to ${{ environment: environmentLabel }}? ${{ size: sizeText }} Nothing changes until it finishes. ${{ keeps }}`
+            ? guide !== null
+              ? gt`Install ${{ name }} on ${{ environment: environmentLabel }}? ${{ installs: m(installSummary(guide, installation)) }} ${{ keeps }}`
+              : gt`Download ${{ name }} to ${{ environment: environmentLabel }}? ${{ size: sizeText }} Nothing changes until it finishes. ${{ keeps }}`
             : gt`Install ${{ name }} on ${{ environment: environmentLabel }}? codeQomposer runs the official installer there. ${{ keeps }}`;
   const runAction = (action: RuntimeAction) =>
     void confirmThen(question(action), action === "remove", async () => {
@@ -326,7 +350,7 @@ function ProviderSetupActions({
                   max={installation.totalBytes}
                 />
               ) : null}
-              {!installActive &&
+              {(!installActive || installPart !== null) &&
               installation?.message &&
               installation.message !== installationStatusMessage ? (
                 <p className="[overflow-wrap:anywhere]">{installation.message}</p>

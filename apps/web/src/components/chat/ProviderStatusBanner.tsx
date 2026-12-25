@@ -13,6 +13,7 @@ import { InfoIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
 import type { MessageResolver } from "../../i18n/messages";
+import { providerSetupGuide } from "../../onboarding/providerSetupGuide";
 import { welcomeGuidesInstance } from "../../onboarding/welcomePage.logic";
 import { formatProviderDriverKindLabel } from "../../providerModels";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -214,6 +215,8 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
     }
   };
   if (setup !== null) {
+    // Set up starts a large download, or has a choice about who gets billed, so that comes first.
+    const guide = providerSetupGuide(status.driver);
     const computer =
       environments.find((environment) => environment.environmentId === environmentId)?.label ??
       gt`this computer`;
@@ -230,8 +233,10 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>
                 {setup === "install"
-                  ? gt`Install it and sign in. It takes about a minute.`
-                  : gt`Sign in to use it here.`}
+                  ? guide
+                    ? messages(guide.installs)
+                    : gt`Install it and sign in. It takes about a minute.`
+                  : (guide && status.message) || gt`Sign in to use it here.`}
               </span>
               <Button size="xs" onClick={openSetup}>
                 {gt`Set up ${{ provider: providerName }}`}

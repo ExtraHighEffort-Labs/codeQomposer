@@ -67,7 +67,15 @@ const MAX_RESENDS = 3;
 const MAX_USER_RESEND_AGE_MS = 5 * 60 * 1_000;
 
 // These drivers use AcpAdapter, which publishes a weak running turn before session/prompt.
-const ACP_DRIVERS = new Set<string>(["acpRegistry", "antigravity", "fx", "grok", "kiro"]);
+const ACP_DRIVERS = new Set<string>([
+  "acpRegistry",
+  "antigravity",
+  "deepseekHarness",
+  "fx",
+  "grok",
+  "kiro",
+  "zcode",
+]);
 
 export interface ProviderRuntimeRecoverySummary {
   readonly terminalizedRuns: number;

@@ -15,6 +15,7 @@ import {
   ProviderTurnId,
   RuntimeRequestId,
   type ProviderInstanceId,
+  type ProviderInteractionMode,
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -694,6 +695,7 @@ export const ProviderEvents = {
       readonly child: ThreadId;
       readonly status: "running" | "completed" | "failed" | "interrupted";
       readonly nativeTaskId?: string;
+      readonly stoppable?: boolean;
       readonly members?: ReadonlyArray<ThreadId>;
       readonly result?: string;
       /** The model the provider reports the child running on, once it knows. */
@@ -751,6 +753,7 @@ export const ProviderEvents = {
                   input.nativeTaskId === undefined
                     ? null
                     : { driver: turn.driver, nativeId: input.nativeTaskId, strength: "strong" },
+                ...(input.stoppable === undefined ? {} : { stoppable: input.stoppable }),
                 prompt: `work for ${input.child}`,
                 title: input.child,
                 model: input.model ?? null,
@@ -1189,6 +1192,27 @@ export const ProviderEvents = {
         ],
         ingested: (event) =>
           event.type === "thread.model-selection-updated" && event.threadId === turn.threadId,
+      }),
+    ),
+
+  /** The agent left plan mode itself. */
+  interactionModeChanged: (
+    threadId: ThreadId,
+    { from, to }: { readonly from: ProviderInteractionMode; readonly to: ProviderInteractionMode },
+  ) =>
+    builder(threadId, `interaction mode: ${from} → ${to}`, (turn) =>
+      Effect.succeed({
+        events: [
+          {
+            type: "thread_interaction_mode.updated",
+            driver: turn.driver,
+            threadId: turn.threadId,
+            from,
+            to,
+          },
+        ],
+        ingested: (event) =>
+          event.type === "thread.interaction-mode-updated" && event.threadId === turn.threadId,
       }),
     ),
 

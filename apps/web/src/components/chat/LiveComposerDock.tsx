@@ -5,6 +5,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { liveThoughtLine } from "@t3tools/client-runtime/work-log/presentation";
 import {
+  canStopTurnItem,
   orchestrationV2RunWorkStartedAt,
   type EnvironmentId,
   type RunId,
@@ -53,11 +54,23 @@ import {
 } from "./LiveComposerDock.logic";
 import type { LiveAgentStatus } from "./LiveRunDetails.logic";
 import { liveClock, type LiveTab } from "./liveTimeline.logic";
+import { StopToolCallButton, useCanStopToolCalls } from "./StopToolCallButton";
 import { V2ItemInspector } from "./V2ItemInspector";
 
 /** Keeps the caret, and a phone's keyboard, in the composer while its dock is used. */
 function keepFocus(event: PointerEvent) {
   event.preventDefault();
+}
+
+/** A stopped command takes its button away; without this the keyboard would lose its place. */
+function keepFocusInDock(node: HTMLSpanElement) {
+  return () => {
+    if (!node.contains(document.activeElement)) return;
+    node
+      .closest("[data-live-dock-head]")
+      ?.querySelector<HTMLElement>("[data-live-controls] button")
+      ?.focus({ preventScroll: true });
+  };
 }
 
 function Steps({
@@ -96,11 +109,13 @@ function Action({
   row,
   environmentId,
   startedAt,
+  canStop,
   tools,
 }: {
   row: LiveDockWork["rows"][number];
   environmentId: EnvironmentId | null | undefined;
   startedAt: string | null | undefined;
+  canStop: boolean;
   tools: Tools;
 }) {
   const gt = useGT();
@@ -164,7 +179,11 @@ function Action({
     </>
   );
   if (!inspect || !environmentId) {
-    return <div data-live-action={state}>{summary}</div>;
+    return (
+      <div data-live-row="">
+        <div data-live-action={state}>{summary}</div>
+      </div>
+    );
   }
   const toggle = (details: HTMLDetailsElement) => {
     const top = () => details.getBoundingClientRect().top;
@@ -178,20 +197,27 @@ function Action({
     log.scrollTop = position > -2 ? 0 : position;
   };
   return (
-    <details data-live-action={state} onToggle={(event) => toggle(event.currentTarget)}>
-      <summary>{summary}</summary>
-      {open && (
-        <div data-action-output="">
-          <V2ItemInspector
-            projectedItem={row}
-            environmentId={environmentId}
-            workspaceRoot={tools.workspaceRoot}
-            onOpenToolDiff={tools.onOpenToolDiff}
-          />
-          {failed && <p>{gt`Send a follow-up to ask the agent to fix this or try again.`}</p>}
-        </div>
+    <div data-live-row="">
+      <details data-live-action={state} onToggle={(event) => toggle(event.currentTarget)}>
+        <summary>{summary}</summary>
+        {open && (
+          <div data-action-output="">
+            <V2ItemInspector
+              projectedItem={row}
+              environmentId={environmentId}
+              workspaceRoot={tools.workspaceRoot}
+              onOpenToolDiff={tools.onOpenToolDiff}
+            />
+            {failed && <p>{gt`Send a follow-up to ask the agent to fix this or try again.`}</p>}
+          </div>
+        )}
+      </details>
+      {canStop && canStopTurnItem(item) && (
+        <span data-live-row-stop="">
+          <StopToolCallButton environmentId={environmentId} row={row} />
+        </span>
       )}
-    </details>
+    </div>
   );
 }
 
@@ -253,7 +279,8 @@ export function LiveComposerDock({
   const earlier = useRef<HTMLButtonElement>(null);
   const failuresToggle = useRef<HTMLButtonElement>(null);
   const run = projection?.runs.find((entry) => entry.id === runId);
-  const { rows } = liveDockWork(projection, runId, visibility);
+  const { rows, stoppable } = liveDockWork(projection, runId, visibility);
+  const canStop = useCanStopToolCalls(environmentId);
   const limit = tab === "activity" ? 2 : LIVE_DOCK_LOG_LIMIT;
   const details = dockDetails(rows, tab, limit + extra);
   const { failures } = details;
@@ -340,6 +367,7 @@ export function LiveComposerDock({
       row={row}
       environmentId={environmentId}
       startedAt={start}
+      canStop={canStop}
       tools={tools}
     />
   );
@@ -404,6 +432,13 @@ export function LiveComposerDock({
           )}
           {tab === "checks" && !details.checks && (
             <p>{gt`Checks appear here when this task runs them.`}</p>
+          )}
+          {tab === "activity" && details.visible.length === 0 && failures.length === 0 && (
+            <p>
+              {visibility === "showAll"
+                ? gt`Actions appear here as the agent works.`
+                : gt`No actions to show. Your tool call setting may hide some.`}
+            </p>
           )}
           {(allFailures ? failures : failures.slice(-1)).map(action)}
         </div>
@@ -489,6 +524,16 @@ export function LiveComposerDock({
           )}
           {totalSteps > 0 && (
             <Steps completed={completedSteps} total={totalSteps} running={stepRunning} />
+          )}
+          {canStop && environmentId && stoppable && (
+            <span
+              key={stoppable.item.id}
+              ref={keepFocusInDock}
+              data-live-stop-step=""
+              onPointerDown={keepFocus}
+            >
+              <StopToolCallButton environmentId={environmentId} row={stoppable} standalone />
+            </span>
           )}
         </div>
         {run && (

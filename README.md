@@ -20,11 +20,11 @@ Open a project, choose an agent and describe the change you want. Follow the wor
 - Pull requests and issues, subagents, scheduled tasks and usage limits.
 - Access from another device on your own network or over Tailscale.
 
-Adapters exist for Codex, Claude Code, Grok Build, Antigravity, OpenCode, Kiro, Pi, Muse Code, fx and ACP agents. Each has its own requirements, described in the [provider guides](./docs/README.md#providers).
+Adapters exist for Codex, Claude Code, DeepSeek Harness, ZCode, Grok Build, Antigravity, OpenCode, Kiro, Pi, Muse Code, fx and ACP agents. Each has its own requirements, described in the [provider guides](./docs/README.md#providers).
 
 ## Status
 
-**Public beta 0.0.034b, Windows x64 only.** Expect bugs, and [report them](https://github.com/ExtraHighEffort-Labs/codeQomposer/issues/new/choose).
+**Public beta 0.0.034c, Windows x64 only.** Expect bugs, and [report them](https://github.com/ExtraHighEffort-Labs/codeQomposer/issues/new/choose).
 
 The beta does not include:
 
@@ -36,12 +36,12 @@ The beta does not include:
 
 ## Install
 
-1. Open [Releases](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases) and choose **0.0.034b**.
-2. Download `codeQomposer-Setup-0.0.34-myharness-b-x64.exe` and `SHA256SUMS.txt` into the same folder.
+1. Open [Releases](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases) and choose **0.0.034c**.
+2. Download `codeQomposer-Setup-0.0.34-myharness-c-x64.exe` and `SHA256SUMS.txt` into the same folder.
 3. Check that the installer matches the checksum file before you run it. The two hashes must be the same.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.0.34-myharness-b-x64.exe
+   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.0.34-myharness-c-x64.exe
    Get-Content .\SHA256SUMS.txt
    ```
 

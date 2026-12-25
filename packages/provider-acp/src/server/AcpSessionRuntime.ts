@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import type * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -192,6 +193,14 @@ export interface AcpSessionActivationOptions {
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
 }
 
+/** How to fork at a point, for agents whose fork differs from the standard request. */
+export interface AcpForkRequest {
+  /** Top-level request fields, such as the message or cursor to fork at. */
+  readonly params?: Readonly<Record<string, Schema.Json>>;
+  /** The agent only names the copy, so it is resumed to open it here. */
+  readonly resumesCopy?: boolean;
+}
+
 export class AcpSessionRuntime extends Context.Service<
   AcpSessionRuntime,
   {
@@ -219,7 +228,13 @@ export class AcpSessionRuntime extends Context.Service<
       EffectAcpSchema.InitializeResponse,
       EffectAcpErrors.AcpError
     >;
-    readonly authenticate?: (methodId: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+    readonly authenticate: (methodId: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+    /** Asks an agent that advertises `auth.status` who is signed in. Starts no session. */
+    readonly authStatus: Effect.Effect<
+      EffectAcpSchema.AuthStatusResponse,
+      EffectAcpErrors.AcpError
+    >;
+    readonly handleAuthStatusUpdate: EffectAcpClient.AcpClient["Service"]["handleAuthStatusUpdate"];
     readonly start: () => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
     readonly getEvents: () => Stream.Stream<AcpSessionRuntimeEvent, never>;
     readonly drainEvents: Effect.Effect<void>;
@@ -243,6 +258,7 @@ export class AcpSessionRuntime extends Context.Service<
       sessionId: string,
       options?: AcpSessionActivationOptions,
       meta?: NonNullable<EffectAcpSchema.ForkSessionRequest["_meta"]>,
+      request?: AcpForkRequest,
     ) => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
     readonly listSessions: (
       cursor?: string,
@@ -267,12 +283,14 @@ export class AcpSessionRuntime extends Context.Service<
     /**
      * options.dispatched settles when cancel can target this prompt. options.released lets the
      * next prompt go out while this one's response is still held; it still resolves this call.
+     * options.onAccepted runs when an ACP v2 agent takes the message, which it may name.
      */
     readonly prompt: (
       payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
       options?: {
         readonly dispatched?: Deferred.Deferred<void>;
         readonly released?: Deferred.Deferred<void>;
+        readonly onAccepted?: (accepted: EffectAcpSchema.PromptAccepted) => Effect.Effect<void>;
       },
     ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
     readonly cancel: Effect.Effect<void, EffectAcpErrors.AcpError>;
@@ -302,6 +320,7 @@ export class AcpSessionRuntime extends Context.Service<
     readonly request: (
       method: string,
       payload: unknown,
+      options?: EffectAcpProtocol.AcpRequestOptions,
     ) => Effect.Effect<unknown, EffectAcpErrors.AcpError>;
     readonly notify: (
       method: string,
@@ -467,6 +486,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     method: string,
     payload: unknown,
     effect: Effect.Effect<A, EffectAcpErrors.AcpError>,
+    loggedResult: (result: A) => unknown = (result) => result,
   ): Effect.Effect<A, EffectAcpErrors.AcpError> =>
     logRequest({ method, payload, status: "started" }).pipe(
       Effect.flatMap(() =>
@@ -488,7 +508,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
               method,
               payload,
               status: "succeeded",
-              result,
+              result: loggedResult(result),
             }),
           ),
           Effect.onError((cause) =>
@@ -1355,6 +1375,22 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ),
         Effect.asVoid,
       ),
+    authStatus: initialize.pipe(
+      Effect.filterOrFail(
+        (initialized) => initialized.agentCapabilities?.auth?.status != null,
+        () =>
+          new EffectAcpErrors.AcpRequestError({
+            code: -32601,
+            method: "auth/status",
+            errorMessage: "ACP agent does not advertise auth/status support",
+          }),
+      ),
+      // Accounts can carry a name and email, so only the state is logged.
+      Effect.andThen(
+        runLoggedRequest("auth/status", {}, acp.agent.authStatus, ({ state }) => ({ state })),
+      ),
+    ),
+    handleAuthStatusUpdate: acp.handleAuthStatusUpdate,
     start: () => start,
     getEvents: () => Stream.fromQueue(eventQueue),
     drainEvents,
@@ -1407,20 +1443,34 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         }),
         Effect.flatMap((response) => adoptSession(sessionId, response)),
       ),
-    forkSession: (sessionId, activationOptions, meta) =>
+    forkSession: (sessionId, activationOptions, meta, forkRequest) =>
       start.pipe(
         Effect.flatMap((started) => {
-          const requestPayload = {
-            sessionId,
+          const setup = {
             cwd: options.cwd,
             ...sessionSetupFields(started.initializeResult),
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
+          };
+          const requestPayload = {
+            sessionId,
+            ...setup,
             ...(meta === undefined ? {} : { _meta: meta }),
           } satisfies EffectAcpSchema.ForkSessionRequest;
-          return runLoggedRequest(
+          const forked = runLoggedRequest(
             "session/fork",
-            requestPayload,
-            acp.agent.forkSession(requestPayload),
+            { ...requestPayload, ...forkRequest?.params },
+            acp.agent.forkSession(requestPayload, forkRequest?.params),
+          );
+          if (forkRequest?.resumesCopy !== true) return forked;
+          return forked.pipe(
+            Effect.flatMap((copy) => {
+              const resumePayload = { sessionId: copy.sessionId, ...setup };
+              return runLoggedRequest(
+                "session/resume",
+                resumePayload,
+                acp.agent.resumeSession(resumePayload),
+              ).pipe(Effect.map((resumed) => ({ ...resumed, sessionId: copy.sessionId })));
+            }),
           );
         }),
         Effect.flatMap((response) => adoptSession(response.sessionId, response)),
@@ -1561,7 +1611,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                   "session/prompt",
                   requestPayload,
                   acp.agent
-                    .prompt(requestPayload)
+                    .prompt(requestPayload, promptOptions?.onAccepted)
                     .pipe(
                       Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
                       Effect.ensuring(Deferred.succeed(queued, undefined)),
@@ -1679,9 +1729,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         Effect.asVoid,
       ),
 
-    request: (method, payload) =>
+    request: (method, payload, requestOptions) =>
       ensureConnected.pipe(
-        Effect.andThen(runLoggedRequest(method, payload, acp.raw.request(method, payload))),
+        Effect.andThen(
+          runLoggedRequest(method, payload, acp.raw.request(method, payload, requestOptions)),
+        ),
       ),
     notify: (method, payload) =>
       ensureConnected.pipe(Effect.andThen(acp.raw.notify(method, payload))),

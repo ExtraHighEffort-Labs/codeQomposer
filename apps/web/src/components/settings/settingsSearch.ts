@@ -1043,7 +1043,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   environmentMaintenance(
     "provider-update-checks",
     msg("Provider update checks"),
-    msg("installed cli versions newer available codex claude cursor grok fx kiro opencode"),
+    msg(
+      "installed cli versions newer available codex claude cursor grok fx kiro opencode deepseek harness zcode z.ai",
+    ),
   ),
   maintenance(
     "continue-threads-after-server-update",
@@ -1253,7 +1255,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   providers("providers", msg("Providers"), [
     msg("ChatGPT account"),
     msg(
-      "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
+      "agents cli codex claude cursor grok fx kiro opencode antigravity google deepseek harness zcode z.ai glm coding plan what works limited sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
     ),
   ]),
   limits(

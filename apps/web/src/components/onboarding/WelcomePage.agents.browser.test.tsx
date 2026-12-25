@@ -130,7 +130,7 @@ const primaryId = EnvironmentId.make("primary");
 const CAN_SET_UP = { canInstall: true, canAuthenticate: true } as const;
 
 function agent(
-  id: "claudeAgent" | "codex" | "antigravity",
+  id: "claudeAgent" | "codex" | "antigravity" | "deepseekHarness" | "zcode",
   displayName: string,
   overrides: Partial<ServerProvider> = {},
 ): ServerProvider {
@@ -232,6 +232,7 @@ const ANTIGRAVITY_ON = {
 function setup(
   providers: ReadonlyArray<ServerProvider>,
   providerInstances: object = ANTIGRAVITY_ON,
+  platform: object = { os: "darwin" },
 ) {
   const session: AuthSessionState = {
     authenticated: true,
@@ -252,7 +253,7 @@ function setup(
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>(providers).pipe(Atom.keepAlive);
   state.config = Atom.make({
     cwd: "/Users/dev",
-    environment: { platform: { os: "darwin" } },
+    environment: { platform },
     keybindings: [],
     settings: { providerInstances, projectSettingsOverrides: {} },
   }).pipe(Atom.keepAlive);
@@ -357,6 +358,127 @@ it("starts with three closed rows, then installs every agent at once and opens t
   expect(pageText()).toContain("Installing · 96 of 160 MB");
   await click("Show command");
   expect(pageText()).toContain("curl -fsSL https://claude.ai/install.sh | bash");
+});
+
+const WINDOWS = { os: "windows", arch: "x64" };
+const off = { enabled: false, installed: false, status: "disabled" } as const;
+const turnedOn = (id: string) => ({
+  [ProviderInstanceId.make(id)]: { driver: ProviderDriverKind.make(id), enabled: true },
+});
+const setSettings = (providerInstances: object) =>
+  appAtomRegistry.update(state.config as Atom.Writable<{ settings: object }>, (config) => ({
+    ...config,
+    settings: { providerInstances, projectSettingsOverrides: {} },
+  }));
+
+it("sets up ZCode from one click, and opens ZCode Desktop only when asked", async () => {
+  setup([agent("zcode", "ZCode", off), agent("codex", "Codex", notInstalled)], {}, WINDOWS);
+  signInsStartWith({
+    zcode: { message: "Sign in to Z.ai in ZCode Desktop.", interaction: null },
+  });
+  await using _screen = await mountWelcome();
+
+  // What gets installed and its size come before the click, and Set up all leaves it out.
+  expect(pageText()).toContain("about 240 MB");
+  expect(document.body.textContent).not.toContain("Set up all");
+  await click("Set up: ZCode");
+  await vi.waitFor(() => expect(state.mutateProviderInstance).toHaveBeenCalledOnce());
+  await act(async () => {
+    setSettings(turnedOn("zcode"));
+    setProviders([agent("zcode", "ZCode", notInstalled)]);
+  });
+  await vi.waitFor(() => expect(state.startProviderInstall).toHaveBeenCalledOnce());
+  await act(async () => {
+    setInstall(
+      "zcode",
+      install({
+        driver: ProviderDriverKind.make("zcode"),
+        operationId: "zcode-install",
+        message: "Downloading ZCode Desktop.",
+        downloadedBytes: 96e6,
+        totalBytes: 240e6,
+      }),
+    );
+  });
+  expect(pageText()).toContain("Downloading ZCode Desktop · 96 of 240 MB");
+  const row = document.querySelector('[data-instance="zcode"] .s2-a02-state');
+  expect(row?.textContent).toBe("Installing");
+
+  await act(async () => {
+    setInstall(
+      "zcode",
+      install({ operationId: "zcode-install", phase: "succeeded", installedVersion: "0.1.4" }),
+    );
+    setProviders([agent("zcode", "ZCode", { ...signedOut, version: "0.1.4" })]);
+  });
+  await vi.waitFor(() => expect(pageText()).toContain("Read Z.ai's plan terms"));
+  expect(state.startProviderAuth).not.toHaveBeenCalled();
+
+  await click("Open ZCode Desktop");
+  await vi.waitFor(() => expect(pageText()).toContain("Sign in to Z.ai in ZCode Desktop."));
+  await click("Open ZCode Desktop again");
+  await vi.waitFor(() => expect(state.startProviderAuth).toHaveBeenCalledTimes(2));
+  expect(state.cancelProviderAuth).toHaveBeenCalledOnce();
+  await click("Cancel sign-in");
+  await vi.waitFor(() => expect(state.cancelProviderAuth).toHaveBeenCalledTimes(2));
+});
+
+it("says why ZCode can't be set up on this computer", async () => {
+  setup([agent("zcode", "ZCode", off)], {}, { os: "darwin", arch: "arm64" });
+  await using _screen = await mountWelcome();
+
+  expect(pageText()).toContain("Not supported here");
+  expect(pageText()).toContain("ZCode needs codeQomposer to run on a Windows computer");
+  expect(() => button("Set up: ZCode")).toThrow();
+});
+
+it("finishes a DeepSeek sign-in from another device with the last page's address", async () => {
+  const message = "Found a DeepSeek API key, which DeepSeek charges for every request.";
+  setup(
+    [
+      agent("deepseekHarness", "DeepSeek Harness", {
+        ...signedOut,
+        auth: { status: "unauthenticated", type: "apiKey" },
+        message,
+      }),
+    ],
+    turnedOn("deepseekHarness"),
+  );
+  signInsStartWith({
+    deepseekHarness: {
+      interaction: {
+        type: "browser",
+        id: "browser",
+        url: "https://chat.deepseek.com/oauth",
+        requiresConsent: false,
+        acceptsCallback: true,
+        callbackKind: "url",
+      },
+    },
+  });
+  await using _screen = await mountWelcome();
+
+  await click("Set up: DeepSeek Harness");
+  await vi.waitFor(() => expect(pageText()).toContain("Step 2 of 3"));
+  // Both ways to pay stay in view until the user picks one.
+  expect(document.querySelector(".s2-a02-steps")?.textContent).toContain(message);
+  await click("Open chat.deepseek.com");
+  await vi.waitFor(() => expect(pageText()).toContain("That is expected."));
+  const field = document.querySelector<HTMLInputElement>('input[type="url"]')!;
+  expect(field.labels?.[0]?.textContent).toBe("Address of the last page");
+
+  await userEvent.type(field, "only-the-code");
+  await click("Finish");
+  expect(pageText()).toContain("Paste the whole address.");
+  expect(state.completeProviderAuth).not.toHaveBeenCalled();
+
+  await userEvent.clear(field);
+  await userEvent.type(field, "http://127.0.0.1:5555/oauth/callback?code=test-only");
+  expect(pageText()).not.toContain("Paste the whole address.");
+  await click("Finish");
+  expect(state.completeProviderAuth.mock.calls[0]![0].input.callbackUrl).toBe(
+    "http://127.0.0.1:5555/oauth/callback?code=test-only",
+  );
 });
 
 it("signs in to Claude Code with a pasted code, opening claude.ai only when asked", async () => {

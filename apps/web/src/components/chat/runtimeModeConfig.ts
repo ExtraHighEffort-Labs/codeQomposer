@@ -1,11 +1,13 @@
 import {
   managedRuntimeModeDenial,
+  providerRuntimeModeDescription,
   providerRuntimeModeLimitMessage,
 } from "@t3tools/client-runtime/contract-labels";
 import type {
   ManagedPolicySummary,
   ProviderRuntimeModeLimit,
   RuntimeMode,
+  ServerProvider,
 } from "@t3tools/contracts";
 import { mSource, msg, type Msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
@@ -98,9 +100,22 @@ export function draftRuntimeModeLimitsInstance<InstanceId extends string>(
     : undefined;
 }
 
+/** What the one provider a draft sends to says about its modes. Mixed providers keep the shared text. */
+export function draftRuntimeModeDescriptions<
+  Provider extends Pick<ServerProvider, "instanceId" | "runtimeModeDescriptions">,
+>(
+  activeInstanceId: Provider["instanceId"] | undefined,
+  multipleModelSelections: ReadonlyArray<{ readonly instanceId: Provider["instanceId"] }> | null,
+  providers: ReadonlyArray<Provider>,
+) {
+  const instanceId = draftRuntimeModeLimitsInstance(activeInstanceId, multipleModelSelections);
+  return providers.find((provider) => provider.instanceId === instanceId)?.runtimeModeDescriptions;
+}
+
 export function resolveRuntimeModeOption(
   mode: RuntimeMode,
   resolve: MessageResolver = mSource,
+  descriptions?: ServerProvider["runtimeModeDescriptions"],
 ): {
   mode: RuntimeMode;
   label: string;
@@ -113,7 +128,7 @@ export function resolveRuntimeModeOption(
     mode,
     ...config,
     label: resolve(config.label),
-    description: resolve(config.description),
+    description: providerRuntimeModeDescription(descriptions, mode) ?? resolve(config.description),
   };
 }
 
@@ -141,9 +156,10 @@ export function resolveRuntimeModeOptions(
   managedPolicy: ManagedPolicySummary | undefined,
   resolve: MessageResolver = mSource,
   limits?: ReadonlyArray<ProviderRuntimeModeLimit>,
+  descriptions?: ServerProvider["runtimeModeDescriptions"],
 ) {
   return modes.map((mode) => {
-    const option = resolveRuntimeModeOption(mode, resolve);
+    const option = resolveRuntimeModeOption(mode, resolve, descriptions);
     const disabledReason =
       runtimeModeDenial(managedPolicy, mode, resolve) ??
       providerRuntimeModeLimitMessage(limits, mode, resolve);

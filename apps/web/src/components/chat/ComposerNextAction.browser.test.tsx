@@ -27,6 +27,20 @@ it("names the agent that receives the next message and what it may do", async ()
 
   await screen.rerender(
     <ComposerNextAction
+      agent="Harness"
+      model={null}
+      runtimeMode="auto-accept-edits"
+      permissions="Commands run without asking."
+      working={false}
+      followUp="queue"
+    />,
+  );
+  await expect
+    .element(line)
+    .toHaveTextContent("Messages go to Harness. Commands run without asking.");
+
+  await screen.rerender(
+    <ComposerNextAction
       agent="Claude"
       model={null}
       runtimeMode="full-access"

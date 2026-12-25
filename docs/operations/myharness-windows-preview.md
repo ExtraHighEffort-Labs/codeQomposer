@@ -45,7 +45,7 @@ $env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'myHarness-build/cargo'
 cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
 if ($LASTEXITCODE) { throw "Resource monitor build failed" }
 $env:T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR = 'true'
-node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64 --build-version 0.0.34-myharness-b --output-dir release
+node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64 --build-version 0.0.34-myharness-c --output-dir release
 ```
 
 ## Release names and versions
@@ -62,7 +62,7 @@ Releases are named `0.0.NNNx`: a three-digit number and one letter. The first pu
 - **Letters.** Use a to z. After z, raise the number and start again at a: 0.0.035a follows 0.0.034z. Semver compares letters as text, so `aa` would sort before `b`.
 - **Identity.** `isMyHarnessVersion` in `packages/shared/src/releaseResource.ts` recognises `-myharness-<letter>`. A version it misses builds upstream T3 Code's identity, so pass the build version exactly.
 - **Build.** Pass the build version with `--build-version` and leave the `package.json` versions at the upstream base; provider compatibility compares upstream ranges against that base (`myHarnessUpstreamBaseVersion`).
-- **Tag and title.** The tag is always `v` plus the build version; release notes links and triage look it up. The release title carries the name, such as **codeQomposer 0.0.034b · Windows x64 public beta**.
+- **Tag and title.** The tag is always `v` plus the build version; release notes links and triage look it up. The release title carries the name, such as **codeQomposer 0.0.034c · Windows x64 public beta**.
 - **Order.** The app and its server compare releases through `myHarnessOrderingVersion` in `packages/shared/src/semver.ts`, not by plain semver. Setup replaces the installed build in place, because it matches the app by identity, not by version. Windows shows the file version without the letter.
 
 ## Distribution
@@ -71,14 +71,14 @@ Each build is published on [GitHub Releases](https://github.com/ExtraHighEffort-
 
 | Asset                                              | Purpose                                                                                                                           |
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `codeQomposer-Setup-0.0.34-myharness-b-x64.exe`    | The installer                                                                                                                     |
+| `codeQomposer-Setup-0.0.34-myharness-c-x64.exe`    | The installer                                                                                                                     |
 | `SHA256SUMS.txt`                                   | SHA-256 of that release                                                                                                           |
-| `codeQomposer-0.0.34-myharness-b-LGPL-sources.zip` | Source of the LGPL libraries in the installer (heic-to with libheif and libde265, lamejs). Refresh it when those versions change. |
+| `codeQomposer-0.0.34-myharness-c-LGPL-sources.zip` | Source of the LGPL libraries in the installer (heic-to with libheif and libde265, lamejs). Refresh it when those versions change. |
 
-**Settings → About → Releases** and the startup recovery screen open that page. Download with the browser or with `gh release download v0.0.34-myharness-b -R ExtraHighEffort-Labs/codeQomposer`, then compare the installer digest before running it:
+**Settings → About → Releases** and the startup recovery screen open that page. Download with the browser or with `gh release download v0.0.34-myharness-c -R ExtraHighEffort-Labs/codeQomposer`, then compare the installer digest before running it:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\codeQomposer-Setup-0.0.34-myharness-b-x64.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\codeQomposer-Setup-0.0.34-myharness-c-x64.exe
 Get-Content .\SHA256SUMS.txt
 ```
 

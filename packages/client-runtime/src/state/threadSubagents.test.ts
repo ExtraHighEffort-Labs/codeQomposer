@@ -342,6 +342,18 @@ describe("resolveSubagentStopTarget", () => {
     });
   });
 
+  it("follows what the provider says about the task, not the provider's name", () => {
+    const other = { ...native, driver: ProviderDriverKind.make("acpRegistry") };
+    expect(resolveSubagentStopTarget(other)).toBeNull();
+    expect(resolveSubagentStopTarget({ ...other, stoppable: true })).toEqual({
+      kind: "subagent",
+      input: { threadId: native.threadId, subagentId: native.id },
+    });
+    expect(
+      resolveSubagentStopTarget({ ...other, stoppable: true, status: "completed" }),
+    ).toBeNull();
+  });
+
   it("hides native Stop when the task cannot be identified or stopped", () => {
     expect(resolveSubagentStopTarget({ ...native, nativeTaskRef: null })).toBeNull();
     expect(

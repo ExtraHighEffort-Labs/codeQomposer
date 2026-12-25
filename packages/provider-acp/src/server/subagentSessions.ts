@@ -1,16 +1,17 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
-import {
-  acpUnfinishedStopMessage,
-  type AcpSubagentSessionEvent,
-} from "@t3tools/provider-acp/server/adapter";
+
+import { acpUnfinishedStopMessage, type AcpSubagentSessionEvent } from "./adapter.ts";
 
 const decodeChildState = Schema.decodeUnknownOption(
   Schema.Struct({
     sessionId: Schema.String,
     title: Schema.optionalKey(Schema.NullOr(Schema.String)),
     description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    capabilities: Schema.optionalKey(
+      Schema.NullOr(Schema.Struct({ cancel: Schema.optionalKey(Schema.Unknown) })),
+    ),
     state: Schema.optionalKey(
       Schema.NullOr(
         Schema.Struct({
@@ -42,7 +43,7 @@ export function extractAcpSubagentSessionEvent(
   if (update.originalSessionUpdate === "subagent_update") {
     const child = decodeChildState(update.raw);
     if (Option.isNone(child)) return;
-    const { sessionId, title, description, state } = child.value;
+    const { sessionId, title, description, capabilities, state } = child.value;
     const unfinishedMessage = acpUnfinishedStopMessage(state?.stopReason);
     return {
       type: "state",
@@ -65,6 +66,7 @@ export function extractAcpSubagentSessionEvent(
       ...(title === undefined && description === undefined
         ? {}
         : { title: title ?? description ?? null }),
+      ...(capabilities === undefined ? {} : { cancellable: capabilities?.cancel != null }),
     };
   }
   if (update.originalSessionUpdate === "session_message") {

@@ -110,5 +110,8 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
+    // The read ran, so access was given; asking for it again would hide the failure.
+    const needsAccess = { checkedAt, windows: [], needsUsageAccess: true as const };
+    expect(resolveUsageLimitsAfterProbe({ published: needsAccess, probed: failed })).toBe(failed);
   });
 });

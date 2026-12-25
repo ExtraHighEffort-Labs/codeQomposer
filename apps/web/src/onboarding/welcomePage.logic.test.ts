@@ -63,7 +63,7 @@ describe("groupWelcomeAgents", () => {
     expect(groups.readyCount).toBe(2);
   });
 
-  it("puts Claude Code, Codex, and Antigravity first in that order, whatever their state", () => {
+  it("puts the first-class agents first in their order, whatever their state", () => {
     const named = (name: string, driver: string, overrides: Partial<ServerProvider> = {}) =>
       provider(name, { driver: ProviderDriverKind.make(driver), ...overrides });
     const groups = groupWelcomeAgents(
@@ -77,6 +77,8 @@ describe("groupWelcomeAgents", () => {
           status: "error",
           auth: { status: "unknown" },
         }),
+        named("ZCode", "zcode", { enabled: false, installed: false, status: "disabled" }),
+        named("DeepSeek", "deepseekHarness", { installed: false, status: "error" }),
         named("Claude", "claudeAgent", { instanceId: ProviderInstanceId.make("claudeAgent") }),
         provider("Pi"),
       ],
@@ -85,7 +87,13 @@ describe("groupWelcomeAgents", () => {
       allowAll,
     );
 
-    expect(names(groups.firstClass)).toEqual(["Claude", "Codex", "Antigravity"]);
+    expect(names(groups.firstClass)).toEqual([
+      "Claude",
+      "Codex",
+      "DeepSeek",
+      "ZCode",
+      "Antigravity",
+    ]);
     expect(names(groups.found)).toEqual(["Codex_Work", "Pi"]);
     expect(groups.readyCount).toBe(3);
   });

@@ -173,6 +173,15 @@ export const ProviderAdapterEvent = Schema.Union([
       Schema.Struct({ id: Schema.String, from: Schema.String, to: Schema.String }),
     ),
   }),
+  /** The agent left plan mode itself, for example once its plan was approved in its own question. */
+  Schema.Struct({
+    type: Schema.Literal("thread_interaction_mode.updated"),
+    driver: ProviderDriverKind,
+    threadId: ThreadId,
+    /** Applies only where the thread still has `from`, so a newer user pick wins. */
+    from: ProviderInteractionMode,
+    to: ProviderInteractionMode,
+  }),
   Schema.Struct({
     type: Schema.Literal("provider_turn.updated"),
     driver: ProviderDriverKind,
@@ -682,6 +691,11 @@ export interface ProviderAdapterTurnInput {
    * adapter from switching a live session's permission mode in place.
    */
   readonly interactionModeSource?: "client_command" | "approved_task";
+  /**
+   * The turn answers a message that a person wrote in this thread and sent from a client. Absent
+   * for schedules, watches, agents, delegated results, continuations and anything unclear.
+   */
+  readonly sentByPerson?: true;
   /** The highest stored turn ordinal of a provider thread in an app thread, or 0. */
   readonly readLatestProviderTurnOrdinal?: (input: {
     readonly threadId: ThreadId;
@@ -1049,6 +1063,14 @@ export interface ProviderAdapterSessionRuntime {
   readonly stopTask?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly taskId: string;
+  }) => Effect.Effect<void, ProviderAdapterError>;
+  /**
+   * Stops one running tool call or command, named by its item's `nativeItemRef`, and leaves the turn
+   * running. Offered on items marked `cancellable`; the call's own updates report its end.
+   */
+  readonly stopToolCall?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly nativeItemId: string;
   }) => Effect.Effect<void, ProviderAdapterError>;
   /**
    * Marks or unmarks background tasks the agent will resume from, using the ids the agent saw.

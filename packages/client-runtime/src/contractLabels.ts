@@ -11,6 +11,7 @@ import {
   type ProjectCloneSnapshot,
   type ProjectCloneStage,
   type ProviderRuntimeModeLimit,
+  type ServerProviderRuntimeModeDescription,
   RUN_STOPPED_BY_PROVIDER_REASON,
   RUN_STOPPED_BY_USER_REASON,
   type RuntimeMode,
@@ -144,6 +145,43 @@ export function providerRuntimeModeLimitMessage(
       return resolve(msg("This project's Claude settings turn auto mode off."));
     case "settings":
       return resolve(msg("Claude's settings turn auto mode off."));
+  }
+}
+
+/** What the provider says a mode means for it, or undefined when the shared description is right. */
+export function providerRuntimeModeDescription(
+  descriptions: ReadonlyArray<ServerProviderRuntimeModeDescription> | undefined,
+  mode: RuntimeMode,
+): string | undefined {
+  return descriptions?.find((candidate) => candidate.mode === mode)?.description;
+}
+
+interface ProviderAccountNotes {
+  /** Set when the app can sign in but not switch or end the account, with where that happens. */
+  readonly managedElsewhere: string | null;
+  /** What signing out here also does outside codeQomposer. */
+  readonly signOut: string | null;
+}
+
+/** What every client must say about an account that codeQomposer shares with another program. */
+export function providerAccountNotes(driver: string, resolve: M = mSource): ProviderAccountNotes {
+  switch (driver) {
+    case "deepseekHarness":
+      return {
+        managedElsewhere: null,
+        signOut: resolve(
+          msg("Other apps on that computer that use DeepSeek Harness are signed out too."),
+        ),
+      };
+    case "zcode":
+      return {
+        managedElsewhere: resolve(
+          msg("Change or sign out of the account in ZCode Desktop, on the computer that runs it."),
+        ),
+        signOut: null,
+      };
+    default:
+      return { managedElsewhere: null, signOut: null };
   }
 }
 

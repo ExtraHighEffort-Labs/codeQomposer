@@ -58,6 +58,8 @@ export type OnboardingProviderState = ReturnType<typeof getOnboardingProviderSta
 export function welcomeAgentStatus(
   provider: ServerProvider,
   state: OnboardingProviderState,
+  /** What Set up is doing for it, which the agent's own status only shows once it is over. */
+  setupWork: "installing" | "checking" | null = null,
 ):
   | "ready"
   | "checking"
@@ -66,8 +68,10 @@ export function welcomeAgentStatus(
   | "outdated"
   | "failed"
   | "missing"
+  | "installing"
   | "disabled"
   | "unsupported" {
+  if (setupWork !== null && !provider.installed && state !== "attention") return setupWork;
   if (state === "install") return "missing";
   if (state !== "attention") return state;
   if (!isProviderAvailable(provider)) return "unsupported";
@@ -85,6 +89,7 @@ export const WELCOME_AGENT_TONE = {
   outdated: "wait",
   failed: "bad",
   missing: "wait",
+  installing: "busy",
   disabled: "quiet",
   unsupported: "quiet",
 } as const satisfies Record<WelcomeAgentStatus, "ok" | "busy" | "wait" | "bad" | "quiet">;

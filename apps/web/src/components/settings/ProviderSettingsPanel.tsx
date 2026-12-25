@@ -123,6 +123,8 @@ import { ProviderSetupSection } from "./ProviderSetupSection";
 import { ProviderCliSignIn } from "./ProviderCliSignIn";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
+import { withHostSupport } from "../../onboarding/providerSetupGuide";
+import { managesAcpSessions } from "./AcpSessionManagementSection.logic";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { getProviderReinstallCommand } from "./providerStatus";
 import { providerClients } from "./providerDriverMeta";
@@ -647,7 +649,14 @@ export function EnvironmentProviderSettings({
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
   const toggleModelFavorite = useToggleEnvironmentModelFavorite(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
-  const serverProviders = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
+  const reportedProviders = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
+  const hostPlatform = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.platform,
+  );
+  const serverProviders = reportedProviders.map((provider) =>
+    withHostSupport(provider, hostPlatform, resolveNow),
+  );
   // Hide overrides on older servers that silently ignore providerInstances patches.
   const supportsProjectProviderOverrides = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -1744,7 +1753,7 @@ function ProviderInstanceRow({
   const allProjects = useProjects();
   const secretSources = useSecretSources(environmentId);
   const acpProjects =
-    mode === "editor" && liveProvider?.driver === "acpRegistry"
+    mode === "editor" && managesAcpSessions(liveProvider)
       ? allProjects.filter((project) => project.environmentId === environmentId)
       : undefined;
   const instance = explicitInstance ?? { driver };
@@ -1791,7 +1800,7 @@ function ProviderInstanceRow({
   const cliSetup =
     mode !== "editor" || readOnly || liveProvider?.driver !== driver ? null : liveProvider.setup
         ?.canInstall ? (
-      // The server offers install only for the default command, so no binary path is custom here.
+      // A provider that installs around a custom path is `managedRuntime`, which `setup` below shows.
       <ProviderSetupSection
         environmentId={environmentId}
         environmentLabel={environmentLabel}
@@ -1862,7 +1871,7 @@ function ProviderInstanceRow({
       }
       canWriteSettings={canWriteSettings}
       setup={
-        mode === "editor" && driver === "antigravity" ? (
+        mode === "editor" && driverOption?.managedRuntime ? (
           <ProviderSetupSection
             environmentId={environmentId}
             environmentLabel={environmentLabel}
@@ -1871,7 +1880,7 @@ function ProviderInstanceRow({
             binaryPath={configuredBinaryPath(instance.config)}
             enabled={resolveProviderInstanceEnabled(instance)}
             readOnly={readOnly}
-            displayName={driverOption?.label ?? "Antigravity"}
+            displayName={driverOption.label}
             managedRuntime
           />
         ) : mode === "editor" && driver === "muse" && cliSignIn ? (

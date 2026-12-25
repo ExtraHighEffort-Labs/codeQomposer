@@ -6,7 +6,7 @@ Configure the default for new threads in **Settings → Agents → Permissions a
 
 | Mode                  | Behavior                                                                                  |
 | --------------------- | ----------------------------------------------------------------------------------------- |
-| **Supervised**        | Requests approval for commands and file changes.                                          |
+| **Supervised**        | Requests approval for file changes and, with most providers, for commands.                |
 | **Auto-accept edits** | Approves file edits automatically; commands and other actions may still ask.              |
 | **Auto**              | Uses the provider's automatic review to approve routine actions and ask about risky ones. |
 | **Full access**       | Runs commands and edits without approval prompts.                                         |
@@ -31,10 +31,12 @@ When an agent below **Full access** opens a PR using codeQomposer's built-in pul
 
 Providers enforce permissions differently, and some read-only actions proceed even in **Supervised**:
 
-- **Auto mode**: Supported by Codex, Claude, Grok Build, Antigravity (account-dependent; falls back to Supervised if unavailable), Muse Code, and fx. Providers without an equivalent (including OpenCode) fall back to asking.
+- **Auto mode**: Supported by Codex, Claude, Grok Build, Antigravity (account-dependent; falls back to Supervised if unavailable), Muse Code, fx, and ZCode. Providers without an equivalent (including OpenCode) fall back to asking.
 - **Claude**: In **Auto**, asks about actions its review leaves open (unavailable if disabled in Claude settings or by the model). In **Full access**, Claude's own settings can still require approval or block dangerous removals. While an approval is pending, typing a reply declines it with feedback directly to that agent or subagent.
 - **Codex**: In **Full access**, still asks before commands its own check flags as dangerous, and before network access its managed settings don't allow.
   Codex offers only the modes your organization's `requirements.toml` or device management allows. If it rules out `danger-full-access`, **Full access** is unavailable and a thread already set to it runs in **Supervised**; if it also rules out `read-only`, pick a mode Codex offers. This covers sandbox requirements only, not approval-policy requirements, and when Codex can't report its requirements every mode stays offered.
+- **DeepSeek Harness**: Commands run without asking in **Supervised** and **Auto-accept edits**, inside a sandbox that limits what they can change, not what they can read or send over the network. It has no **Auto** (falls back to Supervised). See [DeepSeek access modes](./providers-deepseek.md#access-modes), including a folder permission that Windows needs.
+- **ZCode**: Offers every mode. **Auto** uses ZCode's own review, and what it does not approve comes to you.
 - **Grok Build**: Restricted modes enable the SDK sandbox where supported. See the [Windows permission limits](./providers-grok.md#capabilities-and-limits).
 - **fx**: No **Auto-accept edits**; **Full access** requires fx 0.0.14+ (otherwise falls back to Supervised).
 - **Muse Code**: No **Auto-accept edits** (falls back to Supervised).

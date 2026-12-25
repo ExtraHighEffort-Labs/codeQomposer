@@ -1265,6 +1265,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
    * thread open; clients show it as waiting.
    */
   parked: Schema.optional(Schema.Literal(true)),
+  /** The provider can stop this native child alone. Read it through `canStopNativeSubagent`. */
+  stoppable: Schema.optional(Schema.Boolean),
   progress: Schema.optional(Schema.String),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
@@ -1276,6 +1278,23 @@ export const OrchestrationV2Subagent = Schema.Struct({
   resultOmitted: DedupedBodyMarker,
 });
 export type OrchestrationV2Subagent = typeof OrchestrationV2Subagent.Type;
+
+/** Whether a live provider-native child can be stopped without ending its turn. */
+export function canStopNativeSubagent(
+  subagent: Pick<
+    OrchestrationV2Subagent,
+    "origin" | "driver" | "runId" | "nativeTaskRef" | "stoppable"
+  >,
+): boolean {
+  return (
+    subagent.origin === "provider_native" &&
+    // Claude can always stop one, and its records predate the flag.
+    (subagent.stoppable ?? subagent.driver === "claudeAgent") &&
+    subagent.runId !== null &&
+    subagent.nativeTaskRef?.strength === "strong" &&
+    subagent.nativeTaskRef.nativeId !== null
+  );
+}
 
 /** The status to show for a subagent: a parked child reads as waiting, not as finished. */
 export function orchestrationV2SubagentDisplayStatus(
@@ -2139,6 +2158,11 @@ const OrchestrationV2TurnItemBaseFields = {
   toolSurface: Schema.optional(ToolActivitySurface),
   toolIcon: Schema.optional(ToolActivityIcon),
   toolSource: Schema.optional(ToolActivitySource),
+  /**
+   * The provider can stop this running step alone, with `stopToolCall`. An ended item can still
+   * carry it, so read it through `canStopTurnItem`.
+   */
+  cancellable: Schema.optional(Schema.Literal(true)),
   id: TurnItemId,
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
@@ -2555,6 +2579,13 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
 
 export const OrchestrationV2TurnItem = turnItemSchema(Schema.DateTimeUtc);
 export type OrchestrationV2TurnItem = typeof OrchestrationV2TurnItem.Type;
+
+/** Whether Stop can end this one step while its turn goes on. */
+export function canStopTurnItem(
+  item: Pick<OrchestrationV2TurnItem, "cancellable" | "status">,
+): boolean {
+  return item.cancellable === true && isOrchestrationV2WorkActive(item.status);
+}
 
 const isUnknownTurnItem = hasUnknownUnionTag(OrchestrationV2TurnItem.members, "type");
 
@@ -4618,6 +4649,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
+  stopToolCall: "orchestration.stopToolCall",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
@@ -5189,6 +5221,35 @@ export class OrchestrationV2StopWorkflowError extends Schema.TaggedError<Orchest
   }
 }
 
+export const OrchestrationV2StopToolCallInput = Schema.Struct({
+  threadId: ThreadId,
+  turnItemId: TurnItemId,
+});
+export type OrchestrationV2StopToolCallInput = typeof OrchestrationV2StopToolCallInput.Type;
+
+export class OrchestrationV2StopToolCallError extends Schema.TaggedError<OrchestrationV2StopToolCallError>()(
+  "OrchestrationV2StopToolCallError",
+  {
+    threadId: ThreadId,
+    turnItemId: TurnItemId,
+    reason: Schema.Literals(["not-running", "unsupported", "unavailable", "stop-failed"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "not-running":
+        return "This command is no longer running.";
+      case "unsupported":
+        return "This provider cannot stop this command on its own.";
+      case "unavailable":
+        return "This command has no live provider session.";
+      case "stop-failed":
+        return "Failed to stop the command.";
+    }
+  }
+}
+
 export const OrchestrationV2ForceStopThreadInput = Schema.Struct({
   threadId: ThreadId,
   /** The run the user saw ignore Stop; Force stop refuses once a newer run has started. */
@@ -5486,6 +5547,10 @@ export const OrchestrationV2RpcSchemas = {
   },
   stopWorkflow: {
     input: OrchestrationV2StopWorkflowInput,
+    output: Schema.Void,
+  },
+  stopToolCall: {
+    input: OrchestrationV2StopToolCallInput,
     output: Schema.Void,
   },
   forceStopThread: {

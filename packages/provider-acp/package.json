@@ -8,6 +8,7 @@
     "./server/capabilities": "./src/server/capabilities.ts",
     "./server/clientPolicy": "./src/server/clientPolicy.ts",
     "./server/clientTerminals": "./src/server/clientTerminals.ts",
+    "./server/connection": "./src/server/connection.ts",
     "./server/elicitationForm": "./src/server/elicitationForm.ts",
     "./server/mcpOverAcpBridge": "./src/server/mcpOverAcpBridge.ts",
     "./server/nativeLogging": "./src/server/nativeLogging.ts",
@@ -15,6 +16,7 @@
     "./server/runtimeModel": "./src/server/runtimeModel.ts",
     "./server/sessionConfig": "./src/server/sessionConfig.ts",
     "./server/stderr": "./src/server/stderr.ts",
+    "./server/subagentSessions": "./src/server/subagentSessions.ts",
     "./testing": "./src/testing.ts"
   },
   "scripts": {

@@ -75,6 +75,7 @@ import {
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { LiveLogStart, LiveStamp, LiveTimelineHeader, type LiveTimelineView } from "./LiveTimeline";
 import { useMcpServerIcon } from "./McpServerIconsContext";
+import { StopToolCallButton, useStoppableToolCall } from "./StopToolCallButton";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
@@ -695,6 +696,7 @@ export function LiveWorkEntryTimelineRow({
     ctx.activeThreadEnvironmentId,
     ctx.threadRef !== null,
   );
+  const stoppable = useStoppableToolCall(row.entry.projectedItem);
   const liveLog = use(LiveLogStart) !== undefined;
   const active = row.active && !(liveLog && row.entry.toolLifecycleStatus === "completed");
   const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, active, m, ctx.windowsHost);
@@ -720,91 +722,102 @@ export function LiveWorkEntryTimelineRow({
 
   return (
     <LiveToolTrail row={row}>
-      <button
-        type="button"
-        className="mh-live"
-        aria-label={
-          failed
-            ? gt`${{ label: `${thoughtLine ? `${thoughtLine} ` : ""}${threadLabel?.text ?? rowLabel.text}` }}, tool call failed`
-            : undefined
-        }
-        aria-expanded={row.expanded}
-        onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
-      >
-        {thoughtLine ? (
-          <WorkLogRow
-            icon={
-              <span className="flex size-4 items-center justify-center">
-                <ToolActivityIconView
-                  icon={undefined}
-                  fallbackName="brain"
-                  className="block size-4 shrink-0 stroke-2"
-                  muted={false}
-                />
-              </span>
-            }
+      <div className="flex items-end gap-1">
+        <button
+          type="button"
+          className="mh-live"
+          aria-label={
+            failed
+              ? gt`${{ label: `${thoughtLine ? `${thoughtLine} ` : ""}${threadLabel?.text ?? rowLabel.text}` }}, tool call failed`
+              : undefined
+          }
+          aria-expanded={row.expanded}
+          onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+        >
+          {thoughtLine ? (
+            <WorkLogRow
+              icon={
+                <span className="flex size-4 items-center justify-center">
+                  <ToolActivityIconView
+                    icon={undefined}
+                    fallbackName="brain"
+                    className="block size-4 shrink-0 stroke-2"
+                    muted={false}
+                  />
+                </span>
+              }
+              label={
+                <span className="line-clamp-4 w-fit text-start" dir={textDirection(thoughtLine)}>
+                  <ChatMarkdown
+                    inline
+                    text={escapeAsterisksOutsideMath(thoughtLine)}
+                    cwd={ctx.markdownCwd}
+                    parseRawHtml={false}
+                    extensions={thoughtPreviewMarkdown(gt`Thought`)}
+                  />
+                </span>
+              }
+              wrapLabel
+            />
+          ) : null}
+          <LiveActivityRow
             label={
-              <span className="line-clamp-4 w-fit text-start" dir={textDirection(thoughtLine)}>
+              thoughtIsStatus ? (
+                active ? (
+                  gt`Thinking`
+                ) : (
+                  gt`Thought`
+                )
+              ) : thoughtPreview !== null ? (
                 <ChatMarkdown
                   inline
-                  text={escapeAsterisksOutsideMath(thoughtLine)}
+                  text={thoughtPreview}
                   cwd={ctx.markdownCwd}
                   parseRawHtml={false}
-                  extensions={thoughtPreviewMarkdown(gt`Thought`)}
+                  extensions={
+                    active
+                      ? thoughtPreviewMarkdown(gt`Thinking`)
+                      : thoughtPreviewMarkdown(gt`Thought`, "text")
+                  }
                 />
-              </span>
-            }
-            wrapLabel
-          />
-        ) : null}
-        <LiveActivityRow
-          label={
-            thoughtIsStatus ? (
-              active ? (
-                gt`Thinking`
+              ) : threadLabel ? (
+                <ThreadReadLabel label={threadLabel} linked={false} />
               ) : (
-                gt`Thought`
+                <ActivityLabel
+                  text={rowLabel.text}
+                  target={rowLabel.target}
+                  sentence={rowLabel.sentence}
+                  detail={question}
+                />
               )
-            ) : thoughtPreview !== null ? (
-              <ChatMarkdown
-                inline
-                text={thoughtPreview}
-                cwd={ctx.markdownCwd}
-                parseRawHtml={false}
-                extensions={
-                  active
-                    ? thoughtPreviewMarkdown(gt`Thinking`)
-                    : thoughtPreviewMarkdown(gt`Thought`, "text")
-                }
-              />
-            ) : threadLabel ? (
-              <ThreadReadLabel label={threadLabel} linked={false} />
-            ) : (
-              <ActivityLabel
-                text={rowLabel.text}
-                target={rowLabel.target}
-                sentence={rowLabel.sentence}
-                detail={question}
-              />
-            )
-          }
-          dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
-          iconName={workEntryIconName(row.entry)}
-          toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
-          failed={failed}
-          entry={row.entry}
-          active={active}
-          waiting={question !== null}
-          trailing={
-            <>
-              {(!liveLog || failed || row.entry.itemType === "file_change") && (
-                <ActivityFact entry={row.entry} running={active && !failed && question === null} />
-              )}
-              <WorkLogChevron open={row.expanded} />
-            </>
-          }
-        />
-      </button>
+            }
+            dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
+            iconName={workEntryIconName(row.entry)}
+            toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
+            failed={failed}
+            entry={row.entry}
+            active={active}
+            waiting={question !== null}
+            trailing={
+              <>
+                {(!liveLog || failed || row.entry.itemType === "file_change") && (
+                  <ActivityFact
+                    entry={row.entry}
+                    running={active && !failed && question === null}
+                  />
+                )}
+                <WorkLogChevron open={row.expanded} />
+              </>
+            }
+          />
+        </button>
+        {/* Beside the row, not in it: a button cannot hold another one. */}
+        {stoppable && !row.expanded ? (
+          <div className="flex h-7 shrink-0 items-center">
+            <StopToolCallButton environmentId={ctx.activeThreadEnvironmentId} row={stoppable} />
+          </div>
+        ) : null}
+      </div>
     </LiveToolTrail>
   );
 }

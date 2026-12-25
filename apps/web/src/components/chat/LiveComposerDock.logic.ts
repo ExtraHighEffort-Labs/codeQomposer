@@ -20,6 +20,7 @@ import {
   type WorkLogPresentationEntry,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
+  canStopTurnItem,
   isOrchestrationV2WorkActive,
   type OrchestrationV2ProjectedTurnItem,
   type RunId,
@@ -140,6 +141,8 @@ export interface LiveDockWork {
     /** The exit code proves this check passed; other successes only finished. */
     readonly verified: boolean;
   } | null;
+  /** The newest running step that Stop can end alone, also when Settings hides its row. */
+  readonly stoppable: Row | null;
 }
 
 /** What the run's current attempt did, without the tool calls that Settings hides. */
@@ -149,7 +152,8 @@ export function liveDockWork(
   visibility: ToolCallVisibility,
 ): LiveDockWork {
   const run = projection?.runs.find((entry) => entry.id === runId);
-  if (!projection || !run || run.status === "rolled_back") return { rows: [], command: null };
+  if (!projection || !run || run.status === "rolled_back")
+    return { rows: [], command: null, stoppable: null };
   const resolveAttempt = run.activeAttemptId ? createTurnAttemptResolver(projection) : null;
   const all = projection.visibleTurnItems.filter((row): row is Row => {
     if (
@@ -178,7 +182,11 @@ export function liveDockWork(
       verified: state === "passed" && last.item.exitCode === 0 && summary?.decisive === true,
     };
   }
-  return { rows: all.filter((row) => !isHidden(row, visibility)), command };
+  return {
+    rows: all.filter((row) => !isHidden(row, visibility)),
+    command,
+    stoppable: all.findLast(({ item }) => canStopTurnItem(item)) ?? null,
+  };
 }
 
 const DOING: Partial<Record<ToolGroupAction, string>> = {
@@ -360,6 +368,7 @@ export function dockDetails(work: readonly Row[], tab: LiveTab | null, limit: nu
   const paths = new Set<string>();
   const matches: Row[] = [];
   const failures: Row[] = [];
+  const running: Row[] = [];
   let checks = 0;
   let passed = 0;
   let failedCheck = false;
@@ -367,6 +376,7 @@ export function dockDetails(work: readonly Row[], tab: LiveTab | null, limit: nu
     const { item } = row;
     const { state, check, verified } = dockAction(row);
     if (state === "failed") failures.push(row);
+    if (tab === "activity" && state === "running") running.push(row);
     if (check) {
       checks++;
       if (verified) passed++;
@@ -392,11 +402,12 @@ export function dockDetails(work: readonly Row[], tab: LiveTab | null, limit: nu
         DateTime.toEpochMillis(a.item.completedAt ?? a.item.updatedAt) -
         DateTime.toEpochMillis(b.item.completedAt ?? b.item.updatedAt),
     );
-  const visible = matches.slice(-limit);
+  // Running work is always listed: until the first step ends there is nothing else to show.
+  const visible = [...matches.slice(-limit), ...running];
   const shown = new Set(visible);
   return {
     visible,
-    earlier: matches.length - visible.length,
+    earlier: Math.max(0, matches.length - limit),
     failures: tab === "activity" ? failures.filter((row) => !shown.has(row)) : [],
     failed: failures.length,
     files: paths.size,

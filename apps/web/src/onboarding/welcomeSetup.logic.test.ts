@@ -12,6 +12,7 @@ import {
   agentSetupSteps,
   enqueueSetup,
   installOutcome,
+  joinsSetUpAll,
   NO_SETUP_MARKS,
   openSetupAgent,
   setUpInstance,
@@ -110,6 +111,21 @@ describe("welcomeSetupStep", () => {
     expect(step({ ...unverified, driver: ProviderDriverKind.make("antigravity") })).toBe("signIn");
     // Signed in from its home files with the binary gone: the installer.
     expect(step({ installed: false, status: "error", setup: CAN_SET_UP })).toBe("install");
+  });
+
+  it("leaves an agent that installs whole programs out of Set up all until it is installed", () => {
+    const joins = (driver: string, overrides: Partial<ServerProvider>) => {
+      const agent = codex({ driver: ProviderDriverKind.make(driver), ...overrides });
+      return joinsSetUpAll(agent, welcomeSetupStep(agent, undefined, true));
+    };
+    const off = { enabled: false, installed: false, status: "disabled" } as const;
+    expect(joins("antigravity", off)).toBe(true);
+    for (const driver of ["deepseekHarness", "zcode"]) {
+      expect(joins(driver, off)).toBe(false);
+      expect(joins(driver, { ...notInstalled, setup: CAN_SET_UP })).toBe(false);
+      expect(joins(driver, { ...signedOut, setup: CAN_SET_UP })).toBe(true);
+      expect(joins(driver, {})).toBe(false);
+    }
   });
 
   it("turns the agent on first, and waits while it is checked", () => {
@@ -235,6 +251,34 @@ describe("agentSetupSteps", () => {
       host: "accounts.google.com",
       via: { type: "respond", interactionId: "i", fields: [field] },
     });
+  });
+
+  it("asks for the last page's address when that page points at the server's localhost", () => {
+    const remote = running({
+      interaction: {
+        type: "browser",
+        id: "i",
+        url: "https://chat.deepseek.com/oauth",
+        requiresConsent: false,
+        acceptsCallback: true,
+        callbackKind: "url",
+      },
+    });
+    expect(steps("signIn", remote, { opened: true })).toEqual({
+      kinds: ["install", "openPage", "pasteAddress"],
+      current: 2,
+    });
+  });
+
+  it("waits for a sign-in in another program, and says when it is still starting", () => {
+    expect(steps("signIn", running({ message: "Sign in to Z.ai.", interaction: null }))).toEqual({
+      kinds: ["install", "waiting"],
+      current: 1,
+    });
+    expect(steps("signIn", auth({ phase: "starting", interaction: null })).kinds).toEqual([
+      "install",
+      "signIn",
+    ]);
   });
 
   it("has two steps when the page finishes the sign-in by itself", () => {

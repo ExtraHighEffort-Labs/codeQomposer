@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { providerAccountNotes } from "@t3tools/client-runtime/contract-labels";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
@@ -21,6 +22,7 @@ import { CopyIcon } from "lucide-react";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { isWebUrl } from "@t3tools/shared/url";
 import { ensureLocalApi } from "../../localApi";
+import { providerSetupGuide } from "../../onboarding/providerSetupGuide";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -32,6 +34,7 @@ import { ProviderMessage, ProviderMessageCommand } from "./ProviderStatusNotice"
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
 import { SignInStage } from "./AddProviderWizard";
+import { BeforeSignInNote } from "./BeforeSignInNote";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { describeSignIn } from "./ProviderSetupSection.logic";
@@ -100,6 +103,13 @@ export function ProviderAuthenticationSection({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  const guide = providerSetupGuide(provider.driver);
+  const signInApp = guide?.signInApp ?? null;
+  const accountNotes = providerAccountNotes(provider.driver, m);
+  // Another sign-in would only find the same account, so this one is changed where it lives.
+  const managedElsewhere = hasAccount && !active ? accountNotes.managedElsewhere : null;
+  // Another program on the server's computer has the sign-in, so there is nothing to answer here.
+  const waitsForApp = signInApp !== null && auth?.phase === "waiting" && !interaction;
   const accountDescription = active
     ? auth?.phase === "starting"
       ? (auth.message ?? (usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`))
@@ -112,7 +122,9 @@ export function ProviderAuthenticationSection({
             ? gt`Complete sign-in in the terminal below.`
             : interaction?.type === "credentials"
               ? gt`Enter your credentials below.`
-              : gt`Finish signing in in your browser.`))
+              : waitsForApp
+                ? m(signInApp.waiting)
+                : gt`Finish signing in in your browser.`))
     : signedIn
       ? gt`Signed in.`
       : hasAccount
@@ -129,9 +141,15 @@ export function ProviderAuthenticationSection({
               ? gt`Turn this provider on to sign in.`
               : usesCredentials
                 ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
-                : gt`Sign in on ${{ environment: environmentLabel }}.`;
+                : signInApp && provider.installed
+                  ? m(signInApp.how)
+                  : gt`Sign in on ${{ environment: environmentLabel }}.`;
   const statusMessage = auth?.phase === "failed" && discoveryProblem === null ? auth.message : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
+  // An older server names no kind; Claude Code's remote sign-in ends on claude.ai's code page.
+  const callbackIsCode =
+    ((interaction?.type === "browser" ? interaction.callbackKind : undefined) ??
+      (provider.driver === "claudeAgent" ? "code" : "url")) === "code";
   const values = draft.id === step ? draft.values : {};
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
@@ -162,6 +180,18 @@ export function ProviderAuthenticationSection({
     setPending(false);
     return succeeded;
   }
+
+  const startSignIn = () =>
+    start({
+      environmentId,
+      input: {
+        instanceId,
+        callbackMode: readProviderAuthCallbackMode(environmentId),
+        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
+          ? { methodId }
+          : {}),
+      },
+    });
 
   async function send(response: ProviderAuthResponse) {
     if (!auth?.flowId || !interaction) return false;
@@ -275,10 +305,16 @@ export function ProviderAuthenticationSection({
         )
       }
       status={
-        statusMessage ? (
-          <p role="status" className="[overflow-wrap:anywhere]">
-            {statusMessage}
-          </p>
+        statusMessage || managedElsewhere || (guide?.beforeSignIn && !hasAccount && !active) ? (
+          <>
+            {statusMessage ? (
+              <p role="status" className="[overflow-wrap:anywhere]">
+                {statusMessage}
+              </p>
+            ) : null}
+            {managedElsewhere ? <p>{managedElsewhere}</p> : null}
+            {guide && !hasAccount && !active ? <BeforeSignInNote guide={guide} /> : null}
+          </>
         ) : undefined
       }
       control={
@@ -363,6 +399,23 @@ export function ProviderAuthenticationSection({
                 <T>Try again</T>
               </Button>
             ) : null}
+            {waitsForApp && auth.flowId ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => {
+                  const flowId = auth.flowId!;
+                  // A sign-in that still runs would only be returned by a new start.
+                  void run(async () => {
+                    const stopped = await cancel({ environmentId, input: { instanceId, flowId } });
+                    return stopped._tag === "Success" ? startSignIn() : stopped;
+                  });
+                }}
+              >
+                {gt`Open ${{ app: signInApp.name }} again`}
+              </Button>
+            ) : null}
             {needsExternalSetup && docsButton ? (
               docsButton
             ) : active && auth?.flowId ? (
@@ -381,25 +434,15 @@ export function ProviderAuthenticationSection({
               >
                 <T>Cancel</T>
               </Button>
-            ) : !active && !needsExternalSetup && provider.setup?.canAuthenticate !== false ? (
+            ) : !active &&
+              !needsExternalSetup &&
+              managedElsewhere === null &&
+              provider.setup?.canAuthenticate !== false ? (
               <Button
                 size="sm"
                 variant="outline"
                 disabled={disabled || !provider.enabled || !provider.installed || !auth}
-                onClick={() =>
-                  void run(() =>
-                    start({
-                      environmentId,
-                      input: {
-                        instanceId,
-                        callbackMode: readProviderAuthCallbackMode(environmentId),
-                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
-                          ? { methodId }
-                          : {}),
-                      },
-                    }),
-                  )
-                }
+                onClick={() => void run(startSignIn)}
               >
                 {hasAccount
                   ? gt`Change account`
@@ -420,9 +463,10 @@ export function ProviderAuthenticationSection({
                 variant="ghost"
                 disabled={disabled || !auth}
                 onClick={() => {
+                  const question = gt`Sign out of ${{ provider: provider.displayName ?? provider.driver }} on ${{ environment: environmentLabel }}? Conversations running on this sign-in stop. Nothing you wrote is lost.`;
                   void ensureLocalApi()
                     .dialogs.confirm(
-                      gt`Sign out of ${{ provider: provider.displayName ?? provider.driver }} on ${{ environment: environmentLabel }}? Conversations running on this sign-in stop. Nothing you wrote is lost.`,
+                      accountNotes.signOut ? `${question} ${accountNotes.signOut}` : question,
                     )
                     .then((confirmed) => {
                       if (confirmed) void run(() => logout(target));
@@ -544,14 +588,9 @@ export function ProviderAuthenticationSection({
               }}
             >
               <label htmlFor={`provider-callback-${instanceId}`}>
-                {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
-                <b>
-                  {provider.driver === "claudeAgent"
-                    ? gt`Code from the last page`
-                    : gt`Address of the last page`}
-                </b>
+                <b>{callbackIsCode ? gt`Code from the last page` : gt`Address of the last page`}</b>
                 <span id={`provider-callback-${instanceId}-help`}>
-                  {provider.driver === "claudeAgent"
+                  {callbackIsCode
                     ? gt`Paste the code that page shows.`
                     : gt`Only if that page does not load in your browser. Paste all of its address.`}
                 </span>
@@ -559,7 +598,7 @@ export function ProviderAuthenticationSection({
                   size="sm"
                   id={`provider-callback-${instanceId}`}
                   aria-describedby={`provider-callback-${instanceId}-help`}
-                  type={provider.driver === "claudeAgent" ? "password" : "url"}
+                  type={callbackIsCode ? "password" : "url"}
                   autoComplete="off"
                   value={values.callback ?? ""}
                   disabled={disabled}

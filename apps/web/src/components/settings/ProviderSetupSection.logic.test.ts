@@ -71,14 +71,47 @@ describe("describeRuntime", () => {
     expect(view.actions).toEqual([{ id: "remove", unavailable: "separate" }]);
   });
 
+  it("leaves a local copy that is used as it is alone", () => {
+    const local = { ...idle, source: "local" as const, installedVersion: "1.2.0" };
+    const view = describeRuntime({ ...base, providerInstalled: true, installation: local });
+    expect(view.source).toBe("separate");
+    expect(view.actions).toEqual([{ id: "remove", unavailable: "separate" }]);
+  });
+
   it("still removes codeQomposer's own download while a binary path runs", () => {
     const view = describeRuntime({
       ...base,
+      canInstall: false,
       installation: { ...idle, installedVersion: "1.2.0", canRemove: true },
       binaryPath: "/opt/antigravity",
     });
     expect(view.source).toBe("separate");
     expect(view.actions).toEqual([{ id: "remove", unavailable: null }]);
+  });
+
+  it.each([
+    ["installs what is missing", idle, false, ["install"]],
+    [
+      "updates what it downloaded",
+      { ...idle, installedVersion: "1.2.0", version: "1.3.0", canRemove: true },
+      true,
+      ["update", "remove"],
+    ],
+    [
+      "reinstalls what it downloaded",
+      { ...idle, installedVersion: "1.2.0", version: "1.2.0", canRemove: true },
+      true,
+      ["repair", "remove"],
+    ],
+  ])("%s around a custom path when the server allows it", (_name, installation, runs, actions) => {
+    const view = describeRuntime({
+      ...base,
+      installation,
+      providerInstalled: runs,
+      providerVersion: runs ? "1.2.0" : null,
+      binaryPath: "/opt/adapter/cli.js",
+    });
+    expect(view.actions).toEqual(actions.map((id) => ({ id, unavailable: null })));
   });
 
   it("runs a vendor installer only while its CLI is missing", () => {
