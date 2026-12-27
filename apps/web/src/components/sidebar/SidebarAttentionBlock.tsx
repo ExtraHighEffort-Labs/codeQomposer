@@ -28,10 +28,17 @@ const useAttentionBlock = create<{ collapsed: boolean; toggle(): void }>()(
       toggle: () => set((state) => ({ collapsed: !state.collapsed })),
     }),
     {
-      name: "myharness:attention-block:v1",
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-      ),
+      name: "codeqomposer:attention-block:v1",
+      storage: createJSONStorage(() => {
+        const storage = resolveStorage(
+          typeof window !== "undefined" ? window.localStorage : undefined,
+        );
+        return {
+          ...storage,
+          getItem: (key: string) =>
+            storage.getItem(key) ?? storage.getItem("myharness:attention-block:v1"),
+        };
+      }),
       partialize: ({ collapsed }) => ({ collapsed }),
     },
   ),

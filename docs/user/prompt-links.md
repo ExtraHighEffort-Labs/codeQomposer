@@ -8,12 +8,12 @@ Links **never** auto-send or change your permission mode, branch, or worktree. T
 
 ## Create a link
 
-Use a `myharness://new` link and URL-encode the values, for example with `encodeURIComponent`:
+Use a `codeqomposer://new` link and URL-encode the values, for example with `encodeURIComponent`:
 
 ```text
-myharness://new?prompt=Rate%20my%20swearing
-myharness://new?prompt=Fix%20the%20build&repo=owner/name&provider=codex&model=gpt-5.5
-myharness://new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
+codeqomposer://new?prompt=Rate%20my%20swearing
+codeqomposer://new?prompt=Fix%20the%20build&repo=owner/name&provider=codex&model=gpt-5.5
+codeqomposer://new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
 ```
 
 | Parameter  | Description                                                       |
@@ -26,13 +26,13 @@ myharness://new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
 
 ## How links open
 
-The installed desktop app opens `myharness://` links.
+The installed desktop app opens `codeqomposer://` links.
 
 - **No `repo`**: Opens a no-project draft on your last-used machine.
 - **`repo`**: Opens in your most recent project for that repo (or offers **Clone** / **Use without project**).
 - **`provider` / `model`**: Applied if configured; otherwise falls back to your default with a notice.
 - **`pr`**: Opens the thread linked to that PR, or prepares a new worktree draft on the PR branch after you confirm checkout.
-- **Thread prompt link** (`myharness://threads/<environment>/<thread>?prompt=…`): Prefills that thread's composer (asks before overwriting an existing draft).
+- **Thread prompt link** (`codeqomposer://threads/<environment>/<thread>?prompt=…`): Prefills that thread's composer (asks before overwriting an existing draft).
 
 `repo` and `pr` URLs work on any source control host codeQomposer supports, such as GitLab or Bitbucket Cloud. Links to other hosts are refused, and a repository off GitHub is always shown with its host.
 

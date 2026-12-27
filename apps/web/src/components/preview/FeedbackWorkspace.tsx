@@ -60,7 +60,7 @@ export function usePreviewFeedback() {
 export function FeedbackProvider({
   threadRef,
   panelSheet,
-  previewOpen,
+  openSurface,
   agentLabel,
   onSubmit,
   onOpen,
@@ -68,7 +68,8 @@ export function FeedbackProvider({
 }: {
   threadRef: ScopedThreadRef;
   panelSheet: boolean;
-  previewOpen: boolean;
+  /** The feedback surface showing beside the chat, if any. */
+  openSurface: "preview" | "design" | null;
   agentLabel: string | null;
   onSubmit: FeedbackSubmit | null;
   onOpen: () => void;
@@ -80,7 +81,9 @@ export function FeedbackProvider({
   if (session.ref.environmentId !== environmentId || session.ref.threadId !== threadId)
     setSession(openSession(threadRef));
   const state = useStore(session.store);
-  const beside = previewOpen && !panelSheet;
+  // Notes sit beside the picture only on the surface that shows it, and cover the chat otherwise.
+  const pictureOpen = openSurface === (state.draft?.design ? "design" : "preview");
+  const beside = pictureOpen && !panelSheet;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- open the device's private draft and receipts once per scoped conversation
   useEffect(() => {
     void session.load();
@@ -90,7 +93,7 @@ export function FeedbackProvider({
     onOpen();
     const panels = useRightPanelStore.getState();
     panels.setMaximized(threadRef, false);
-    if (panelSheet && previewOpen) panels.close(threadRef);
+    if (panelSheet && openSurface) panels.close(threadRef);
   }
   function start(source: FeedbackSource) {
     if (!onSubmit || !session.start(source)) return false;
@@ -181,7 +184,10 @@ export function FeedbackPicture() {
         selected={selected}
         showPins={showPins}
         onPlace={session.place}
+        onPlaceArea={(area) => session.place(area.x, area.y, area)}
         onMove={session.move}
+        onArea={session.mark}
+        onUndo={session.undo}
         onRemove={session.remove}
         onSelect={(id) => {
           session.store.setState({ selected: id });
@@ -202,7 +208,7 @@ export function FeedbackNotes({ stacked = false }: { stacked?: boolean }) {
   const workspace = usePreviewFeedback();
   if (!workspace?.state.draft) return null;
   const { session, state, beside, review, resume, pause, discard } = workspace;
-  const { draft, mode, removed, selected, showPins } = state;
+  const { draft, mode, removed, reshaped, selected, showPins } = state;
   if (!draft || mode === "review" || stacked !== (mode === "edit" && !beside)) return null;
   return (
     <div
@@ -234,8 +240,10 @@ export function FeedbackNotes({ stacked = false }: { stacked?: boolean }) {
           resume={mode === "resume"}
           saved={state.saved}
           removed={removed?.pin ?? null}
+          reshaped={reshaped.at(-1) ?? null}
           onSelect={(id) => session.store.setState({ selected: id })}
           onNote={(id, note) => session.changePin(id, (pin) => ({ ...pin, note }))}
+          onArea={session.mark}
           onHide={(id) => {
             if (selected === id) session.store.setState({ selected: null });
             session.changePin(id, (pin) => ({ ...pin, hidden: !pin.hidden }));

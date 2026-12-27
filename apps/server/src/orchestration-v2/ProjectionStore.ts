@@ -144,6 +144,7 @@ import {
 } from "./deferredCommandMessage.ts";
 import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
+import { autoResumeSource } from "./usageLimitRecovery.ts";
 import {
   OPEN_REMOTE_DELEGATED_TASK,
   REMOTE_DELEGATED_TASK_CONDITION,
@@ -2764,6 +2765,7 @@ export function threadShellFromProjection(
     ...(projection.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
+    ...(projection.thread.design === undefined ? {} : { design: projection.thread.design }),
     lastVisitedAt: projection.thread.lastVisitedAt,
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
@@ -3035,6 +3037,7 @@ function shellFromState(input: {
     ...(input.state.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
+    ...(input.state.thread.design === undefined ? {} : { design: input.state.thread.design }),
     lastVisitedAt: input.state.thread.lastVisitedAt,
     opens: input.state.thread.opens ?? null,
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
@@ -7463,7 +7466,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR (json_extract(item.payload_json, '$.failure.resetAt') IS NULL
                       AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
                 : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
-            AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND (
               (
@@ -7476,7 +7478,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
                   OR (
-                    julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
+                    t.archived_at IS NULL
+                    AND julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
                     AND (
                       json_extract(t.payload_json, '$.snoozedUntil') IS NULL
                       OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
@@ -7485,7 +7488,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               )
               OR (
-                (
+                t.archived_at IS NULL
+                AND (
                   json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
                   OR (
                     json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
@@ -7525,6 +7529,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const candidates: Array<LimitRecoveryRow> = [];
         for (const row of rows) {
           const thread = yield* decodeThreadPayload(row.payload_json);
+          if (
+            !options.activeLimitsOnly &&
+            thread.archivedAt !== null &&
+            thread.limitRecovery &&
+            autoResumeSource(thread.limitRecovery) !== "settings"
+          )
+            continue;
           const item = yield* decodeTurnItemPayload(row.failure_payload_json);
           const summary = threadErrorSummary(
             item.type === "error" ? item.failure : null,

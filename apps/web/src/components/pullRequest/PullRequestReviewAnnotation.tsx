@@ -8,7 +8,6 @@ import type {
   PullRequestThreadComment,
 } from "@t3tools/contracts";
 import {
-  HammerIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
   Trash2Icon,
@@ -19,6 +18,7 @@ import { type M, msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
+import { ReviewFixButton } from "./ReviewFixButton";
 import { RelativeTime } from "~/components/RelativeTime";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
@@ -221,9 +221,6 @@ export function ReviewThreadCard({
   reference,
   completionScope,
   pending,
-  fixPending,
-  fixLabel,
-  onFix,
   onAddToChat,
   onReply,
   onLoadMore,
@@ -242,9 +239,6 @@ export function ReviewThreadCard({
   reference: PullRequestRef;
   completionScope: PullRequestCompletionScope | null;
   pending: boolean;
-  fixPending?: boolean;
-  fixLabel?: string;
-  onFix?: () => void;
   /**
    * Absent where there is no composer beside the panel to add the conversation to. Handed the
    * thread with every comment the reader has loaded, not only the first page.
@@ -389,23 +383,14 @@ export function ReviewThreadCard({
             <T context="review thread state">Outdated</T>
           </span>
         ) : null}
-        {onFix ? (
-          <Button
-            size="compact"
-            variant="ghost"
-            className="ml-auto"
-            disabled={pending || fixPending}
-            onClick={onFix}
-          >
-            <HammerIcon className="size-3" />
-            {fixPending ? gt`Preparing...` : (fixLabel ?? gt`Fix in a thread`)}
-          </Button>
+        {!expanded || !canReply || replying ? (
+          <ReviewFixButton comment={comments[0]} thread={thread} disabled={pending} />
         ) : null}
         {onAddToChat && comments.some((comment) => visibleBody(comment.body) !== null) ? (
           <Button
             size="compact"
             variant="ghost"
-            className={onFix ? undefined : "ml-auto"}
+            className="ml-auto"
             onClick={() => onAddToChat({ ...thread, comments })}
           >
             <MessageSquarePlusIcon className="size-3" />
@@ -416,7 +401,7 @@ export function ReviewThreadCard({
           <Button
             size="compact"
             variant="ghost"
-            className={onFix || onAddToChat ? undefined : "ml-auto"}
+            className={onAddToChat ? undefined : "ml-auto"}
             disabled={pending}
             onClick={onToggleResolved}
           >
@@ -428,13 +413,16 @@ export function ReviewThreadCard({
       {expanded ? (
         <>
           <div className="mt-2 space-y-3">
-            {comments.map((comment) => (
+            {comments.map((comment, index) => (
               <article key={comment.id} className="group min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <PullRequestActorLabel actor={comment.author} />
                   <span>
                     <RelativeTime timestamp={comment.createdAt} />
                   </span>
+                  {index > 0 ? (
+                    <ReviewFixButton comment={comment} thread={thread} disabled={pending} />
+                  ) : null}
                   <PullRequestReactionBar
                     className="ml-auto justify-end"
                     reactions={comment.reactions ?? []}
@@ -545,9 +533,12 @@ export function ReviewThreadCard({
                 )}
               </SpeechTextField>
             ) : (
-              <Button size="xs" variant="ghost" className="mt-2" onClick={() => setReplying(true)}>
-                <T context="verb, button">Reply</T>
-              </Button>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <Button size="xs" variant="ghost" onClick={() => setReplying(true)}>
+                  <T context="verb, button">Reply</T>
+                </Button>
+                <ReviewFixButton comment={comments[0]} thread={thread} disabled={pending} />
+              </div>
             )
           ) : null}
         </>

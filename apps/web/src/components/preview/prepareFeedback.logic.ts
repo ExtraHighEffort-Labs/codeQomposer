@@ -6,10 +6,12 @@ import {
   type PreviewAnnotationRegionTarget,
 } from "@t3tools/contracts";
 
+import { designPinPage } from "./designPins.logic";
 import {
   sharedPins,
   type FeedbackDraft,
   type FeedbackElement,
+  type FeedbackPin,
   type FeedbackRect,
 } from "./feedbackTypes";
 
@@ -21,10 +23,8 @@ const FEEDBACK_MAX_ENCODE_ATTEMPTS = 4;
 const DOWNSCALE_STEP = 0.75;
 
 export const FEEDBACK_PIN_COLORS = {
-  fill: "#f2a26b",
   ring: "#fffaf2",
   edge: "#00000073",
-  label: "#2a1608",
   mask: "#22232a",
 } as const;
 
@@ -150,6 +150,30 @@ function boundsRect(rect: FeedbackRect, width: number, height: number): PreviewA
   };
 }
 
+/** Where a pin sits: one point, or the area its note is about, whose corner is then that point. */
+function pinRect(pin: FeedbackPin, width: number, height: number): PreviewAnnotationRect {
+  if (!pin.area) return { ...pinPoint(pin, width, height), width: 1, height: 1 };
+  const rect = boundsRect(pin.area, width, height);
+  return { ...rect, width: Math.max(2, rect.width), height: Math.max(2, rect.height) };
+}
+
+export const isArea = ({ width, height }: PreviewAnnotationRect) => width > 1 || height > 1;
+
+/** Where a number is drawn. An area's sits just off its corner, whole even at the picture's edge. */
+export function badgePoint(
+  rect: PreviewAnnotationRect,
+  reach: number,
+  width: number,
+  height: number,
+) {
+  if (!isArea(rect)) return { x: rect.x, y: rect.y };
+  const off = Math.round(reach / 2);
+  return {
+    x: Math.max(reach, Math.min(width - reach, rect.x - off)),
+    y: Math.max(reach, Math.min(height - reach, rect.y - off)),
+  };
+}
+
 function pinPoint(pin: { readonly x: number; readonly y: number }, w: number, h: number) {
   return { x: Math.round(clamp01(pin.x) * (w - 1)), y: Math.round(clamp01(pin.y) * (h - 1)) };
 }
@@ -189,20 +213,11 @@ export function feedbackSizes(width: number, height: number) {
   });
 }
 
-export type FeedbackPaint =
-  | { readonly kind: "mask"; readonly rect: PreviewAnnotationRect }
-  | {
-      readonly kind: "pin";
-      readonly x: number;
-      readonly y: number;
-      readonly radius: number;
-      readonly label: string;
-    };
-
 export interface FeedbackPlan {
   readonly width: number;
   readonly height: number;
-  readonly paints: readonly FeedbackPaint[];
+  /** Redacted boxes. Regions are drawn around these, never over them. */
+  readonly masks: readonly PreviewAnnotationRect[];
   readonly comment: string;
   readonly pageUrl: string;
   readonly pageTitle: string | null;
@@ -217,14 +232,17 @@ function includedElement(draft: FeedbackDraft, element: FeedbackElement | null) 
 function feedbackComment(draft: FeedbackDraft, width: number, height: number): string {
   return sharedPins(draft.pins)
     .map((pin, index) => {
-      const point = pinPoint(pin, width, height);
+      const place = pinRect(pin, width, height);
+      const area = isArea(place)
+        ? ` area [${place.x},${place.y} ${place.width}×${place.height} px]`
+        : "";
       const element = includedElement(draft, pin.element);
       const bounds = element && boundsRect(element.rect, width, height);
       const tag =
         element && bounds
           ? ` <${safeElementTag(element.tag)}> [${bounds.x},${bounds.y} ${bounds.width}×${bounds.height} px]`
           : "";
-      return `#${index + 1} (${point.x}, ${point.y} px)${tag} ${pin.note.trim()}`;
+      return `#${index + 1} (${place.x}, ${place.y} px)${area}${tag} ${pin.note.trim()}`;
     })
     .join("\n");
 }
@@ -241,26 +259,15 @@ export function planFeedback(
   const pageUrl = draft.includeAddress
     ? safeFeedbackAddress(draft.frame.url)
     : NEUTRAL_FEEDBACK_ADDRESS;
-  const pageTitle =
-    draft.includeAddress && pageUrl !== NEUTRAL_FEEDBACK_ADDRESS
+  const pageTitle = draft.design
+    ? designPinPage(draft.design)
+    : draft.includeAddress && pageUrl !== NEUTRAL_FEEDBACK_ADDRESS
       ? draft.frame.title?.trim().slice(0, TITLE_MAX_CHARS) || null
       : null;
   const pins = sharedPins(draft.pins);
   const covered = draft.hideSensitive ? [...draft.masks, ...draft.hints.fields] : draft.masks;
-  const radius = pinRadius(width, height);
-  const paints: FeedbackPaint[] = [
-    ...covered.map((rect) => ({ kind: "mask" as const, rect: coverRect(rect, width, height) })),
-    ...pins.map((pin, index) => ({
-      kind: "pin" as const,
-      ...pinPoint(pin, width, height),
-      radius,
-      label: String(index + 1),
-    })),
-  ];
-  const regions = pins.map((pin) => ({
-    id: pin.id,
-    rect: { ...pinPoint(pin, width, height), width: 1, height: 1 },
-  }));
+  const masks = covered.map((rect) => coverRect(rect, width, height));
+  const regions = pins.map((pin) => ({ id: pin.id, rect: pinRect(pin, width, height) }));
   const elements = pins.flatMap((pin): PreviewAnnotationElementTarget[] => {
     const element = includedElement(draft, pin.element);
     if (!element) return [];
@@ -272,7 +279,7 @@ export function planFeedback(
           pageUrl,
           pageTitle,
           tagName: safeElementTag(element.tag),
-          selector: null,
+          selector: element.designId ? `[data-od-id="${element.designId}"]` : null,
           htmlPreview: "",
           componentName: null,
           source: null,
@@ -283,5 +290,5 @@ export function planFeedback(
       },
     ];
   });
-  return { width, height, paints, comment, pageUrl, pageTitle, regions, elements };
+  return { width, height, masks, comment, pageUrl, pageTitle, regions, elements };
 }

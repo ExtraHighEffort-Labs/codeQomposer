@@ -187,6 +187,7 @@ export const makeMcpTestBaseLayer = (options?: {
   readonly runEffectWorker?: boolean;
   readonly recoverOnStartup?: boolean;
   readonly databaseLayer?: ProviderReplayHarness.ProviderReplayLayerOptions["databaseLayer"];
+  readonly design?: ProviderReplayHarness.ProviderReplayLayerOptions["design"];
   readonly adapterRegistry?: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>;
   readonly providerRegistry?: Layer.Layer<ProviderRegistry.ProviderRegistry>;
 }) => {
@@ -206,6 +207,7 @@ export const makeMcpTestBaseLayer = (options?: {
     layerAdapters,
     {
       databaseLayer: layerDatabase,
+      ...(options?.design ? { design: options.design } : {}),
       ...(options?.recoverOnStartup === true
         ? { recoverOnStartup: true }
         : { runEffectWorker: options?.runEffectWorker ?? false }),

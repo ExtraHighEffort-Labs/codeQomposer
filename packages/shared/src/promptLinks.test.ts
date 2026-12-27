@@ -176,16 +176,34 @@ describe("link round trips", () => {
     expect(promptLinkAppPath("https://app.t3.codes/settings/general")).toBeNull();
     expect(promptLinkAppPath("https://evil.test/new?prompt=hi")).toBeNull();
     expect(promptLinkAppPath("t3code://app/index.html")).toBeNull();
+    expect(promptLinkAppPath("codeqomposer://new?prompt=hi")).toBe("/new?prompt=hi");
+    expect(promptLinkAppPath("codeqomposer://app/env-1/thread-1")).toBeNull();
+    // Links saved before the rename still open.
+    expect(promptLinkAppPath("myharness://new?prompt=hi")).toBe("/new?prompt=hi");
+    expect(promptLinkAppPath("myharness://threads/env-1/thread-1")).toBe("/env-1/thread-1");
+    expect(promptLinkAppPath("myharness-preview://threads/env-1/thread-1")).toBeNull();
   });
 
-  it("knows its own scheme even in a link too broken to parse", () => {
-    expect(isAppSchemeLink("myharness://threads with space/thread-7")).toBe(true);
-    expect(isAppSchemeLink(" MyHarness://threads/[thread")).toBe(true);
-    expect(isAppSchemeLink("myharness://threads/env-1/thread-1")).toBe(true);
-    // Other builds' schemes, and text that merely mentions it, are not this app's links.
-    expect(isAppSchemeLink("t3code://threads/env-1/thread-1")).toBe(false);
-    expect(isAppSchemeLink("myharness-dev://threads/env-1/thread-1")).toBe(false);
-    expect(isAppSchemeLink("see myharness://threads/env-1/thread-1")).toBe(false);
+  it.each([
+    ["codeqomposer://threads/env-1/thread-1", true],
+    // Too broken to parse, and still this app's link to explain.
+    ["codeqomposer://threads with space/thread-7", true],
+    [" CodeQomposer://threads/[thread", true],
+    ["codeqomposer://app@threads/env-1/thread-1", true],
+    ["codeqomposer://app.example/threads", true],
+    // The renderer's own origin, where Clerk and provider sign-ins return.
+    ["codeqomposer://app/auth/callback?code=x", false],
+    ["codeqomposer://app?__clerk_oauth_attempt=x", false],
+    [" CODEQOMPOSER://APP/", false],
+    ["codeqomposer://app:1234/welcome", false],
+    ["codeqomposer://user@app/welcome", false],
+    ["codeqomposer://app/[broken path", false],
+    // Other builds' schemes, and text that merely mentions it.
+    ["t3code://threads/env-1/thread-1", false],
+    ["codeqomposer-dev://threads/env-1/thread-1", false],
+    ["see codeqomposer://threads/env-1/thread-1", false],
+  ])("tells whether %j is a link in the app's own scheme", (value, expected) => {
+    expect(isAppSchemeLink(value)).toBe(expected);
   });
 
   it("maps links in browsers without URL.canParse, such as Safari before 17", () => {

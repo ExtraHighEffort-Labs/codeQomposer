@@ -1,12 +1,15 @@
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import type { VcsRef } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
+import { GitBranchPlusIcon } from "lucide-react";
 import { useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { T, useGT } from "gt-react";
 
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { cn } from "../lib/utils";
 import { RefreshIcon } from "./ui/refresh-icon";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
 import { Switch } from "./ui/switch";
 import { getVirtualizedScrollFadeClassName } from "./ui/scroll-area";
 import {
@@ -19,6 +22,104 @@ import {
   ComboboxStatus,
 } from "./ui/combobox";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+
+export interface BranchPickerCreate {
+  /** The branch a new one starts from; null at a commit no branch names. */
+  readonly from: string | null;
+  readonly disabled: boolean;
+  /** Why the name can't be used, or null. */
+  readonly problem: (name: string) => string | null;
+  readonly onCreate: (name: string) => void;
+}
+
+function CreateBranch({
+  create,
+  suggestion,
+}: {
+  readonly create: BranchPickerCreate;
+  readonly suggestion: string;
+}) {
+  const gt = useGT();
+  const id = useId();
+  const [name, setName] = useState<string | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const start =
+    create.from === null
+      ? gt`Starts from the commit you are on`
+      : gt`Starts from ${{ branch: create.from }}`;
+  if (name === null) {
+    return (
+      <div className="border-t border-border/60 p-1">
+        <Button
+          ref={opener}
+          variant="ghost"
+          size="sm-multiline"
+          className="w-full"
+          disabled={create.disabled}
+          onClick={() => setName(suggestion)}
+        >
+          <GitBranchPlusIcon aria-hidden />
+          <span className="min-w-0 flex-1 text-start">
+            {gt`Create new branch`}
+            <span className="block text-xs font-normal wrap-anywhere text-muted-foreground">
+              {start}
+            </span>
+          </span>
+        </Button>
+      </div>
+    );
+  }
+  const problem = name.trim() === "" ? null : create.problem(name);
+  return (
+    <form
+      className="flex flex-col gap-1.5 border-t border-border/60 p-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (name.trim() !== "" && problem === null) create.onCreate(name);
+      }}
+      onKeyDown={(event) => {
+        // The list around it answers arrow keys, Enter and Escape.
+        event.stopPropagation();
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        setName(null);
+        requestAnimationFrame(() => opener.current?.focus());
+      }}
+    >
+      <label htmlFor={`${id}name`} className="text-xs font-medium">
+        {gt`New branch name`}
+      </label>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <Input
+          id={`${id}name`}
+          autoFocus
+          size="sm"
+          dir="ltr"
+          autoComplete="off"
+          spellCheck={false}
+          value={name}
+          aria-invalid={problem !== null}
+          aria-describedby={`${id}note`}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Button type="submit" size="sm" disabled={name.trim() === "" || problem !== null}>
+          {gt({ context: "verb, makes a branch" })`Create`}
+        </Button>
+      </div>
+      <p
+        id={`${id}note`}
+        aria-live="polite"
+        className={cn(
+          "text-xs wrap-anywhere",
+          problem === null ? "text-muted-foreground" : "text-destructive",
+        )}
+      >
+        {problem ?? start}
+      </p>
+    </form>
+  );
+}
 
 export function BranchPicker({
   items,
@@ -36,6 +137,7 @@ export function BranchPicker({
   isLoadingRefs = false,
   notice,
   originControl,
+  create = null,
   popupProps,
   renderItem,
   getItemType,
@@ -56,6 +158,8 @@ export function BranchPicker({
   isLoadingRefs?: boolean;
   notice?: string | null | undefined;
   originControl?: { checked: boolean; onCheckedChange: (checked: boolean) => void } | undefined;
+  /** Offers a new branch here; null where a branch is only chosen. */
+  create?: BranchPickerCreate | null;
   popupProps: Omit<ComponentProps<typeof ComboboxPopup>, "children">;
   renderItem: (value: string, index: number) => ReactNode;
   getItemType?: ((value: string) => string) | undefined;
@@ -111,7 +215,7 @@ export function BranchPicker({
         <ComboboxSearchInput
           dir="ltr"
           pending={isLoadingRefs || isFetchingNextPage}
-          placeholder={gt`Search refs...`}
+          placeholder={create ? gt`Search or create branch…` : gt`Search refs...`}
           value={query}
           onChange={(event) => {
             onQueryChange(event.target.value);
@@ -162,6 +266,7 @@ export function BranchPicker({
               />
             </ComboboxListVirtualized>
           </div>
+          {create ? <CreateBranch create={create} suggestion={query.trim()} /> : null}
           {originControl ? (
             <SharedTooltipTrigger
               render={

@@ -1,4 +1,10 @@
 import { ReadAloudPreference } from "./readAloud.ts";
+import {
+  KNOWLEDGE_INTERNAL_ROOT_ID,
+  KnowledgeProject,
+  KnowledgeRoot,
+  KnowledgeRootId,
+} from "./knowledge.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -1402,6 +1408,7 @@ export const ProjectWorkflowDefaults = Schema.Struct({
 export type ProjectWorkflowDefaults = typeof ProjectWorkflowDefaults.Type;
 
 export const ProjectSettingsOverrides = Schema.Struct({
+  knowledge: Schema.optionalKey(KnowledgeProject),
   workflow: Schema.optionalKey(ProjectWorkflowDefaults),
   /**
    * Shortcuts for while this project is on screen, kept here and never in the repository's t3.json.
@@ -1447,7 +1454,11 @@ export const ProjectSettingsOverrides = Schema.Struct({
   mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
   disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
 } satisfies Record<
-  ProjectScopedServerSettingKey | "providerInstances" | "workflow" | "shortcutOverrides",
+  | ProjectScopedServerSettingKey
+  | "providerInstances"
+  | "workflow"
+  | "shortcutOverrides"
+  | "knowledge",
   unknown
 >);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
@@ -1609,7 +1620,28 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
 
+export function isKnowledgeRootPath(path: string): boolean {
+  const prefix = /^(?:[A-Za-z]:[\\/]|\/)/.exec(path)?.[0];
+  if (!prefix || path.includes("\0") || /^[\\/]{2}/.test(path)) return false;
+  const parts = path.slice(prefix.length).split(/[\\/]/);
+  if (parts.at(-1) === "") parts.pop();
+  return parts.length > 0 && parts.every((part) => part && part !== "." && part !== "..");
+}
+
+const KnowledgeRoots = Schema.Array(KnowledgeRoot).check(
+  Schema.isMaxLength(64),
+  Schema.makeFilter(
+    (roots) =>
+      roots.every((root) => isKnowledgeRootPath(root.path)) &&
+      new Set(roots.map((root) => root.id)).size === roots.length &&
+      new Set(roots.map((root) => root.path)).size === roots.length,
+  ),
+);
+
 export const ServerSettings = Schema.Struct({
+  knowledgeRoots: Schema.optionalKey(KnowledgeRoots),
+  /** Wire only. Readers see which mapped roots are linked without learning host paths. */
+  knowledgeLinkedRootIds: Schema.optionalKey(Schema.Array(KnowledgeRootId)),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -2433,6 +2465,13 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  knowledgeRoots: Schema.optionalKey(
+    KnowledgeRoots.check(
+      Schema.makeFilter((roots) => roots.every((root) => root.id !== KNOWLEDGE_INTERNAL_ROOT_ID)),
+    ),
+  ),
+  /** The roots displayed when linking a folder or editing a project's access. */
+  knowledgeRootsBase: Schema.optionalKey(KnowledgeRoots),
   rememberCodexMcpToolApproval: Schema.optionalKey(CodexMcpToolApproval),
   revokeCodexMcpToolApprovals: Schema.optionalKey(Schema.Array(CodexMcpToolApproval)),
   setModelFavorites: Schema.optionalKey(

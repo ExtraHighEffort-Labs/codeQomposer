@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   CircleSlash,
+  Columns2,
   ExternalLink,
   GitCompareArrows,
   History,
@@ -22,6 +23,8 @@ import { formatDayAwareTimestamp } from "~/timestampFormat";
 import { frameSize } from "./FrameReview";
 import { versionPage } from "./PreviewVersionViewer.logic";
 import { usePreviewVersionImage } from "./usePreviewVersions";
+import { useVersionNames } from "./versionNames";
+import { usePreviewVersionProgress } from "./previewVersionState";
 import "./PreviewVersionViewer.css";
 
 export function PreviewVersionBadge({
@@ -34,6 +37,8 @@ export function PreviewVersionBadge({
   onClick: () => void;
 }) {
   const gt = useGT();
+  const names = useVersionNames();
+  const design = names.designOf(version.runId);
   const Chevron = expanded ? ChevronUp : ChevronDown;
   return (
     <button
@@ -41,9 +46,15 @@ export function PreviewVersionBadge({
       data-version-badge="live"
       aria-expanded={expanded}
       onClick={onClick}
-      aria-label={gt`Version ${{ number: version.version }} · Live · Version history`}
+      aria-label={
+        design === null
+          ? gt`Version ${{ number: version.version }} · Live · Version history`
+          : gt`${{ version: names.name(version) }} · Version history`
+      }
     >
-      {gt`V${{ number: version.version }} · Live`}
+      {design === null
+        ? gt`V${{ number: version.version }} · Live`
+        : gt`${{ version: names.tag(version) }} · from D${{ number: design }}`}
       <Chevron aria-hidden size={13} />
     </button>
   );
@@ -106,6 +117,7 @@ export function PreviewVersionViewer({
   onPin,
   resume,
   onCompare,
+  designCompare,
   onHistory,
   historyOpen,
 }: {
@@ -118,6 +130,8 @@ export function PreviewVersionViewer({
   onPin?: ((src: string) => void) | undefined;
   resume?: boolean;
   onCompare?: (() => void) | undefined;
+  /** Compares the app with the design it was built from. */
+  designCompare?: { readonly name: string; readonly open: () => void } | undefined;
   onHistory?: () => void;
   historyOpen?: boolean;
 }) {
@@ -125,6 +139,10 @@ export function PreviewVersionViewer({
   const titleId = useId();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const image = usePreviewVersionImage(threadRef, version.id);
+  const names = useVersionNames();
+  const named = names.special(version) ? names.name(version) : null;
+  const progress = usePreviewVersionProgress(threadRef);
+  const nextDesign = progress === null ? null : names.designOf(progress.runId);
   const number = String(version.version);
   const time = formatDayAwareTimestamp(version.createdAt, timestampFormat);
   let stage: ReactNode;
@@ -134,20 +152,32 @@ export function PreviewVersionViewer({
     mode === "building"
       ? {
           icon: <ShieldCheck />,
-          title: gt`Version ${{ number }} stays on screen`,
-          detail: gt`Until Version ${{ next: String(version.version + 1) }} is ready.`,
+          title:
+            named === null
+              ? gt`Version ${{ number }} stays on screen`
+              : gt`${{ version: named }} stays on screen`,
+          detail:
+            nextDesign === null
+              ? gt`Until Version ${{ next: String(version.version + 1) }} is ready.`
+              : gt`Until the live preview from D${{ number: nextDesign }} is ready.`,
           safe: false,
         }
       : mode === "failed"
         ? {
             icon: <CircleSlash />,
             title: gt`No new version`,
-            detail: gt`Version ${{ number }} stays on screen so you can still review it.`,
+            detail:
+              named === null
+                ? gt`Version ${{ number }} stays on screen so you can still review it.`
+                : gt`${{ version: named }} stays on screen so you can still review it.`,
             safe: false,
           }
         : {
             icon: <History />,
-            title: gt`Viewing Version ${{ number }}`,
+            title:
+              named === null
+                ? gt`Viewing Version ${{ number }}`
+                : gt`Viewing ${{ version: named }}`,
             detail: gt`Captured ${{ time }}. Your files stay unchanged.`,
             safe: true,
           };
@@ -156,7 +186,11 @@ export function PreviewVersionViewer({
       <VersionFrame version={version} loading={false}>
         <img
           src={image.src}
-          alt={gt`Version ${{ number }} of ${{ page: (page.origin ?? "") + page.path }}, captured ${{ time }}`}
+          alt={
+            named === null
+              ? gt`Version ${{ number }} of ${{ page: (page.origin ?? "") + page.path }}, captured ${{ time }}`
+              : gt`${{ version: named }}, ${{ page: (page.origin ?? "") + page.path }}, captured ${{ time }}`
+          }
           draggable={false}
           decoding="async"
         />
@@ -165,7 +199,7 @@ export function PreviewVersionViewer({
   } else if (image.error) {
     stage = (
       <VersionError
-        title={gt`Couldn't show ${{ version: gt`Version ${{ number }}` }}`}
+        title={gt`Couldn't show ${{ version: named ?? gt`Version ${{ number }}` }}`}
         detail={image.error}
         onRetry={image.retry}
       />
@@ -174,7 +208,9 @@ export function PreviewVersionViewer({
     loading = true;
     stage = (
       <VersionFrame version={version} loading>
-        <span>{gt`Loading Version ${{ number }}…`}</span>
+        <span>
+          {named === null ? gt`Loading Version ${{ number }}…` : gt`Loading ${{ version: named }}…`}
+        </span>
       </VersionFrame>
     );
   }
@@ -222,6 +258,19 @@ export function PreviewVersionViewer({
           <Button variant="outline" size="sm" onClick={onCompare} aria-label={gt`Compare changes`}>
             <GitCompareArrows />
             <span data-version-label="secondary">{gt`Compare changes`}</span>
+          </Button>
+        )}
+        {designCompare && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={designCompare.open}
+            aria-label={gt`Compare with ${{ name: designCompare.name }}`}
+          >
+            <Columns2 />
+            <span data-version-label="secondary">
+              {gt`Compare with ${{ name: designCompare.name }}`}
+            </span>
           </Button>
         )}
         {onOpenSeparately && (

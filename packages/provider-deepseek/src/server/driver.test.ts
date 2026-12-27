@@ -187,6 +187,7 @@ const setUp = Effect.fn("test.setUp")(function* (
   return { instance, requests, setAccounts, open, converse, work, fs, path };
 });
 
+// Scope each driver inside the host layer so its background probe and sessions stop before cleanup.
 const layerTest = DeepSeekHarnessInstallation.layerFromHost.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
@@ -294,7 +295,7 @@ describe("DeepSeekHarnessDriver billing", () => {
       const allowsKey = "settings" in input;
       assert.isTrue(seen.every((request) => request.allowsApiKey === allowsKey));
       assert.isTrue(seen.every((request) => allowsKey || !request.apiKey));
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });
 
@@ -344,7 +345,7 @@ describe("DeepSeekHarnessDriver paid key", () => {
       assert.equal(yield* write(12), "completed");
       assert.equal((yield* thread.turn("replay meter")).terminal.status, "completed");
       assert.equal(yield* promptsSent, 3);
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });
 
@@ -371,7 +372,7 @@ describe("DeepSeekHarnessDriver sign-in", () => {
       const signedOut = yield* auth.logout(Effect.void);
       assert.match(signedOut.message ?? "", /Other apps/u);
       assert.equal((yield* instance.snapshot.getSnapshot).auth.status, "unauthenticated");
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });
 
@@ -419,7 +420,7 @@ describe("DeepSeekHarnessDriver setup", () => {
         assert.equal(state.installedVersion, snapshot.version);
         assert.equal(state.version !== state.installedVersion, example.update);
       }
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.live("says why a computer cannot run it, and offers no install", () =>
@@ -435,6 +436,7 @@ describe("DeepSeekHarnessDriver setup", () => {
         assert.isFalse(snapshot.setup?.canInstall);
       }
     }).pipe(
+      Effect.scoped,
       Effect.provide(
         layerTest.pipe(
           Layer.provideMerge(Layer.succeed(HostProcess.Architecture, "riscv64" as const)),
@@ -469,7 +471,7 @@ describe("DeepSeekHarnessDriver conversations", () => {
         { runtimePolicy: { interactionMode: turn } },
       );
       assert.equal(yield* savedMode, turn);
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.live("keeps a conversation that another app has open, and continues it afterwards", () =>
@@ -504,7 +506,7 @@ describe("DeepSeekHarnessDriver conversations", () => {
         resumed.nativeThreadRef?.nativeId,
         known.input.providerThread.nativeThreadRef?.nativeId,
       );
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.live("explains once why Windows stops commands in this folder", () =>
@@ -518,7 +520,7 @@ describe("DeepSeekHarnessDriver conversations", () => {
         .flatMap(({ turnItem }) => (turnItem.type === "system_notice" ? [turnItem.message] : []));
       assert.equal(notices.length, 1);
       assert.match(notices[0]!, /changed no files.*Supervised.*Full access.*icacls "/su);
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.live("replays a turn, an edit, a steer, a teammate and a compaction", () =>
@@ -565,7 +567,7 @@ describe("DeepSeekHarnessDriver conversations", () => {
         (request) => request.method === "session/set_config_option",
       );
       assert.include(encodeJson(presets[0]?.params), "read-only");
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.live("forks from an earlier message in the source's own process", () =>
@@ -589,6 +591,6 @@ describe("DeepSeekHarnessDriver conversations", () => {
         forked.nativeThreadRef?.nativeId,
         source.thread.currentProviderThread().nativeThreadRef?.nativeId,
       );
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });

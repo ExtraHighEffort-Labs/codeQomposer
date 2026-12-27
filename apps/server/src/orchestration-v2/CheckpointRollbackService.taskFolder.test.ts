@@ -47,6 +47,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { makeProviderThread, makeRun, makeThread } from "../../testkit/PersistenceFixtures.ts";
 import { makeRollbackAdapter, makeRootTurnNode } from "../../testkit/CheckpointFixtures.ts";
@@ -166,6 +167,7 @@ const layerFor = (state: State) => {
     layerCheckpoints,
     IdAllocator.layer,
     Layer.fresh(CheckpointCaptureService.layer).pipe(
+      Layer.provide(DesignFixtures.layerUnused),
       Layer.provide(
         Layer.mergeAll(
           layerRuntime,

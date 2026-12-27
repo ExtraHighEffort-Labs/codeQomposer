@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect } from "react";
 
 import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
 import { DialogWindow } from "./DialogWindow";
+import { closeIssueReport, issueReportOpenAtom } from "./issueReport/issueReportState";
 import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
 
 const LazyCustomSnoozeDialog = lazy(() =>
@@ -11,6 +12,11 @@ const LazyCustomSnoozeDialog = lazy(() =>
 const LazyUseInAnotherAppDialog = lazy(() =>
   import("./mcp/UseInAnotherAppDialog").then((module) => ({
     default: module.UseInAnotherAppDialog,
+  })),
+);
+const LazyIssueReportDialog = lazy(() =>
+  import("./issueReport/IssueReportDialog").then((module) => ({
+    default: module.IssueReportDialog,
   })),
 );
 
@@ -36,5 +42,16 @@ export function UseInAnotherAppDialogHost() {
     <Suspense fallback={null}>
       <LazyUseInAnotherAppDialog requested={request.environmentId} />
     </Suspense>
+  );
+}
+
+export function IssueReportDialogHost() {
+  if (!useAtomValue(issueReportOpenAtom)) return null;
+  return (
+    <DialogWindow onWindowClosed={closeIssueReport}>
+      <Suspense fallback={null}>
+        <LazyIssueReportDialog />
+      </Suspense>
+    </DialogWindow>
   );
 }

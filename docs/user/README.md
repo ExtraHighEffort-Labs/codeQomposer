@@ -31,7 +31,7 @@ codeQomposer gives the coding agents already installed on your computer (or serv
 
 1. **Install codeQomposer** on the machine where your agents will run ([Install codeQomposer](./install.md)).
 2. **Set up at least one agent** via the [Welcome page](./welcome-page.md) or **Settings → Providers & models** (for example, `claude auth login` or `codex login`).
-3. **Open or clone a project** and [start a conversation](./myharness-getting-started.md).
+3. **Open or clone a project** and [start a conversation](./getting-started.md).
 4. **Optional—connect another computer**: Pair it over your local network or Tailscale ([Remote access](./remote-access.md)).
 
 ---
@@ -41,7 +41,7 @@ codeQomposer gives the coding agents already installed on your computer (or serv
 ### Getting started
 
 - [Install codeQomposer](./install.md) — Download, verify, upgrade, roll back, and provider setup.
-- [Start a conversation](./myharness-getting-started.md) — A first turn and where to get help.
+- [Start a conversation](./getting-started.md) — A first turn and where to get help.
 - [Welcome page](./welcome-page.md) — First-run setup and importing existing Claude, Codex, and Pi sessions.
 - [FAQ](./faq.md) — Common questions on subscriptions, privacy, limits, and troubleshooting.
 - [Threads from older T3 Code versions](./thread-migration.md) — V1 → V2 database migration and recovery backups.
@@ -61,6 +61,8 @@ codeQomposer gives the coding agents already installed on your computer (or serv
 
 ### Workspace tools & media
 
+- [Design a page](./design.md) — Draw a page on a canvas with an agent, then build it in the project.
+- [Project knowledge and Swarm](./knowledge-and-tickets.md) — Connect Markdown notes and coordinate agents with an editable spec.
 - [Preview browser](./browser.md) — Preview tabs, profiles, viewports, element picker, annotations, recordings, and agent browser access.
 - [Import browser sessions](./browser-import.md) — Copying cookies from an installed browser into the desktop preview browser.
 - [Devices](./devices.md) — The Device panel (its settings page is not in codeQomposer).

@@ -13,12 +13,14 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   type ProviderSessionId,
   ThreadId,
   ServerSettingsError,
   type ThreadToolOverrides,
   type McpServerProjectOverrides,
   missingWorkspaceMessage,
+  type ServerProvider,
   type ServerSettings as ServerSettingsType,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -40,6 +42,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -67,7 +70,13 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import { makeRun } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeMessage,
+  makeRun,
+  messageUpdatedEvent,
+  runEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import * as TicketStore from "../workflows/TicketStore.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -861,6 +870,7 @@ function layerTest(input: {
           layerProviderEventIngestorTest,
           layerConfiguredMcpRegistry,
           layerTestStores,
+          TicketStore.layer.pipe(Layer.provide(layerTestDatabase)),
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ThreadCommandExecutor.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
@@ -971,6 +981,8 @@ const unreadableSettings =
     ).pipe(Layer.provide(layer));
 
 function runBrowserAccessScenario(input: {
+  readonly knowledgeRoot?: string;
+  readonly ticketSender?: "user" | "agent";
   readonly enableAgentBrowserAccess: boolean;
   readonly projectOverride: boolean;
   readonly deviceOverride?: boolean;
@@ -1019,6 +1031,22 @@ function runBrowserAccessScenario(input: {
             }),
           ],
         });
+        if (input.ticketSender) {
+          const run = makeRun(threadId, RunId.make("ticket-request"), now, { status: "starting" });
+          const message = makeMessage(threadId, run.userMessageId, now, {
+            runId: run.id,
+            role: "user",
+            createdBy: input.ticketSender,
+            creationSource: input.ticketSender === "user" ? "web" : "mcp",
+            context: { version: 1, records: [], tickets: { autoDispatch: false } },
+          });
+          yield* eventSink.write({
+            events: [
+              runEvent("ticket-run", "run.created", run),
+              messageUpdatedEvent("ticket-message", message),
+            ],
+          });
+        }
       }
       yield* manager
         .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
@@ -1035,6 +1063,9 @@ function runBrowserAccessScenario(input: {
             : (layer: ReturnType<typeof ServerSettings.layerTest>) => layer)(
             ServerSettings.layerTest({
               enableAgentBrowserAccess: input.enableAgentBrowserAccess,
+              ...(input.knowledgeRoot
+                ? { knowledgeRoots: [{ id: "team", name: "Team", path: "/fixture/team" }] }
+                : {}),
               ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
               ...(input.disabledAgentMcpServers === undefined
                 ? {}
@@ -1048,6 +1079,19 @@ function runBrowserAccessScenario(input: {
               projectSettingsOverrides: {
                 [projectId]: {
                   enableAgentBrowserAccess: input.projectOverride,
+                  ...(input.knowledgeRoot
+                    ? {
+                        knowledge: {
+                          internal: false,
+                          mappings: [
+                            { rootId: input.knowledgeRoot, folder: "App", writable: true },
+                          ],
+                          budget: 600,
+                          policy: "balanced",
+                          pins: [],
+                        },
+                      }
+                    : {}),
                   ...(input.deviceOverride === undefined
                     ? {}
                     : { enableAgentDeviceAccess: input.deviceOverride }),
@@ -2432,7 +2476,7 @@ it.effect(
         const resolved = yield* registry.resolve(token!);
         assert.deepEqual(
           resolved?.capabilities,
-          new Set(["orchestration", "worktree", "pull-requests", "issues"]),
+          new Set(["orchestration", "worktree", "pull-requests", "issues", "knowledge"]),
         );
 
         yield* manager.close(providerSessionId);
@@ -2461,6 +2505,104 @@ it.effect("ProviderSessionManagerV2 honors a project browser-access opt-out", ()
     });
     assert.isDefined(captured);
     assert.equal(captured?.browserToolsAvailable, false);
+  }),
+);
+
+it.effect("with internal Knowledge off, only linked folders grant access to agents", () =>
+  Effect.gen(function* () {
+    const options = { enableAgentBrowserAccess: false, projectOverride: false };
+    const child = yield* runBrowserAccessScenario({
+      ...options,
+      knowledgeRoot: "team",
+      delegatedBy: ThreadId.make("parent"),
+    });
+    assert.isTrue(child?.capabilities?.has("knowledge"));
+    const stale = yield* runBrowserAccessScenario({ ...options, knowledgeRoot: "unlinked" });
+    assert.isFalse(stale?.capabilities?.has("knowledge"));
+  }),
+);
+
+it.effect("prepares Tickets only for a trusted user request before board creation", () =>
+  Effect.gen(function* () {
+    const options = { enableAgentBrowserAccess: false, projectOverride: false };
+    const lead = yield* runBrowserAccessScenario({ ...options, ticketSender: "user" });
+    assert.isTrue(lead?.capabilities?.has("tickets"));
+    assert.isFalse(lead?.capabilities?.has("ticket-child"));
+    const forged = yield* runBrowserAccessScenario({ ...options, ticketSender: "agent" });
+    assert.isFalse(forged?.capabilities?.has("tickets"));
+    const unrelated = yield* runBrowserAccessScenario({
+      ...options,
+      ticketSender: "user",
+      delegatedBy: ThreadId.make("parent"),
+    });
+    assert.isFalse(unrelated?.capabilities?.has("tickets"));
+    assert.isFalse(unrelated?.capabilities?.has("ticket-child"));
+  }),
+);
+
+it.effect.each([
+  { kind: "exclusive", capabilities: ExclusiveCapabilities },
+  { kind: "shared", capabilities: CodexCapabilities },
+])("refreshes a warm $kind provider only on promotion to Swarm lead", ({ capabilities }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const shared = capabilities.sessions.supportsMultipleProviderThreadsPerSession;
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const registry = yield* McpSessionRegistry.McpSessionRegistry;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("warm-lead");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      const original = yield* manager.open(input);
+      yield* original.resumeThread({ providerThread });
+      const code = yield* sessions.read(threadId);
+      assert.isFalse(code?.capabilities?.has("tickets"));
+      const run = makeRun(threadId, RunId.make("promotion"), now, { status: "starting" });
+      const message = makeMessage(threadId, run.userMessageId, now, {
+        runId: run.id,
+        role: "user",
+        createdBy: "user",
+        creationSource: "web",
+        context: { version: 1, records: [], tickets: { autoDispatch: false } },
+      });
+      yield* eventSink.write({
+        events: [
+          runEvent("promotion-run", "run.created", run),
+          messageUpdatedEvent("promotion-message", message),
+        ],
+      });
+      const promote = manager.open({ ...input, ticketLead: true });
+      const busy = yield* manager.holdForTurnStart(
+        { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+        promote.pipe(Effect.flip),
+      );
+      assert.instanceOf(busy, ProviderSessionManager.ProviderSessionOpenError);
+      assert.strictEqual(yield* sessions.read(threadId), code);
+      const promoted = yield* promote;
+      assert.equal(promoted === original, shared);
+      const lead = yield* sessions.read(threadId);
+      assert.isTrue(lead?.capabilities?.has("tickets"));
+      assert.isFalse(lead?.capabilities?.has("ticket-child"));
+      const oldToken = code!.authorizationHeader.replace(/^Bearer\s+/, "");
+      assert.isUndefined(yield* registry.resolve(oldToken));
+      yield* promoted.resumeThread({ providerThread });
+      assert.strictEqual(yield* promote, promoted);
+      yield* promoted.resumeThread({ providerThread });
+      assert.strictEqual(yield* sessions.read(threadId), lead);
+      const result = yield* Ref.get(state);
+      assert.equal(result.resumeCount, 2);
+      assert.deepEqual(result.unloadedNativeThreadIds, shared ? ["native-thread"] : []);
+    }).pipe(Effect.provide(layerTest({ state, capabilities, idleTimeoutMs: 60_000 })));
   }),
 );
 
@@ -2992,6 +3134,39 @@ it.effect("ProviderSessionManagerV2 withholds device tools while device support 
       "agent device access granted device tools with device support off for a missing project",
     );
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 offers design tools only where the environment has Design",
+  () =>
+    Effect.gen(function* () {
+      const offered = (designMode: boolean, design: ServerProvider["design"]) =>
+        runBrowserAccessScenario({ enableAgentBrowserAccess: false, projectOverride: false }).pipe(
+          Effect.map((config) => config?.capabilities?.has("design")),
+          Effect.provide(
+            Layer.merge(
+              ProviderRegistryMock.layer([
+                { instanceId: modelSelection.instanceId, design } as ServerProvider,
+              ]),
+              Layer.succeed(ServerEnvironment.ServerEnvironment, {
+                getEnvironmentId: fakeEnvironment.getEnvironmentId,
+                getDescriptor: Effect.succeed({
+                  environmentId: EnvironmentId.make("environment:design"),
+                  label: "Design",
+                  platform: { os: "linux" as const, arch: "x64" as const },
+                  serverVersion: "0.0.0",
+                  capabilities: { repositoryIdentity: true, designMode },
+                }),
+              }),
+            ),
+          ),
+        );
+      assert.isTrue(yield* offered(true, { available: true }));
+      // Not checked yet: the session outlives the check.
+      assert.isTrue(yield* offered(true, { available: false }));
+      assert.isFalse(yield* offered(false, { available: true }));
+      assert.isFalse(yield* offered(true, undefined));
+    }),
 );
 
 // regression: #49432 the four-hour idle pin cap killed background work that dies with its process

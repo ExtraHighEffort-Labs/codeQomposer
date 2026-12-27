@@ -58,7 +58,8 @@ it("opens and closes a long live log without moving its control or the newest ac
   container.style.cssText = "position: fixed; inset: auto 0 0";
   await using screen = await render(dock(30), { container });
   // Nothing is listed until the reader asks for it.
-  const activity = screen.getByRole("button", { name: "Activity" });
+  const activity = screen.getByRole("button", { name: "Activity · 30" });
+  expect(screen.getByRole("button", { name: /Files changed|Checks/ }).query()).toBeNull();
   await expect.element(activity).toHaveAttribute("aria-pressed", "false");
   expect(container.querySelectorAll("summary")).toHaveLength(0);
   await activity.click();

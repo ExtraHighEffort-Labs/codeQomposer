@@ -4,10 +4,11 @@ import { fitImageAttachmentSize } from "@t3tools/client-runtime/image-attachment
 import {
   AuthOrchestrationOperateScope,
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
+  type DesignPinSource,
   type PreviewVersion,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { useGT, plural, part } from "gt-react";
+import { useGT, mSource, msg, plural, part } from "gt-react";
 import {
   CornerDownLeft,
   MapPinPlus,
@@ -70,6 +71,7 @@ import {
   type FramePin,
   type PreviewFrame,
 } from "./previewFrame";
+import { useVersionNames } from "./versionNames";
 import "./ComparePins.css";
 
 type DraftTarget = Omit<PinDraftEntry, "draft">;
@@ -125,11 +127,13 @@ async function sendPins({
   image,
   key,
   target,
+  design,
   onSend,
 }: {
   threadRef: ScopedThreadRef;
   version: PreviewVersion;
   image: CompareImage;
+  design: DesignPinSource | undefined;
   key: string;
   target: DraftTarget;
   onSend: (payload: CompareFeedback) => Promise<boolean>;
@@ -148,7 +152,7 @@ async function sendPins({
       version.tabId,
     ),
     url: pinPageLabel(version),
-    title: null,
+    title: design ? comparedPage(version, design) : null,
   };
   const payload = await annotate(page, image.src, draft.pins, version.id).catch(() => null);
   let outcome: PinOutcome = payload ? "unsent" : "unprepared";
@@ -157,6 +161,12 @@ async function sendPins({
   }
   changeDraft(key, target, (current) => finishSending(current, outcome));
 }
+
+/** Tells the agent, in English, which design the live page is measured against. */
+const comparedPage = (version: PreviewVersion, design: DesignPinSource) =>
+  mSource(
+    msg`${{ page: pinPageLabel(version) }}, compared with its design reference D${{ number: String(design.number) }}`,
+  );
 
 function regionName(gt: Translate, region: PinRegion) {
   switch (region) {
@@ -200,6 +210,7 @@ export function useComparePins({
   image,
   active,
   agentLabel,
+  design,
   onSend,
 }: {
   threadRef: ScopedThreadRef;
@@ -208,6 +219,8 @@ export function useComparePins({
   active: boolean;
   /** Null adds the notes to the chat's draft instead of sending them. */
   agentLabel: string | null;
+  /** The design on the other side. The notes are still about the page. */
+  design: DesignPinSource | undefined;
   onSend: (payload: CompareFeedback) => Promise<boolean>;
 }): { canvas: ReactNode; aside: ReactNode; count: number } {
   const permitted = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
@@ -242,7 +255,7 @@ export function useComparePins({
         permitted={permitted}
         agentLabel={agentLabel}
         onChange={change}
-        onSend={() => void sendPins({ threadRef, version, image, key, target, onSend })}
+        onSend={() => void sendPins({ threadRef, version, image, design, key, target, onSend })}
       />
     ),
     count,
@@ -288,6 +301,8 @@ function PinCanvas({
   const room = { width: stillSize.width / scale, height: stillSize.height / scale };
   const placement = (pin: ComparePin) => pinPlacement(pin, room);
   const editable = permitted && draft.status !== "sending";
+  const names = useVersionNames();
+  const named = names.special(version) ? names.name(version) : null;
   const number = String(version.version);
   const ratio = image.width > 0 && image.height > 0 ? image.width / image.height : 1.6;
   const page = pinPageLabel(version);
@@ -341,14 +356,22 @@ function PinCanvas({
         <img
           data-cpin-image=""
           src={image.src}
-          alt={gt`After: Version ${{ number }} of ${{ page }}`}
+          alt={
+            named === null
+              ? gt`After: Version ${{ number }} of ${{ page }}`
+              : gt`After: ${{ version: named }}, ${{ page }}`
+          }
           draggable={false}
           decoding="async"
         />
         <button
           type="button"
           data-cpin-plane=""
-          aria-label={gt`Pin a note on Version ${{ number }}`}
+          aria-label={
+            named === null
+              ? gt`Pin a note on Version ${{ number }}`
+              : gt`Pin a note on ${{ version: named }}`
+          }
           aria-describedby={hintId}
           disabled={!editable}
           onClick={(event) => {
@@ -364,8 +387,8 @@ function PinCanvas({
           <b>{permitted ? gt`Pinning on After` : gt`Notes on After`}</b>
           <span>
             {permitted
-              ? gt`Version ${{ number }} · click to add a note`
-              : gt`Version ${{ number }} · view only`}
+              ? gt`${{ version: named ?? gt`Version ${{ number }}` }} · click to add a note`
+              : gt`${{ version: named ?? gt`Version ${{ number }}` }} · view only`}
           </span>
         </p>
         <span hidden id={helpId}>
@@ -664,6 +687,7 @@ function PinAside({
   onSend: () => void;
 }) {
   const gt = useGT();
+  const names = useVersionNames();
   const count = draft.pins.length;
   const { ready, unwritten, tooLong } = pinReadiness(draft.pins);
   const sending = draft.status === "sending";
@@ -718,7 +742,9 @@ function PinAside({
       removed ||
       (draft.status === "sent"
         ? words.went
-        : gt`Click Version ${{ number: String(version.version) }} to pin a note.`);
+        : names.special(version)
+          ? gt`Click ${{ version: names.name(version) }} to pin a note.`
+          : gt`Click Version ${{ number: String(version.version) }} to pin a note.`);
   } else if (unwritten >= 0) {
     title = gt`Write note ${{ number: String(unwritten + 1) }}`;
     detail = gt`Every pin needs a note before it can go.`;

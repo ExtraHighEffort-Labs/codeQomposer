@@ -334,11 +334,26 @@ it("folds a stopped run once a newer run has finished after it", () => {
     ]),
     latestRun,
     new Set(),
+    new Set(),
+    null,
+    false,
+    undefined,
+    {
+      toolCallVisibility: "showAll",
+      revealedMessageId: null,
+      runs: [
+        {
+          id: runId,
+          startedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+          completedAt: DateTime.makeUnsafe("2026-06-20T00:00:09.000Z"),
+        },
+      ],
+    },
   );
 
   expect(rows.find((entry) => entry.id === "run-fold:run-1")).toMatchObject({
     type: "run-fold",
-    label: "You stopped after 3s",
+    label: "You stopped after 8s",
   });
   expect(rows.find((entry) => entry.id === "run-fold:run-2")).toMatchObject({
     label: "Worked for 3s",

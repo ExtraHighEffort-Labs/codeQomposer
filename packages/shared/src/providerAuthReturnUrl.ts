@@ -1,6 +1,6 @@
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { myHarnessPreview } from "./releaseResource.ts";
+import { codeQomposer } from "./releaseResource.ts";
 import { isLoopbackHost } from "./preview.ts";
 
 const isProviderInstanceId = Schema.is(ProviderInstanceId);
@@ -10,7 +10,7 @@ export function providerAuthReturnUrl(value: string | undefined): string | undef
   try {
     const url = new URL(value);
     const desktop =
-      ["t3code:", "t3code-dev:", `${myHarnessPreview.packageName}:`].includes(url.protocol) &&
+      ["t3code:", "t3code-dev:", `${codeQomposer.packageName}:`].includes(url.protocol) &&
       url.host === "app";
     const web =
       ["http:", "https:"].includes(url.protocol) &&

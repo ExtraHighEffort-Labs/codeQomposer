@@ -116,6 +116,29 @@ describe("review in a conversation", () => {
     expect(reopened.store.getState()).toMatchObject({ mode: "resume", saved: true, draft: last });
   });
 
+  it("takes back changes to an area one at a time, before an earlier removal", async () => {
+    const session = setup();
+    await session.load();
+    session.start(source);
+    session.place(0.9, 0.9);
+    const pins = () => session.store.getState().draft!.pins;
+    session.remove(pins()[0]!.id);
+    const area = { x: 0.05, y: 0.05, width: 0.4, height: 0.4 };
+    session.place(area.x, area.y, area);
+    expect(pins()).toMatchObject([{ x: 0.05, y: 0.05, area, element: { tag: "h1" } }]);
+    const { id } = pins()[0]!;
+    session.changePin(id, (pin) => ({ ...pin, note: "Kept" }));
+    session.move(id, 0.9, 0.9);
+    expect(pins()).toMatchObject([{ x: 0.6, y: 0.6, area: { ...area, x: 0.6, y: 0.6 } }]);
+    session.mark(id, null);
+    expect(pins()[0]).not.toHaveProperty("area");
+    session.undo();
+    session.undo();
+    expect(pins()).toMatchObject([{ note: "Kept", area, element: { tag: "h1" } }]);
+    session.undo();
+    expect(pins()).toHaveLength(2);
+  });
+
   it("rejects late images, keeps a refused review and dispatches its exact retry just once", async () => {
     const session = setup();
     const read = session.store.getState;

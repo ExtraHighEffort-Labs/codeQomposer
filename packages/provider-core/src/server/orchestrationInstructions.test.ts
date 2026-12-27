@@ -114,6 +114,15 @@ describe("T3 device instructions", () => {
       );
     }
     assert.include(withDevices, T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
+    assert.notInclude(withDevices, "design_open");
+    assert.include(
+      t3AcpPromptWithInstructions({
+        prompt: "Mock up a login screen.",
+        state: { ...state, hasDesignTools: true },
+        previousState: state,
+      }),
+      "use `design_open` if available",
+    );
     assert.equal(
       t3AcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
       "Again.",
@@ -128,6 +137,14 @@ describe("T3 device instructions", () => {
     });
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
+    const deferred = t3AcpPromptWithInstructions({
+      prompt: "settle this chat",
+      state: { ...state, toolExposure: "deferred" },
+      previousState: state,
+    });
+    assert.include(deferred, "`tool_search`");
+    assert.include(deferred, "t3_thread_organize");
+    assert.notInclude(deferred, "tool_call(");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 

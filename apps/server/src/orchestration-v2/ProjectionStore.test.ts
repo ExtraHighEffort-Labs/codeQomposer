@@ -2171,6 +2171,31 @@ it.effect("shells flag a latest run triggered by a provider background wake", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("keeps a thread's Design choice in every shell of it", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("design-choice");
+    const { thread } = yield* store.getThreadProjection(threadId);
+    const design = { mode: "design" as const };
+    yield* store.apply({
+      id: EventId.make("event:design-choice"),
+      type: "thread.tags-updated",
+      threadId,
+      occurredAt: yield* DateTime.now,
+      payload: { ...thread, design },
+    });
+    const shells = [
+      yield* store.getThreadShell(threadId),
+      (yield* store.getShellSnapshot()).threads.find((row) => row.id === threadId),
+      ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+    ];
+    assert.deepEqual(
+      shells.map((shell) => shell?.design),
+      [design, design, design],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL queue readiness skips held runs without bypassing active work", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

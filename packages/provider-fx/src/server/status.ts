@@ -47,6 +47,11 @@ const fxPresentation = (fullAccess: boolean) => ({
   supportedRuntimeModes: fullAccess
     ? [...FX_SUPPORTED_RUNTIME_MODES, "full-access" as const]
     : FX_SUPPORTED_RUNTIME_MODES,
+  design: {
+    available: true,
+    protection: "checked" as const,
+    detail: "fx asks before it changes files, but codeQomposer can't lock them itself.",
+  },
 });
 const fxModelCapabilities = (efforts: ReadonlyArray<string> = FX_DEFAULT_EFFORT_LEVELS) => {
   const effort = fxEffortOptionDescriptor(efforts);

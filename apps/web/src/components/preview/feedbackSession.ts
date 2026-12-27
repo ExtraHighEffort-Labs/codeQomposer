@@ -1,4 +1,5 @@
 import type {
+  DesignPinSource,
   PreviewAnnotationContextRecord,
   PreviewVersion,
   RunId,
@@ -8,8 +9,8 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createStore } from "zustand";
 import { randomUUID } from "~/lib/utils";
 import { type AcceptedFeedback, unansweredFeedback } from "../chat/reviewedFeedbackSend";
-import { elementAt } from "./FeedbackCanvas.logic";
 import type { CompareFeedback } from "./compareTypes";
+import { elementAt, movedPin, type PinPlace, placeOf, withArea, withPlace } from "./feedbackAreas";
 import {
   loadFeedbackDraft,
   loadFeedbackReceipts,
@@ -19,7 +20,13 @@ import {
 } from "./feedbackStorage";
 import { deliveredPins, FEEDBACK_LIMITS, feedbackReceipt } from "./feedbackStorage.logic";
 import { receiptAsSent } from "./FeedbackResults.logic";
-import type { FeedbackDraft, FeedbackHints, FeedbackPin, FeedbackReceipt } from "./feedbackTypes";
+import type {
+  FeedbackDraft,
+  FeedbackHints,
+  FeedbackPin,
+  FeedbackReceipt,
+  FeedbackRect,
+} from "./feedbackTypes";
 import { prepareFeedback, safeFeedbackAddress } from "./prepareFeedback";
 import type { PreviewFrame } from "./previewFrame";
 
@@ -30,6 +37,8 @@ interface Session {
   selected: string | null;
   showPins: boolean;
   removed: { pin: FeedbackPin; index: number } | null;
+  /** Earlier places of pins whose area changed since the last removal, newest last. */
+  reshaped: readonly { readonly id: string; readonly place: PinPlace }[];
   receipts: readonly FeedbackReceipt[];
   saved: boolean;
   storageError: boolean;
@@ -50,6 +59,8 @@ export interface FeedbackSource {
   readonly frame: PreviewFrame;
   readonly tabId: string | null;
   readonly version: PreviewVersion | null;
+  /** Set when the frame is a design; `snapshotId` is null for its working draft. */
+  readonly design?: DesignPinSource & { readonly snapshotId: string | null };
   readonly hints?: FeedbackHints;
   readonly pins?: readonly FeedbackPin[];
 }
@@ -60,11 +71,14 @@ const closed = {
   selected: null,
   showPins: true,
   removed: null,
+  reshaped: [],
   saved: false,
   busy: false,
   error: null,
   prepared: null,
 } as const;
+
+const KEPT_PLACES = 50;
 
 // A conversation can remount before delivery and its local receipt have committed.
 const deliveries = new Map<string, Promise<void>>();
@@ -124,7 +138,7 @@ export function createFeedbackSession(
     );
   }
 
-  function start({ frame, tabId, version, hints, pins }: FeedbackSource) {
+  function start({ frame, tabId, version, design, hints, pins }: FeedbackSource) {
     const current = read();
     if (
       !current.ready ||
@@ -138,8 +152,9 @@ export function createFeedbackSession(
       id: randomUUID(),
       frame: { ...frame, url, title: null },
       tabId,
-      versionId: version?.id ?? null,
+      versionId: design ? design.snapshotId : (version?.id ?? null),
       versionNumber: version?.version ?? null,
+      ...(design ? { design: { number: design.number } } : {}),
       capturedAt: new Date().toISOString(),
       hints: hints ?? { elements: [], fields: [] },
       pins: pins ?? [],
@@ -167,28 +182,41 @@ export function createFeedbackSession(
     edit({ ...draft, pins: draft.pins.map((pin) => (pin.id === id ? change(pin) : pin)) });
   }
 
-  function place(x: number, y: number) {
+  function reshape(id: string, change: (pin: FeedbackPin, hints: FeedbackHints) => FeedbackPin) {
+    const { draft, mode, reshaped } = read();
+    const pin = draft?.pins.find((item) => item.id === id);
+    if (!draft || !pin || mode !== "edit") return;
+    const next = change(pin, draft.hints);
+    if (next === pin) return;
+    edit(
+      { ...draft, pins: draft.pins.map((item) => (item === pin ? next : item)) },
+      pin.area || next.area
+        ? { reshaped: [...reshaped.slice(1 - KEPT_PLACES), { id, place: placeOf(pin) }] }
+        : {},
+    );
+  }
+
+  function place(x: number, y: number, area?: FeedbackRect) {
     const { draft, mode } = read();
     if (!draft || mode !== "edit" || draft.pins.length >= FEEDBACK_LIMITS.pins) return;
-    const pin = {
+    const { elements } = draft.hints;
+    const spot: FeedbackPin = {
       id: randomUUID(),
       x,
       y,
       note: "",
       hidden: false,
-      element: elementAt(draft.hints.elements, { x, y }),
+      element: elementAt(elements, { x, y }),
     };
+    const pin = area ? withArea(spot, area, elements) : spot;
     edit({ ...draft, pins: [...draft.pins, pin] }, { selected: pin.id, showPins: true });
   }
   function move(id: string, x: number, y: number) {
-    const { draft } = read();
-    if (draft)
-      changePin(id, (pin) => ({
-        ...pin,
-        x,
-        y,
-        element: elementAt(draft.hints.elements, { x, y }),
-      }));
+    reshape(id, (pin, { elements }) => movedPin(pin, { x, y }, elements));
+  }
+  /** Sets the area a pin's note is about, or takes it away with null. */
+  function mark(id: string, area: FeedbackRect | null) {
+    reshape(id, (pin, { elements }) => withArea(pin, area, elements));
   }
   function remove(id: string) {
     const { draft, selected, mode } = read();
@@ -198,11 +226,17 @@ export function createFeedbackSession(
     if (!pin) return;
     edit(
       { ...draft, pins: draft.pins.filter((item) => item.id !== id) },
-      { removed: { pin, index }, selected: selected === id ? null : selected },
+      { removed: { pin, index }, reshaped: [], selected: selected === id ? null : selected },
     );
   }
   function undo() {
-    const { draft, removed, mode } = read();
+    const { draft, removed, reshaped, mode } = read();
+    const last = reshaped.at(-1);
+    if (draft && last && mode === "edit") {
+      const pins = draft.pins.map((pin) => (pin.id === last.id ? withPlace(pin, last.place) : pin));
+      edit({ ...draft, pins }, { reshaped: reshaped.slice(0, -1) });
+      return;
+    }
     if (!draft || !removed || mode !== "edit" || draft.pins.length >= FEEDBACK_LIMITS.pins) return;
     const pins = draft.pins.slice();
     pins.splice(removed.index, 0, removed.pin);
@@ -234,7 +268,7 @@ export function createFeedbackSession(
       draft.frame !== current.draft.frame
     )
       return;
-    if (draft !== current.draft) edit(draft);
+    if (draft !== current.draft) edit(draft, { reshaped: [] });
     const ticket = ++preparation;
     set({ mode: "review", prepared: null, error: null });
     const valid = () =>
@@ -357,6 +391,7 @@ export function createFeedbackSession(
     start,
     place,
     move,
+    mark,
     remove,
     undo,
     discard,

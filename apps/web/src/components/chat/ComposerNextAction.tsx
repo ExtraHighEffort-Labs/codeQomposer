@@ -3,7 +3,8 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { InfoIcon } from "lucide-react";
 import { T, useGT, useLocale, Var, plural, part as gtPart } from "gt-react";
-import type { ReactNode } from "react";
+import { type ReactNode, use } from "react";
+import { DesignStudioContext } from "../design/designStudio";
 
 /**
  * Keep routine delivery details next to the mode switch. A blocked send or a multi-model
@@ -30,20 +31,25 @@ export function ComposerNextAction(props: {
 }) {
   const gt = useGT();
   const locale = useLocale();
+  const design = use(DesignStudioContext);
+  // A running turn keeps its access, so a message in the other mode always waits for the next one.
+  const waits = design !== null && design.running !== null && design.running !== design.mode;
   const targets = props.targets ?? null;
   if (!props.agent && targets === null) return null;
   const agent = props.agent ?? targets?.[0] ?? "";
   const receiver = props.model ? `${agent} · ${props.model}` : agent;
   const queued = props.queued ?? 0;
   const permissions =
-    props.permissions ??
-    (props.runtimeMode === "approval-required"
-      ? gt`It asks before editing files or running commands.`
-      : props.runtimeMode === "auto-accept-edits"
-        ? gt`It edits files without asking and asks before running commands.`
-        : props.runtimeMode === "auto"
-          ? gt`It decides when to ask before acting.`
-          : gt`It can edit files and run commands without asking.`);
+    design?.mode === "design"
+      ? gt`It changes only the design. The project stays read-only.`
+      : (props.permissions ??
+        (props.runtimeMode === "approval-required"
+          ? gt`It asks before editing files or running commands.`
+          : props.runtimeMode === "auto-accept-edits"
+            ? gt`It edits files without asking and asks before running commands.`
+            : props.runtimeMode === "auto"
+              ? gt`It decides when to ask before acting.`
+              : gt`It can edit files and run commands without asking.`));
   // Names in bold, joined the way the locale joins a list. Nesting keeps each part in order without keys.
   const targetList =
     targets === null || targets.length === 0
@@ -82,7 +88,7 @@ export function ComposerNextAction(props: {
     )
   ) : props.working ? (
     <>
-      {props.followUp === "steer"
+      {props.followUp === "steer" && !waits
         ? gt`${{ agent }} is working. A new message joins its current turn.`
         : gt`${{ agent }} is working. A new message waits for its next turn.`}
       {/* Queued messages wait either way: a steer joins the turn ahead of them. */}

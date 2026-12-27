@@ -1,8 +1,9 @@
 import type { PreviewVersion, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { XIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { use, useState, type ReactNode } from "react";
 import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
+import { DesignStudioContext } from "../design/designStudio";
 import { CompareFilmstrip } from "./CompareFilmstrip";
 import { useComparePins } from "./ComparePins";
 import { CompareReference, useCompareReference } from "./CompareReference";
@@ -11,6 +12,7 @@ import { CompareSizes } from "./CompareSizes";
 import { framesAligned, primaryDevice, sizeColumn } from "./CompareSizes.logic";
 import { CompareSwipe } from "./CompareSwipe";
 import { initialComparison, versionPage } from "./PreviewVersionViewer.logic";
+import { useCanApproveDesign } from "./openDesign";
 import type {
   CompareDevice,
   CompareFeedback,
@@ -20,6 +22,7 @@ import type {
 } from "./compareTypes";
 import { useCompareCapture } from "./useCompareCapture";
 import { useHeldPreviewVersions, usePreviewVersionImage } from "./usePreviewVersions";
+import { useVersionNames } from "./versionNames";
 import "./PreviewCompare.css";
 
 interface Props {
@@ -31,10 +34,15 @@ interface Props {
   projectName: string;
   threadTitle: string;
   agentLabel: string | null;
+  /** Closing shows the live page, rather than whatever is open behind. */
+  returnsToLive: boolean;
+  onBackToDesign: () => void;
   onBackToChat: () => void;
   onClose: () => void;
   onJump: (version: PreviewVersion) => void;
-  onFeedback: ((feedback: CompareFeedback, sendNow: boolean) => Promise<boolean>) | null;
+  onFeedback:
+    | ((feedback: CompareFeedback, sendNow: boolean, againstDesign: boolean) => Promise<boolean>)
+    | null;
 }
 
 function present(dialog: HTMLDialogElement | null) {
@@ -135,6 +143,8 @@ function Workspace({
   projectName,
   threadTitle,
   agentLabel,
+  returnsToLive,
+  onBackToDesign,
   onBackToChat,
   onClose,
   onJump,
@@ -154,15 +164,20 @@ function Workspace({
   referencePanel: ReactNode;
 }) {
   const gt = useGT();
+  const names = useVersionNames();
   const [expanded, setExpanded] = useState(false);
   const [mode, setMode] = useState<CompareMode>("swipe");
   const [device, setDevice] = useState<CompareDevice>(() => primaryDevice(after));
-  const [region, setRegion] = useState<CompareRegion>(() =>
+  const opening = (): CompareRegion =>
     !sizeColumn(before, after, device, "current").aligned &&
     sizeColumn(before, after, device, "top").aligned
       ? "top"
-      : "current",
+      : "current";
+  // Against a design it follows the page's other sizes, which can still be arriving after a save.
+  const [chosenRegion, setRegion] = useState<CompareRegion | null>(() =>
+    before.source || after.source ? null : opening(),
   );
+  const region = chosenRegion ?? opening();
   const [position, setPosition] = useState(50);
   const [dismissedError, setDismissedError] = useState(false);
   const capture = useCompareCapture(threadRef, versions);
@@ -176,20 +191,24 @@ function Workspace({
     composerDraftHasUserContent(store.getComposerDraft(threadRef)),
   );
   const direct = !hasDraft && agentLabel !== null;
+  const canApprove = useCanApproveDesign();
+  const studio = use(DesignStudioContext);
   const pins = useComparePins({
     threadRef,
     version: after,
     image: right.image,
-    active: mode === "pin",
+    active: mode === "pin" && !after.source,
+    design: before.source,
     agentLabel: direct ? agentLabel : null,
-    onSend: async (feedback) => (onFeedback ? onFeedback(feedback, direct) : false),
+    onSend: async (feedback) =>
+      onFeedback ? onFeedback(feedback, direct, before.source !== undefined) : false,
   });
   const changeDevice = (next: CompareDevice) => {
     onReference(false);
     setDevice(next);
     if (mode === "sizes") setMode("swipe");
   };
-  const page = versionPage(after);
+  const page = versionPage(after.source ? before : after);
   const error = left.error ?? right.error;
   const includesNewest = versions[0]?.id === after.id || versions[0]?.id === before.id;
   const savedMatch = (size: CompareDevice, area: CompareRegion) =>
@@ -242,6 +261,15 @@ function Workspace({
         {gt`Loading preview…`}
       </div>
     );
+  } else if (mode === "pin" && after.source) {
+    canvas = (
+      <div data-compare-message="">
+        <p role="status">{gt`Notes go on the app, so it has to be After.`}</p>
+        <button type="button" onClick={() => onPair(after, before)}>
+          {gt`Swap Before and After`}
+        </button>
+      </div>
+    );
   } else if (mode === "pin") {
     canvas =
       right.image && onFeedback ? (
@@ -266,6 +294,8 @@ function Workspace({
         after={right.image}
         beforeVersion={before.version}
         afterVersion={after.version}
+        beforeName={names.special(before) ? names.name(before) : undefined}
+        afterName={names.special(after) ? names.name(after) : undefined}
         position={position}
         onPosition={setPosition}
         aligned={framesAligned(left.image, right.image, region)}
@@ -295,6 +325,7 @@ function Workspace({
       pinCount={pins.count}
       canPin={Boolean(right.image && onFeedback)}
       hasLive={liveId !== null}
+      returnsToLive={returnsToLive}
       onBackToChat={onBackToChat}
       onClose={onClose}
       onJump={onJump}
@@ -309,6 +340,8 @@ function Workspace({
           onPair={onPair}
           onReset={onReset}
           onReference={() => onReference(!referencePanel)}
+          onBackToDesign={onBackToDesign}
+          approve={canApprove ? { onStart: onBackToChat, onReview: studio?.review ?? null } : null}
           expanded={expanded}
           onExpandedChange={setExpanded}
           aside={mode === "pin" && right.image && onFeedback ? pins.aside : null}

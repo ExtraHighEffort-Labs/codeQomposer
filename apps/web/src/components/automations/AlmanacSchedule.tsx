@@ -4,6 +4,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
+import { scheduledTaskPromptError } from "@t3tools/client-runtime/scheduled-task-prompt";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
@@ -420,6 +421,7 @@ function CopyToMachinePanel({
     destEnvironment?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
   const schedule = fixedScheduleFromDraft(draft);
 
+  const promptError = scheduledTaskPromptError(draft.prompt, messages);
   const blockedReason =
     !destination.canEdit || !destCanOperate
       ? gt`This connection cannot create schedules on ${{ machine: destination.name }}.`
@@ -431,8 +433,8 @@ function CopyToMachinePanel({
             ? gt`No model is ready on ${{ machine: destination.name }}. Sign in to a provider there first.`
             : schedule === null
               ? gt`Fix the schedule fields above before copying.`
-              : !draft.prompt.trim()
-                ? gt`Enter instructions before copying.`
+              : promptError !== null
+                ? promptError
                 : gateScript !== null && !destOffersGateScripts
                   ? gt`Update codeQomposer on ${{ machine: destination.name }} before copying a schedule that has a gate script.`
                   : null;
@@ -1154,8 +1156,9 @@ export function AlmanacSchedule(props: AlmanacEditorProps) {
                       id={projectId}
                       name="projectId"
                       className="ap-select-native"
-                      value={selectedProjectId}
+                      value={selectedProject?.id ?? ""}
                       aria-invalid={errorFor("project") ? true : undefined}
+                      aria-describedby={errorFor("project") ? `${projectId}-error` : undefined}
                       onChange={(event) => {
                         const nextProjectId = event.target.value;
                         clearChecked("project");
@@ -1166,6 +1169,11 @@ export function AlmanacSchedule(props: AlmanacEditorProps) {
                         );
                       }}
                     >
+                      {!selectedProject ? (
+                        <option value="" disabled>
+                          {gt`Choose a project`}
+                        </option>
+                      ) : null}
                       {projectChoices.map((project) => (
                         <option key={project.id} value={project.id}>
                           {project.name}
@@ -1493,7 +1501,7 @@ export function AlmanacSchedule(props: AlmanacEditorProps) {
                 </div>
 
                 {errorFor("project") ? (
-                  <p className="ap-field-error" role="alert">
+                  <p id={`${projectId}-error`} className="ap-field-error" role="alert">
                     {errorFor("project")}
                   </p>
                 ) : null}

@@ -58,25 +58,18 @@ it("orders exact semantic versions without treating build metadata as precedence
   assert.equal(compareExactServiceVersions("2.0.0+one", "2.0.0+two"), 0);
 });
 
-it("orders codeQomposer releases after the Preview builds they continue", () => {
-  assert.equal(compareExactServiceVersions("0.0.1-myharness-a", "0.1.11-myharness-preview.29"), 1);
-  assert.equal(compareExactServiceVersions("0.1.11-myharness-preview.29", "0.0.1-myharness-a"), -1);
-  assert.equal(compareExactServiceVersions("0.0.1-myharness-z", "0.0.2-myharness-a"), -1);
-  assert.equal(compareExactServiceVersions("0.0.1-myharness-a+one", "0.0.1-myharness-a+two"), 0);
-  assert.equal(
-    compareExactServiceVersions("0.1.11-myharness-preview.28", "0.1.11-myharness-preview.29"),
-    -1,
-  );
-  assert.equal(compareExactServiceVersions("0.0.1-myharness-a", "0.1.11"), -1);
+it("accepts a committed update and rejects reversed version order", () => {
+  assert.equal(compareExactServiceVersions("0.1.0", "0.1.1"), -1);
+  assert.equal(compareExactServiceVersions("0.2.0", "0.1.10"), 1);
   assert.isDefined(
     parseServiceState(
       JSON.stringify({
         protocol: SERVICE_LAUNCHER_PROTOCOL,
-        activeVersion: "0.0.1-myharness-a",
+        activeVersion: "0.1.1",
         update: {
           id: "update-1",
-          fromVersion: "0.1.11-myharness-preview.29",
-          targetVersion: "0.0.1-myharness-a",
+          fromVersion: "0.1.0",
+          targetVersion: "0.1.1",
           status: "committed",
         },
       }),
@@ -86,11 +79,11 @@ it("orders codeQomposer releases after the Preview builds they continue", () => 
     parseServiceState(
       JSON.stringify({
         protocol: SERVICE_LAUNCHER_PROTOCOL,
-        activeVersion: "0.0.1-myharness-a",
+        activeVersion: "0.1.1",
         update: {
           id: "update-2",
-          fromVersion: "0.0.1-myharness-a",
-          targetVersion: "0.1.11-myharness-preview.29",
+          fromVersion: "0.1.1",
+          targetVersion: "0.1.0",
           status: "failed",
         },
       }),

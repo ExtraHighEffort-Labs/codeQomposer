@@ -3,12 +3,12 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { getMessages, onLocaleChange } from "gt-react";
+import { getMessages, msg, onLocaleChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import {
@@ -33,7 +33,10 @@ import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPro
 import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
-import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
+import {
+  chatRouteLocation,
+  startMainAppLocationTracking,
+} from "./components/sidebar/mainAppLocation";
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
 import { isElectron } from "./env";
@@ -156,6 +159,14 @@ function startClientAppearance(): void {
   apply();
 }
 
+/** The project of the new conversation on screen; Home is a draft too, but shows no project. */
+function readOpenDraftProject(router: AppRouter): ScopedProjectRef | null {
+  const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+  if (target?.kind !== "draft" || chatRouteLocation(router.state.location).draftHome) return null;
+  const draft = useComposerDraftStore.getState().getDraftSession(target.draftId);
+  return draft && scopeProjectRef(draft.environmentId, draft.projectId);
+}
+
 function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
   const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
   const draft =
@@ -172,6 +183,7 @@ function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
 function startDocumentTitle(router: AppRouter): void {
   const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
   let openThreadRef = readOpenThreadRef(router);
+  let openDraftProject = readOpenDraftProject(router);
   let onGuestPage = readOnGuestPage();
   const write = async () => {
     if (!isClientSettingsHydrated() || getClientSettings().broadcastMode) {
@@ -185,14 +197,10 @@ function startDocumentTitle(router: AppRouter): void {
       openThreadRef === null
         ? null
         : appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(openThreadRef));
+    const projectRef =
+      thread === null ? openDraftProject : scopeProjectRef(thread.environmentId, thread.projectId);
     const project =
-      thread === null
-        ? null
-        : appAtomRegistry.get(
-            environmentProjects.projectAtom(
-              scopeProjectRef(thread.environmentId, thread.projectId),
-            ),
-          );
+      projectRef === null ? null : appAtomRegistry.get(environmentProjects.projectAtom(projectRef));
     const title = resolveWindowTitle({
       appDisplayName: resolveServerBackedAppDisplayName({
         baseName: APP_BASE_NAME,
@@ -202,7 +210,7 @@ function startDocumentTitle(router: AppRouter): void {
           appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
       }),
       projectTitle: project ? (scratchProjectDefaultLabel(project, m) ?? project.title) : null,
-      threadTitle: thread?.title ?? null,
+      threadTitle: thread?.title ?? (openDraftProject === null ? null : m(msg("New conversation"))),
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
           threadStatus: thread === null ? null : resolveWindowTitleThreadStatus(thread, m),
@@ -229,13 +237,17 @@ function startDocumentTitle(router: AppRouter): void {
   const updateOpenThread = () => {
     const next = readOpenThreadRef(router);
     const nextOnGuestPage = readOnGuestPage();
+    const nextDraftProject = readOpenDraftProject(router);
     if (
       nextOnGuestPage === onGuestPage &&
+      nextDraftProject?.environmentId === openDraftProject?.environmentId &&
+      nextDraftProject?.projectId === openDraftProject?.projectId &&
       (next && scopedThreadKey(next)) === (openThreadRef && scopedThreadKey(openThreadRef))
     ) {
       return;
     }
     openThreadRef = next;
+    openDraftProject = nextDraftProject;
     onGuestPage = nextOnGuestPage;
     watchOpenThread();
     write();

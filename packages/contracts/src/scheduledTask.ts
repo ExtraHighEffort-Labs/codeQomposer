@@ -16,6 +16,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "./chatAttachment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   OrchestrationV2Actor,
@@ -30,6 +31,11 @@ const TimeOfDay = TrimmedNonEmptyString.check(
 ).annotate({ description: "Local time as HH:MM, such as 09:30." });
 
 export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
+
+// Keep stored tasks decodable so a prompt saved before the limit can still be edited.
+export function scheduledTaskPromptTooLong(prompt: string): boolean {
+  return prompt.trim().length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+}
 
 const ScheduledTaskIntervalMs = Schema.Int.check(Schema.isGreaterThan(0));
 

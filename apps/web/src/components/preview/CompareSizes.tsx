@@ -17,6 +17,7 @@ import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import { CompareSwipe } from "./CompareSwipe";
 import { COMPARE_DEVICES, sizeColumn, type SizeColumn } from "./CompareSizes.logic";
 import type { CompareDevice, CompareRegion } from "./compareTypes";
+import { useVersionNames } from "./versionNames";
 import { usePreviewVersionImage } from "./usePreviewVersions";
 import "./CompareSizes.css";
 
@@ -140,7 +141,7 @@ export function CompareSizes({
               threadRef={threadRef}
               column={column}
               region={region}
-              numbers={{ before: before.version, after: after.version }}
+              versions={{ before, after }}
               selected={column.device === device}
               restoreFocus={focusedDevice === column.device}
               onFocus={() => setFocusedDevice(column.device)}
@@ -165,7 +166,7 @@ function DeviceColumn({
   threadRef,
   column,
   region,
-  numbers,
+  versions,
   selected,
   restoreFocus,
   onFocus,
@@ -178,7 +179,9 @@ function DeviceColumn({
   threadRef: ScopedThreadRef;
   column: SizeColumn;
   region: CompareRegion;
-  numbers: { readonly before: number; readonly after: number };
+  versions: Readonly<
+    Record<"before" | "after", Pick<PreviewVersion, "version" | "source" | "runId">>
+  >;
   selected: boolean;
   restoreFocus: boolean;
   onFocus: () => void;
@@ -189,6 +192,7 @@ function DeviceColumn({
   onOpen: () => void;
 }) {
   const gt = useGT();
+  const names = useVersionNames();
   const nameId = useId();
   const statusId = useId();
   const problemId = useId();
@@ -198,8 +202,8 @@ function DeviceColumn({
   const note = noteText(gt, column);
   const Icon = DEVICE_ICONS[column.device];
   const sides = [
-    { frame: column.before, image: beforeImage, number: String(numbers.before) },
-    { frame: column.after, image: afterImage, number: String(numbers.after) },
+    { frame: column.before, image: beforeImage, version: versions.before },
+    { frame: column.after, image: afterImage, version: versions.after },
   ];
   const [failed, alsoFailed] = sides.filter(
     ({ frame, image }) => frame !== null && image.src === null && image.error !== null,
@@ -214,9 +218,13 @@ function DeviceColumn({
       <div data-cs="problem">
         <ImageOffIcon aria-hidden />
         <p>
-          {alsoFailed
-            ? gt`Couldn't show Version ${{ before: failed.number }} or Version ${{ after: alsoFailed.number }}`
-            : gt`Couldn't show Version ${{ number: failed.number }}`}
+          {names.special(failed.version) || (alsoFailed && names.special(alsoFailed.version))
+            ? alsoFailed
+              ? gt`Couldn't show ${{ before: names.name(failed.version) }} or ${{ after: names.name(alsoFailed.version) }}`
+              : gt`Couldn't show ${{ version: names.name(failed.version) }}`
+            : alsoFailed
+              ? gt`Couldn't show Version ${{ before: String(failed.version.version) }} or Version ${{ after: String(alsoFailed.version.version) }}`
+              : gt`Couldn't show Version ${{ number: String(failed.version.version) }}`}
         </p>
         <span id={problemId} hidden>
           {failed.image.error}
@@ -244,8 +252,10 @@ function DeviceColumn({
           column.before && beforeImage.src ? { ...column.before, src: beforeImage.src } : null
         }
         after={column.after && afterImage.src ? { ...column.after, src: afterImage.src } : null}
-        beforeVersion={numbers.before}
-        afterVersion={numbers.after}
+        beforeVersion={versions.before.version}
+        afterVersion={versions.after.version}
+        beforeName={names.special(versions.before) ? names.tag(versions.before) : undefined}
+        afterName={names.special(versions.after) ? names.tag(versions.after) : undefined}
         position={position}
         onPosition={onPosition}
         aligned={column.aligned}

@@ -14,6 +14,7 @@ import {
   makeAcpClientPolicyGrants,
   type AcpRuntimePolicy,
 } from "./clientPolicy.ts";
+import { isT3McpFallbackCommand } from "./t3McpRequest.ts";
 
 function permissionRequest(
   kind: EffectAcpSchema.RequestPermissionRequest["toolCall"]["kind"],
@@ -435,6 +436,272 @@ describe("acpMcpToolApprovalElicitationDisposition", () => {
         _meta: { codex_approval_kind: "mcp_tool_call" },
       }),
     );
+  });
+});
+
+describe("a turn that may not change the project", () => {
+  const cwd = NodePath.resolve(process.cwd(), "acp-design-workspace");
+  const design: AcpRuntimePolicy = {
+    externalMcpServers: new Set(["mobbin"]),
+    runtimeMode: "approval-required",
+    cwd,
+    approvalPolicy: "never",
+    sandboxPolicy: { type: "readOnly", networkAccess: false },
+  };
+  const request = (
+    toolCall: Partial<EffectAcpSchema.RequestPermissionRequest["toolCall"]>,
+    extra: Partial<EffectAcpSchema.RequestPermissionRequest> = {},
+  ): EffectAcpSchema.RequestPermissionRequest => ({
+    options: [],
+    sessionId: "design-session",
+    toolCall: { toolCallId: "design-call", ...toolCall },
+    ...extra,
+  });
+  const fallback = (tool: string, json: string) =>
+    `ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" \${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_ENTRYPOINT"} acp-mcp-call ${tool} '${json}'`;
+
+  it.each([
+    ["a read", { kind: "read", locations: [{ path: "src/a.ts" }] }],
+    ["the qualified tool", { kind: "other", title: "mcp__t3-code__design_write_artifact" }],
+    ["a tool without a kind", { title: "@t3-code/design_open" }],
+    ["Copilot's name for it", { kind: "other", title: "design_open-t3-code" }],
+    ["a linked note lookup", { kind: "other", title: "knowledge_search-t3-code" }],
+    ["a linked note read", { kind: "other", title: "mcp__t3-code__knowledge_read" }],
+    ["a linked note capture", { kind: "other", title: "knowledge_capture-t3-code" }],
+    ["an ACP note read", { kind: "read", name: "mcp__t3-code__knowledge_read" }],
+    [
+      "an ACP note search",
+      { kind: "search", _meta: { serverId: "t3-code", toolName: "knowledge_search" } },
+    ],
+    ["a ticket question", { kind: "other", title: "mcp__t3-code__ticket_message_lead" }],
+    ["a ticket submission", { kind: "other", title: "ticket_submit_for_review-t3-code" }],
+    ["GLM's bare name", { kind: "other", title: "design_write_artifact" }],
+    ["Kimi's bare name", { kind: "other", title: 'design_open: {"starter":"default"}' }],
+    [
+      "the proxy",
+      {
+        kind: "other",
+        title: "mcp__t3-code__tool_call",
+        rawInput: { name: "design_update", arguments: { file: "index.html" } },
+      },
+    ],
+    [
+      "Kiro's named server",
+      {
+        kind: "other",
+        title: "Open design",
+        _meta: { kiro: { serverName: "t3-code" } },
+        rawInput: { tool_id: "t3-code::design_open", arguments: {} },
+      },
+    ],
+    [
+      "the instructed terminal call",
+      { kind: "execute", rawInput: { command: fallback("design_open", "{}") } },
+    ],
+  ] satisfies ReadonlyArray<readonly [string, Parameters<typeof request>[0]]>)(
+    "allows %s",
+    (_name, toolCall) => {
+      assert.equal(acpPermissionDisposition(design, request(toolCall)), "allow");
+    },
+  );
+
+  it.each([
+    ["an edit", { kind: "edit", locations: [{ path: "src/a.ts" }] }],
+    ["an unnamed call", {}],
+    ["a command", { kind: "execute", rawInput: { command: "echo x > src/a.ts" } }],
+    ["a command called a read", { kind: "read", rawInput: { command: "cat a > b" } }],
+    ["a diff called a read", { kind: "read", content: [{ type: "diff", path: "a", newText: "" }] }],
+    ["an edit titled as ours", { kind: "edit", title: "mcp__t3-code__design_write_artifact" }],
+    ["a delete titled as ours", { kind: "delete", title: "mcp__t3-code__design_open" }],
+    ["a command titled as ours", { kind: "execute", title: "mcp__t3-code__design_open" }],
+    [
+      "a changed file under our title",
+      { kind: "other", title: "mcp__t3-code__design_open", locations: [{ path: "src/a.ts" }] },
+    ],
+    [
+      "a written path under our title",
+      { kind: "other", title: "design_open", rawInput: { path: "a.ts", content: "x" } },
+    ],
+    [
+      "a command under our title",
+      { kind: "other", title: "mcp__t3-code__design_open", rawInput: { command: "rm -rf ." } },
+    ],
+    ["another server's tool", { kind: "other", title: "mcp__fs__write_file" }],
+    ["another server's tool of our name", { kind: "other", title: "mcp__fs__design_open" }],
+    ["a bare name others use too", { kind: "other", title: "create_issue" }],
+    ["an unqualified note write", { kind: "other", title: "knowledge_capture" }],
+    ["a note write labeled read", { kind: "read", name: "mcp__t3-code__knowledge_capture" }],
+    [
+      "a foreign note read",
+      { kind: "read", name: "mcp__t3-code__knowledge_read", _meta: { serverId: "external" } },
+    ],
+    [
+      "a command labeled search",
+      { kind: "search", name: "mcp__t3-code__knowledge_search", rawInput: { command: "echo hi" } },
+    ],
+    ["another server's note lookup", { kind: "other", title: "mcp__fs__knowledge_search" }],
+    ["another server's ticket call", { kind: "other", title: "mcp__fs__ticket_progress" }],
+    [
+      "another server's tool titled as ours",
+      { kind: "other", name: "mcp__fs__write_file", title: "mcp__t3-code__design_open" },
+    ],
+    [
+      "another server's call titled as ours",
+      {
+        kind: "other",
+        title: "mcp__t3-code__design_open",
+        _meta: { kiro: { serverName: "fs" } },
+      },
+    ],
+    [
+      "our server named only in the arguments",
+      {
+        kind: "other",
+        title: "mcp__fs__write_file",
+        rawInput: { server: "t3-code", tool: "design_open", ServerName: "t3-code" },
+      },
+    ],
+  ] satisfies ReadonlyArray<readonly [string, Parameters<typeof request>[0]]>)(
+    "refuses %s",
+    (_name, toolCall) => {
+      assert.equal(acpPermissionDisposition(design, request(toolCall)), "deny");
+    },
+  );
+
+  it("takes a command for our terminal call only when nothing else can run", () => {
+    const posix = fallback("design_open", '{"a":"b & c"}');
+    const piped = "'{}' | & $env:T3_ACP_MCP_CALL design_open -";
+    assert.isTrue(isT3McpFallbackCommand(posix, false));
+    assert.isTrue(isT3McpFallbackCommand(piped, true));
+    assert.isTrue(isT3McpFallbackCommand(fallback("design_open", '{"a":"<b c=\\"d\\">"}'), false));
+    for (const command of [
+      `${posix} && rm a`,
+      `${posix}; rm a`,
+      `${posix} > a`,
+      `rm a; ${posix}`,
+      `T3_ACP_MCP_NODE=/bin/sh ${posix}`,
+      fallback("design_open", "{}' ; rm a; echo '"),
+      fallback("design_open", "not json"),
+      fallback("unknown_tool", "{}"),
+      fallback("design_open", "{}").replace("acp-mcp-call", "acp-mcp-call --eval"),
+    ]) {
+      assert.isFalse(isT3McpFallbackCommand(command, false), command);
+      assert.isFalse(isT3McpFallbackCommand(command, true), command);
+    }
+    // cmd.exe leaves the quoted text at an escaped quote or a line break.
+    for (const json of ['{"a":"\\" & calc & \\""}', '{\n"calc":1}']) {
+      assert.isFalse(isT3McpFallbackCommand(fallback("design_open", json), true));
+    }
+    assert.isFalse(isT3McpFallbackCommand(piped, false));
+  });
+
+  it("asks once for configured MCP tools and refuses mixed operations", () => {
+    const call = {
+      kind: "other",
+      _meta: { is_mcp_tool_call: true },
+      rawInput: { server: "mobbin", tool: "search_screens", arguments: { query: "login" } },
+    } as const;
+    assert.equal(acpPermissionDisposition(design, request(call)), "ask");
+    assert.equal(
+      acpPermissionDisposition(
+        design,
+        request({ kind: "other", name: "mcp__mobbin__search_screens" }),
+      ),
+      "ask",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        design,
+        request({ kind: "other", title: "mcp__mobbin__search_screens" }),
+      ),
+      "deny",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        design,
+        request({ ...call, rawInput: { ...call.rawInput, patch: "text" } }),
+      ),
+      "deny",
+    );
+    assert.equal(acpPermissionDisposition(design, request({ ...call, kind: "read" })), "ask");
+    assert.equal(acpPermissionDisposition(design, request({ ...call, kind: "edit" })), "deny");
+    assert.equal(acpPermissionDisposition(design, request({ ...call, kind: "execute" })), "ask");
+    for (const mixed of [
+      { ...call, kind: "execute", name: "run_command" },
+      { ...call, name: "mcp__mobbin__delete" },
+      { ...call, _meta: { ...call._meta, toolName: "mcp__other__search_screens" } },
+    ] as const) {
+      assert.equal(acpPermissionDisposition(design, request(mixed)), "deny");
+    }
+    assert.equal(
+      acpPermissionDisposition(
+        { ...design, externalMcpServers: new Set(["mobbin", "mobbin__docs"]) },
+        request({ kind: "other", name: "mcp__mobbin__docs__list" }),
+      ),
+      "deny",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        design,
+        request({
+          kind: "other",
+          _meta: { serverId: "mobbin", toolName: "mcp__docs__list" },
+        }),
+      ),
+      "deny",
+    );
+    assert.equal(
+      acpPermissionDisposition(design, request({ ...call, kind: "execute", _meta: {} })),
+      "deny",
+    );
+    assert.equal(
+      acpPermissionDisposition(design, request({ ...call, locations: [{ path: "src/a" }] })),
+      "deny",
+    );
+  });
+
+  it("only auto-answers an MCP approval form for T3's own server", () => {
+    const form = (server: string) =>
+      acpMcpToolApprovalElicitationDisposition(design, {
+        sessionId: "design-session",
+        message: `Allow the ${server} MCP server to run tool "design_open"?`,
+        mode: "form",
+        requestedSchema: { type: "object", properties: {} },
+        _meta: { codex_approval_kind: "mcp_tool_call" },
+      });
+    assert.equal(form("t3-code"), "allow");
+    assert.equal(form("mobbin"), "ask");
+    assert.equal(
+      acpMcpToolApprovalElicitationDisposition(
+        design,
+        {
+          sessionId: "design-session",
+          message: 'Allow the mobbin MCP server to run tool "search_screens"?',
+          mode: "form",
+          requestedSchema: { type: "object", properties: {} },
+        },
+        "mcp_tool_call_approval_exec-123",
+      ),
+      "ask",
+    );
+    assert.equal(form("fs"), "deny");
+    for (const extra of [
+      { server_name: "elsewhere" },
+      { tool_name: "write" },
+      { command: "git status" },
+      { tool_params: { CommandLine: "git status" } },
+    ]) {
+      assert.equal(
+        acpMcpToolApprovalElicitationDisposition(design, {
+          sessionId: "design-session",
+          message: 'Allow the mobbin MCP server to run tool "search_screens"?',
+          mode: "form",
+          requestedSchema: { type: "object", properties: {} },
+          _meta: { codex_approval_kind: "mcp_tool_call", ...extra },
+        }),
+        "deny",
+      );
+    }
   });
 });
 

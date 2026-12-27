@@ -186,6 +186,18 @@ const isHermes = (
   initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
 ) => initializeResult.agentInfo?.name === "hermes-agent";
 
+/** Modes known to be read-only first, then the names agents give the mode that asks. */
+const DESIGN_MODES = ["read-only", "read_only", "default", "agent", "ask", "approve", "normal"];
+
+/**
+ * The most limited mode an agent offers that still lets it call MCP tools. Plan modes are left out:
+ * they tell the agent to write a plan instead of a design. Copilot's ids are URLs ending in `#agent`.
+ */
+export const acpRegistryDesignMode = (modeIds: ReadonlyArray<string>): string | undefined =>
+  DESIGN_MODES.flatMap((name) =>
+    modeIds.filter((id) => id.slice(id.lastIndexOf("#") + 1).toLowerCase() === name),
+  )[0];
+
 export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(function* (
   options: AcpRegistryAdapterOptions,
 ) {
@@ -300,6 +312,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             ),
         }),
     ...(isVibe ? { registerExtensions: registerMistralVibeAcpExtensions } : {}),
+    designSessionMode: acpRegistryDesignMode,
     // Both take effect only when the agent negotiates ACP v2.
     followAgentWorkState: true,
     extractSubagentSessionEvent: extractAcpSubagentSessionEvent,

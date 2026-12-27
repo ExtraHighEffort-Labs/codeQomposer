@@ -1,52 +1,60 @@
 import { type CliReleaseChannel, cliReleaseChannelOf } from "./cliRelease.ts";
-import { parseMyHarnessRelease } from "./semver.ts";
 
-// A separate Windows distribution. The packaged version selects its identity before Electron locks its profile.
-export const myHarnessPreview = {
-  // The installed product and executable name. Installs from Preview.29 upgrade in place only while it stays.
-  name: "myHarness Preview",
+declare const __CODEQOMPOSER_BUILD__: boolean;
+
+// Source, tests and upstream builds can have exactly the same version as a packaged release.
+export const isCodeQomposerBuild =
+  typeof __CODEQOMPOSER_BUILD__ !== "undefined" && __CODEQOMPOSER_BUILD__;
+
+export const codeQomposer = {
+  name: "codeQomposer",
   displayName: "codeQomposer",
-  packageName: "myharness-preview",
-  appId: "com.myharness.preview",
-  home: ".myharness-preview",
+  packageName: "codeqomposer",
+  appId: "com.codeqomposer.app",
+  home: ".codeqomposer",
+  legacyHome: ".myharness-preview",
+  migratedScratchMarker: "migrated-scratch",
 } as const;
-// Preview builds are `0.1.11-myharness-preview.N`. Releases are `0.0.N-myharness-x`: release
-// name 0.0.001a is build version 0.0.1-myharness-a and tag v0.0.1-myharness-a. Both use the
-// identity above. A version this misses builds upstream T3 Code's identity instead.
-export const isMyHarnessVersion = (version: string) =>
-  /-myharness(?:-preview\.\d+|-[a-z])$/.test(version);
 
-/** The release name for a codeQomposer release version, such as 0.0.001a; otherwise undefined. */
-export const myHarnessReleaseName = (version: string) => {
-  const release = parseMyHarnessRelease(version);
-  if (release === undefined) return undefined;
-  return `${release.major}.${release.minor}.${release.patch.padStart(3, "0")}${release.letter}`;
-};
+const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
-/**
- * A version as codeQomposer names it: the release name, or a preview build's own version.
- * Undefined for a source build, whose number is upstream T3 Code's.
- */
-export const myHarnessVersionName = (version: string) =>
-  myHarnessReleaseName(version) ?? (isMyHarnessVersion(version) ? version : undefined);
+/** Only canonical stable versions from the first release under this app ID. */
+export function isCodeQomposerRelease(version: string): boolean {
+  if (version.length > 50 || !STABLE_VERSION.test(version)) return false;
+  const parts = version.split(".").map(Number);
+  return parts.every(Number.isSafeInteger) && !version.startsWith("0.0.");
+}
 
-/** The version in untranslated support reports, which keep the exact build. */
-export const reportedVersion = (version: string) =>
-  isMyHarnessVersion(version) ? version : `based on T3 Code ${version}`;
+export const codeQomposerVersionName = (version: string, branded = isCodeQomposerBuild) =>
+  branded && isCodeQomposerRelease(version) ? version : undefined;
 
-// The upstream T3 Code release the fork is built on. codeQomposer numbering restarted at 0.0.x,
-// so checks against upstream version ranges read a codeQomposer build as this version.
-export const myHarnessUpstreamBaseVersion = "0.1.17";
-export const upstreamComparableVersion = (version: string) =>
-  isMyHarnessVersion(version) ? myHarnessUpstreamBaseVersion : version;
+export const displayedVersion = (version: string) => version;
+
+export const hasDesktopUpdateFeed = (build: {
+  readonly branded: boolean;
+  readonly version: string;
+  readonly platform: string;
+  readonly target: string;
+  readonly arch: string | undefined;
+}) =>
+  build.branded &&
+  isCodeQomposerRelease(build.version) &&
+  build.platform === "win" &&
+  build.target === "nsis" &&
+  build.arch === "x64";
+
+export const reportedVersion = (version: string, branded = isCodeQomposerBuild) =>
+  branded ? version : `based on T3 Code ${version}`;
+
+// Provider ranges are published against the upstream codebase, independent of our release cadence.
+export const codeQomposerUpstreamBaseVersion = "0.1.17";
+export const upstreamComparableVersion = (version: string, branded = isCodeQomposerBuild) =>
+  branded ? codeQomposerUpstreamBaseVersion : version;
 
 export type ReleaseChannel = "dev" | CliReleaseChannel;
 
-// Desktop PR preview builds are stamped `X.Y.Z-pr.<number>.<run>`; the CLI updater must not see them as preview.
 export const releaseChannelOf = (version: string): ReleaseChannel =>
-  isMyHarnessVersion(version) || /-pr\.\d+\.\d+$/.test(version)
-    ? "preview"
-    : cliReleaseChannelOf(version);
+  /-pr\.\d+\.\d+$/.test(version) ? "preview" : cliReleaseChannelOf(version);
 
 // Effect lets code attributes beat OTEL_RESOURCE_ATTRIBUTES, so the operator value is applied here.
 export const releaseResourceAttributes = (

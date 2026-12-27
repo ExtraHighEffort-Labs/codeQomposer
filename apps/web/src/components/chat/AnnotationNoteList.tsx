@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import type { PreviewAnnotationNote } from "../../lib/previewAnnotationNotes";
 import { textDirection } from "../../textDirection";
+import { PIN_INK, pinColor } from "../preview/pinColors";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import type { AnnotationNoteActions } from "./annotationNotes";
@@ -66,7 +67,7 @@ export function AnnotationNoteList({
             <span
               aria-hidden
               className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full text-2xs font-bold"
-              style={{ background: "#f2a26b", color: "#2a1608" }}
+              style={{ background: pinColor(note.number), color: PIN_INK }}
             >
               {note.number}
             </span>

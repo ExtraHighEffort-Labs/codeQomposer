@@ -58,34 +58,21 @@ describe("versionSkew", () => {
       });
     },
   );
-  it("treats a codeQomposer release as newer than every Preview build", () => {
-    expect(resolveVersionMismatch("0.1.11-myharness-preview.29", "0.0.1-myharness-a")).toEqual({
-      clientVersion: "0.0.1-myharness-a",
-      serverVersion: "0.1.11-myharness-preview.29",
-      hint: MISMATCH_HINT,
+  it("compares two codeQomposer releases by their own numbers", () => {
+    const brands = { clientBranded: true, serverBranded: true };
+    expect(resolveVersionMismatch("0.1.0", "0.2.0", undefined, brands)).toMatchObject({
+      serverVersion: "0.1.0",
     });
-    expect(resolveVersionMismatch("0.0.1-myharness-a", "0.1.11-myharness-preview.29")).toBeNull();
+    expect(resolveVersionMismatch("0.2.0", "0.1.1", undefined, brands)).toBeNull();
+    expect(resolveVersionMismatch("0.1.0", "0.1.0", undefined, brands)).toBeNull();
   });
 
-  it("compares two codeQomposer builds in full because releases share a core", () => {
-    expect(resolveVersionMismatch("0.0.1-myharness-a", "0.0.1-myharness-b")).toMatchObject({
-      serverVersion: "0.0.1-myharness-a",
+  it("compares a codeQomposer client with an unnamed server by the codebase, not the number", () => {
+    const brands = { clientBranded: true };
+    // 0.1.0 here is T3 Code's own, older than the codebase this build ships.
+    expect(resolveVersionMismatch("0.1.0", "0.1.0", undefined, brands)).toMatchObject({
+      serverVersion: "0.1.0",
     });
-    expect(resolveVersionMismatch("0.0.1-myharness-b", "0.0.1-myharness-a")).toBeNull();
-    expect(resolveVersionMismatch("0.0.1-myharness-a", "0.0.1-myharness-a")).toBeNull();
-    expect(
-      resolveVersionMismatch("0.1.11-myharness-preview.28", "0.1.11-myharness-preview.29"),
-    ).toMatchObject({ serverVersion: "0.1.11-myharness-preview.28" });
-    expect(
-      resolveVersionMismatch("0.1.11-myharness-preview.29", "0.1.11-myharness-preview.28"),
-    ).toBeNull();
-  });
-
-  it("compares a codeQomposer release with an upstream server by the preview line's core", () => {
-    expect(resolveVersionMismatch("0.1.5", "0.0.1-myharness-a")).toMatchObject({
-      serverVersion: "0.1.5",
-    });
-    expect(resolveVersionMismatch("0.1.11", "0.0.1-myharness-a")).toBeNull();
-    expect(resolveVersionMismatch("0.1.12", "0.0.1-myharness-a")).toBeNull();
+    expect(resolveVersionMismatch("0.1.17", "0.2.0", undefined, brands)).toBeNull();
   });
 });

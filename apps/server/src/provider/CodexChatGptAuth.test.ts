@@ -638,7 +638,7 @@ it.effect(
       }),
     ),
 );
-it.effect.each(["http://localhost:7001", "myharness-preview://app"])(
+it.effect.each(["http://localhost:7001", "codeqomposer://app"])(
   "returns to %s only after sign-in has verified and saved credentials",
   (origin) =>
     provision(

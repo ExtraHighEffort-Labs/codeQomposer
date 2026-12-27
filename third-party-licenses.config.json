@@ -212,6 +212,19 @@
       "noticeFile": "third-party-licenses/resource-monitor-windows-x64.txt"
     },
     {
+      "name": "Open Design (modified subset)",
+      "bundles": ["desktop", "server"],
+      "includeInBundles": ["desktop", "server", "web"],
+      "license": "Apache-2.0 AND MIT",
+      "version": "d135716",
+      "sourceUrl": "https://github.com/nexu-io/open-design",
+      "noticeFiles": [
+        "third_party/open-design/NOTICE",
+        "third_party/open-design/LICENSE",
+        "third_party/open-design/licenses/refero_skill-MIT.txt"
+      ]
+    },
+    {
       "name": "T3 Code",
       "bundles": ["desktop", "mobile", "web"],
       "license": "MIT",

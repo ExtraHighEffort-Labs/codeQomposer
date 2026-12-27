@@ -17,6 +17,7 @@ import {
   mcpClientScopes,
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
+import { ProjectReleaseStartInput } from "./projectReleases.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 
@@ -36,6 +37,18 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.previewVersionKeep]: AuthPreviewOperateScope,
   // Reads the layout of a live page, which only those who may operate it see.
   [WS_METHODS.previewFeedbackHints]: AuthPreviewOperateScope,
+  [WS_METHODS.designEdit]: AuthOrchestrationOperateScope,
+  [WS_METHODS.designSnapshot]: AuthOrchestrationOperateScope,
+  // These start a browser to draw the page, as saving a version does.
+  [WS_METHODS.designCaptureSnapshot]: AuthPreviewOperateScope,
+  [WS_METHODS.designCaptureFrame]: AuthPreviewOperateScope,
+  [WS_METHODS.designSaveToRepo]: AuthFilesystemWriteScope,
+  [WS_METHODS.knowledgeImport]: AuthSettingsWriteScope,
+  [WS_METHODS.knowledgeWrite]: AuthOrchestrationOperateScope,
+  [WS_METHODS.knowledgeDecide]: AuthOrchestrationOperateScope,
+  [WS_METHODS.ticketEdit]: AuthOrchestrationOperateScope,
+  [WS_METHODS.ticketResume]: AuthOrchestrationOperateScope,
+  [WS_METHODS.ticketSteer]: AuthOrchestrationOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
@@ -77,6 +90,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlStar]: AuthSourceControlWriteScope,
+  [WS_METHODS.sourceControlReportIssue]: AuthSourceControlWriteScope,
   // Signing in replaces the server's GitHub credential, as saving a token in Settings does.
   [WS_METHODS.sourceControlSignInStart]: AuthSettingsWriteScope,
   [WS_METHODS.sourceControlSignInWait]: AuthSettingsWriteScope,
@@ -128,6 +142,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // The server runs this file: saving it is running code there, as a terminal does.
   [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
   [WS_METHODS.workflowsDeleteDefinition]: AuthTerminalOperateScope,
+  [WS_METHODS.projectReleaseStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectAlertHook]: AuthTerminalOperateScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.
@@ -156,6 +172,7 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+const decodeRelease = Schema.decodeUnknownSync(ProjectReleaseStartInput);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -170,11 +187,53 @@ export function clientRpcRequiredScopes(
   ) {
     return [AuthFilesystemWriteScope, AuthFilesystemReadScope];
   }
+  // It saves the design in its thread, then draws and stores its pictures.
+  if (method === WS_METHODS.designSnapshot) {
+    return [AuthOrchestrationOperateScope, AuthPreviewOperateScope];
+  }
+  // The answer names the project files that already exist.
+  if (method === WS_METHODS.designSaveToRepo) {
+    return [AuthFilesystemWriteScope, AuthFilesystemReadScope];
+  }
+  if (
+    method === WS_METHODS.knowledgeImport ||
+    method === WS_METHODS.knowledgeWrite ||
+    method === WS_METHODS.knowledgeDecide
+  ) {
+    return [
+      ...(method === WS_METHODS.knowledgeImport ? [AuthSettingsWriteScope] : []),
+      AuthOrchestrationOperateScope,
+      AuthOrchestrationReadScope,
+      AuthFilesystemWriteScope,
+      AuthFilesystemReadScope,
+    ];
+  }
   if (method === WS_METHODS.machineHandoffSend) {
     return [AuthOrchestrationOperateScope, AuthAccessReadScope, AuthOrchestrationReadScope];
   }
+  // The path is a credential that starts work when posted to.
+  if (method === WS_METHODS.projectAlertHook) {
+    return [AuthTerminalOperateScope, AuthOrchestrationOperateScope];
+  }
+  if (method === WS_METHODS.projectReleaseStart) {
+    const scopes: AuthEnvironmentScope[] = [
+      AuthOrchestrationOperateScope,
+      AuthOrchestrationReadScope,
+      AuthTerminalOperateScope,
+      AuthFilesystemReadScope,
+      AuthFilesystemWriteScope,
+    ];
+    const stages = input === undefined ? undefined : decodeRelease(input).stages;
+    if (stages?.publish || stages?.websitePr || stages?.uploadAsset) {
+      scopes.push(AuthSourceControlWriteScope);
+    }
+    return scopes;
+  }
   if (
     method === WS_METHODS.modelComparisonBase ||
+    method === WS_METHODS.ticketEdit ||
+    method === WS_METHODS.ticketResume ||
+    method === WS_METHODS.ticketSteer ||
     method === WS_METHODS.modelComparisonApply ||
     method === WS_METHODS.modelComparisonReview ||
     method === WS_METHODS.toolGuideApply ||

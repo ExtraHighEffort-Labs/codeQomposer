@@ -348,7 +348,7 @@ it.effect(
         projectId: belowCeiling.projectId,
         modelSelection: belowCeiling.modelSelection,
         // Without a hosted app, an outside client gets a link the desktop app opens.
-        link: `myharness://threads/environment/${encodeURIComponent(belowCeiling.launched[0]?.threadId ?? "")}`,
+        link: `codeqomposer://threads/environment/${encodeURIComponent(belowCeiling.launched[0]?.threadId ?? "")}`,
       });
       expect(belowCeiling.launched[0]?.runtimeMode).toBe("approval-required");
       expect(belowCeiling.launched[0]?.initialMessage?.senderThreadId).toBeUndefined();

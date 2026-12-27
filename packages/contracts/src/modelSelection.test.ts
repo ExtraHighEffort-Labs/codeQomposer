@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { ProviderOptionDescriptor } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
@@ -55,4 +56,24 @@ it.effect(
       const encoded = yield* encodeModelSelection(decoded);
       assert.deepStrictEqual(encoded.options, decoded.options);
     }),
+);
+
+it.effect("option descriptors decode with a group and without one", () =>
+  Effect.gen(function* () {
+    const decode = Schema.decodeUnknownEffect(ProviderOptionDescriptor);
+    const plain = { id: "teamwork", label: "Agent teamwork", type: "boolean" as const };
+    assert.deepEqual(yield* decode(plain), plain);
+    const grouped = { ...plain, group: "Workers" };
+    assert.deepEqual(yield* decode(grouped), grouped);
+    const select = {
+      id: "context",
+      label: "Skills",
+      type: "select" as const,
+      options: [],
+      group: "Tools",
+    };
+    assert.deepEqual(yield* decode(select), select);
+    // An app that predates a field drops it and keeps the option.
+    assert.deepEqual(yield* decode({ ...grouped, fromLater: true }), grouped);
+  }),
 );

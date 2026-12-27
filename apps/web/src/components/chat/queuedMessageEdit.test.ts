@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   MessageId,
+  ProjectId,
   ProviderInstanceId,
   RunId,
   ThreadId,
@@ -154,6 +155,17 @@ describe("queued message file edits", () => {
 
   it.each([
     {
+      edit: "dismissed knowledge note",
+      originalReplyTo: null,
+      replyTo: null,
+      knowledge: {
+        environmentId,
+        projectId: ProjectId.make("project"),
+        selection: { include: [], exclude: ["vault/rules.md"] },
+      },
+      result: "kept",
+    },
+    {
       edit: "changed model",
       originalReplyTo: null,
       replyTo: null,
@@ -183,9 +195,17 @@ describe("queued message file edits", () => {
     },
   ])(
     "reports $result for a queued edit with $edit",
-    ({ originalReplyTo, replyTo, originalText = "Original message", modelSelection, result }) => {
+    ({
+      originalReplyTo,
+      replyTo,
+      originalText = "Original message",
+      modelSelection,
+      knowledge,
+      result,
+    }) => {
       const store = useComposerDraftStore.getState();
       store.setPrompt(editTarget, originalText);
+      if (knowledge) store.setKnowledge(editTarget, knowledge);
       store.setReplyTo(editTarget, replyTo);
       if (modelSelection) store.setModelSelection(editTarget, modelSelection, { explicit: true });
       expect(
@@ -203,6 +223,7 @@ describe("queued message file edits", () => {
         ).toEqual(modelSelection);
       }
       expect(store.getComposerDraft(editTarget)).toBeNull();
+      expect(store.getComposerDraft(threadTarget)?.knowledge).toEqual(knowledge);
       expect(store.getComposerDraft(threadTarget)).toEqual(
         result === "kept" ? expect.objectContaining({ prompt: originalText, replyTo }) : null,
       );

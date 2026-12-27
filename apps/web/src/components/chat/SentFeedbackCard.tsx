@@ -2,6 +2,8 @@ import { ChevronDownIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 import { AttachmentImage } from "../media/AttachmentImage";
+import { designName } from "../preview/designName";
+import { pinStyle } from "../preview/pinColors";
 import { type SentFeedbackMatch, sentFeedbackNotes, sentFeedbackSpot } from "./SentFeedback.logic";
 import "./SentFeedback.css";
 
@@ -18,8 +20,11 @@ export function SentFeedbackCard(props: {
   const { receipt, image } = props.match;
   const notes = sentFeedbackNotes(receipt.pins);
   const version = receipt.versionNumber;
-  const title =
-    version === null
+  const title = receipt.design
+    ? receipt.design.number === null
+      ? gt`Feedback on the design draft`
+      : gt`Feedback on design ${{ name: designName(gt, receipt.design) }}`
+    : version === null
       ? gt({ context: "title of feedback sent on a site preview" })`Feedback`
       : gt({
           context: "title of feedback sent on a numbered site preview version",
@@ -35,7 +40,11 @@ export function SentFeedbackCard(props: {
         loading="lazy"
       />
       {receipt.pins.map((pin, index) => (
-        <span key={pin.id} data-sent-feedback-spot="" style={sentFeedbackSpot(pin)}>
+        <span
+          key={pin.id}
+          data-sent-feedback-spot=""
+          style={{ ...pinStyle(index + 1), ...sentFeedbackSpot(pin) }}
+        >
           {index + 1}
         </span>
       ))}
@@ -78,7 +87,9 @@ export function SentFeedbackCard(props: {
               <span data-sent-feedback-chips="" aria-hidden="true">
                 {notes.map((note) => (
                   <span key={note.number} data-sent-feedback-chip="">
-                    <span data-sent-feedback-number="">{note.number}</span>
+                    <span data-sent-feedback-number="" style={pinStyle(note.number)}>
+                      {note.number}
+                    </span>
                     <span data-sent-feedback-name="">{note.shortName}</span>
                   </span>
                 ))}
@@ -88,7 +99,11 @@ export function SentFeedbackCard(props: {
             <ol data-sent-feedback-list="" data-thread-find-text="true">
               {notes.map((note) => (
                 <li key={note.number}>
-                  <span data-sent-feedback-number="" aria-hidden="true">
+                  <span
+                    data-sent-feedback-number=""
+                    aria-hidden="true"
+                    style={pinStyle(note.number)}
+                  >
                     {note.number}
                   </span>
                   <span className="sr-only">

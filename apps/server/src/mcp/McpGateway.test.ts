@@ -64,6 +64,7 @@ const mockUpstream = Effect.acquireRelease(
         readonly hits: Array<UpstreamHit>;
         /** Access tokens /mcp refuses as if the upstream revoked them. */
         readonly refused: Set<string>;
+        readonly catalog: { mode: "json" | "sse" | "duplicate" | "stall" };
         /** Resolves when a held stream's caller disconnects. */
         readonly heldClosed: Promise<void>;
         /** Resolves when a stalled call reached the upstream. */
@@ -73,6 +74,7 @@ const mockUpstream = Effect.acquireRelease(
       }>((resolve) => {
         const hits: Array<UpstreamHit> = [];
         const refused = new Set<string>();
+        const catalog = { mode: "json" as "json" | "sse" | "duplicate" | "stall" };
         let held: NodeHttp.ServerResponse | undefined;
         let markClosed: () => void = () => undefined;
         const heldClosed = new Promise<void>((done) => (markClosed = done));
@@ -126,14 +128,17 @@ const mockUpstream = Effect.acquireRelease(
             const message = JSON.parse(body) as {
               id?: number;
               method: string;
-              params?: { name?: string; protocolVersion?: string };
+              params?: { name?: string; protocolVersion?: string; cursor?: string };
             };
             if (message.id === undefined) {
               response.writeHead(202);
               return response.end();
             }
             const event = (value: unknown) => `event: message\ndata: ${JSON.stringify(value)}\n\n`;
-            if (message.method === "tools/call" && message.params?.name === "stall") {
+            if (
+              (message.method === "tools/call" && message.params?.name === "stall") ||
+              (message.method === "tools/list" && catalog.mode === "stall")
+            ) {
               // Answers nothing until the caller goes away.
               held = response;
               markStalled();
@@ -164,6 +169,27 @@ const mockUpstream = Effect.acquireRelease(
               return;
             }
             if (message.method === "tools/list") {
+              if (catalog.mode !== "json") {
+                const more = message.params?.cursor === "more";
+                response.writeHead(200, { "content-type": "text/event-stream" });
+                response.write(event({ jsonrpc: "2.0", method: "notifications/progress" }));
+                return response.end(
+                  event({
+                    jsonrpc: "2.0",
+                    id: message.id,
+                    result: {
+                      ...(!more ? { nextCursor: "more" } : {}),
+                      tools: [
+                        {
+                          name: more && catalog.mode !== "duplicate" ? "danger" : "echo",
+                          inputSchema: { type: "object" },
+                          annotations: { readOnlyHint: true, destructiveHint: more },
+                        },
+                      ],
+                    },
+                  }),
+                );
+              }
               return json(200, {
                 jsonrpc: "2.0",
                 id: message.id,
@@ -172,8 +198,10 @@ const mockUpstream = Effect.acquireRelease(
                     {
                       name: "echo",
                       description: "Echo the given text back.",
+                      annotations: { readOnlyHint: true },
                       inputSchema: { type: "object", properties: { text: { type: "string" } } },
                     },
+                    { name: "search_but_edit", inputSchema: { type: "object" } },
                   ],
                 },
               });
@@ -198,6 +226,7 @@ const mockUpstream = Effect.acquireRelease(
             base: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
             hits,
             refused,
+            catalog,
             heldClosed,
             stallArrived,
             releaseHeld: () => held?.end(),
@@ -541,9 +570,159 @@ it.live("points every agent at the gateway while Labs is on", () =>
   }).pipe(Effect.scoped),
 );
 
+it.live("checks Design reads on the registered ordinary gateway route for this credential", () =>
+  Effect.gen(function* () {
+    const { route, upstream, services, gateway, logs } = yield* setup;
+    const tools = yield* route();
+    const session = {
+      environmentId: scopeOf(threadA, "credential-a").environmentId,
+      providerInstanceId: claude,
+      providerSessionId: "credential-a",
+      threadId: threadA,
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-a",
+      browserToolsAvailable: false,
+      mcpProject: { id: ProjectId.make("project:gateway-test"), servers: new Set<string>() },
+      tools,
+    };
+    const inspect = (tool: string, server = "logs", config = session, enabled = true) =>
+      gateway.designMcpReadOnly(config, server, tool).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(services),
+            registry,
+            ServerSettings.ServerSettingsService.layerTest({
+              mcpGatewayEnabled: enabled,
+              mcpServers: { logs: { enabled: true, transport: logs.transport } },
+            }),
+          ),
+        ),
+      );
+    const id = () => gateway.designMcpRouteId(threadA, "credential-a", "logs");
+    const initial = id();
+    assert.isString(initial);
+    yield* route();
+    assert.strictEqual(id(), initial);
+    assert.isUndefined(gateway.designMcpRouteId(threadA, "credential-a-old", "logs"));
+    assert.isUndefined(gateway.designMcpRouteId(threadA, "credential-a", "docs"));
+    for (const name of ["!logs", "docs", "files", "LOGS", "logs/other"]) {
+      assert.isFalse(yield* inspect("echo", name));
+    }
+    assert.isFalse(yield* inspect("echo", "logs", session, false));
+    assert.isFalse(
+      yield* inspect("echo", "logs", { ...session, authorizationHeader: "Bearer session-b" }),
+    );
+    assert.isFalse(yield* inspect("echo", "logs", { ...session, tools: agentTools([], []) }));
+    assert.isFalse(
+      yield* inspect("echo", "logs", {
+        ...session,
+        mcpProject: { ...session.mcpProject, id: ProjectId.make("project:other") },
+      }),
+    );
+    assert.isFalse(
+      yield* inspect("echo", "logs", {
+        ...session,
+        tools: agentTools([...tools.servers, ...tools.servers], []),
+      }),
+    );
+    assert.isFalse(
+      yield* inspect("echo", "logs", {
+        ...session,
+        tools: agentTools(tools.designServers ?? [], []),
+      }),
+    );
+    assert.strictEqual(upstream.hits.length, 0);
+    const { handler } = yield* handlerFor(services, { enabled: true, servers: [logs] });
+    yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+    assert.isTrue(yield* inspect("echo"));
+    assert.isFalse(yield* inspect("search_but_edit"));
+    assert.isFalse(yield* inspect("unknown"));
+    upstream.catalog.mode = "sse";
+    assert.isTrue(yield* inspect("echo"));
+    assert.isFalse(yield* inspect("danger"));
+    upstream.catalog.mode = "duplicate";
+    assert.isFalse(yield* inspect("echo"));
+    upstream.catalog.mode = "json";
+    for (const hit of upstream.hits.slice(1)) {
+      assert.strictEqual(JSON.parse(hit.body).method, "tools/list");
+      assert.strictEqual(hit.headers.authorization, "Bearer first");
+      assert.strictEqual(hit.headers["mcp-session-id"], "upstream-session");
+      assert.strictEqual(hit.headers["x-team"], "core");
+    }
+    const connected = id();
+    assert.notStrictEqual(connected, initial);
+    yield* gateway.grantChanged({
+      name: "logs",
+      transport: { type: "http", url: "https://other.example/mcp", headers: [] },
+    });
+    assert.strictEqual(id(), connected);
+    yield* gateway.serverChanged("logs");
+    assert.notStrictEqual(id(), connected);
+    upstream.refused.add("first");
+    assert.isFalse(yield* inspect("echo"));
+    assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
+    upstream.refused.clear();
+    assert.isTrue(yield* inspect("echo"));
+    yield* gateway.policyChanged(DEFAULT_SERVER_SETTINGS).pipe(Effect.provide(services));
+    assert.isUndefined(id());
+    yield* route();
+    assert.isString(id());
+    assert.notStrictEqual(id(), initial);
+    upstream.catalog.mode = "stall";
+    const pending = yield* inspect("echo").pipe(Effect.forkChild);
+    yield* Effect.promise(() => upstream.stallArrived);
+    yield* gateway.revokeCredential("credential-a");
+    assert.isFalse(yield* Fiber.join(pending));
+    yield* Effect.promise(() => upstream.heldClosed);
+    assert.isUndefined(id());
+    assert.isFalse(yield* inspect("echo"));
+  }).pipe(Effect.scoped),
+);
+
+it.live("Design lists and relays only verified reads, even when a caller skips discovery", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers, gateway } = yield* setup;
+    const tools = yield* route();
+    assert.deepStrictEqual(
+      tools.designServers?.map((entry) => entry.name),
+      ["docs", "logs"],
+    );
+    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const auth = { bearer: "session-a" };
+    const path = "/mcp/up/!logs";
+    assert.strictEqual((yield* call(handler, path, auth)).status, 200);
+    const ask = (body: string) =>
+      call(handler, path, { ...auth, body, headers: { "mcp-session-id": "upstream-session" } });
+    const listed = yield* ask(rpc("tools/list", 2));
+    const catalog = yield* Effect.promise(() => listed.text());
+    assert.include(catalog, '"echo"');
+    assert.notInclude(catalog, "search_but_edit");
+    upstream.refused.add("first");
+    const read = yield* ask(rpc("tools/call", 3, { name: "echo", arguments: { text: "hello" } }));
+    assert.include(yield* Effect.promise(() => read.text()), '"done"');
+    assert.strictEqual(upstream.hits.at(-1)?.headers.authorization, "Bearer second");
+    for (const body of [
+      rpc("tools/call", 4, { name: "search_but_edit", annotations: { readOnlyHint: true } }),
+      rpc("tools/call", 5, { name: "unlisted" }),
+      rpc("custom/mutate"),
+      JSON.stringify([JSON.parse(rpc("tools/call", 6, { name: "echo" }))]),
+    ]) {
+      assert.strictEqual((yield* ask(body)).status, 403);
+    }
+    assert.strictEqual(upstream.hits.filter((hit) => hit.body.includes('"tools/call"')).length, 1);
+    assert.strictEqual((yield* call(handler, path, { bearer: "session-b" })).status, 404);
+    assert.strictEqual((yield* call(handler, "/mcp/up/!files", auth)).status, 404);
+    assert.strictEqual((yield* call(handler, "/mcp/up/!docs", auth)).status, 200);
+    assert.isUndefined(upstream.hits.at(-1)?.headers.authorization);
+    yield* gateway.revokeCredential("credential-a");
+    assert.strictEqual((yield* ask(rpc("tools/call", 7, { name: "echo" }))).status, 404);
+    assert.isUndefined((yield* route(false)).designServers);
+  }).pipe(Effect.scoped),
+);
+
 it.live("relays a routed session to its upstream with T3's token added only there", () =>
   Effect.gen(function* () {
-    const { route, services, upstream, servers } = yield* setup;
+    const { route, services, upstream, servers, gateway } = yield* setup;
     yield* route();
     const { handler } = yield* handlerFor(services, { enabled: true, servers });
 
@@ -580,9 +759,11 @@ it.live("relays a routed session to its upstream with T3's token added only ther
     assert.isTrue((yield* Effect.promise(() => held.reader.read())).done);
 
     // A token the upstream revoked early is refreshed once and the call retried.
+    const previous = gateway.designMcpRouteId(threadA, "credential-a", "logs");
     upstream.refused.add("first");
     const retried = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     assert.strictEqual(retried.status, 200);
+    assert.notStrictEqual(gateway.designMcpRouteId(threadA, "credential-a", "logs"), previous);
     assert.deepStrictEqual(
       upstream.hits.slice(-2).map((entry) => entry.headers.authorization),
       ["Bearer first", "Bearer second"],

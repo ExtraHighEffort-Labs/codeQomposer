@@ -174,6 +174,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
 import DiffPanel from "./DiffPanel";
+import { GitApproveContext } from "./GitApprove";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
@@ -1248,4 +1249,77 @@ it("hides Latest turn in the diff scope menu until a turn completes", async () =
   await expect
     .element(screen.getByRole("button", { name: "Diff scope: Latest turn" }))
     .toBeVisible();
+});
+
+it("marks files it could not show, names them, and keeps the finished review after a remount", async () => {
+  using context = setup(null);
+  localStorage.removeItem("codeqomposer.changes.reviews.v2");
+  const metadata = preview();
+  const files = Array.from({ length: 10 }, (_, index) => ({
+    path: `src/file-${index}.ts`,
+    previousPath: null,
+    additions: 4_000,
+    deletions: 0,
+  }));
+  const source = { ...metadata.sources[0]!, files };
+  const listed = Atom.make(AsyncResult.success({ ...metadata, sources: [source] }));
+  state.previews.set(null, listed);
+  state.previews.set("stacked", listed);
+  context.registry.set(
+    context.patch,
+    AsyncResult.success({ ...source, files: files.slice(0, 1), truncated: true }),
+  );
+  const started: unknown[] = [];
+  const step = { kind: "commit", action: "commit_push_pr", newBranch: false } as const;
+  const panel = (key: string) => (
+    <RegistryContext.Provider value={context.registry}>
+      <GitApproveContext
+        value={{
+          main: { label: "Approve & PR", hint: "Commit, push and open a pull request", step },
+          newBranch: null,
+          view: null,
+          progress: null,
+          run: (chosen) => started.push(chosen),
+        }}
+      >
+        <div style={{ height: 700, width: 1100, display: "flex", flexDirection: "column" }}>
+          <DiffPanel
+            key={key}
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId={null}
+            visible
+          />
+        </div>
+      </GitApproveContext>
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(panel("first"));
+  const openFinish = screen.getByRole("button", { name: "Finish review" });
+  await userEvent.click(openFinish);
+  const dialog = screen.getByRole("dialog", { name: "Finish review" });
+  await expect.element(dialog.getByText("Too large to show in full").first()).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: "Mark all reviewed" }));
+  await expect.element(dialog.getByText("10 of 10 files reviewed")).toBeVisible();
+
+  await userEvent.click(dialog.getByRole("button", { name: "Finish review" }));
+  const done = screen.getByRole("dialog", { name: "Review complete" });
+  await expect.element(done).toBeVisible();
+  await userEvent.click(done.getByRole("button", { name: "Approve & PR" }));
+  expect(started).toEqual([step]);
+  await expect.element(done).not.toBeInTheDocument();
+
+  await screen.rerender(panel("second"));
+  await expect.element(screen.getByText("10 of 10 reviewed")).toBeVisible();
+
+  // Another base may cover less than approving commits and pushes, so it leads to the full review.
+  await act(() => useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "stacked"));
+  await userEvent.click(openFinish);
+  await userEvent.click(dialog.getByRole("button", { name: "Mark all reviewed" }));
+  await userEvent.click(dialog.getByRole("button", { name: "Finish review" }));
+  await expect.element(done).toBeVisible();
+  await expect.element(done.getByRole("button", { name: "Approve & PR" })).not.toBeInTheDocument();
+  await userEvent.click(done.getByRole("button", { name: "Review all changes" }));
+  await expect.element(done).not.toBeInTheDocument();
+  await expect.element(screen.getByText("10 of 10 reviewed")).toBeVisible();
 });

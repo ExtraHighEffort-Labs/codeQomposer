@@ -30,16 +30,32 @@ import {
   frameSize,
   movePinTo,
   noteTitle,
-  nudgeMask,
-  rectBetween,
   removeMask,
   replaceMask,
   restoreOrder,
   shareSummary,
   undoMask,
-  type ReviewPoint,
 } from "./FeedbackReview.logic";
-import { sharedPins, type FeedbackDraft, type FeedbackRect } from "./feedbackTypes";
+import { designName } from "./designName";
+import {
+  areaAround,
+  moveArea,
+  nudgeArea,
+  type PicturePoint,
+  type PinPlace,
+  placeOf,
+  rectBetween,
+  sameRect,
+  withArea,
+  withPlace,
+} from "./feedbackAreas";
+import {
+  sharedPins,
+  type FeedbackDraft,
+  type FeedbackPin,
+  type FeedbackRect,
+} from "./feedbackTypes";
+import { pinStyle } from "./pinColors";
 import "./FeedbackReview.css";
 import { mayBeSent } from "./FeedbackComposer.logic";
 import { FEEDBACK_LIMITS } from "./feedbackStorage.logic";
@@ -65,7 +81,7 @@ export interface FeedbackReviewProps {
   readonly onSend: () => void;
 }
 
-const pointOn = (box: DOMRect, clientX: number, clientY: number): ReviewPoint | null =>
+const pointOn = (box: DOMRect, clientX: number, clientY: number): PicturePoint | null =>
   box.width > 0 && box.height > 0
     ? { x: (clientX - box.left) / box.width, y: (clientY - box.top) / box.height }
     : null;
@@ -77,6 +93,13 @@ const rectStyle = (rect: FeedbackRect) =>
     "--fbr-w": rect.width,
     "--fbr-h": rect.height,
   }) as CSSProperties;
+
+/** Focuses a box once React has drawn it, scrolling the picture into view. */
+function focusBox(selector: string) {
+  queueMicrotask(() =>
+    document.querySelector<HTMLElement>(`[data-fbr-still] ${selector}`)?.focus(),
+  );
+}
 
 function focusReview(button: HTMLButtonElement | null) {
   button?.focus({ preventScroll: true });
@@ -193,8 +216,8 @@ export function FeedbackReview({
                   ? gt`${plural(
                       { count: summary.masks },
                       {
-                        one: part`pins drawn on it, ${{ count: summary.masks }} area covered`,
-                        other: part`pins drawn on it, ${{ count: summary.masks }} areas covered`,
+                        one: part`pins drawn on it, ${{ count: summary.masks }} area redacted`,
+                        other: part`pins drawn on it, ${{ count: summary.masks }} areas redacted`,
                       },
                     )}`
                   : gt`pins drawn on it`}
@@ -229,18 +252,27 @@ export function FeedbackReview({
               disabled={busy || summary.withElements === 0}
               onChange={(includeElements) => onChange({ ...draft, includeElements })}
             />
-            <ShareChoice
-              icon={<Link2 aria-hidden="true" />}
-              title={gt`Page address`}
-              detail={
-                draft.frame.url === "about:blank" ? gt`No shareable page address` : draft.frame.url
-              }
-              checked={draft.includeAddress}
-              disabled={busy || draft.frame.url === "about:blank"}
-              onChange={(includeAddress) => onChange({ ...draft, includeAddress })}
-            />
+            {draft.design ? null : (
+              <ShareChoice
+                icon={<Link2 aria-hidden="true" />}
+                title={gt`Page address`}
+                detail={
+                  draft.frame.url === "about:blank"
+                    ? gt`No shareable page address`
+                    : draft.frame.url
+                }
+                checked={draft.includeAddress}
+                disabled={busy || draft.frame.url === "about:blank"}
+                onChange={(includeAddress) => onChange({ ...draft, includeAddress })}
+              />
+            )}
           </ul>
+        </div>
+
+        <div data-fbr-share="">
+          <h3 data-fbr-kicker="">{gt`Privacy`}</h3>
           <PrivacyChoice draft={draft} fields={summary.fields} locked={busy} onChange={onChange} />
+          <RedactChoice draft={draft} locked={busy} onChange={onChange} />
         </div>
       </div>
 
@@ -356,7 +388,7 @@ function PrivacyChoice({
         <b>{gt`Hide sensitive details`}</b>
         <span>
           {none
-            ? gt`No form fields found on this picture. Cover anything else above.`
+            ? gt`No form fields found on this picture. Redact anything else below.`
             : gt`${plural(
                 { count: fields },
                 {
@@ -376,6 +408,61 @@ function PrivacyChoice({
   );
 }
 
+/** The only way to black something out, kept apart from marking what a note is about. */
+function RedactChoice({
+  draft,
+  locked,
+  onChange,
+}: {
+  draft: FeedbackDraft;
+  locked: boolean;
+  onChange: (draft: FeedbackDraft) => void;
+}) {
+  const gt = useGT();
+  const helpId = useId();
+  const [announcement, setAnnouncement] = useState("");
+  const count = draft.masks.length;
+  return (
+    <div data-fbr-redact="">
+      <div data-fbr-tools="">
+        <button
+          type="button"
+          data-fbr-tool="redact"
+          disabled={locked || count >= FEEDBACK_LIMITS.masks}
+          aria-describedby={helpId}
+          onClick={() => {
+            onChange(addMask(draft));
+            setAnnouncement(gt`Redacted area ${{ number: count + 1 }} added`);
+            focusBox(`[data-fbr-mask="${count}"]`);
+          }}
+        >
+          <i data-fbr-swatch="" aria-hidden="true" />
+          {gt`Redact private info`}
+        </button>
+        <button
+          type="button"
+          data-fbr-tool=""
+          aria-label={gt`Undo the last redaction`}
+          disabled={locked || count === 0}
+          onClick={() => {
+            onChange(undoMask(draft));
+            setAnnouncement(gt`Redacted area ${{ number: count }} removed`);
+          }}
+        >
+          <Undo2 aria-hidden="true" />
+          {gt`Undo`}
+        </button>
+      </div>
+      <p id={helpId}>
+        {gt`Puts a solid black box on the picture. What’s under it is never sent. Move and resize it to fit.`}
+      </p>
+      <p className="sr-only" aria-live="polite">
+        {announcement}
+      </p>
+    </div>
+  );
+}
+
 function ReviewPicture({
   draft,
   reviewSrc,
@@ -391,42 +478,74 @@ function ReviewPicture({
 }) {
   const gt = useGT();
   const helpId = useId();
-  const stillRef = useRef<HTMLDivElement>(null);
-  const drawing = useRef<{ pointerId: number; box: DOMRect; from: ReviewPoint } | null>(null);
+  const areaButton = useRef<HTMLButtonElement>(null);
+  const drawing = useRef<{ pointerId: number; box: DOMRect; from: PicturePoint } | null>(null);
   const [sketch, setSketch] = useState<FeedbackRect | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [undo, setUndo] = useState<readonly { id: string; place: PinPlace }[]>([]);
   const [announcement, setAnnouncement] = useState("");
+  // The last picture stays up, faded, while the next one is drawn.
+  const [shownSrc, setShownSrc] = useState(reviewSrc);
+  if (reviewSrc !== null && reviewSrc !== shownSrc) setShownSrc(reviewSrc);
   const summary = shareSummary(draft);
   const { frame } = draft;
   const ratio = frame.width > 0 && frame.height > 0 ? frame.width / frame.height : 1.6;
   const size = frameSize(frame);
-  const editable = reviewSrc !== null && !busy;
-  const canCover = editable && draft.masks.length < FEEDBACK_LIMITS.masks;
+  const src = reviewSrc ?? (error === null ? shownSrc : null);
+  const pins = sharedPins(draft.pins);
+  const target =
+    pins.find((pin) => pin.id === picked) ?? pins.find((pin) => !pin.area) ?? pins.at(-1);
+  const targetNumber = target ? pins.indexOf(target) + 1 : 0;
 
-  function focusMask(index: number) {
-    // Runs after React commits the box it points at.
-    queueMicrotask(() =>
-      stillRef.current?.querySelector<HTMLElement>(`[data-fbr-mask="${index}"]`)?.focus(),
-    );
+  function setPin(pin: FeedbackPin, next: FeedbackPin) {
+    onChange({ ...draft, pins: draft.pins.map((item) => (item === pin ? next : item)) });
   }
-  function add(rect?: FeedbackRect) {
-    onChange(addMask(draft, rect));
-    setAnnouncement(gt`Area ${{ number: draft.masks.length + 1 }} covered`);
-    focusMask(draft.masks.length);
+  function mark(pin: FeedbackPin, area: FeedbackRect | null) {
+    setUndo((steps) => [...steps.slice(-49), { id: pin.id, place: placeOf(pin) }]);
+    setPin(pin, withArea(pin, area, draft.hints.elements));
   }
-  function remove(index: number) {
-    onChange(removeMask(draft, index));
-    setAnnouncement(gt`Area ${{ number: index + 1 }} uncovered`);
-    queueMicrotask(() =>
-      stillRef.current?.parentElement?.querySelector<HTMLElement>("[data-fbr-cover]")?.focus(),
-    );
+  function add(area: FeedbackRect) {
+    if (!target) return;
+    mark(target, area);
+    setPicked(null);
+    setAnnouncement(gt`Area marked for note ${{ number: targetNumber }}`);
+    focusBox(`[data-fbr-area="${CSS.escape(target.id)}"]`);
+  }
+  function undoArea() {
+    const last = undo.at(-1);
+    const pin = last && draft.pins.find((item) => item.id === last.id);
+    if (!last || !pin) return;
+    setUndo(undo.slice(0, -1));
+    setPin(pin, withPlace(pin, last.place));
+    setAnnouncement(gt`Area change undone`);
   }
 
   return (
-    <figure data-fbr-picture="">
-      <div ref={stillRef} data-fbr-still="" style={{ "--fbr-ratio": ratio } as CSSProperties}>
-        {reviewSrc !== null ? (
+    <figure
+      data-fbr-picture=""
+      onKeyDown={(event) => {
+        if (
+          (event.ctrlKey || event.metaKey) &&
+          !event.shiftKey &&
+          !event.altKey &&
+          event.key.toLowerCase() === "z" &&
+          !busy &&
+          undo.length > 0
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          undoArea();
+        }
+      }}
+    >
+      <div
+        data-fbr-still=""
+        data-stale={src !== null && reviewSrc === null ? "" : undefined}
+        style={{ "--fbr-ratio": ratio } as CSSProperties}
+      >
+        {src !== null ? (
           <img
-            src={reviewSrc}
+            src={src}
             alt={gt`The picture that goes, with ${plural(
               { count: summary.pins },
               {
@@ -449,7 +568,7 @@ function ReviewPicture({
             )}
           </div>
         )}
-        {canCover && (
+        {!busy && src !== null && target && (
           <div
             data-fbr-plane=""
             aria-hidden="true"
@@ -484,59 +603,121 @@ function ReviewPicture({
           />
         )}
         {!busy &&
+          pins.map((pin, index) =>
+            pin.area ? (
+              <PictureBox
+                key={pin.id}
+                area={pin.id}
+                label={gt`Area for note ${{ number: index + 1 }}`}
+                rect={pin.area}
+                number={index + 1}
+                helpId={helpId}
+                onMove={(rect) => mark(pin, rect)}
+                onRemove={() => {
+                  mark(pin, null);
+                  setAnnouncement(gt`Area for note ${{ number: index + 1 }} removed`);
+                  queueMicrotask(() => areaButton.current?.focus({ preventScroll: true }));
+                }}
+              />
+            ) : null,
+          )}
+        {!busy &&
           draft.masks.map((mask, index) => (
-            <MaskBox
+            <PictureBox
               // Boxes have no ids; their order is their identity, as Undo takes the last.
               // oxlint-disable-next-line react/no-array-index-key
               key={index}
-              index={index}
+              mask={index}
+              label={gt`Redacted area ${{ number: index + 1 }}`}
               rect={mask}
               helpId={helpId}
               onMove={(rect) => onChange(replaceMask(draft, index, rect))}
-              onRemove={() => remove(index)}
+              onRemove={() => {
+                onChange(removeMask(draft, index));
+                setAnnouncement(gt`Redacted area ${{ number: index + 1 }} removed`);
+                queueMicrotask(() =>
+                  document
+                    .querySelector<HTMLElement>('[data-fbr-tool="redact"]')
+                    ?.focus({ preventScroll: true }),
+                );
+              }}
             />
           ))}
-        {sketch && <i data-fbr-sketch="" aria-hidden="true" style={rectStyle(sketch)} />}
+        {sketch && (
+          <i
+            data-fbr-sketch=""
+            aria-hidden="true"
+            style={{ ...rectStyle(sketch), ...pinStyle(targetNumber) }}
+          >
+            <b>{targetNumber}</b>
+          </i>
+        )}
       </div>
       <figcaption data-fbr-caption="">
         <ImageIcon aria-hidden="true" />
         <span>
-          {draft.versionNumber === null
-            ? gt`1 picture · ${{ size }}`
-            : gt`1 picture · V${{ number: draft.versionNumber }} at ${{ size }}`}
+          {draft.design
+            ? draft.design.number === null
+              ? gt`1 picture · Design draft at ${{ size }}`
+              : gt`1 picture · Design ${{ name: designName(gt, draft.design) }} at ${{ size }}`
+            : draft.versionNumber === null
+              ? gt`1 picture · ${{ size }}`
+              : gt`1 picture · V${{ number: draft.versionNumber }} at ${{ size }}`}
         </span>
         {summary.fieldsBlurred && (
-          <span data-fbr-note="">
+          <span data-fbr-fields="">
             <Scan aria-hidden="true" />
             {gt`Detected fields covered`}
           </span>
         )}
       </figcaption>
-      <div data-fbr-cover-tools="">
+      <div data-fbr-tools="">
         <button
+          ref={areaButton}
           type="button"
-          data-fbr-cover=""
-          disabled={!canCover}
+          data-fbr-tool=""
+          disabled={busy || !target}
           aria-describedby={helpId}
-          onClick={() => add()}
+          onClick={() => {
+            if (target?.area) focusBox(`[data-fbr-area="${CSS.escape(target.id)}"]`);
+            else if (target) add(areaAround(target));
+          }}
         >
           <SquareDashed aria-hidden="true" />
-          {gt`Cover an area`}
+          {gt`Mark an area`}
         </button>
+        {pins.length > 1 && (
+          <div role="group" data-fbr-targets="" aria-label={gt`Note the area is for`}>
+            {pins.map((pin, index) => (
+              <button
+                key={pin.id}
+                type="button"
+                data-fbr-num=""
+                aria-pressed={pin === target}
+                aria-label={gt`Mark for note ${{ number: index + 1 }}`}
+                style={pinStyle(index + 1)}
+                onClick={() => setPicked(pin.id)}
+              >
+                {index + 1}
+              </button>
+            ))}
+          </div>
+        )}
         <button
           type="button"
-          data-fbr-cover=""
-          disabled={!editable || draft.masks.length === 0}
-          onClick={() => {
-            onChange(undoMask(draft));
-            setAnnouncement(gt`Area ${{ number: draft.masks.length }} uncovered`);
-          }}
+          data-fbr-tool=""
+          aria-label={gt`Undo the last area change`}
+          disabled={busy || undo.length === 0}
+          onClick={undoArea}
         >
           <Undo2 aria-hidden="true" />
           {gt`Undo`}
         </button>
-        <span id={helpId}>
-          {gt`Drag on the picture to cover anything private. Arrow keys move a box, Alt with arrows resizes it, Delete removes it.`}
+        <span>
+          {gt`Drag on the picture to show what note ${{ number: targetNumber }} is about. The page stays visible under it.`}
+        </span>
+        <span hidden id={helpId}>
+          {gt`Arrow keys move a box, with Shift for bigger steps. Alt with arrow keys resizes it. Delete removes it.`}
         </span>
       </div>
       <p className="sr-only" aria-live="polite">
@@ -546,43 +727,53 @@ function ReviewPicture({
   );
 }
 
-function MaskBox({
-  index,
+/** A box on the picture that is sent: the area of a note, or a redaction. */
+function PictureBox({
+  area,
+  mask,
+  label,
   rect,
+  number,
   helpId,
   onMove,
   onRemove,
 }: {
-  index: number;
+  area?: string;
+  mask?: number;
+  label: string;
   rect: FeedbackRect;
+  number?: number;
   helpId: string;
   onMove: (rect: FeedbackRect) => void;
   onRemove: () => void;
 }) {
-  const gt = useGT();
   const [moving, setMoving] = useState<FeedbackRect | null>(null);
   const drag = useRef<{
     pointerId: number;
     box: DOMRect;
     x: number;
     y: number;
-    from: FeedbackRect;
+    resize: boolean;
   } | null>(null);
   function position(pointerId: number, clientX: number, clientY: number) {
     const origin = drag.current;
     if (origin?.pointerId !== pointerId) return null;
-    const { from, box } = origin;
-    const x = Math.min(1 - from.width, Math.max(0, from.x + (clientX - origin.x) / box.width));
-    const y = Math.min(1 - from.height, Math.max(0, from.y + (clientY - origin.y) / box.height));
-    return { ...from, x: Math.round(x * 10_000) / 10_000, y: Math.round(y * 10_000) / 10_000 };
+    const { box, resize } = origin;
+    const dx = (clientX - origin.x) / box.width;
+    const dy = (clientY - origin.y) / box.height;
+    if (!resize) return moveArea(rect, rect.x + dx, rect.y + dy);
+    const corner = { x: rect.x + rect.width + dx, y: rect.y + rect.height + dy };
+    return corner.x > rect.x && corner.y > rect.y ? (rectBetween(rect, corner) ?? rect) : rect;
   }
   return (
     <button
       type="button"
-      data-fbr-mask={index}
-      aria-label={gt`Covered area ${{ number: index + 1 }}`}
+      data-fbr-area={area}
+      data-fbr-mask={mask}
+      data-moving={moving ? "" : undefined}
+      aria-label={label}
       aria-describedby={helpId}
-      style={rectStyle(moving ?? rect)}
+      style={{ ...rectStyle(moving ?? rect), ...(number ? pinStyle(number) : {}) }}
       onPointerDown={(event) => {
         if (drag.current || !event.isPrimary || event.button !== 0) return;
         const box = event.currentTarget.parentElement?.getBoundingClientRect();
@@ -593,7 +784,7 @@ function MaskBox({
           box,
           x: event.clientX,
           y: event.clientY,
-          from: rect,
+          resize: event.target !== event.currentTarget,
         };
       }}
       onPointerMove={(event) => {
@@ -605,8 +796,8 @@ function MaskBox({
         if (!next) return;
         drag.current = null;
         setMoving(null);
-        // Re-encode the masked PNG once on drop, never on each pointer movement.
-        if (next.x !== rect.x || next.y !== rect.y) onMove(next);
+        // Re-encode the picture once on drop, never on each pointer movement.
+        if (!sameRect(next, rect)) onMove(next);
       }}
       onLostPointerCapture={(event) => {
         if (drag.current?.pointerId !== event.pointerId) return;
@@ -620,12 +811,14 @@ function MaskBox({
           onRemove();
           return;
         }
-        const next = nudgeMask(rect, event.key, { coarse: event.shiftKey, resize: event.altKey });
+        const next = nudgeArea(rect, event.key, { coarse: event.shiftKey, resize: event.altKey });
         if (!next) return;
         event.preventDefault();
-        onMove(next);
+        if (!sameRect(next, rect)) onMove(next);
       }}
-    />
+    >
+      <i data-fbr-grip="" aria-hidden="true" />
+    </button>
   );
 }
 
@@ -719,11 +912,17 @@ function NoteOrder({
               }
               style={lifted ? ({ "--fbr-dy": `${drag.dy}px` } as CSSProperties) : undefined}
             >
-              <span data-fbr-num="" aria-hidden="true">
+              <span data-fbr-num="" aria-hidden="true" style={pinStyle(index + 1)}>
                 {index + 1}
               </span>
               <div data-fbr-note-text="">
-                {title && <small>{title}</small>}
+                {(title || pin.area) && (
+                  <small>
+                    {title}
+                    {title && pin.area ? " · " : null}
+                    {pin.area ? gt`Area` : null}
+                  </small>
+                )}
                 <p>{pin.note}</p>
               </div>
               {count > 1 && (

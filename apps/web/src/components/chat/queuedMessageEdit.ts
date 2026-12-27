@@ -8,6 +8,7 @@ import {
   type ComposerContextRecord,
   type EnvironmentId,
   type KnownComposerContextRecord,
+  type KnowledgeSelection,
   type MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
@@ -182,6 +183,8 @@ export function recoverQueuedMessageEdit(input: {
   readonly originalText: string;
   readonly originalModelSelection?: ModelSelection | undefined;
   readonly originalReplyTo: ResponseContextRecord | null;
+  readonly originalKnowledge?: KnowledgeSelection | undefined;
+  readonly deliveredKnowledge?: KnowledgeSelection | undefined;
   /** What the queue held when the message left. An edit that matches it was saved after all. */
   readonly deliveredText?: string | undefined;
   readonly deliveredReplyTo?: ResponseContextRecord | null | undefined;
@@ -198,6 +201,7 @@ export function recoverQueuedMessageEdit(input: {
   const changed =
     changedModel !== null ||
     input.removedExistingAttachment === true ||
+    isUnsent(draft?.knowledge?.selection, input.originalKnowledge, input.deliveredKnowledge) ||
     isUnsent(draft?.replyTo ?? null, input.originalReplyTo, input.deliveredReplyTo) ||
     (draft !== null &&
       (isUnsent(draft.prompt, input.originalText, input.deliveredText) ||
@@ -274,8 +278,11 @@ export function restoreQueuedEditDraft(
     moveQueuedEditDraft(editTarget, threadTarget, modelSelection);
     return;
   }
+  // Adding text to a newer draft must not change how that draft dispatches.
+  const { tickets: _tickets, ...content } = draft;
   restoreComposerDraft(threadTarget, {
-    ...draft,
+    ...content,
+    knowledge: draft.knowledge,
     attachments: [...draft.images, ...draft.files],
     messageText: draft.prompt,
     draftText: draft.prompt,
@@ -403,6 +410,7 @@ export function describeDepartedEdits(input: {
       message !== undefined &&
       draft.images.length === 0 &&
       draft.files.length === 0 &&
+      Equal.equals(draft.knowledge?.selection, message.context?.knowledge) &&
       draft.prompt === editableQueuedMessage(message).text;
     if (unchanged) return [];
     return [

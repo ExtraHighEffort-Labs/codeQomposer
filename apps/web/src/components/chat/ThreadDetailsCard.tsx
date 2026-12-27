@@ -1,20 +1,29 @@
 import { useGT } from "gt-react";
-import { GripVerticalIcon, PinIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
+import { BotIcon, GripVerticalIcon, PinIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import {
   useLayoutEffect,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   type MouseEventHandler,
+  type PointerEvent,
   type ReactNode,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
+import { useProject, useQuietThreadShell } from "../../state/entities";
+import { projectKeyToPath } from "../../sidebarProjectGrouping";
+import { projectToolTarget } from "../project/ProjectOverviewPage.logic";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNativeTitlebarHeight } from "../../lib/windowControlsOverlay";
@@ -26,7 +35,11 @@ import { useChatCanvas } from "./ChatCanvasContext";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
 import { createThreadDetailsCardDock, createThreadDetailsCardDrag } from "./threadDetailsCardDrag";
-import { useThreadDetailsCardPosition } from "./threadDetailsCardPosition";
+import {
+  CARD_EDGES,
+  useThreadDetailsCardPosition,
+  type CardEdge,
+} from "./threadDetailsCardPosition";
 import { observeResize } from "../../lib/observeResize";
 import {
   requestWorkspaceContentFocus,
@@ -59,6 +72,32 @@ function useInert(element: Element | null) {
   );
 }
 
+function AgentSetupButton({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const thread = useQuietThreadShell(threadRef);
+  const project = useProject(thread && scopeProjectRef(thread.environmentId, thread.projectId));
+  const groups = useSidebarProjectGroups();
+  const target = project && projectToolTarget(groups, project);
+  if (!target) return null;
+  const open = () =>
+    void navigate({
+      to: "/projects/$projectKey",
+      params: { projectKey: projectKeyToPath(target.projectKey) },
+      hash: "agent-setup",
+      state: { projectOverview: target },
+    });
+  return (
+    <SharedTooltipTrigger
+      label={gt`Agent Setup`}
+      render={<Button variant="ghost-muted" size="xs" onClick={open} />}
+    >
+      <BotIcon aria-hidden />
+      <span className="td-setup-label">{gt`Agent Setup`}</span>
+    </SharedTooltipTrigger>
+  );
+}
+
 export function ThreadDetailsCard({
   threadRef,
   anchor,
@@ -88,30 +127,25 @@ export function ThreadDetailsCard({
   const mode = placement ? "inline" : "popover";
   const topInset = canvas?.detailsCardTopInset ?? 0;
   const inlineOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
+    selectThreadPanelOpen(state, threadRef, "inline"),
   );
   const popoverOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "popover"),
+    selectThreadPanelOpen(state, threadRef, "popover"),
   );
   const measureDetailsCard = canvas?.measureDetailsCard;
-  const cardWidth = preferredPlacement?.width;
+  // A phone has the card across the screen, so there it always sits in its normal place.
+  const movable = !phone;
+  const [position, setPosition] = useThreadDetailsCardPosition(ownerWindow);
+  const [lifted, setLifted] = useState(false);
+  const moved = movable && (lifted || position !== null);
+  const cardWidth = moved ? undefined : preferredPlacement?.width;
   const [contentElement, setContentElement] = useState<HTMLDivElement | null>(null);
   const { environmentId, threadId } = threadRef;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the card's DOM height via ResizeObserver and reports it to the canvas
   useLayoutEffect(() => {
     const element = contentElement;
     if (!element || cardWidth === undefined) return;
-    const column = (name: string) =>
-      element.querySelector(`[data-thread-details-column="${name}"] > div`);
-    const startColumn = column("start");
-    const endColumn = column("end");
-    // By the block's own column: in one column every block sits in the start column.
-    const hasContent = (name: string) =>
-      element.querySelector(
-        `[data-thread-details-block-column="${name}"] > [data-thread-details-block] > *`,
-      ) !== null;
-    // Only the laid-out DOM knows the full card height and which columns have content. The canvas
-    // keeps preview frames clear of the card and widens it only for two columns.
+    const list = element.querySelector(".td-columns");
     const measure = () => {
       const frame = element.closest<HTMLElement>("[data-thread-details-card]");
       const header = frame?.querySelector<HTMLElement>("[data-thread-details-header]");
@@ -122,36 +156,65 @@ export function ThreadDetailsCard({
           element.offsetHeight +
           (header?.offsetHeight ?? 0) +
           (frame ? frame.offsetHeight - frame.clientHeight : 0),
-        oneColumn: endColumn !== null && !(hasContent("start") && hasContent("end")),
+        oneColumn: list?.hasAttribute("data-single-section") ?? false,
       });
     };
     measure();
-    // A column can fill or empty without changing the card's height.
-    return observeResize(
-      [element, startColumn, endColumn].filter((target) => target !== null),
-      measure,
-    );
+    // A short section can disappear without changing the tallest column.
+    const observer = new MutationObserver(measure);
+    if (list) observer.observe(list, { attributeFilter: ["data-single-section"] });
+    const stop = observeResize(element, measure);
+    return () => {
+      observer.disconnect();
+      stop();
+    };
   }, [contentElement, cardWidth, measureDetailsCard, environmentId, threadId]);
-  // A phone has the card across the screen, so there it always sits in its normal place.
-  const movable = !phone;
-  const [position, setPosition] = useThreadDetailsCardPosition(ownerWindow);
   const [drag] = useState(createThreadDetailsCardDrag);
   const { card: cardRef } = drag;
   const [held, setHeld] = useState(false);
   const [{ node: cardNode, slot: cardSlot }] = useState(() =>
     createThreadDetailsCardDock(ownerDocument, setHeld),
   );
-  const [lifted, setLifted] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const titlebarHeight = useNativeTitlebarHeight();
   const portalContainer = usePortalContainer();
   // Stays where the card was taken from, inside the conversation.
   const [home, setHome] = useState<HTMLDivElement | null>(null);
-  const moved = movable && (lifted || position !== null);
+  const space = () => ({
+    top: titlebarHeight,
+    inset: topInset,
+    workspace: home?.closest("[data-chat-canvas]") ?? null,
+  });
+  const begin = (event: PointerEvent<HTMLElement>, edge?: CardEdge) => {
+    if (edge && event.button === 0) event.preventDefault();
+    drag.begin(event, {
+      ...space(),
+      edge,
+      position,
+      onLift: () => setLifted(true),
+      onDrop: (next) => {
+        setPosition(next);
+        setLifted(false);
+      },
+      onCancel: () => setLifted(false),
+    });
+  };
   const movedOpen = moved && (placement ? inlineOpen : popoverOpen);
   // A moved card is outside the conversation, so it has to hide along with it itself.
-  const unavailable = useInert(home) || underSheet;
+  const unavailable = useInert(moved ? home : null) || underSheet;
+  const resized = position?.width !== undefined || position?.height !== undefined;
+  const fit = () => {
+    if (!position) return;
+    const { side, x, y } = position;
+    setPosition({ side, x, y });
+    setAnnouncement(gt`Thread details size reset`);
+  };
   const reset = () => {
+    if (resized) {
+      setPosition(null);
+      setAnnouncement(gt`Thread details back in place`);
+      return;
+    }
     const pinned = placement ? home?.getBoundingClientRect() : null;
     // The floating card hangs from the header's end; its popover pads it by 8px.
     const floating = placement ? null : anchor.current?.getBoundingClientRect();
@@ -181,7 +244,15 @@ export function ThreadDetailsCard({
       event.preventDefault();
       const card = event.currentTarget.closest<HTMLElement>("[data-thread-details-card]");
       if (!card) return;
-      const next = drag.nudge(card, position, step, titlebarHeight);
+      if (event.shiftKey) {
+        const size = drag.resizeBy(card, position, step, space());
+        setPosition(size.position);
+        setAnnouncement(
+          step.x ? gt`Width ${{ width: size.width }} px` : gt`Height ${{ height: size.height }} px`,
+        );
+        return;
+      }
+      const next = drag.nudge(card, position, step, space());
       const room = next?.room ?? 0;
       // The distance changes with each step, so a screen reader reads every one.
       setAnnouncement(
@@ -218,13 +289,13 @@ export function ThreadDetailsCard({
     <div
       ref={cardRef}
       className={cn(
-        "mh-details-card isolate contain-paint grid max-h-full grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-2xl",
+        "mh-details-card relative isolate contain-paint grid max-h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-2xl",
         mode === "popover" &&
           "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
       )}
       style={
         moved
-          ? { maxHeight: `calc(100dvh - ${titlebarHeight + 2 * THREAD_DETAILS_CARD_GAP}px)` }
+          ? { maxHeight: "min(var(--td-height), var(--td-max-height))" }
           : placement
             ? { maxHeight: placement.height }
             : undefined
@@ -236,20 +307,7 @@ export function ThreadDetailsCard({
         className="td-header group/details-header"
         data-thread-details-header
         data-movable={movable || undefined}
-        onPointerDown={
-          movable
-            ? (event) =>
-                drag.begin(event, {
-                  top: titlebarHeight,
-                  onLift: () => setLifted(true),
-                  onDrop: (next) => {
-                    setPosition(next);
-                    setLifted(false);
-                  },
-                  onCancel: () => setLifted(false),
-                })
-            : undefined
-        }
+        onPointerDown={movable ? begin : undefined}
         onDoubleClick={movable ? onHeaderDoubleClick : undefined}
       >
         <div className="td-header-row">
@@ -257,7 +315,7 @@ export function ThreadDetailsCard({
             <button
               type="button"
               className="absolute -start-3.5 flex h-6 w-3 cursor-grab items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset group-hover/details-header:opacity-100"
-              aria-label={gt`Move thread details. Arrow keys move it, Home puts it back.`}
+              aria-label={gt`Move thread details. Arrow keys move it, Shift and arrow keys resize it, Home resets it.`}
               onKeyDown={onHandleKeyDown}
               data-thread-details-move
             >
@@ -268,10 +326,11 @@ export function ThreadDetailsCard({
           {mode === "inline" ? (
             <span className="td-pinned">
               <PinIcon aria-hidden />
-              {gt`Pinned`}
+              <span>{gt`Pinned`}</span>
             </span>
           ) : null}
           <div className="ms-auto flex shrink-0 items-center gap-1.5">
+            <AgentSetupButton threadRef={threadRef} />
             <Menu>
               <MenuTrigger render={<Button variant="ghost-muted" size="xs" />}>
                 <SlidersHorizontalIcon aria-hidden />
@@ -282,7 +341,10 @@ export function ThreadDetailsCard({
                 {movable && position !== null ? (
                   <>
                     <MenuSeparator />
-                    <MenuItem onClick={reset}>{gt`Reset card position`}</MenuItem>
+                    {resized ? <MenuItem onClick={fit}>{gt`Reset card size`}</MenuItem> : null}
+                    <MenuItem onClick={reset}>
+                      {resized ? gt`Reset size and position` : gt`Reset card position`}
+                    </MenuItem>
                   </>
                 ) : null}
               </MenuPopup>
@@ -299,11 +361,23 @@ export function ThreadDetailsCard({
           </div>
         </div>
       </div>
-      <ScrollArea scrollFade className="min-h-0">
+      <ScrollArea scrollFade observeContent className="min-h-0">
         <div ref={setContentElement} className="td-body">
           {children}
         </div>
       </ScrollArea>
+      {movable
+        ? CARD_EDGES.map((edge) => (
+            <div
+              key={edge}
+              data-thread-details-resize={edge}
+              className="td-resize"
+              style={{ cursor: `${edge}-resize` }}
+              onPointerDown={(event) => begin(event, edge)}
+              onDoubleClick={fit}
+            />
+          ))
+        : null}
     </div>
   );
   return (
@@ -340,7 +414,7 @@ export function ThreadDetailsCard({
           return;
         }
         if (open) requestWorkspaceFocus({ area: "details" }, ownerDocument);
-        useRightPanelStore.getState().setThreadPanelOpen(threadRef, open);
+        useRightPanelStore.getState().showThreadPanel(threadRef, open);
       }}
     >
       {placement && inlineOpen && !moved ? (
@@ -364,7 +438,7 @@ export function ThreadDetailsCard({
         />
       ) : null}
       {/* A pinned card's normal place, which it glides back to. */}
-      {moved ? (
+      {movable ? (
         <div
           ref={setHome}
           aria-hidden
@@ -378,10 +452,10 @@ export function ThreadDetailsCard({
       ) : null}
       {movedOpen
         ? createPortal(
-            // Outside the canvas, so it can go anywhere in the window.
+            // In a portal so moving the card does not reserve space in the chat lane.
             <div
               {...detailsArea}
-              ref={(element) => drag.attach(element, position, titlebarHeight)}
+              ref={(element) => drag.attach(element, position, space())}
               role={placement ? "complementary" : "dialog"}
               aria-label={gt`Thread details`}
               data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
@@ -389,7 +463,13 @@ export function ThreadDetailsCard({
                 "fixed top-0 left-0 z-50 transition-transform duration-(--motion-quick) ease-out [-webkit-app-region:no-drag] data-dragging:transition-none motion-reduce:transition-none",
                 unavailable && "invisible",
               )}
-              style={{ width: placement?.width ?? "var(--thread-details-panel-width)" }}
+              style={
+                {
+                  "--td-default-width": placement
+                    ? `${placement.width}px`
+                    : "var(--thread-details-panel-width)",
+                } as CSSProperties
+              }
               data-thread-details-panel={mode}
               data-thread-details-moved
             >

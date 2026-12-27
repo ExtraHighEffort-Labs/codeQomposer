@@ -23,6 +23,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 
@@ -43,13 +44,17 @@ import {
 
 const threadId = ThreadId.make("thread:task-folders");
 
-const layerFor = (state: TaskFoldersTestState, policy?: ManagedPolicyDocument) =>
+const layerFor = (
+  state: TaskFoldersTestState,
+  policy?: ManagedPolicyDocument,
+  services = NodeServices.layer,
+) =>
   layerTaskFoldersWithGit(state, policy).pipe(
     Layer.provideMerge(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     Layer.provideMerge(
       GitVcsDriver.layer.pipe(
         Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-task-folders-" })),
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.provideMerge(Layer.mergeAll(services, NodeCrypto.layer)),
       ),
     ),
   );
@@ -118,6 +123,158 @@ const withState = <A, E>(
   return test(state).pipe(Effect.provide(layerFor(state, policy)), Effect.scoped);
 };
 
+const assertSharedFile = Effect.fn("TaskFoldersTest.assertSharedFile")(function* (
+  source: string,
+  target: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const original = yield* fs.stat(source);
+  const shared = yield* fs.stat(target);
+  assert.equal(shared.dev, original.dev);
+  assert.equal(Option.getOrThrow(shared.ino), Option.getOrThrow(original.ino));
+});
+
+it.effect("explains where to put Windows worktrees when a file cannot link across volumes", () => {
+  const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
+  const services = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(FileSystem.FileSystem, (fs) => ({
+      ...fs,
+      symlink: () =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "PermissionDenied",
+            module: "FileSystem",
+            method: "symlink",
+          }),
+        ),
+      link: () =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "Unknown",
+            module: "FileSystem",
+            method: "link",
+            cause: { code: "EXDEV" },
+          }),
+        ),
+    })),
+  ).pipe(Layer.provideMerge(NodeServices.layer));
+  return Effect.gen(function* () {
+    const { fileSystem, path, tmp } = yield* fixture;
+    const taskFolders = yield* TaskFolders.TaskFolders;
+    state.workspaceRoot = tmp;
+    const original = path.join(tmp, "README.md");
+    yield* fileSystem.writeFileString(original, "shared");
+    const error = yield* taskFolders
+      .create({
+        plan: {
+          projectId,
+          projectRoot: tmp,
+          anchor: tmp,
+          projectIsRepository: false,
+          laysOutFolder: false,
+          repositories: [],
+          trackedRepositories: [],
+        },
+        branch: "feature",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      })
+      .pipe(Effect.flip);
+    assert.include(error.detail, "Settings → Worktrees");
+    assert.include(error.detail, "same volume");
+    assert.equal(yield* fileSystem.readFileString(original), "shared");
+  }).pipe(
+    Effect.provide(layerFor(state, undefined, services)),
+    Effect.provideService(HostProcess.Platform, "win32"),
+  );
+});
+
+it.effect("shares plain folder entries without exposing checkouts or deleting originals", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, isLink } = yield* fixture;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const shop = path.join(tmp, "shop");
+      const api = path.join(shop, "services", "api");
+      const web = path.join(shop, "web");
+      const notes = path.join(shop, "notes");
+      for (const folder of [api, web, notes]) {
+        yield* fileSystem.makeDirectory(folder, { recursive: true });
+      }
+      const original = path.join(shop, "services", "README.md");
+      yield* fileSystem.writeFileString(original, "shared");
+      yield* fileSystem.writeFileString(path.join(notes, "keep.txt"), "keep");
+      const windows = yield* HostProcess.isWindows;
+      if (windows) {
+        yield* Effect.promise(() => NodeFSP.symlink(web, path.join(shop, "alias"), "junction"));
+      }
+      state.workspaceRoot = shop;
+      const { taskFolder } = yield* taskFolders.create({
+        plan: {
+          projectId,
+          projectRoot: shop,
+          anchor: shop,
+          projectIsRepository: false,
+          laysOutFolder: false,
+          repositories: [],
+          trackedRepositories: [api, windows ? web.toUpperCase() : web],
+        },
+        branch: "feature",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const { root } = taskFolder;
+      assert.isFalse(yield* fileSystem.exists(path.join(root, "services", "api")));
+      assert.isFalse(yield* fileSystem.exists(path.join(root, "web")));
+      assert.isFalse(yield* fileSystem.exists(path.join(root, "alias")));
+      assert.isTrue(yield* isLink(path.join(root, "notes")));
+      assert.equal(yield* fileSystem.readFileString(path.join(root, "notes", "keep.txt")), "keep");
+      yield* assertSharedFile(original, path.join(root, "services", "README.md"));
+      const remove = taskFolders.remove({
+        root,
+        force: false,
+        forget: false,
+        projectCommands: "permitted",
+      });
+      const draft = path.join(root, "draft.md");
+      yield* fileSystem.writeFileString(draft, "mine");
+      assert.isNotEmpty((yield* remove).kept);
+      assert.equal(yield* fileSystem.readFileString(draft), "mine");
+      yield* fileSystem.remove(draft);
+      assert.isEmpty((yield* remove).kept);
+      assert.isFalse(yield* fileSystem.exists(root));
+      const restored: string[] = [];
+      yield* taskFolders.restore({
+        taskFolder: {
+          ...taskFolder,
+          repositories: [api, web].map((repositoryPath) => ({
+            repositoryPath,
+            worktreePath: path.join(root, path.relative(shop, repositoryPath)),
+            name: path.basename(repositoryPath),
+          })),
+        },
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: ({ worktreePath }) =>
+          Effect.gen(function* () {
+            assert.isFalse(yield* fileSystem.exists(worktreePath));
+            yield* fileSystem.makeDirectory(worktreePath);
+            restored.push(worktreePath);
+          }),
+      });
+      assert.sameMembers(restored, [path.join(root, "services", "api"), path.join(root, "web")]);
+      yield* fileSystem.writeFileString(draft, "discard");
+      yield* taskFolders.remove({ root, force: true, forget: true, projectCommands: "permitted" });
+      assert.isFalse(yield* fileSystem.exists(root));
+      assert.equal(yield* fileSystem.readFileString(original), "shared");
+      assert.equal(yield* fileSystem.readFileString(path.join(notes, "keep.txt")), "keep");
+    }),
+  ),
+);
+
 it.live("lays a plain wrapper out as links around its repositories' worktrees", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -164,14 +321,14 @@ it.live("lays a plain wrapper out as links around its repositories' worktrees", 
         },
       );
       // Shared with the original, never copied.
-      assert.equal(
-        yield* fileSystem.readLink(path.join(root, "AGENTS.md")),
-        path.join(shop, "AGENTS.md"),
-      );
+      yield* assertSharedFile(path.join(shop, "AGENTS.md"), path.join(root, "AGENTS.md"));
       assert.isTrue(yield* isLink(path.join(root, "notes")));
       // The folder leading to a repository is real, and still shows what else it holds.
       assert.isFalse(yield* isLink(path.join(root, "services")));
-      assert.isTrue(yield* isLink(path.join(root, "services", "README.md")));
+      yield* assertSharedFile(
+        path.join(shop, "services", "README.md"),
+        path.join(root, "services", "README.md"),
+      );
       // A tracked repository that was not chosen is absent: a link would be the original checkout.
       assert.isFalse(yield* fileSystem.exists(path.join(root, "unpicked")));
       // So is a chosen one with no commit yet, which has nothing to branch from.
@@ -186,10 +343,7 @@ it.live("lays a plain wrapper out as links around its repositories' worktrees", 
       // A file of the thread's own keeps the folder, and a folder that stays keeps its links.
       yield* fileSystem.writeFileString(path.join(root, "draft.md"), "mine\n");
       yield* taskFolders.remove({ root, force: false, forget: true, projectCommands: "permitted" });
-      assert.equal(
-        yield* fileSystem.readLink(path.join(root, "AGENTS.md")),
-        path.join(shop, "AGENTS.md"),
-      );
+      yield* assertSharedFile(path.join(shop, "AGENTS.md"), path.join(root, "AGENTS.md"));
     }),
   ),
 );
@@ -1434,9 +1588,9 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       // The link that stood for `tools` becomes a folder: the worktree, and links to the rest.
       yield* taskFolders.addRepository({ threadId, repositoryPath: late });
       assert.isFalse(yield* isLink(path.join(root, "tools")));
-      assert.equal(
-        yield* fileSystem.readLink(path.join(root, "tools", "run.sh")),
+      yield* assertSharedFile(
         path.join(shop, "tools", "run.sh"),
+        path.join(root, "tools", "run.sh"),
       );
       assert.equal(
         yield* run(path.join(root, "tools", "late"), "symbolic-ref", "--short", "HEAD"),
@@ -1521,10 +1675,7 @@ it.live("keeps a repository git will not remove and removes the rest", () =>
       );
       assert.equal(yield* worktreeCount(web), 1);
       // The folder stays, so the files it shares with the project stay reachable in it.
-      assert.equal(
-        yield* fileSystem.readLink(path.join(root, "AGENTS.md")),
-        path.join(shop, "AGENTS.md"),
-      );
+      yield* assertSharedFile(path.join(shop, "AGENTS.md"), path.join(root, "AGENTS.md"));
       // The record now lists only what is still on disk.
       assert.deepEqual(
         (yield* taskFolders.find(root))?.repositories.map((entry) => entry.repositoryPath),

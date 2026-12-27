@@ -4,11 +4,13 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
+import { getMessages } from "gt-react";
 import { releaseCanvasMemory, releaseImageElement } from "~/browser/canvasMemory";
 import type { ComposerImageAttachment } from "~/composerDraftStore";
 import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
 import { randomUUID } from "~/lib/utils";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
+import { markUpFrame } from "./prepareFeedback";
 
 export interface FramePage {
   readonly runtimeTabId: string;
@@ -127,10 +129,16 @@ export async function prepareFrameAnnotation(
   const canvas = document.createElement("canvas");
   const image = new Image();
   let dataUrl: string;
-  let regions: Array<{
-    readonly id: string;
-    readonly rect: { x: number; y: number; width: number; height: number };
-  }>;
+  let underPins: string;
+  const regions = pins.map(({ id, x, y }) => ({
+    id,
+    rect: {
+      x: Math.round(x * (width - 1)),
+      y: Math.round(y * (height - 1)),
+      width: 1,
+      height: 1,
+    },
+  }));
   try {
     canvas.width = width;
     canvas.height = height;
@@ -139,33 +147,7 @@ export async function prepareFrameAnnotation(
     image.src = frame.src;
     await image.decode();
     ctx.drawImage(image, 0, 0);
-    const radius = Math.max(8, Math.min(24, Math.min(width, height) / 30));
-    regions = pins.map((pin, i) => {
-      const x = Math.round(pin.x * (width - 1)),
-        y = Math.round(pin.y * (height - 1));
-      const cx = Math.max(radius + 2, Math.min(width - radius - 2, x + radius));
-      const cy = Math.max(
-        radius + 2,
-        Math.min(height - radius - 2, y + (y > height / 2 ? -1 : 1) * radius * 1.6),
-      );
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(cx, cy);
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = "#151719";
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.fillStyle = "#ffd43b";
-      ctx.fill();
-      ctx.stroke();
-      ctx.font = `bold ${radius}px sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = "#151719";
-      ctx.fillText(String(i + 1), cx, cy);
-      return { id: pin.id, rect: { x, y, width: 1, height: 1 } };
-    });
+    underPins = markUpFrame(ctx, regions, await getMessages());
     dataUrl = await canvasPng(canvas);
   } finally {
     releaseImageElement(image);
@@ -187,6 +169,7 @@ export async function prepareFrameAnnotation(
       width,
       height,
       cropRect: { x: 0, y: 0, width, height },
+      underPins,
     },
   };
   const result = capturePreviewAnnotationScreenshot(annotation);

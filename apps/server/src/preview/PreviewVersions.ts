@@ -17,6 +17,7 @@ import {
   type PreviewVersionReadInput,
   type PreviewVersionReadResult,
   PreviewVersionSaveInput,
+  RunId,
   type PreviewVersionUsage,
   type ProviderInstanceId,
   type PreviewVersionVariant,
@@ -48,6 +49,7 @@ import { ASSET_ROUTE_PREFIX } from "../assets/AssetAccess.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
+import { DesignSandbox } from "../design/DesignSandbox.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -75,6 +77,19 @@ export class PreviewVersions extends Context.Service<
       input: PreviewVersionSaveInput,
       caller?: Pick<AuthenticatedSession, "subject">,
     ) => Effect.Effect<PreviewVersion, PreviewVersionError>;
+    /** Saves the pictures of a design, once per snapshot. The first is its desktop top. */
+    readonly saveDesign: (input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId | null;
+      readonly snapshotId: string;
+      readonly number: number;
+      readonly frame: PreviewVersionFrame;
+      readonly captures: ReadonlyArray<{
+        readonly target: PreviewVersionVariantTarget;
+        readonly frame: PreviewVersionFrame;
+      }>;
+    }) => Effect.Effect<PreviewVersion, PreviewVersionError>;
+    readonly removeDesign: (threadId: ThreadId, snapshotId: string) => Effect.Effect<void>;
     /** A kept version is never removed to make room. */
     readonly keep: (
       input: PreviewVersionKeepInput,
@@ -177,6 +192,7 @@ interface StoreEntry {
   /** Null when the metadata is unreadable. */
   readonly threadId: ThreadId | null;
   readonly kept: boolean;
+  readonly source: PreviewVersion["source"];
   readonly createdAt: string;
   /** The version's own image and its captures' images. */
   readonly images: ReadonlyArray<string>;
@@ -224,6 +240,10 @@ const isPreviewVersionError = Schema.is(PreviewVersionError);
 const isVersionInput = Schema.is(PreviewVersionSaveInput);
 const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === "NotFound";
 const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+/** Designs share their run with the version of the site it built. */
+const isSiteVersionOf = (runId: RunId) => (entry: StoredVersion) =>
+  entry.version.source === undefined && entry.version.runId === runId;
+const isDesign = ({ version }: StoredVersion) => version.source !== undefined;
 const compareText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 const newestFirst = (left: PreviewVersion, right: PreviewVersion) =>
   compareText(right.createdAt, left.createdAt) ||
@@ -353,6 +373,7 @@ export const make = Effect.fn("PreviewVersions.make")(function* (options: {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const signer = yield* AssetSigner.AssetSigner;
   const serverBrowser = yield* ServerBrowser.ServerBrowser;
+  const designs = yield* DesignSandbox;
   const platform = yield* HostProcess.Platform;
   const isWindows = platform === "win32";
   const maxVersionsPerThread = options.maxVersionsPerThread ?? MAX_VERSIONS_PER_THREAD;
@@ -556,6 +577,7 @@ export const make = Effect.fn("PreviewVersions.make")(function* (options: {
           id,
           threadId: Option.isSome(stored) ? stored.value.version.threadId : null,
           kept: Option.isSome(stored) && stored.value.version.kept === true,
+          source: Option.isSome(stored) ? stored.value.version.source : undefined,
           // Unreadable metadata sorts oldest, so it goes first when space runs out.
           createdAt: Option.isSome(stored) ? stored.value.version.createdAt : "",
           images: kept,
@@ -566,14 +588,27 @@ export const make = Effect.fn("PreviewVersions.make")(function* (options: {
     return entries;
   });
 
+  /** The design being built stays, so the site can always be compared with it. */
+  const isReference = (threadId: ThreadId | null, source: PreviewVersion["source"]) =>
+    threadId === null || source === undefined
+      ? Effect.succeed(false)
+      : designs.snapshotIndex(threadId).pipe(
+          Effect.map((index) => index === null || index.referenceSnapshotId === source.snapshotId),
+          Effect.orElseSucceed(() => true),
+        );
+
+  /** Callers pass only site versions or only designs, so neither takes the other's slots. */
   const pruneThread = Effect.fn("PreviewVersions.pruneThread")(function* (
     directory: string,
     existing: ReadonlyArray<StoredVersion>,
   ) {
     let freed = 0;
-    const removable = existing.filter(
-      ({ version }) => version.kept !== true && !held.has(version.id),
-    );
+    const removable: Array<StoredVersion> = [];
+    for (const entry of existing) {
+      const { version } = entry;
+      if (version.kept === true || held.has(version.id)) continue;
+      if (!(yield* isReference(version.threadId, version.source))) removable.push(entry);
+    }
     // The new version and every protected one hold a slot.
     const slots = maxVersionsPerThread - 1 - (existing.length - removable.length);
     const stale = removable
@@ -596,17 +631,25 @@ export const make = Effect.fn("PreviewVersions.make")(function* (options: {
     newId: string | null,
   ) {
     let total = entries.reduce((sum, entry) => sum + entry.bytes, 0);
-    if (total > maxStoreBytes) {
-      const target = maxStoreBytes * PRUNE_TARGET_RATIO;
-      for (const entry of entries.toSorted((left, right) =>
+    const removeOldest = Effect.fnUntraced(function* (removable: ReadonlyArray<StoreEntry>) {
+      if (total <= maxStoreBytes) return;
+      for (const entry of removable.toSorted((left, right) =>
         compareText(left.createdAt, right.createdAt),
       )) {
-        if (total <= target) break;
+        if (total <= maxStoreBytes * PRUNE_TARGET_RATIO) break;
         // Removing a version without an image frees nothing, so it stays listed.
         if (entry.id === newId || entry.kept || held.has(entry.id) || entry.bytes === 0) continue;
+        if (yield* isReference(entry.threadId, entry.source)) continue;
         yield* removeVersion(entry.directory, entry.id, entry.images);
         total -= entry.bytes;
       }
+    });
+    const isSite = (entry: StoreEntry) => entry.threadId !== null && entry.source === undefined;
+    yield* removeOldest(entries.filter((entry) => !isSite(entry)));
+    // A design can be drawn again and an old site can't, so saving a design never removes one,
+    // even when that leaves the store over its limit.
+    if (!entries.some((entry) => entry.id === newId && entry.source !== undefined)) {
+      yield* removeOldest(entries.filter(isSite));
     }
     storeBytes = total;
     return total;
@@ -642,7 +685,7 @@ export const make = Effect.fn("PreviewVersions.make")(function* (options: {
     image: FrameImage,
   ) {
     const existing = yield* readThreadVersions(draft.threadId);
-    const saved = existing.find((entry) => entry.version.runId === draft.runId);
+    const saved = existing.find(isSiteVersionOf(draft.runId));
     if (saved) {
       if (
         saved.version.siteKey === draft.siteKey &&
@@ -681,9 +724,10 @@ export const make = Effect.fn("PreviewVersions.make")(function* (options: {
     );
     yield* syncDirectory(directory);
     yield* keepWithinBounds(
-      pruneThread(directory, existing).pipe(
-        Effect.flatMap((freed) => enforceStoreBound(id, image.bytes.length - freed)),
-      ),
+      pruneThread(
+        directory,
+        existing.filter((entry) => !isDesign(entry)),
+      ).pipe(Effect.flatMap((freed) => enforceStoreBound(id, image.bytes.length - freed))),
     );
     return version;
   }, failedWith(DETAIL.storage));
@@ -732,6 +776,66 @@ export const make = Effect.fn("PreviewVersions.make")(function* (options: {
     );
     yield* syncDirectory(directory);
     yield* keepWithinBounds(enforceStoreBound(versionId, image.bytes.length));
+    return version;
+  }, failedWith(DETAIL.storage));
+
+  const commitDesign = Effect.fn("PreviewVersions.commitDesign")(function* (
+    draft: Omit<PreviewVersion, "id" | "createdAt" | "captures">,
+    image: FrameImage,
+    captures: ReadonlyArray<{
+      readonly target: PreviewVersionVariantTarget;
+      readonly frame: PreviewVersionFrame;
+      readonly image: FrameImage;
+    }>,
+  ) {
+    const existing = yield* readThreadVersions(draft.threadId);
+    const saved = existing.find(
+      ({ version }) => version.source?.snapshotId === draft.source?.snapshotId && version.source,
+    );
+    if (saved) return saved.version;
+    const id = yield* random.uuidV4();
+    const directory = threadDirectory(draft.threadId);
+    yield* fileSystem.makeDirectory(directory, { recursive: true, mode: 0o700 });
+    yield* writeAtomically(directory, `${id}.${IMAGE_EXTENSION[image.type]}`, image.bytes);
+    const variants: Array<PreviewVersionVariant> = [];
+    const captureImages: Array<{ id: string; type: ImageType; bytes: number }> = [];
+    let bytes = image.bytes.length;
+    for (const { target, frame, image: extra } of captures) {
+      const { src: _src, ...size } = frame;
+      const captureImage = {
+        id: yield* random.uuidV4(),
+        type: extra.type,
+        bytes: extra.bytes.length,
+      };
+      yield* writeAtomically(directory, captureFileName(id, captureImage), extra.bytes);
+      variants.push({ ...target, id: captureImage.id, ...size });
+      captureImages.push(captureImage);
+      bytes += captureImage.bytes;
+    }
+    const version: PreviewVersion = {
+      ...draft,
+      id,
+      createdAt: DateTime.formatIso(yield* DateTime.now),
+      captures: variants,
+    };
+    yield* writeAtomically(
+      directory,
+      `${id}.json`,
+      new TextEncoder().encode(
+        encodeStoredVersion({
+          format: 1,
+          version,
+          image: { type: image.type, bytes: image.bytes.length },
+          captureImages,
+        }),
+      ),
+    );
+    yield* syncDirectory(directory);
+    yield* keepWithinBounds(
+      pruneThread(directory, existing.filter(isDesign)).pipe(
+        Effect.flatMap((freed) => enforceStoreBound(id, bytes - freed)),
+      ),
+    );
     return version;
   }, failedWith(DETAIL.storage));
 
@@ -958,7 +1062,7 @@ export const make = Effect.fn("PreviewVersions.make")(function* (options: {
     // A retry after the tab moved on still returns what the first save stored.
     const saved = (yield* readThreadVersions(input.threadId).pipe(
       failedWith(DETAIL.listFailed),
-    )).find((entry) => entry.version.runId === input.runId);
+    )).find(isSiteVersionOf(input.runId));
     if (saved) {
       if (
         active &&
@@ -1082,11 +1186,87 @@ export const make = Effect.fn("PreviewVersions.make")(function* (options: {
     },
   );
 
+  const saveDesign: PreviewVersions["Service"]["saveDesign"] = Effect.fn(
+    "PreviewVersions.saveDesign",
+  )(function* (input) {
+    const image = decodeFrame(input.frame);
+    if (!image) return yield* fail("invalid", DETAIL.badFrame);
+    const captures: Array<Parameters<typeof commitDesign>[2][number]> = [];
+    for (const { target, frame } of input.captures) {
+      const extra = decodeFrame(frame);
+      if (!extra) return yield* fail("invalid", DETAIL.badFrame);
+      captures.push({ target, frame, image: extra });
+    }
+    return yield* storeLock.withPermits(1)(
+      Effect.gen(function* () {
+        const thread = yield* requireThread(input.threadId);
+        // Under the same permit as removal, so a late capture can't recreate deleted pictures.
+        const index = yield* designs
+          .snapshotIndex(input.threadId)
+          .pipe(failedWith(DETAIL.readThread));
+        if (!index?.ids.has(input.snapshotId)) return yield* fail("not-found", DETAIL.versionGone);
+        return yield* commitDesign(
+          {
+            threadId: input.threadId,
+            runId: input.runId ?? RunId.make(`design:${input.snapshotId}`),
+            tabId: "design",
+            runtime: "server",
+            profileId: null,
+            root: "",
+            route: `/D${input.number}`,
+            port: null,
+            siteKey: sha256(`preview-design/1:${thread.projectId}:${input.threadId}`),
+            version: input.number,
+            branch: thread.branch,
+            checkpoint: null,
+            width: input.frame.width,
+            height: input.frame.height,
+            scrollX: input.frame.scrollX,
+            scrollY: input.frame.scrollY,
+            source: { kind: "design", snapshotId: input.snapshotId, number: input.number },
+          },
+          image,
+          captures,
+        );
+      }),
+    );
+  });
+
+  const removeDesign = Effect.fn("PreviewVersions.removeDesign")(function* (
+    threadId: ThreadId,
+    snapshotId: string,
+  ) {
+    yield* storeLock.withPermits(1)(
+      keepWithinBounds(
+        Effect.gen(function* () {
+          const existing = yield* readThreadVersions(threadId);
+          for (const entry of existing) {
+            if (entry.version.source?.snapshotId !== snapshotId) continue;
+            const images = imagesOf(entry);
+            yield* removeVersion(
+              threadDirectory(threadId),
+              entry.version.id,
+              images.map(({ name }) => name),
+            );
+            if (storeBytes !== undefined) {
+              for (const image of images) storeBytes -= image.bytes;
+            }
+          }
+        }),
+      ),
+    );
+  });
+
   const list: PreviewVersions["Service"]["list"] = Effect.fn("PreviewVersions.list")(
     function* (input) {
       yield* requireThread(input.threadId);
       const stored = yield* readThreadVersions(input.threadId).pipe(failedWith(DETAIL.listFailed));
-      return { versions: stored.map((entry) => entry.version).toSorted(newestFirst) };
+      return {
+        versions: stored
+          .map((entry) => entry.version)
+          .filter((version) => input.includeDesign === true || version.source === undefined)
+          .toSorted(newestFirst),
+      };
     },
   );
 
@@ -1167,17 +1347,40 @@ export const make = Effect.fn("PreviewVersions.make")(function* (options: {
     Effect.gen(function* () {
       const entries = yield* scanStore();
       const deleted = new Set<ThreadId>();
+      const withDesigns = new Set(
+        entries.flatMap((entry) => (entry.source ? [entry.threadId] : [])),
+      );
+      const saved = new Map<ThreadId, ReadonlySet<string>>();
       for (const threadId of new Set(entries.flatMap((entry) => entry.threadId ?? []))) {
         // An unknown conversation keeps its files; a restored database may bring it back.
         const thread = yield* threadRead(projectionStore.findThread(threadId));
-        if (thread === null || thread.deletedAt === null) continue;
+        if (thread === null) continue;
+        if (thread.deletedAt === null) {
+          if (withDesigns.has(threadId)) {
+            const index = yield* designs
+              .snapshotIndex(threadId)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (index !== null) saved.set(threadId, index.ids);
+          }
+          continue;
+        }
         yield* fileSystem.remove(threadDirectory(threadId), { recursive: true, force: true });
         deleted.add(threadId);
       }
-      const bytes = yield* pruneStore(
-        entries.filter((entry) => entry.threadId === null || !deleted.has(entry.threadId)),
-        null,
-      );
+      const remaining: StoreEntry[] = [];
+      for (const entry of entries) {
+        const { threadId, source } = entry;
+        if (threadId !== null && deleted.has(threadId)) continue;
+        if (
+          threadId !== null &&
+          source &&
+          saved.get(threadId)?.has(source.snapshotId) === false &&
+          entry.directory === threadDirectory(threadId)
+        ) {
+          yield* removeVersion(entry.directory, entry.id, entry.images);
+        } else remaining.push(entry);
+      }
+      const bytes = yield* pruneStore(remaining, null);
       return { bytes, maxBytes: maxStoreBytes, maxPerThread: maxVersionsPerThread };
     }).pipe(Effect.withSpan("PreviewVersions.sweep"), failedWith(DETAIL.listFailed)),
   );
@@ -1188,6 +1391,8 @@ export const make = Effect.fn("PreviewVersions.make")(function* (options: {
     save,
     agentTarget,
     saveForAgent,
+    saveDesign,
+    removeDesign,
     keep,
     hold,
     sweep,

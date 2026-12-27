@@ -10,8 +10,10 @@ import {
 import { useId } from "react";
 
 import { Button } from "../ui/button";
+import { designName } from "./designName";
 import { type PinReview, pinCrop, pinReviews, toggleAccepted } from "./FeedbackResults.logic";
 import type { FeedbackPin, FeedbackReceipt } from "./feedbackTypes";
+import { pinStyle } from "./pinColors";
 import { usePreviewVersionImage } from "./usePreviewVersions";
 import "./FeedbackResults.css";
 
@@ -53,9 +55,13 @@ export function FeedbackResults({
     <section aria-labelledby={titleId} data-feedback-results="">
       <header data-feedback-results="head">
         <h3 id={titleId} data-feedback-results="title">
-          {receipt.versionNumber === null
-            ? gt`Your pinned feedback`
-            : gt`Feedback on V${{ number: receipt.versionNumber }}`}
+          {receipt.design
+            ? receipt.design.number === null
+              ? gt`Feedback on the design draft`
+              : gt`Feedback on design ${{ name: designName(gt, receipt.design) }}`
+            : receipt.versionNumber === null
+              ? gt`Your pinned feedback`
+              : gt`Feedback on V${{ number: receipt.versionNumber }}`}
         </h3>
         <p data-feedback-results="count" data-done={open ? undefined : ""}>
           {open ? (
@@ -75,7 +81,8 @@ export function FeedbackResults({
             review={review}
             pin={receipt.pins[index]!}
             src={image.src}
-            version={version}
+            // Pins on a design have no place on the app's picture.
+            version={receipt.design ? null : version}
             onToggle={() => onAccept(toggleAccepted(receipt, review.id))}
           />
         ))}
@@ -125,18 +132,18 @@ function PinRow({
   review: PinReview;
   pin: FeedbackPin;
   src: string | null;
-  version: PreviewVersion;
+  version: PreviewVersion | null;
   onToggle: () => void;
 }) {
   const gt = useGT();
   const title = review.title ?? gt`Pin ${{ number: review.number }}`;
   const approved = review.state === "approved";
   return (
-    <li data-feedback-results="pin" data-state={review.state}>
+    <li data-feedback-results="pin" data-state={review.state} style={pinStyle(review.number)}>
       <span data-feedback-results="badge" aria-hidden="true">
         {review.number}
       </span>
-      <PinCrop pin={pin} src={src} version={version} />
+      {version ? <PinCrop pin={pin} src={src} version={version} /> : null}
       <div data-feedback-results="body">
         <p data-feedback-results="name">{title}</p>
         {review.reply ? (

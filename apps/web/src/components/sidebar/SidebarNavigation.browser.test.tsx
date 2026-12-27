@@ -67,6 +67,7 @@ it("keeps sidebar choices across routes and panels without re-indexing unchanged
     "/usage",
     "/pull-requests",
     "/issues",
+    "/workflows",
     "/draft/$draftId",
     "/$environmentId/$threadId",
   ].map((path) => createRoute({ getParentRoute: () => root, path }));
@@ -101,6 +102,7 @@ it("keeps sidebar choices across routes and panels without re-indexing unchanged
     ["Settings", "/settings/general", "Settings"],
     ["Source Control", "/pull-requests", "Source Control"],
     ["Issues", "/issues", "Source Control"],
+    ["Workflows", "/workflows", "Workflows"],
     ["Home", "/", "Home"],
   ] as const) {
     const button = rail.getByRole("button", { name: activeButton, exact: true });

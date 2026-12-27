@@ -676,5 +676,12 @@ export function usePullRequestHandoffs(input: HandoffOptions) {
     );
   };
 
-  return { handoff, setHandoff, startAsk, startHandoff, canCheckoutHere: prepareThread.isAllowed };
+  return {
+    handoff,
+    setHandoff,
+    startAsk,
+    startHandoff,
+    prepareThread,
+    canCheckoutHere: prepareThread.isAllowed,
+  };
 }

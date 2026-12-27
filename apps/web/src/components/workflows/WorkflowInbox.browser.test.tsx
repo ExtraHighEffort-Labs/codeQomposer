@@ -56,6 +56,7 @@ const state = vi.hoisted(() => ({
   /** Set when reading a run on its own fails other than with the server's answer. */
   lookupError: null as string | null,
   commands: [] as Array<unknown>,
+  recorded: null as string | null,
   fail: null as string | null,
   references: {} as Record<string, ReadonlyArray<unknown>>,
   // What the live subscription says once an answer lands.
@@ -109,12 +110,15 @@ vi.mock(import("../../state/query"), async (original) => ({
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (() => (value: { readonly input: unknown }) => {
+  useAtomCommand: (() => (value: { readonly input: { readonly choice: string } }) => {
     state.commands.push(value.input);
     if (state.fail === null) state.onAnswer?.();
     const result =
       state.fail === null
-        ? AsyncResult.success(undefined)
+        ? AsyncResult.success({
+            accepted: state.recorded === null,
+            choice: state.recorded ?? value.input.choice,
+          })
         : AsyncResult.failure(Cause.fail({ problem: state.fail }));
     return (state.reply ?? Promise.resolve()).then(() => result);
   }) as never,
@@ -164,8 +168,11 @@ vi.mock(import("./WorkflowRunFeed"), async (original) => ({
     context,
     referencesAfter,
   }: {
-    readonly node: { readonly run: { readonly title: string } };
-    readonly onDecide?: () => void;
+    readonly node: {
+      readonly run: { readonly title: string };
+      readonly questions: readonly WorkflowQuestion[];
+    };
+    readonly onDecide?: (question: WorkflowQuestion) => void;
     readonly context?: React.ReactNode;
     readonly referencesAfter?: React.ReactNode;
   }) => (
@@ -173,9 +180,11 @@ vi.mock(import("./WorkflowRunFeed"), async (original) => ({
       {context}
       <p>{`Run detail ${node.run.title}`}</p>
       {referencesAfter}
-      <button type="button" onClick={() => onDecide?.()}>
-        Go to decision
-      </button>
+      {node.questions.map((item) => (
+        <button key={item.name} type="button" onClick={() => onDecide?.(item)}>
+          Review {item.name}
+        </button>
+      ))}
     </div>
   )) as never,
 }));
@@ -197,6 +206,7 @@ function setup() {
   state.unlisted = {};
   state.lookupError = null;
   state.commands = [];
+  state.recorded = null;
   state.fail = null;
   state.references = {};
   state.onAnswer = null;
@@ -258,6 +268,55 @@ describe("WorkflowInbox", () => {
       { runId: "b", name: "triage", choice: "Intended" },
     ]);
   });
+
+  it.each(["needs-you", "all"] as const)(
+    "answers the exact question opened from a run under %s",
+    async (scope) => {
+      setup();
+      await using _ = await desktop();
+      const other = {
+        ...question("a", 2),
+        name: "owner",
+        request: { title: "Who should fix this?", choices: ["Web", "Server"] },
+      };
+      state.snapshot = {
+        workflows: [],
+        runs: [run("a", "#1 Crash")],
+        questions: [question("a", 1), other],
+      };
+      const close = vi.fn();
+      const inbox = (runOpen: boolean) => (
+        <WorkflowInbox
+          environmentId={environmentId}
+          scope={scope}
+          selectedRunId="a"
+          runOpen={runOpen}
+          onOpenRunDetail={vi.fn()}
+          onCloseRunDetail={close}
+          onOpenRun={vi.fn()}
+          shownTab={null}
+          onOpenReference={vi.fn()}
+          onCloseLinked={vi.fn()}
+          onOpenThread={vi.fn()}
+          onOpenDefinitions={vi.fn()}
+        />
+      );
+      await using screen = await render(inbox(true));
+      await screen.getByRole("button", { name: "Review owner" }).click();
+      expect(close).toHaveBeenCalledOnce();
+      await screen.rerender(inbox(false));
+      expect(document.querySelector("h3")?.textContent).toBe("Who should fix this?");
+      state.recorded = "Web";
+      await screen.getByRole("button", { name: /Server/ }).click();
+      expect(state.commands).toEqual([{ runId: "a", name: "owner", choice: "Server" }]);
+      await expect
+        .element(screen.getByText("Your reply arrived too late.", { exact: false }).first())
+        .toBeVisible();
+      expect(selectedRow()).toContain("Web");
+      expect(selectedRow()).not.toContain("Server");
+      expect(document.body.textContent).not.toContain("1 answered");
+    },
+  );
 
   it("moves with J on a non-Latin layout unless a shortcut is configured on the key", async () => {
     setup();

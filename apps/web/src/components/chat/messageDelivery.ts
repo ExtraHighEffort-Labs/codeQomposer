@@ -1,4 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import * as Equal from "effect/Equal";
 import {
   isTransportConnectionErrorMessage,
   thrownErrorMessage,
@@ -638,6 +639,8 @@ function sameContent(
   return (
     snapshot.draftText.trim() === text.trim() &&
     snapshot.replyTo?.contextId === other.replyTo?.contextId &&
+    Equal.equals(snapshot.knowledge, other.knowledge) &&
+    Equal.equals(snapshot.tickets, other.tickets) &&
     sameIds(snapshot.terminalContexts, other.terminalContexts, "id") &&
     sameIds(snapshot.previewAnnotations, other.previewAnnotations, "id") &&
     snapshot.previewAnnotations.every(

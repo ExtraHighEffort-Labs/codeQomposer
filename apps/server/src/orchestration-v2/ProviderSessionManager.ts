@@ -3,6 +3,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  hasKnowledgeMapping,
   isOrchestrationV2WorkActive,
   ModelSelection,
   type OrchestrationV2AppThread,
@@ -47,6 +48,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { normalizeModelMetricLabel } from "../observability/Attributes.ts";
 import {
   providerSessionsTotal,
@@ -57,6 +59,7 @@ import {
 import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -75,6 +78,8 @@ import {
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import { ticketAccess } from "../mcp/ticketAccess.ts";
+import { TicketStore } from "../workflows/TicketStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import {
@@ -274,6 +279,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly expectedDriver?: ProviderDriverKind;
+    readonly ticketLead?: boolean;
     readonly initialTurnAllowsPromptSuggestions?: boolean;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
@@ -541,6 +547,7 @@ export const layerWithOptions = (
       const fileSystem = yield* FileSystem.FileSystem;
       const prepareTextCache = yield* DocumentText.makeAttachmentTextPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+      const tickets = yield* Effect.serviceOption(TicketStore);
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -646,6 +653,7 @@ export const layerWithOptions = (
             return {
               mcpProject: undefined,
               mcpGatewayEnabled: false,
+              knowledge: false,
               browser: true,
               device: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
@@ -657,6 +665,7 @@ export const layerWithOptions = (
             const thread = yield* projectionStore.getThread(threadId);
             const mcp = {
               mcpProject: mcpProjectFor(settings, thread),
+              knowledge: hasKnowledgeMapping(settings, thread.projectId),
               mcpGatewayEnabled: settings.mcpGatewayEnabled,
               tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
             };
@@ -716,6 +725,7 @@ export const layerWithOptions = (
                   browser: false,
                   device: false,
                   mcpProject: undefined,
+                  knowledge: false,
                   mcpGatewayEnabled: settingsRead?.mcpGatewayEnabled ?? false,
                   tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
                 };
@@ -858,9 +868,42 @@ export const layerWithOptions = (
           });
         },
       );
+      const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+      const serverEnvironment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+      const designToolsSupported = Effect.fn("ProviderSessionManagerV2.designToolsSupported")(
+        function* (instanceId: ProviderInstanceId) {
+          if (Option.isNone(providerRegistry) || Option.isNone(serverEnvironment)) return false;
+          const providers = yield* providerRegistry.value.getProviders;
+          const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+          // A running session keeps its tools, so one opened before the provider's check finishes
+          // must have them. The pill and each Design turn check `available`.
+          if (provider?.design === undefined) return false;
+          const { capabilities } = yield* serverEnvironment.value.getDescriptor;
+          return capabilities.designMode === true;
+        },
+      );
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
-      const gatewayHooks = (threadId: ThreadId, fingerprint: string | undefined) => {
+      const gatewayHooks = (
+        credential: McpProviderSessionConfig,
+        fingerprint: string | undefined,
+      ) => {
         if (Option.isNone(mcpGateway)) return {};
+        const { threadId, providerSessionId } = credential;
+        const designMcpReadOnly = Effect.fn("ProviderSessionManagerV2.designMcpReadOnly")(
+          function* (server: string, tool: string) {
+            if (Option.isNone(serverSettings)) return false;
+            const session = yield* mcpSessions.read(threadId);
+            if (session?.providerSessionId !== providerSessionId) return false;
+            const verified = yield* mcpGateway.value
+              .designMcpReadOnly(session, server, tool)
+              .pipe(
+                Effect.provideService(McpSessionRegistry.McpSessionRegistry, mcpSessionRegistry),
+                Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+                Effect.provideService(ServerSettings.ServerSettingsService, serverSettings.value),
+              );
+            return verified && (yield* mcpSessions.read(threadId)) === session;
+          },
+        );
         const refreshGatewayTools = Effect.fn("ProviderSessionManagerV2.refreshGatewayTools")(
           function* (
             thread: OrchestrationV2AppThread,
@@ -878,7 +921,7 @@ export const layerWithOptions = (
             const updated = {
               ...session,
               mcpProject: mcpProjectFor(settings, thread),
-              ...gatewayHooks(threadId, configured.fingerprint),
+              ...gatewayHooks(session, configured.fingerprint),
               tools: yield* routeThroughGateway(session, tools, settings.mcpGatewayEnabled),
             };
             yield* mcpSessions.set(updated);
@@ -887,6 +930,9 @@ export const layerWithOptions = (
           (effect) => mcpPrepareLock.withLock(threadId, effect),
         );
         return {
+          designMcpReadOnly,
+          designMcpRouteId: (server: string) =>
+            mcpGateway.value.designMcpRouteId(threadId, providerSessionId, server),
           gatewaySignInRequired: (server: string) =>
             mcpGateway.value.signInRequired(threadId, server),
           refreshGatewayTools,
@@ -906,6 +952,7 @@ export const layerWithOptions = (
               mcpGatewayEnabled,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
+              knowledge,
               tools: configured,
             } = yield* agentAccessSettings(threadId);
             // Switching the gateway on must route even an unchanged server list.
@@ -919,6 +966,7 @@ export const layerWithOptions = (
             ]);
             if (browserToolsAvailable) capabilities.add("preview");
             if (deviceToolsAvailable) capabilities.add("device");
+            if (knowledge) capabilities.add("knowledge");
             const backgroundWait = yield* registry.get(providerInstanceId).pipe(
               Effect.flatMap((adapter) => adapter.getCapabilities()),
               Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
@@ -927,10 +975,28 @@ export const layerWithOptions = (
             if (Option.getOrElse(backgroundWait, () => false)) {
               capabilities.add("background-wait");
             }
+            const designTools = yield* designToolsSupported(providerInstanceId);
+            if (designTools) capabilities.add("design");
             const subagent = yield* projectionStore.getThread(threadId).pipe(
               Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
               Effect.orElseSucceed(() => false),
             );
+            if (Option.isSome(tickets)) {
+              const role = yield* ticketAccess(
+                projectionStore,
+                tickets.value,
+                threadId,
+                providerInstanceId,
+                true,
+              );
+              if (role === "tickets" && !subagent) capabilities.add("tickets");
+              if (
+                subagent &&
+                (role === "ticket-child" || (role === "design-child" && designTools))
+              ) {
+                capabilities.add("ticket-child");
+              }
+            }
             const existing = yield* mcpSessions.read(threadId);
             if (existing !== undefined) {
               // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -952,9 +1018,15 @@ export const layerWithOptions = (
                 resolved.thread.providerInstanceId === providerInstanceId &&
                 resolved.capabilities.has("preview") === browserToolsAvailable &&
                 resolved.capabilities.has("device") === deviceToolsAvailable &&
+                resolved.capabilities.has("knowledge") === knowledge &&
+                resolved.capabilities.has("tickets") === capabilities.has("tickets") &&
+                resolved.capabilities.has("ticket-child") === capabilities.has("ticket-child") &&
                 // A failed capability read cannot tell that the live credential is wrong.
                 (Option.isNone(backgroundWait) ||
                   resolved.capabilities.has("background-wait") === backgroundWait.value) &&
+                // Losing Design needs no new credential, which would restart the provider: a
+                // Design turn checks the provider itself.
+                (!designTools || resolved.capabilities.has("design")) &&
                 // A credential issued while the lineage read failed is replaced once it works.
                 (resolved.thread.subagent === true) === subagent
               ) {
@@ -966,7 +1038,7 @@ export const layerWithOptions = (
                   yield* mcpSessions.set({
                     ...existing,
                     mcpProject,
-                    ...gatewayHooks(threadId, routedFingerprint),
+                    ...gatewayHooks(existing, routedFingerprint),
                     tools: yield* routeThroughGateway(existing, tools, mcpGatewayEnabled),
                   });
                 }).pipe(
@@ -1001,7 +1073,7 @@ export const layerWithOptions = (
               ...credential.config,
               subagent,
               mcpProject,
-              ...gatewayHooks(threadId, routedFingerprint),
+              ...gatewayHooks(credential.config, routedFingerprint),
               tools: yield* routeThroughGateway(credential.config, tools, mcpGatewayEnabled),
               hasPendingWake: Effect.gen(function* () {
                 const { subagents } = yield* projectionStore.getThreadRecords(
@@ -3850,6 +3922,23 @@ export const layerWithOptions = (
                 }
                 // A session that is kept waits this once, then has a new connection.
                 existing?.internetAddressByThread.set(input.threadId, dead ? now : last);
+              }
+              // Providers cache the tool list at launch. Reattach only the promoted thread so
+              // prepareMcpSession can reauthorize it and rotate the credential before resume.
+              if (
+                input.ticketLead &&
+                existing?.attachedThreadIds.has(input.threadId) &&
+                !(yield* mcpSessions.read(input.threadId))?.capabilities?.has("tickets")
+              ) {
+                yield* dropIdleConnection(existing, input.threadId);
+                existing = (yield* Ref.get(sessions)).get(key);
+                if (existing?.attachedThreadIds.has(input.threadId)) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: target.instanceId,
+                    providerSessionId: target.providerSessionId,
+                    cause: "Retry Swarm after the session's background work finishes.",
+                  });
+                }
               }
               // An exclusive runtime can capture its launch directory for later native restarts.
               // Shared sessions may legitimately serve threads in different directories.

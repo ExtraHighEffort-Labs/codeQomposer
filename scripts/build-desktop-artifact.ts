@@ -1,7 +1,17 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import -- Node's typed junction API avoids Windows symlink privileges while keeping the probe isolated.
 
-import { isMyHarnessVersion, myHarnessPreview } from "@t3tools/shared/releaseResource";
+import {
+  hasDesktopUpdateFeed,
+  codeQomposer,
+  isCodeQomposerRelease,
+} from "@t3tools/shared/releaseResource";
+import { DESKTOP_UPDATE_FEED_URL } from "@t3tools/shared/cliRelease";
+import {
+  isUpdatePublicKey,
+  MOCK_UPDATE_BUILD_MARK,
+  trustedUpdateKeys,
+} from "@t3tools/shared/updateManifest";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
@@ -42,7 +52,7 @@ import {
   findInlinedExternalPackages,
   selectCliRuntimeExternalDependencies,
 } from "./lib/cli-external-packages.ts";
-import { loadRepoEnv } from "./lib/public-config.ts";
+import { BUILD_MARKER_FILE, loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import {
@@ -50,7 +60,6 @@ import {
   StageLockfilePinError,
   verifyStageInstallVersions,
 } from "./lib/stage-lockfile-pins.ts";
-import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -197,6 +206,7 @@ interface BuildCliInput {
   readonly verbose: Option.Option<boolean>;
   readonly mockUpdates: Option.Option<boolean>;
   readonly mockUpdateServerPort: Option.Option<number>;
+  readonly mockUpdateKey: Option.Option<string>;
   readonly wslRuntime: Option.Option<string>;
 }
 
@@ -297,7 +307,16 @@ export class UnbrandedDesktopBuildError extends Schema.TaggedError<UnbrandedDesk
   { version: Schema.String },
 ) {
   override get message(): string {
-    return `Version '${this.version}' would build an app with T3 Code's identity and data folder. Pass --build-version X.Y.Z-myharness-a to build codeQomposer.`;
+    return `Version '${this.version}' cannot be packaged. Pass a stable --build-version such as 0.1.0.`;
+  }
+}
+
+export class DesktopBundleIdentityError extends Schema.TaggedError<DesktopBundleIdentityError>()(
+  "DesktopBundleIdentityError",
+  { marker: Schema.String, version: Schema.String },
+) {
+  override get message(): string {
+    return `Expected a codeQomposer ${this.version} bundle at ${this.marker}. Rebuild without --skip-build.`;
   }
 }
 
@@ -338,6 +357,31 @@ export class InvalidMockUpdateServerPortError extends Schema.TaggedError<Invalid
       inputLength: configuredPort.length,
       cause,
     });
+  }
+}
+
+export class MockUpdateKeyError extends Schema.TaggedError<MockUpdateKeyError>()(
+  "MockUpdateKeyError",
+  { reason: Schema.Literals(["release-build", "missing", "invalid"]) },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "release-build":
+        return "A development update key was given without --mock-updates. A release build trusts only the keys in packages/shared/src/updateManifest.ts.";
+      case "missing":
+        return "--mock-updates needs --mock-update-key with the public key from `node scripts/update-signing.ts public-key --mock-key-file <file>`.";
+      case "invalid":
+        return "--mock-update-key is not an Ed25519 public key from `node scripts/update-signing.ts public-key --mock-key-file <file>`.";
+    }
+  }
+}
+
+export class TrustedUpdateKeysError extends Schema.TaggedError<TrustedUpdateKeysError>()(
+  "TrustedUpdateKeysError",
+  {},
+) {
+  override get message(): string {
+    return "trustedUpdateKeys (packages/shared/src/updateManifest.ts) must hold different Ed25519 public keys from `node scripts/update-signing.ts public-key`.";
   }
 }
 
@@ -991,7 +1035,13 @@ interface ResolvedBuildOptions {
   readonly verbose: boolean;
   readonly mockUpdates: boolean;
   readonly mockUpdateServerPort: number | undefined;
+  readonly mockUpdateKey: string | undefined;
   readonly wslRuntime: string | undefined;
+}
+
+interface MockUpdateMetadata {
+  readonly publicKey: string;
+  readonly url: string;
 }
 
 interface StagePackageJson {
@@ -1000,6 +1050,7 @@ interface StagePackageJson {
   readonly buildVersion: string;
   readonly t3codeCommitHash: string;
   readonly t3codeWebAuthn?: MacWebAuthnEntitlements;
+  readonly codeQomposerMockUpdates?: MockUpdateMetadata;
   readonly private: true;
   readonly packageManager: string;
   readonly description: string;
@@ -1829,6 +1880,7 @@ const BuildEnvConfig = Config.all({
   verbose: Config.Boolean("T3CODE_DESKTOP_VERBOSE").pipe(Config.withDefault(false)),
   mockUpdates: Config.Boolean("T3CODE_DESKTOP_MOCK_UPDATES").pipe(Config.withDefault(false)),
   mockUpdateServerPort: Config.String("T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT").pipe(Config.option),
+  mockUpdateKey: Config.String("T3CODE_DESKTOP_MOCK_UPDATE_KEY").pipe(Config.option),
   wslRuntime: Config.String("T3CODE_DESKTOP_WSL_RUNTIME").pipe(Config.option),
 });
 
@@ -1920,6 +1972,9 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
           ),
         ));
 
+  const mockUpdateKey =
+    Option.getOrUndefined(input.mockUpdateKey) ?? Option.getOrUndefined(env.mockUpdateKey);
+
   const wslRuntime =
     Option.getOrUndefined(input.wslRuntime) ?? Option.getOrUndefined(env.wslRuntime);
 
@@ -1935,6 +1990,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     verbose,
     mockUpdates,
     mockUpdateServerPort,
+    mockUpdateKey,
     wslRuntime,
   } satisfies ResolvedBuildOptions;
 });
@@ -2040,7 +2096,8 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
             shell: spawnCommand.shell,
             env: {
               APP_VERSION: appVersion,
-              VITE_MYHARNESS_BUILD_COMMIT: commitHash,
+              CODEQOMPOSER_BUILD: "1",
+              VITE_CODEQOMPOSER_BUILD_COMMIT: commitHash,
             },
             extendEnv: true,
           }),
@@ -2933,22 +2990,23 @@ export function resolveDesktopUpdateChannel(version: string): "latest" | "nightl
 }
 
 export function isDesktopPreviewVersion(version: string): boolean {
-  return (
-    isMyHarnessVersion(version) || /-pr\./.test(version) || /-preview\.\d{8}\.\d+$/.test(version)
-  );
+  return /-pr\./.test(version) || /-preview\.\d{8}\.\d+$/.test(version);
 }
 
-export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
-  if (isMyHarnessVersion(version)) return "myharness";
+export function resolveDesktopWebAssetBrand(version: string, branded = false): WebAssetBrand {
+  if (branded) return "codeqomposer";
   return resolveWebAssetBrandForChannel(resolveDesktopUpdateChannel(version));
 }
 
-export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIconAssets {
-  if (isMyHarnessVersion(version)) {
+export function resolveDesktopBuildIconAssets(
+  version: string,
+  branded = false,
+): DesktopBuildIconAssets {
+  if (branded) {
     return {
-      macIconPng: BRAND_ASSET_PATHS.myHarnessDesktopIconPng,
-      linuxIconPng: BRAND_ASSET_PATHS.myHarnessDesktopIconPng,
-      windowsIconIco: BRAND_ASSET_PATHS.myHarnessWindowsIconIco,
+      macIconPng: BRAND_ASSET_PATHS.codeQomposerDesktopIconPng,
+      linuxIconPng: BRAND_ASSET_PATHS.codeQomposerDesktopIconPng,
+      windowsIconIco: BRAND_ASSET_PATHS.codeQomposerWindowsIconIco,
     };
   }
   if (resolveDesktopUpdateChannel(version) === "nightly") {
@@ -2970,6 +3028,24 @@ export function resolveMockUpdateServerUrl(mockUpdateServerPort: number | undefi
   return `http://localhost:${mockUpdateServerPort ?? 3000}`;
 }
 
+/**
+ * What a test build trusts instead of the release keys. It travels in the packaged package.json
+ * rather than the bundle, so a release packaged with --skip-build cannot pick up a development key.
+ */
+export const resolveMockUpdateMetadata = Effect.fn("resolveMockUpdateMetadata")(function* (
+  build: Parameters<typeof hasDesktopUpdateFeed>[0],
+  options: Pick<ResolvedBuildOptions, "mockUpdates" | "mockUpdateServerPort" | "mockUpdateKey">,
+) {
+  const publicKey = options.mockUpdateKey?.trim();
+  if (!options.mockUpdates) {
+    return publicKey ? yield* new MockUpdateKeyError({ reason: "release-build" }) : undefined;
+  }
+  if (!hasDesktopUpdateFeed(build)) return undefined;
+  if (!publicKey) return yield* new MockUpdateKeyError({ reason: "missing" });
+  if (!isUpdatePublicKey(publicKey)) return yield* new MockUpdateKeyError({ reason: "invalid" });
+  return { publicKey, url: resolveMockUpdateServerUrl(options.mockUpdateServerPort) };
+});
+
 // electron-builder reads user-agent syntax (pnpm/version), not packageManager syntax (pnpm@version).
 export function resolvePackageManagerUserAgent(packageManager: string): string {
   const trimmed = packageManager.trim();
@@ -2981,8 +3057,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
   return `${trimmed.slice(0, versionSeparator)}/${trimmed.slice(versionSeparator + 1)}`;
 }
 
-export function resolveDesktopProductName(version: string): string {
-  if (isMyHarnessVersion(version)) return myHarnessPreview.name;
+export function resolveDesktopProductName(version: string, branded = false): string {
+  if (branded) return codeQomposer.name;
   return resolveDesktopUpdateChannel(version) === "nightly"
     ? "codeQomposer (Nightly)"
     : (desktopPackageJson.productName ?? "codeQomposer");
@@ -3004,11 +3080,17 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
   officeUnpack: readonly string[] = [],
+  distribution: { readonly branded: boolean; readonly updateKeys?: ReadonlyArray<string> } = {
+    branded: false,
+  },
 ) {
-  const preview = isMyHarnessVersion(version);
+  const { branded, updateKeys = trustedUpdateKeys } = distribution;
+  if (branded && !isCodeQomposerRelease(version)) {
+    return yield* new UnbrandedDesktopBuildError({ version });
+  }
   const buildConfig: Record<string, unknown> = {
-    // The portable preview runs without the optional prewarmed cache to fit the Windows loose-file budget.
-    ...(preview
+    // The Windows distribution runs without the optional prewarmed cache to fit the Windows loose-file budget.
+    ...(branded
       ? {}
       : {
           afterPack: (yield* Path.Path).join(
@@ -3016,9 +3098,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
             "scripts/prepare-server-compile-cache.cjs",
           ),
         }),
-    appId: preview ? myHarnessPreview.appId : DESKTOP_APP_ID,
-    productName: resolveDesktopProductName(version),
-    artifactName: preview
+    appId: branded ? codeQomposer.appId : DESKTOP_APP_ID,
+    productName: resolveDesktopProductName(version, branded),
+    artifactName: branded
       ? target === "nsis"
         ? "codeQomposer-Setup-${version}-${arch}.${ext}"
         : "codeQomposer-${version}-${arch}.${ext}"
@@ -3066,7 +3148,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
-  if (!isDesktopPreviewVersion(version)) {
+  if (!branded && !isDesktopPreviewVersion(version)) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
@@ -3078,6 +3160,23 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         },
       ];
     }
+  } else if (
+    hasDesktopUpdateFeed({ branded, version, platform, target, arch }) &&
+    (mockUpdates || updateKeys.length > 0)
+  ) {
+    if (!updateKeys.every(isUpdatePublicKey) || new Set(updateKeys).size !== updateKeys.length) {
+      return yield* new TrustedUpdateKeysError();
+    }
+    buildConfig.publish = [
+      {
+        provider: "generic",
+        url: mockUpdates
+          ? resolveMockUpdateServerUrl(mockUpdateServerPort)
+          : DESKTOP_UPDATE_FEED_URL,
+        channel: "latest",
+        useMultipleRangeRequest: false,
+      },
+    ];
   }
 
   if (platform === "mac") {
@@ -3123,7 +3222,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       protocols: [
         {
           name: "codeQomposer",
-          schemes: ["myharness", "t3code", "t3code-dev"],
+          schemes: branded ? ["codeqomposer"] : ["t3code", "t3code-dev"],
         },
         {
           name: "Web site URL",
@@ -3144,7 +3243,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac" && target === "dmg") {
     buildConfig.dmg = {
       // Finder caches DMG backgrounds by volume name; give each installer its own.
-      title: `${resolveDesktopProductName(version)} ${version} Installer`,
+      title: `${resolveDesktopProductName(version, branded)} ${version} Installer`,
       background: `dmg/dmg-background-${updateChannel}.png`,
       window: {
         width: 640,
@@ -3176,7 +3275,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       protocols: [
         {
           name: "codeQomposer",
-          schemes: ["myharness", "t3code", "t3code-dev"],
+          schemes: branded ? ["codeqomposer"] : ["t3code", "t3code-dev"],
         },
       ],
       desktop: {
@@ -3219,16 +3318,18 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "win") {
     buildConfig.npmRebuild = false;
     buildConfig.nsis = {
-      differentialPackage: !preview,
-      ...(preview
+      differentialPackage: !branded,
+      ...(branded
         ? {
             oneClick: true,
             perMachine: false,
             allowElevation: false,
+            // electron-updater runs this helper when Windows refuses the installer.
+            packElevateHelper: false,
             runAfterFinish: false,
-            shortcutName: myHarnessPreview.displayName,
+            shortcutName: codeQomposer.displayName,
             // electron-builder expands ${version}.
-            uninstallDisplayName: `${myHarnessPreview.displayName} \${version}`,
+            uninstallDisplayName: `${codeQomposer.displayName} \${version}`,
             createStartMenuShortcut: true,
             createDesktopShortcut: false,
             deleteAppDataOnUninstall: false,
@@ -3243,6 +3344,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       signExts: [".node", ".dll"],
       // Resource editing sets product icons even when code signing is disabled.
       signAndEditExecutable: true,
+      ...(branded && mockUpdates ? { legalTrademarks: MOCK_UPDATE_BUILD_MARK } : {}),
     };
     if (signed && (yield* HostProcess.Platform) === "win32") {
       winConfig.azureSignOptions = yield* AzureTrustedSigningOptionsConfig;
@@ -4081,12 +4183,15 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       }),
   });
 
-  const appVersion =
-    options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
-  if (!isMyHarnessVersion(appVersion)) {
-    return yield* new UnbrandedDesktopBuildError({ version: appVersion });
+  const appVersion = options.version;
+  if (!appVersion || !isCodeQomposerRelease(appVersion)) {
+    return yield* new UnbrandedDesktopBuildError({ version: appVersion ?? "(unspecified)" });
   }
-  const iconAssets = resolveDesktopBuildIconAssets(appVersion);
+  const mockUpdateMetadata = yield* resolveMockUpdateMetadata(
+    { ...options, branded: true, version: appVersion },
+    options,
+  );
+  const iconAssets = resolveDesktopBuildIconAssets(appVersion, true);
   const commitHash = yield* resolveGitCommitHash(repoRoot);
   const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
   const stageRoot = yield* mkdir({
@@ -4118,6 +4223,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         ...input,
         buildCommand: "vp run build:desktop",
       });
+    }
+  }
+
+  // Never pair a new installer identity with stale or unbranded bundles via --skip-build.
+  for (const dir of [distDirs.desktopDist, distDirs.serverDist, path.dirname(bundledClientEntry)]) {
+    const marker = path.join(dir, BUILD_MARKER_FILE);
+    if (!(yield* fs.exists(marker)) || (yield* fs.readFileString(marker)) !== appVersion) {
+      return yield* new DesktopBundleIdentityError({ marker, version: appVersion });
     }
   }
 
@@ -4176,7 +4289,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     });
   }
 
-  const webAssetBrand = resolveDesktopWebAssetBrand(appVersion);
+  const webAssetBrand = resolveDesktopWebAssetBrand(appVersion, true);
   yield* applyWebBrandAssets(webAssetBrand, "apps/server/dist/client");
   yield* Effect.log(`[desktop-artifact] Applied ${webAssetBrand} web client branding.`);
   yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
@@ -4321,18 +4434,18 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: isMyHarnessVersion(appVersion) ? myHarnessPreview.packageName : "t3code",
+    name: codeQomposer.packageName,
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,
     // Read by apps/desktop/src/preview/Passkeys.ts; must match the signed entitlements.
     ...(macWebAuthn ? { t3codeWebAuthn: macWebAuthn } : {}),
+    ...(mockUpdateMetadata ? { codeQomposerMockUpdates: mockUpdateMetadata } : {}),
     private: true,
     packageManager: rootPackageJson.packageManager,
     // electron-builder shows this on the Start menu shortcut and in the installer.
-    description: isMyHarnessVersion(appVersion)
-      ? "codeQomposer plans, runs and reviews coding work with the agent CLIs you already use."
-      : "codeQomposer is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+    description:
+      "codeQomposer plans, runs and reviews coding work with the agent CLIs you already use.",
     license: "MIT",
     homepage: "https://github.com/ExtraHighEffort-Labs/codeQomposer",
     author: "codeQomposer contributors",
@@ -4353,6 +4466,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
       options.platform === "mac" ? yield* macOfficeUnpackPatterns(repoRoot, stageAppDir) : [],
+      { branded: true },
     ),
     dependencies: stageDependencies,
     devDependencies: {
@@ -4521,7 +4635,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform === "win") {
     yield* validateWindowsPackagedPayload({
       stageDistDir,
-      appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
+      appExecutableName: `${resolveDesktopProductName(appVersion, true)}.exe`,
       targetArch: options.arch,
       appVersion,
       expectWslRuntime: bundlesWslRuntime({
@@ -4653,6 +4767,12 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   mockUpdateServerPort: Flag.Int("mock-update-server-port").pipe(
     Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))),
     Flag.withDescription("Mock update server port (env: T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT)."),
+    Flag.optional,
+  ),
+  mockUpdateKey: Flag.String("mock-update-key").pipe(
+    Flag.withDescription(
+      "Development public key a mock-updates build trusts (env: T3CODE_DESKTOP_MOCK_UPDATE_KEY).",
+    ),
     Flag.optional,
   ),
   wslRuntime: Flag.String("wsl-runtime").pipe(

@@ -1,6 +1,7 @@
 import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type PreviewAnnotationPayload,
+  type PreviewAnnotationRect,
   type PreviewAnnotationRegionTarget,
 } from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react";
@@ -10,15 +11,18 @@ import type { ComposerImageAttachment } from "~/composerDraftStore";
 import type { MessageResolver } from "~/i18n/messages";
 import { readFileAsDataUrl } from "~/lib/imageCompression";
 import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
+import { hasFramePins } from "~/lib/previewAnnotationNotes";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
 import type { CompareFeedback } from "./compareTypes";
 import type { FeedbackDraft } from "./feedbackTypes";
+import { PIN_INK, pinColor } from "./pinColors";
 import {
+  badgePoint,
   FEEDBACK_PIN_COLORS,
-  type FeedbackPaint,
   type FeedbackRefusal,
   feedbackRefusal,
   feedbackSizes,
+  isArea,
   pinRadius,
   planFeedback,
 } from "./prepareFeedback.logic";
@@ -49,30 +53,145 @@ const pinRing = (radius: number) => Math.max(2, Math.round(radius / 6));
 /** Half the side of a square that holds a whole pin, antialiased edge included. */
 const pinReach = (radius: number) => radius + pinRing(radius) + 2;
 
-function paint(ctx: CanvasRenderingContext2D, item: FeedbackPaint) {
-  if (item.kind === "mask") {
-    ctx.fillStyle = FEEDBACK_PIN_COLORS.mask;
-    ctx.fillRect(item.rect.x, item.rect.y, item.rect.width, item.rect.height);
-    return;
-  }
-  const ring = pinRing(item.radius);
+const frameRadius = (width: number, height: number) =>
+  Math.max(8, Math.min(24, Math.min(width, height) / 30));
+
+// Include the offset badge, its outline and the line back to the target.
+const frameReach = (radius: number) => Math.ceil(radius * 2.6) + 3;
+
+function paintFramePin(
+  ctx: CanvasRenderingContext2D,
+  { x, y }: PreviewAnnotationRect,
+  radius: number,
+  number: number | null,
+) {
+  const { width, height } = ctx.canvas;
+  const cx = Math.max(radius + 2, Math.min(width - radius - 2, x + radius));
+  const cy = Math.max(
+    radius + 2,
+    Math.min(height - radius - 2, y + (y > height / 2 ? -1 : 1) * radius * 1.6),
+  );
+  const cover = number === null;
   ctx.beginPath();
-  ctx.arc(item.x, item.y, item.radius + ring + 1, 0, Math.PI * 2);
+  ctx.moveTo(x, y);
+  ctx.lineTo(cx, cy);
+  ctx.lineWidth = cover ? 6 : 3;
+  ctx.lineCap = cover ? "round" : "butt";
+  ctx.strokeStyle = cover ? FEEDBACK_PIN_COLORS.mask : "#151719";
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fillStyle = cover ? FEEDBACK_PIN_COLORS.mask : "#ffd43b";
+  ctx.fill();
+  ctx.stroke();
+  if (cover) return;
+  ctx.font = `bold ${radius}px sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#151719";
+  ctx.fillText(String(number), cx, cy);
+}
+
+export function markUpFrame(
+  ctx: CanvasRenderingContext2D,
+  regions: readonly PreviewAnnotationRegionTarget[],
+  m: MessageResolver,
+): string {
+  const radius = frameRadius(ctx.canvas.width, ctx.canvas.height);
+  const under = copyUnderPins(ctx.canvas, regions, frameReach(radius), m);
+  for (const [index, { rect }] of regions.entries()) paintFramePin(ctx, rect, radius, index + 1);
+  return under;
+}
+
+function paintPin(
+  ctx: CanvasRenderingContext2D,
+  { x, y }: { readonly x: number; readonly y: number },
+  radius: number,
+  number: number,
+) {
+  const ring = pinRing(radius);
+  const label = String(number);
+  ctx.beginPath();
+  ctx.arc(x, y, radius + ring + 1, 0, Math.PI * 2);
   ctx.fillStyle = FEEDBACK_PIN_COLORS.edge;
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(item.x, item.y, item.radius + ring, 0, Math.PI * 2);
+  ctx.arc(x, y, radius + ring, 0, Math.PI * 2);
   ctx.fillStyle = FEEDBACK_PIN_COLORS.ring;
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(item.x, item.y, item.radius, 0, Math.PI * 2);
-  ctx.fillStyle = FEEDBACK_PIN_COLORS.fill;
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = pinColor(number);
   ctx.fill();
-  ctx.font = `800 ${Math.round(item.radius * (item.label.length > 1 ? 0.9 : 1.05))}px sans-serif`;
+  ctx.font = `800 ${Math.round(radius * (label.length > 1 ? 0.9 : 1.05))}px sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = FEEDBACK_PIN_COLORS.label;
-  ctx.fillText(item.label, item.x, item.y + 0.5);
+  ctx.fillStyle = PIN_INK;
+  ctx.fillText(label, x, y + 0.5);
+}
+
+const AREA_LINE = 2;
+const AREA_TINT = 0.15;
+
+/** A light tint with a two-tone outline, so the page stays readable and the edge shows on any color. */
+function paintArea(ctx: CanvasRenderingContext2D, rect: PreviewAnnotationRect, number: number) {
+  const color = pinColor(number);
+  const { x, y, width, height } = rect;
+  ctx.globalAlpha = AREA_TINT;
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, width, height);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = FEEDBACK_PIN_COLORS.edge;
+  ctx.lineWidth = AREA_LINE + 2;
+  ctx.strokeRect(x, y, width, height);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = AREA_LINE;
+  ctx.strokeRect(x, y, width, height);
+}
+
+/** The pixels a region is drawn on: its number, and its area with the outline. */
+function drawnOn(rect: PreviewAnnotationRect, reach: number, width: number, height: number) {
+  const { x, y } = badgePoint(rect, reach, width, height);
+  const badge = { x: x - reach, y: y - reach, width: reach * 2, height: reach * 2 };
+  if (!isArea(rect)) return [badge];
+  const edge = AREA_LINE;
+  return [
+    badge,
+    {
+      x: rect.x - edge,
+      y: rect.y - edge,
+      width: rect.width + edge * 2,
+      height: rect.height + edge * 2,
+    },
+  ];
+}
+
+/**
+ * Draws numbers and areas on a picture whose redacted boxes are transparent, then fills those
+ * boxes solid, so an area can never tint or outline them. Answers the pixels it drew on.
+ */
+function markUp(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  regions: readonly PreviewAnnotationRegionTarget[],
+  m: MessageResolver,
+): string {
+  const { width, height } = canvas;
+  const radius = pinRadius(width, height);
+  const reach = pinReach(radius);
+  const areas = regions.some(({ rect }) => isArea(rect));
+  const underAreas = areas ? copyUnderAreas(canvas, regions, reach, m) : null;
+  ctx.globalCompositeOperation = "source-atop";
+  for (const [index, { rect }] of regions.entries())
+    if (isArea(rect)) paintArea(ctx, rect, index + 1);
+  ctx.globalCompositeOperation = "destination-over";
+  ctx.fillStyle = FEEDBACK_PIN_COLORS.mask;
+  ctx.fillRect(0, 0, width, height);
+  ctx.globalCompositeOperation = "source-over";
+  const under = underAreas ?? copyUnderPins(canvas, regions, reach, m);
+  for (const [index, { rect }] of regions.entries())
+    paintPin(ctx, badgePoint(rect, reach, width, height), radius, index + 1);
+  return under;
 }
 
 async function decodeFrame(src: string, m: MessageResolver): Promise<HTMLImageElement> {
@@ -108,6 +227,31 @@ function copyUnderPins(
     return strip.toDataURL("image/png");
   } finally {
     releaseCanvasMemory(strip);
+  }
+}
+
+/** A picture of the same size holding only what the regions are drawn on. Redacted boxes stay clear. */
+function copyUnderAreas(
+  clean: HTMLCanvasElement,
+  regions: readonly PreviewAnnotationRegionTarget[],
+  reach: number,
+  m: MessageResolver,
+): string {
+  const kept = document.createElement("canvas");
+  try {
+    kept.width = clean.width;
+    kept.height = clean.height;
+    const ctx = kept.getContext("2d");
+    if (!ctx) throw refusalError("unsupported-image", m);
+    ctx.beginPath();
+    for (const { rect } of regions)
+      for (const box of drawnOn(rect, reach, clean.width, clean.height))
+        ctx.rect(box.x, box.y, box.width, box.height);
+    ctx.clip();
+    ctx.drawImage(clean, 0, 0);
+    return kept.toDataURL("image/png");
+  } finally {
+    releaseCanvasMemory(kept);
   }
 }
 
@@ -152,12 +296,12 @@ export async function prepareFeedback(draft: FeedbackDraft): Promise<CompareFeed
         canvas.height = plan.height;
         const ctx = canvas.getContext("2d");
         if (!ctx) throw refusalError("unsupported-image", m);
+        // Clear pixels come to mean redacted ones, so the page itself must have none.
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, plan.width, plan.height);
         ctx.drawImage(image, 0, 0, plan.width, plan.height);
-        // Masks are painted first so pin labels stay readable and nothing beneath them survives.
-        for (const item of plan.paints) if (item.kind === "mask") paint(ctx, item);
-        const reach = pinReach(pinRadius(plan.width, plan.height));
-        underPins = copyUnderPins(canvas, plan.regions, reach, m);
-        for (const item of plan.paints) if (item.kind === "pin") paint(ctx, item);
+        for (const { x, y, width, height } of plan.masks) ctx.clearRect(x, y, width, height);
+        underPins = markUp(canvas, ctx, plan.regions, m);
         dataUrl = canvas.toDataURL("image/png");
       } finally {
         releaseCanvasMemory(canvas);
@@ -165,6 +309,7 @@ export async function prepareFeedback(draft: FeedbackDraft): Promise<CompareFeed
       const annotation: PreviewAnnotationPayload = {
         id: draft.id,
         sourceVersionId: draft.versionId,
+        ...(draft.design ? { design: draft.design } : {}),
         pageUrl: plan.pageUrl,
         pageTitle: plan.pageTitle,
         createdAt,
@@ -211,8 +356,14 @@ export async function redrawFeedback(
     const drawn = before.screenshot;
     if (drawn && (drawn.width !== width || drawn.height !== height))
       throw refusalError("unsupported-image", m);
-    const radius = pinRadius(width, height);
-    const reach = pinReach(radius);
+    const areas = before.regions.some(({ rect }) => isArea(rect));
+    const frame = !areas && hasFramePins(before.comment);
+    const reach = frame
+      ? frameReach(frameRadius(width, height))
+      : pinReach(pinRadius(width, height));
+    // Without the page beneath an area, taking it off would mean hiding the page there.
+    if (areas && (strip?.naturalWidth !== width || strip.naturalHeight !== height))
+      throw refusalError("unsupported-image", m);
     const side = reach * 2;
     canvas.width = width;
     canvas.height = height;
@@ -221,20 +372,28 @@ export async function redrawFeedback(
     ctx.drawImage(image, 0, 0);
     const kept = new Set(after.regions.map(({ id }) => id));
     for (const [index, { id, rect }] of before.regions.entries()) {
-      if (strip) {
+      if (areas) {
+        for (const box of drawnOn(rect, reach, width, height))
+          ctx.clearRect(box.x, box.y, box.width, box.height);
+      } else if (strip) {
         const [left, top] = [rect.x - reach, rect.y - reach];
         ctx.clearRect(left, top, side, side);
         ctx.drawImage(strip, index * side, 0, side, side, left, top, side, side);
       } else if (!kept.has(id)) {
+        if (frame) {
+          paintFramePin(ctx, rect, frameRadius(width, height), null);
+          continue;
+        }
         ctx.beginPath();
         ctx.arc(rect.x, rect.y, reach, 0, Math.PI * 2);
         ctx.fillStyle = FEEDBACK_PIN_COLORS.mask;
         ctx.fill();
       }
     }
-    const underPins = strip && copyUnderPins(canvas, after.regions, reach, m);
-    for (const [index, { rect }] of after.regions.entries())
-      paint(ctx, { kind: "pin", x: rect.x, y: rect.y, radius, label: String(index + 1) });
+    if (areas && strip) ctx.drawImage(strip, 0, 0);
+    const underPins = frame
+      ? markUpFrame(ctx, after.regions, m)
+      : markUp(canvas, ctx, after.regions, m);
     const prepared = await withPicture(
       {
         ...after,
@@ -243,7 +402,7 @@ export async function redrawFeedback(
           width,
           height,
           cropRect: before.screenshot?.cropRect ?? { x: 0, y: 0, width, height },
-          ...(underPins && { underPins }),
+          ...(strip && { underPins }),
         },
       },
       m,

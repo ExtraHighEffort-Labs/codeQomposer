@@ -11,7 +11,16 @@ import {
 } from "@t3tools/contracts";
 import { errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
-import { isMyHarnessVersion } from "@t3tools/shared/releaseResource";
+import { displayedVersion, isCodeQomposerRelease } from "@t3tools/shared/releaseResource";
+import {
+  hashInstaller,
+  isUpdateSignatureError,
+  mockUpdateTrust,
+  releaseUpdateTrust,
+  trustedUpdateKeys,
+  verifyUpdateManifest,
+  type SignedUpdate,
+} from "@t3tools/shared/updateManifest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -24,6 +33,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -47,11 +57,16 @@ import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
+import { discardInstalledDownload, isThisInstallerKept, retainForRollback } from "./FirstLight.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  CLI_RELEASES_PAGE_URL,
+  DESKTOP_UPDATE_FEED_URL,
+  desktopUpdateChannelOf,
+} from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
@@ -79,6 +94,7 @@ const UPDATE_CHECK_WAIT = Duration.seconds(90);
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
+const RETAIN_INSTALLERS_TIMEOUT = Duration.minutes(1);
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
 
@@ -88,6 +104,14 @@ interface DesktopPreparedUpdateInstallResult extends DesktopUpdateActionResult {
 
 const AppUpdateYmlConfig = Schema.Record(Schema.String, Schema.String);
 type AppUpdateYmlConfig = typeof AppUpdateYmlConfig.Type;
+
+// Written by scripts/build-desktop-artifact.ts --mock-updates, never into a release build.
+const MockBuildMetadata = Schema.fromJsonString(
+  Schema.Struct({
+    codeQomposerMockUpdates: Schema.Struct({ publicKey: Schema.String, url: Schema.String }),
+  }),
+);
+const decodeMockBuildMetadata = Schema.decodeEffect(MockBuildMetadata);
 
 const UpdateInfo = Schema.Struct({
   version: Schema.String,
@@ -194,6 +218,24 @@ export class DesktopUpdateUnexpectedActionError extends Schema.TaggedError<Deskt
 ) {
   override get message(): string {
     return `Desktop update ${this.action} action failed unexpectedly.`;
+  }
+}
+
+export class DesktopUpdateDownloadChangedError extends Schema.TaggedError<DesktopUpdateDownloadChangedError>()(
+  "DesktopUpdateDownloadChangedError",
+  { version: Schema.String },
+) {
+  override get message(): string {
+    return `The downloaded update to ${displayedVersion(this.version)} no longer matches the signed release, so it was not installed. Try again to download a fresh copy.`;
+  }
+}
+
+export class DesktopUpdateRetentionError extends Schema.TaggedError<DesktopUpdateRetentionError>()(
+  "DesktopUpdateRetentionError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not keep the installers for Roll back.";
   }
 }
 
@@ -330,6 +372,11 @@ function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYm
   );
 }
 
+const isCodeQomposerFeed = (feed: AppUpdateYmlConfig) =>
+  feed.url === DESKTOP_UPDATE_FEED_URL ||
+  (feed.provider === "github" &&
+    `https://github.com/${feed.owner}/${feed.repo}/releases` === CLI_RELEASES_PAGE_URL);
+
 function createBaseUpdateState(
   channel: DesktopUpdateChannel,
   disabledReason: Option.Option<string>,
@@ -438,8 +485,10 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
-  // Any user can set the mock flag, so it never replaces an administrator's update source.
-  const mockUpdates = config.mockUpdates && policy.message === null;
+  const { isCodeQomposerBuild } = environment;
+  // Any user can set the mock flag, so it never replaces an administrator's update source. A
+  // codeQomposer build tests against a mock server only when it was built for one.
+  const mockUpdates = config.mockUpdates && policy.message === null && !isCodeQomposerBuild;
 
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
@@ -452,6 +501,7 @@ export const make = Effect.gen(function* () {
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   let previousInstallTarget: string | undefined;
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
+  const signedDownloadRef = yield* Ref.make(Option.none<SignedUpdate>());
   // The release a track switch's database check cleared. A build crosses to another track only
   // through such a switch, and never below that release: version order alone cannot tell whether
   // a Stable knows a Nightly's migrations.
@@ -499,7 +549,44 @@ export const make = Effect.gen(function* () {
           onSome: parseAppUpdateYml,
         }),
       ),
+      // Any other build would read this feed without checking its signature.
+      Effect.map((packaged) =>
+        Option.filter(packaged, (feed) => isCodeQomposerBuild || !isCodeQomposerFeed(feed)),
+      ),
     );
+
+  // Set only for a codeQomposer build that updates itself, which uses signed updates alone.
+  const carriesFeed =
+    isCodeQomposerBuild &&
+    isCodeQomposerRelease(environment.appVersion) &&
+    Option.isSome(appUpdateYmlConfig);
+  const mockBuild = carriesFeed
+    ? yield* fileSystem
+        .readFileString(environment.path.join(environment.appRoot, "package.json"))
+        .pipe(Effect.flatMap(decodeMockBuildMetadata), Effect.option)
+    : Option.none();
+  const updateTrust = Option.isSome(mockBuild)
+    ? mockUpdateTrust(mockBuild.value.codeQomposerMockUpdates)
+    : carriesFeed && trustedUpdateKeys.length > 0
+      ? releaseUpdateTrust(trustedUpdateKeys)
+      : undefined;
+
+  const rollbackUnavailable =
+    updateTrust !== undefined &&
+    !(yield* Effect.promise(() => isThisInstallerKept().catch(() => true)));
+
+  // What a person reads when an action fails. The log keeps the updater's own words.
+  const failureMessage = (action: "check" | "download" | "install", updaterMessage: string) => {
+    if (!isCodeQomposerBuild) return updaterMessage;
+    switch (action) {
+      case "check":
+        return "Could not check for updates. Check your connection and try again.";
+      case "download":
+        return "Could not download the update. Check your connection and free disk space, then try again.";
+      case "install":
+        return "Could not install the update. Try again, or download the release and install it by hand.";
+    }
+  };
 
   // electron-updater uses this marker to install .deb updates with dpkg.
   const isDebPackage =
@@ -544,7 +631,7 @@ export const make = Effect.gen(function* () {
         isDebPackage,
         manualInstall,
         disabledByEnv: config.disableAutoUpdate,
-        installerUpdates: isMyHarnessVersion(environment.appVersion),
+        installerUpdates: isCodeQomposerBuild && updateTrust === undefined,
         hasUpdateFeedConfig:
           Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
       }),
@@ -709,10 +796,17 @@ export const make = Effect.gen(function* () {
             yield* Ref.set(lastCheckFailedRef, true);
             const failedAt = yield* currentIsoTimestamp;
             yield* updateState((current) =>
-              // A failed check does not withdraw the offer an earlier check found.
-              current.status === "available" || current.status === "manual"
-                ? { ...current, checkedAt: failedAt }
-                : reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
+              // A failed check does not withdraw the offer an earlier check found, unless the feed
+              // now serves something unsigned.
+              isUpdateSignatureError(error.cause)
+                ? reduceDesktopUpdateStateOnCheckFailure(current, error.cause.message, failedAt)
+                : current.status === "available" || current.status === "manual"
+                  ? { ...current, checkedAt: failedAt }
+                  : reduceDesktopUpdateStateOnCheckFailure(
+                      current,
+                      failureMessage("check", error.message),
+                      failedAt,
+                    ),
             );
             yield* logUpdaterError(error.message, {
               errorTag: error._tag,
@@ -732,6 +826,10 @@ export const make = Effect.gen(function* () {
           Effect.ensuring(finishUpdateAction("check")),
         );
   });
+
+  // codeQomposer releases ship no blockmaps, so trying one would only log an error.
+  const disableDifferentialDownload =
+    updateTrust !== undefined || isArm64HostRunningIntelBuild(environment.runtimeInfo);
 
   const failDownload = Effect.fn("desktop.updates.failDownload")(function* (message: string) {
     yield* updateState((current) => reduceDesktopUpdateStateOnDownloadFailure(current, message));
@@ -825,19 +923,25 @@ export const make = Effect.gen(function* () {
         const checked = yield* runUpdaterCheck(
           offered.channel !== desktopUpdateChannelOf(environment.appVersion),
         ).pipe(
-          Effect.as(true),
+          Effect.as("checked" as const),
           // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
           Effect.catchTags({
             ElectronUpdaterCheckForUpdatesError: (error) =>
               logUpdaterWarning(error.message, {
                 errorTag: error._tag,
                 cause: describeUpdateErrorCause(error.cause),
-              }).pipe(Effect.as(false)),
+              }).pipe(
+                Effect.as(isUpdateSignatureError(error.cause) ? error.cause : ("failed" as const)),
+              ),
           }),
         );
+        if (isUpdateSignatureError(checked)) {
+          yield* failDownload(checked.message);
+          return { accepted: true, completed: false };
+        }
         // That earlier result can be older than the version a recovery must restore.
-        if (!checked && minimumVersion !== undefined) {
-          yield* failDownload(`Could not check for ${minimumVersion} again.`);
+        if (checked === "failed" && minimumVersion !== undefined) {
+          yield* failDownload(`Could not check for ${displayedVersion(minimumVersion)} again.`);
           return { accepted: true, completed: false };
         }
       }
@@ -848,7 +952,9 @@ export const make = Effect.gen(function* () {
           state.availableVersion === null ||
           compareSemverVersions(state.availableVersion, minimumVersion) < 0)
       ) {
-        yield* failDownload(`The update feed no longer offers ${minimumVersion}.`);
+        yield* failDownload(
+          `The update feed no longer offers ${displayedVersion(minimumVersion)}.`,
+        );
         return { accepted: true, completed: false };
       }
       if (state.status !== "available" || state.availableVersion === null) {
@@ -864,9 +970,7 @@ export const make = Effect.gen(function* () {
         return { accepted: false, completed: false };
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
-      yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
-      );
+      yield* electronUpdater.setDisableDifferentialDownload(disableDifferentialDownload);
       yield* logUpdaterInfo("downloading update");
       yield* electronUpdater.downloadUpdate;
       // A later launch can let electron-updater validate and reuse its completed cache entry.
@@ -878,7 +982,10 @@ export const make = Effect.gen(function* () {
           function* (error) {
             const cause = describeUpdateErrorCause(error.cause);
             yield* updateState((current) =>
-              reduceDesktopUpdateStateOnDownloadFailure(current, `${error.message} ${cause}`),
+              reduceDesktopUpdateStateOnDownloadFailure(
+                current,
+                failureMessage("download", `${error.message} ${cause}`),
+              ),
             );
             yield* logUpdaterError(error.message, {
               errorTag: error._tag,
@@ -901,7 +1008,10 @@ export const make = Effect.gen(function* () {
         const error = new DesktopUpdateUnexpectedActionError({ action: "download", cause });
         return Effect.gen(function* () {
           yield* updateState((current) =>
-            reduceDesktopUpdateStateOnDownloadFailure(current, error.message),
+            reduceDesktopUpdateStateOnDownloadFailure(
+              current,
+              failureMessage("download", error.message),
+            ),
           );
           yield* logUpdaterError(error.message, {
             errorTag: error._tag,
@@ -1025,6 +1135,10 @@ export const make = Effect.gen(function* () {
           onNone: () => ({}),
           onSome: (version) => ({ notAppliedVersion: version }),
         }),
+        ...(isCodeQomposerBuild && updateTrust === undefined
+          ? { installedByHand: true as const }
+          : {}),
+        ...(rollbackUnavailable ? { rollbackUnavailable: true as const } : {}),
       })),
     );
 
@@ -1075,6 +1189,44 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // Other processes can write to the update cache between the download and the install.
+  const checkSignedDownload = Effect.fn("desktop.updates.checkSignedDownload")(function* () {
+    if (updateTrust === undefined) return undefined;
+    const signed = Option.getOrUndefined(yield* Ref.get(signedDownloadRef));
+    const path = Option.getOrUndefined(yield* Ref.get(downloadedFileRef));
+    if (signed === undefined || path === undefined) {
+      return yield* new DesktopUpdateDownloadChangedError({ version: signed?.version ?? "" });
+    }
+    const hashed = yield* hashInstaller(path).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.option,
+    );
+    if (
+      Option.isSome(hashed) &&
+      hashed.value.sha512 === signed.sha512 &&
+      hashed.value.size === signed.size
+    ) {
+      return { path, sha256: hashed.value.sha256 };
+    }
+    // electron-updater reuses this run's download without hashing it again. Retrying needs it gone.
+    yield* fileSystem.remove(path, { force: true }).pipe(Effect.ignore);
+    return yield* new DesktopUpdateDownloadChangedError({ version: signed.version });
+  });
+
+  const retainInstallers = (download: { readonly path: string; readonly sha256: string }) =>
+    Effect.tryPromise({
+      try: () => retainForRollback(download.path, download.sha256),
+      catch: (cause) => new DesktopUpdateRetentionError({ cause }),
+    }).pipe(
+      Effect.timeout(RETAIN_INSTALLERS_TIMEOUT),
+      Effect.catch((error) =>
+        logUpdaterWarning("Could not keep the installers for Roll back.", {
+          errorTag: error._tag,
+          cause: describeUpdateErrorCause(error),
+        }),
+      ),
+    );
+
   let preparingInstall: { error: Option.Option<unknown> } | undefined;
   const installDownloadedUpdate = (expectedVersion?: string) =>
     Effect.scoped(
@@ -1117,6 +1269,8 @@ export const make = Effect.gen(function* () {
         yield* Ref.set(installRunningBackendsRef, []);
 
         return yield* Effect.gen(function* () {
+          const signedDownload = yield* checkSignedDownload();
+          if (signedDownload !== undefined) yield* retainInstallers(signedDownload);
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
           const state = yield* Ref.get(updateStateRef);
@@ -1162,6 +1316,7 @@ export const make = Effect.gen(function* () {
             yield* handleUpdaterError(preparation.error.value);
             return { accepted: true, completed: false, failed: true };
           }
+          yield* checkSignedDownload();
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,
@@ -1169,9 +1324,16 @@ export const make = Effect.gen(function* () {
           return { accepted: true, completed: false, failed: false };
         }).pipe(
           Effect.catchTags({
-            ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
+            DesktopUpdateDownloadChangedError: Effect.fn("desktop.updates.handleDownloadChanged")(
               function* (error) {
                 yield* recoverFailedInstall(error.message);
+                yield* logUpdaterError(error.message, { errorTag: error._tag });
+                return { accepted: true, completed: false, failed: true };
+              },
+            ),
+            ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
+              function* (error) {
+                yield* recoverFailedInstall(failureMessage("install", error.message));
                 yield* logUpdaterError(error.message, {
                   errorTag: error._tag,
                   cause: describeUpdateErrorCause(error.cause),
@@ -1190,7 +1352,7 @@ export const make = Effect.gen(function* () {
                 return yield* Effect.failCause(cause);
               }
               const error = new DesktopUpdateUnexpectedActionError({ action: "install", cause });
-              yield* recoverFailedInstall(error.message);
+              yield* recoverFailedInstall(failureMessage("install", error.message));
               yield* logUpdaterError(error.message, {
                 errorTag: error._tag,
                 cause: describeUpdateErrorCause(error.cause),
@@ -1447,7 +1609,7 @@ export const make = Effect.gen(function* () {
       cause,
     });
     if (Option.isSome(activeAction) && activeAction.value === "install") {
-      yield* recoverFailedInstall(error.message);
+      yield* recoverFailedInstall(failureMessage("install", error.message));
       yield* logUpdaterError(error.message, {
         errorTag: error._tag,
         cause: describeUpdateErrorCause(error.cause),
@@ -1461,7 +1623,7 @@ export const make = Effect.gen(function* () {
       yield* updateState(({ trackMismatch: _trackMismatch, ...current }) => ({
         ...current,
         status: "error",
-        message: error.message,
+        message: failureMessage("check", error.message),
         checkedAt,
         downloadPercent: null,
         errorContext: current.errorContext,
@@ -1550,6 +1712,11 @@ export const make = Effect.gen(function* () {
             }
             return;
           }
+          if (updateTrust !== undefined) {
+            const signed = verifyUpdateManifest(raw, updateTrust);
+            if (Result.isFailure(signed)) return yield* failDownload(signed.failure.message);
+            yield* Ref.set(signedDownloadRef, Option.some(signed.success));
+          }
           yield* Ref.set(downloadedFileRef, Option.fromNullishOr(info.downloadedFile));
           yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, info.version));
           yield* logUpdaterInfo("update downloaded", { version: info.version });
@@ -1631,7 +1798,10 @@ export const make = Effect.gen(function* () {
         } as ElectronUpdater.ElectronUpdaterFeedUrl);
       }
 
-      const settings = yield* desktopSettings.get;
+      // An older profile can hold a saved Nightly track, which codeQomposer does not have.
+      const updateChannel = isCodeQomposerBuild
+        ? ("latest" as const)
+        : (yield* desktopSettings.get).updateChannel;
       const disabledReason = yield* resolveDisabledReason;
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
       yield* Ref.set(
@@ -1640,8 +1810,8 @@ export const make = Effect.gen(function* () {
       );
       yield* setState(
         yield* baseUpdateState(
-          settings.updateChannel,
-          Option.orElse(disabledReason, () => channelBlockedReason(settings.updateChannel)),
+          updateChannel,
+          Option.orElse(disabledReason, () => channelBlockedReason(updateChannel)),
         ),
       );
       if (Option.isSome(disabledReason)) {
@@ -1657,14 +1827,23 @@ export const make = Effect.gen(function* () {
         yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
         return;
       }
+      if (updateTrust !== undefined) {
+        yield* electronUpdater.setUpdateVerifier((manifest) =>
+          verifyUpdateManifest(manifest, updateTrust).pipe(
+            Result.map(({ version }) => compareSemverVersions(version, environment.appVersion) > 0),
+          ),
+        );
+        const cacheDirName = Option.getOrUndefined(appUpdateYmlConfig)?.updaterCacheDirName;
+        if (cacheDirName !== undefined) {
+          yield* Effect.promise(() => discardInstalledDownload(cacheDirName).catch(() => {}));
+        }
+      }
       yield* Ref.set(updaterConfiguredRef, true);
 
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);
-      yield* applyAutoUpdaterChannel(settings.updateChannel);
-      yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
-      );
+      yield* applyAutoUpdaterChannel(updateChannel);
+      yield* electronUpdater.setDisableDifferentialDownload(disableDifferentialDownload);
 
       if (isArm64HostRunningIntelBuild(environment.runtimeInfo)) {
         yield* logUpdaterInfo(
@@ -1705,6 +1884,12 @@ export const make = Effect.gen(function* () {
       options?: { readonly minimumVersion?: string | undefined },
     ) {
       yield* Effect.annotateCurrentSpan({ channel: nextChannel });
+      if (isCodeQomposerBuild && nextChannel === "nightly") {
+        return yield* new DesktopUpdateChannelManagedError({
+          channel: nextChannel,
+          policyMessage: "codeQomposer has a single update track.",
+        });
+      }
       if (Option.isSome(channelBlockedReason(nextChannel))) {
         return yield* new DesktopUpdateChannelManagedError({
           channel: nextChannel,

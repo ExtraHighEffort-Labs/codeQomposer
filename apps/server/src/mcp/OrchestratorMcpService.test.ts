@@ -2962,6 +2962,77 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       ),
   );
 
+  it.effect("only a ticket lead can bind a child and replay it across provider sessions", () => {
+    const driver = ProviderDriverKind.make("codex");
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-lead"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: parentThreadId,
+        projectId,
+        title: "Lead",
+        modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        initialMessage: { messageId: MessageId.make("first"), text: "Plan", attachments: [] },
+      });
+      const lead: McpInvocationScope = {
+        ...scope,
+        capabilities: new Set(["orchestration", "tickets"]),
+      };
+      const input = { task: "T-1", mode: "async", clientRequestId: "first" } as const;
+      const ticket = { ticketId: "T-1", mode: "code" } as const;
+      const denied = yield* service.delegateTask(scope, input, { ticket }).pipe(Effect.flip);
+      assert.equal(denied.code, "capability_denied");
+      const remote = { environmentId: EnvironmentId.make("environment:other") };
+      const external = yield* service
+        .delegateTask(lead, { ...input, target: remote }, { ticket })
+        .pipe(Effect.flip);
+      assert.equal(external.code, "invalid_request");
+      const elevated = yield* service
+        .delegateTask(lead, { ...input, runtimeMode: "full-access" }, { ticket })
+        .pipe(Effect.flip);
+      assert.equal(elevated.code, "runtime_mode_escalation_denied");
+      const untrusted = { ...input, ticket };
+      const ordinary = yield* service.delegateTask(lead, untrusted);
+      const normalChild = yield* orchestrator.getThreadProjection(ordinary.childThreadId!);
+      assert.isUndefined(normalChild.thread.lineage.ticket);
+      const assigned = yield* service.delegateTask(lead, input, { ticket });
+      assert.notEqual(ordinary.childThreadId, assigned.childThreadId);
+      const child = yield* orchestrator.getThreadProjection(assigned.childThreadId!);
+      assert.deepEqual(child.thread.lineage.ticket, ticket);
+      assert.isUndefined(child.runs[0]?.design);
+      assert.equal(child.thread.runtimeMode, "approval-required");
+      const replay = yield* service.delegateTask(
+        { ...lead, requestNamespace: "next-session" },
+        input,
+        { ticket },
+      );
+      assert.equal(replay.childThreadId, assigned.childThreadId);
+      const mismatch = yield* service
+        .delegateTask(lead, input, { ticket: { ...ticket, mode: "design" } })
+        .pipe(Effect.flip);
+      assert.equal(mismatch.code, "invalid_request");
+    }).pipe(
+      Effect.provide(
+        layerIsolatedMcpEnvironment({
+          name: "mcp-ticket",
+          adapters: [makeStubAdapter(codexInstanceId, driver)],
+          settings: {
+            providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
+          },
+          providers: [providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" })],
+        }),
+      ),
+    );
+  });
+
   it.effect("driver-only delegation skips an instance the project turned off", () =>
     Effect.gen(function* () {
       const altInstanceId = ProviderInstanceId.make("codex-alt");

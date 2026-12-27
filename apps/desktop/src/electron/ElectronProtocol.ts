@@ -10,8 +10,9 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
-import { isMyHarnessVersion, myHarnessPreview } from "@t3tools/shared/releaseResource";
+import { codeQomposer, isCodeQomposerBuild } from "@t3tools/shared/releaseResource";
 
+import { LEGACY_PROFILE_DIRECTORY } from "../app/brandedProfile.ts";
 import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
 import { proxyRequest } from "./FrontendServer.ts";
@@ -20,17 +21,26 @@ export const DESKTOP_HOST = "app";
 const DESKTOP_PRODUCTION_SCHEME = "t3code";
 const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
 
-export function getDesktopScheme(isDevelopment: boolean, version = ""): string {
-  if (isMyHarnessVersion(version)) return myHarnessPreview.packageName;
+export function getDesktopScheme(
+  isDevelopment: boolean,
+  branded: boolean = isCodeQomposerBuild,
+): string {
+  if (branded) return codeQomposer.packageName;
   return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
 }
 
-export function getDesktopOrigin(isDevelopment: boolean, version = ""): string {
-  return `${getDesktopScheme(isDevelopment, version)}://${DESKTOP_HOST}`;
+export function getDesktopOrigin(
+  isDevelopment: boolean,
+  branded: boolean = isCodeQomposerBuild,
+): string {
+  return `${getDesktopScheme(isDevelopment, branded)}://${DESKTOP_HOST}`;
 }
 
-export function getDesktopUrl(isDevelopment: boolean, version = ""): string {
-  return `${getDesktopOrigin(isDevelopment, version)}/`;
+export function getDesktopUrl(
+  isDevelopment: boolean,
+  branded: boolean = isCodeQomposerBuild,
+): string {
+  return `${getDesktopOrigin(isDevelopment, branded)}/`;
 }
 
 export class ElectronProtocolRegistrationError extends Schema.TaggedError<ElectronProtocolRegistrationError>()(
@@ -116,6 +126,10 @@ function withContentSecurityPolicy(response: Response, policy: string): Response
 // Must run synchronously before Electron emits ready.
 function registerDesktopSchemePrivilegesSync(): void {
   Electron.protocol.registerSchemesAsPrivileged([
+    // Internal origin for the copied IndexedDB store only. Never registered with Windows.
+    ...(isCodeQomposerBuild
+      ? [{ scheme: LEGACY_PROFILE_DIRECTORY, privileges: { standard: true, secure: true } }]
+      : []),
     {
       scheme: DESKTOP_PRODUCTION_SCHEME,
       privileges: {

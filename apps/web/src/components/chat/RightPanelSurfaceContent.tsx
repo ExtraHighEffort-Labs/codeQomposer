@@ -33,6 +33,7 @@ import {
   type PersistentThreadTerminalPanelProps,
 } from "../PersistentThreadTerminals";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { DesignBuiltBar } from "../design/DesignBuilt";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
@@ -46,6 +47,15 @@ import {
 
 const PreviewPanel = lazyPanel(async () => ({
   default: (await import("../preview/PreviewPanel")).PreviewPanel,
+}));
+const DesignPanel = lazyPanel(async () => ({
+  default: (await import("../design/DesignPanel")).DesignPanel,
+}));
+const KnowledgePanel = lazyPanel(async () => ({
+  default: (await import("../knowledge/KnowledgePanel")).KnowledgePanel,
+}));
+const TicketsPanel = lazyPanel(async () => ({
+  default: (await import("../tickets/TicketsPanel")).TicketsPanel,
 }));
 const DiffPanel = lazyPanel(() => import("../DiffPanel"));
 const WorkspaceGit = lazyPanel(async () => ({
@@ -275,6 +285,36 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           <AgentRunEvidence workspaceRoot={props.files.workspaceRoot} />
         </Suspense>
       );
+    case "spec":
+    case "tickets":
+      return props.files.projectId ? (
+        <Suspense fallback={null}>
+          <TicketsPanel
+            key={scopedThreadKey(threadRef)}
+            threadRef={threadRef}
+            draft={props.serverThreadRef === null}
+            projectId={props.files.projectId}
+            view={surface.kind}
+          />
+        </Suspense>
+      ) : null;
+    case "knowledge":
+      return props.files.projectId ? (
+        <Suspense fallback={null}>
+          <KnowledgePanel
+            key={scopedThreadKey(threadRef)}
+            threadRef={threadRef}
+            draft={props.serverThreadRef === null}
+            projectId={props.files.projectId}
+          />
+        </Suspense>
+      ) : null;
+    case "design":
+      return (
+        <Suspense fallback={null}>
+          <DesignPanel visible={visible} />
+        </Suspense>
+      );
     case "snapshot":
       return (
         <PreviewVersionSurface
@@ -336,13 +376,16 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             footer={
               props.workspaceTools &&
               props.gitCwd && (
-                <Suspense fallback={null}>
-                  <WorkspaceGit
-                    gitCwd={props.gitCwd}
-                    activeThreadRef={threadRef}
-                    workspaceMutationId={props.workspaceRevision}
-                  />
-                </Suspense>
+                <>
+                  <DesignBuiltBar />
+                  <Suspense fallback={null}>
+                    <WorkspaceGit
+                      gitCwd={props.gitCwd}
+                      activeThreadRef={threadRef}
+                      workspaceMutationId={props.workspaceRevision}
+                    />
+                  </Suspense>
+                </>
               )
             }
           />

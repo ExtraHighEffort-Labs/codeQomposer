@@ -70,7 +70,7 @@ async function createDirLink(targetDir: string, linkPath: string): Promise<void>
 describe("firstLightPackages", () => {
   it("verifies standard, GNU binary, uppercase hex, and CRLF BOM SHA256SUMS entries", async () => {
     await withTempDir(async (root) => {
-      const version = "0.0.31-myharness-a";
+      const version = "0.1.2";
       const fileName = installerName(version);
       const otherLine = `${"0".repeat(64)}  myHarness-Preview-Setup-0.1.11-myharness-preview.29-x64.exe`;
       const payload = Buffer.alloc(1024 * 1024 + 37, 0x5a);
@@ -111,7 +111,7 @@ describe("firstLightPackages", () => {
 
   it("marks missing, malformed, duplicate, mismatched, case-mismatched, or oversized manifests unverified", async () => {
     await withTempDir(async (root) => {
-      const version = "0.0.31-myharness-a";
+      const version = "0.1.2";
       const fileName = installerName(version);
       const body = "synthetic-installer-bytes";
       const digest = sha256Hex(body);
@@ -163,23 +163,26 @@ describe("firstLightPackages", () => {
 
   it("rejects invalid filenames, unsafe local paths, wrong casing, and symlinks or junctions", async () => {
     await withTempDir(async (root) => {
-      const version = "0.0.31-myharness-a";
+      const version = "0.1.2";
       const realDir = NodePath.join(root, "real");
       const fixture = await writeFixturePackage(realDir, version, "ok");
 
       const badPaths = [
         "",
-        "\\\\server\\share\\codeQomposer-Setup-0.0.31-myharness-a-x64.exe",
-        "//server/share/codeQomposer-Setup-0.0.31-myharness-a-x64.exe",
-        "\\\\?\\C:\\codeQomposer-Setup-0.0.31-myharness-a-x64.exe",
-        "file:///C:/codeQomposer-Setup-0.0.31-myharness-a-x64.exe",
-        "C:codeQomposer-Setup-0.0.31-myharness-a-x64.exe",
+        "\\\\server\\share\\codeQomposer-Setup-0.1.2-x64.exe",
+        "//server/share/codeQomposer-Setup-0.1.2-x64.exe",
+        "\\\\?\\C:\\codeQomposer-Setup-0.1.2-x64.exe",
+        "file:///C:/codeQomposer-Setup-0.1.2-x64.exe",
+        "C:codeQomposer-Setup-0.1.2-x64.exe",
         `${fixture.filePath}/`,
-        NodePath.join(realDir, "codeQomposer-Setup-0.0.31-myharness-a-x64.exe\0.txt"),
+        NodePath.join(realDir, "codeQomposer-Setup-0.1.2-x64.exe\0.txt"),
         NodePath.join(realDir, "myHarness-Preview-Setup-0.1.11-myharness-preview.29-x64.exe"),
-        NodePath.join(realDir, "codeQomposer-Setup-0.0.031-myharness-a-x64.exe"),
-        NodePath.join(realDir, "codeQomposer-Setup-0.0.31-myharness-aa-x64.exe"),
-        NodePath.join(realDir, "codeQomposer-Setup-0.0.31-myharness-a-arm64.exe"),
+        NodePath.join(realDir, "codeQomposer-Setup-0.0.34-myharness-d-x64.exe"),
+        NodePath.join(realDir, "codeQomposer-Setup-0.0.99-x64.exe"),
+        NodePath.join(realDir, "codeQomposer-Setup-0.01.2-x64.exe"),
+        NodePath.join(realDir, "codeQomposer-Setup-v0.1.2-x64.exe"),
+        NodePath.join(realDir, "codeQomposer-Setup-0.1.2-beta.1-x64.exe"),
+        NodePath.join(realDir, "codeQomposer-Setup-0.1.2-arm64.exe"),
       ];
 
       if (isWindows) {
@@ -244,121 +247,95 @@ describe("firstLightPackages", () => {
   it("retains verified packages atomically and idempotently, rechecks source digest, and prunes only owned files", async () => {
     await withTempDir(async (root) => {
       const cache = NodePath.join(root, "cache");
-      const vOld = await writeFixturePackage(
-        NodePath.join(root, "src-old"),
-        "0.0.29-myharness-a",
-        "old",
-      );
-      const vKeep = await writeFixturePackage(
-        NodePath.join(root, "src-keep"),
-        "0.0.30-myharness-z",
-        "keep",
-      );
-      const vNew = await writeFixturePackage(
-        NodePath.join(root, "src-new"),
-        "0.0.31-myharness-a",
-        "new",
-      );
+      const vOld = await writeFixturePackage(NodePath.join(root, "src-old"), "0.1.0", "old");
+      const vKeep = await writeFixturePackage(NodePath.join(root, "src-keep"), "0.1.1", "keep");
+      const vNew = await writeFixturePackage(NodePath.join(root, "src-new"), "0.1.2", "new");
 
       const pkgOld = await inspectPackage(vOld.filePath);
       const pkgKeep = await inspectPackage(vKeep.filePath);
       const pkgNew = await inspectPackage(vNew.filePath);
 
-      await expect(
-        retainPackage(cache, { ...pkgNew, verified: false }, "0.0.30-myharness-z"),
-      ).rejects.toThrow();
+      await expect(retainPackage(cache, { ...pkgNew, verified: false }, "0.1.1")).rejects.toThrow();
       await expect(NodeFSP.access(cache)).rejects.toThrow();
 
-      await expect(retainPackage(cache, pkgNew, "../0.0.30-myharness-z")).rejects.toThrow();
+      await expect(retainPackage(cache, pkgNew, "../0.1.1")).rejects.toThrow();
       await expect(
-        retainPackage(cache, { ...pkgNew, sha256: "a".repeat(64) }, "0.0.30-myharness-z"),
+        retainPackage(cache, { ...pkgNew, sha256: "a".repeat(64) }, "0.1.1"),
       ).rejects.toThrow();
 
-      const retainedOld = await retainPackage(cache, pkgOld, "0.0.29-myharness-a");
-      const retainedKeep = await retainPackage(cache, pkgKeep, "0.0.29-myharness-a");
+      await retainPackage(cache, pkgOld, "0.1.0");
+      const retainedKeep = await retainPackage(cache, pkgKeep, "0.1.0");
 
       // Non-owned files, unrelated dirs, extra files inside owned dirs, and linked dirs must survive pruning.
       const unrelatedFile = NodePath.join(cache, "notes.txt");
       const unrelatedDir = NodePath.join(cache, "other-folder");
-      const extraFileInOld = NodePath.join(cache, "0.0.29-myharness-a", "keep-me.txt");
+      const extraFileInOld = NodePath.join(cache, "0.1.0", "keep-me.txt");
       const externalTarget = NodePath.join(root, "external");
       await NodeFSP.mkdir(unrelatedDir, { recursive: true });
       await NodeFSP.mkdir(externalTarget, { recursive: true });
       await NodeFSP.writeFile(unrelatedFile, "do not delete");
-      await NodeFSP.writeFile(
-        NodePath.join(unrelatedDir, installerName("0.0.28-myharness-a")),
-        "keep",
-      );
+      await NodeFSP.writeFile(NodePath.join(unrelatedDir, installerName("0.2.0")), "keep");
       await NodeFSP.writeFile(extraFileInOld, "user note");
-      await NodeFSP.writeFile(
-        NodePath.join(externalTarget, installerName("0.0.27-myharness-a")),
-        "keep",
-      );
-      await createDirLink(externalTarget, NodePath.join(cache, "0.0.27-myharness-a"));
+      await NodeFSP.writeFile(NodePath.join(externalTarget, installerName("0.3.0")), "keep");
+      await createDirLink(externalTarget, NodePath.join(cache, "0.3.0"));
 
-      const retainedNew = await retainPackage(cache, pkgNew, "0.0.30-myharness-z");
+      // A copy cut off by a quit leaves its staging folder. A recent one may still be in use.
+      const staging = async (uuid: string, ageHours: number) => {
+        const dir = NodePath.join(cache, `.staging-0.1.0-${uuid}`);
+        await writeFixturePackage(dir, "0.1.0", "partial");
+        const seconds = Number((await NodeFSP.stat(dir)).mtimeMs) / 1000 - ageHours * 60 * 60;
+        await NodeFSP.utimes(dir, seconds, seconds);
+        return dir;
+      };
+      const abandoned = await staging("00000000-0000-4000-8000-000000000001", 25);
+      const copying = await staging("00000000-0000-4000-8000-000000000002", 1);
+
+      const retainedNew = await retainPackage(cache, pkgNew, "0.1.1");
+      await expect(NodeFSP.access(abandoned)).rejects.toThrow();
+      expect(await NodeFSP.readdir(copying)).toHaveLength(2);
       expect(retainedNew).toMatchObject({
-        path: NodePath.join(cache, "0.0.31-myharness-a", installerName("0.0.31-myharness-a")),
-        version: "0.0.31-myharness-a",
+        path: NodePath.join(cache, "0.1.2", installerName("0.1.2")),
+        version: "0.1.2",
         sha256: pkgNew.sha256,
         size: pkgNew.size,
         verified: true,
       });
 
-      const companion = await NodeFSP.readFile(
-        NodePath.join(cache, "0.0.31-myharness-a", SHA256SUMS),
-        "utf8",
-      );
-      expect(companion).toBe(`${pkgNew.sha256}  ${installerName("0.0.31-myharness-a")}\n`);
+      const companion = await NodeFSP.readFile(NodePath.join(cache, "0.1.2", SHA256SUMS), "utf8");
+      expect(companion).toBe(`${pkgNew.sha256}  ${installerName("0.1.2")}\n`);
 
-      expect(await readRetainedPackage(cache, "0.0.31-myharness-a")).toEqual(retainedNew);
-      expect(await readRetainedPackage(cache, "0.0.30-myharness-z")).toEqual(retainedKeep);
-      expect(await readRetainedPackage(cache, "0.0.29-myharness-a")).toBeNull();
+      expect(await readRetainedPackage(cache, "0.1.2")).toEqual(retainedNew);
+      expect(await readRetainedPackage(cache, "0.1.1")).toEqual(retainedKeep);
+      expect(await readRetainedPackage(cache, "0.1.0")).toBeNull();
       expect(await NodeFSP.readFile(extraFileInOld, "utf8")).toBe("user note");
       expect(await NodeFSP.readFile(unrelatedFile, "utf8")).toBe("do not delete");
       expect(
-        await NodeFSP.readFile(
-          NodePath.join(unrelatedDir, installerName("0.0.28-myharness-a")),
-          "utf8",
-        ),
+        await NodeFSP.readFile(NodePath.join(unrelatedDir, installerName("0.2.0")), "utf8"),
       ).toBe("keep");
       expect(
-        await NodeFSP.readFile(
-          NodePath.join(externalTarget, installerName("0.0.27-myharness-a")),
-          "utf8",
-        ),
+        await NodeFSP.readFile(NodePath.join(externalTarget, installerName("0.3.0")), "utf8"),
       ).toBe("keep");
 
       // Idempotent call using the already-retained package itself leaves cache intact.
-      expect(await retainPackage(cache, retainedNew, "0.0.30-myharness-z")).toEqual(retainedNew);
+      expect(await retainPackage(cache, retainedNew, "0.1.1")).toEqual(retainedNew);
 
       // Corrupt cached bytes are repaired atomically on retain.
       await NodeFSP.writeFile(retainedNew.path, "corrupt");
-      expect(await readRetainedPackage(cache, "0.0.31-myharness-a")).toBeNull();
-      const repaired = await retainPackage(cache, pkgNew, "0.0.30-myharness-z");
+      expect(await readRetainedPackage(cache, "0.1.2")).toBeNull();
+      const repaired = await retainPackage(cache, pkgNew, "0.1.1");
       expect(repaired.sha256).toBe(pkgNew.sha256);
-      expect(await readRetainedPackage(cache, "0.0.31-myharness-a")).toEqual(repaired);
+      expect(await readRetainedPackage(cache, "0.1.2")).toEqual(repaired);
 
       // Tampering with source bytes or manifest after inspect must fail before altering the cache.
       await NodeFSP.writeFile(vNew.filePath, "tampered");
-      await expect(retainPackage(cache, pkgNew, "0.0.30-myharness-z")).rejects.toThrow();
-      expect((await readRetainedPackage(cache, "0.0.31-myharness-a"))?.sha256).toBe(pkgNew.sha256);
+      await expect(retainPackage(cache, pkgNew, "0.1.1")).rejects.toThrow();
+      expect((await readRetainedPackage(cache, "0.1.2"))?.sha256).toBe(pkgNew.sha256);
       await NodeFSP.unlink(NodePath.join(NodePath.dirname(vKeep.filePath), SHA256SUMS));
-      await expect(retainPackage(cache, pkgKeep, "0.0.31-myharness-a")).rejects.toThrow();
+      await expect(retainPackage(cache, pkgKeep, "0.1.2")).rejects.toThrow();
 
-      // Keeping a preview baseline version is accepted without deleting the incoming release.
-      const retainedWithPreview = await retainPackage(cache, pkgOld, "0.1.11-myharness-preview.29");
-      expect(retainedWithPreview.version).toBe(retainedOld.version);
-      expect(await readRetainedPackage(cache, "0.0.31-myharness-a")).toBeNull();
-      expect(await readRetainedPackage(cache, "0.0.29-myharness-a")).toEqual(retainedWithPreview);
-
-      if (isWindows) {
-        const wrongCaseCache = NodePath.join(root, "wrong-case-cache");
-        await NodeFSP.mkdir(NodePath.join(wrongCaseCache, "0.0.29-MYHARNESS-A"), {
-          recursive: true,
-        });
-        await expect(retainPackage(wrongCaseCache, pkgOld, "0.0.29-myharness-a")).rejects.toThrow();
-      }
+      await expect(retainPackage(cache, pkgOld, "0.0.34-myharness-d")).rejects.toThrow();
+      expect((await retainPackage(cache, pkgOld, "0.1.0")).sha256).toBe(pkgOld.sha256);
+      expect(await readRetainedPackage(cache, "0.1.2")).toBeNull();
     });
   });
 
@@ -367,45 +344,59 @@ describe("firstLightPackages", () => {
       const cache = NodePath.join(root, "cache");
       const target = NodePath.join(root, "target");
       await NodeFSP.mkdir(cache, { recursive: true });
-      await writeFixturePackage(target, "0.0.31-myharness-a", "ok");
+      await writeFixturePackage(target, "0.1.2", "ok");
 
-      expect(
-        await readRetainedPackage(NodePath.join(root, "missing"), "0.0.31-myharness-a"),
-      ).toBeNull();
-      await expect(readRetainedPackage(cache, "../0.0.31-myharness-a")).rejects.toThrow();
-      await expect(readRetainedPackage(cache, "0.0.31-myharness-aa")).rejects.toThrow();
-      await expect(readRetainedPackage(cache, "0.1.11-myharness-preview.29")).rejects.toThrow();
-      await expect(
-        readRetainedPackage("\\\\server\\share\\cache", "0.0.31-myharness-a"),
-      ).rejects.toThrow();
+      expect(await readRetainedPackage(NodePath.join(root, "missing"), "0.1.2")).toBeNull();
+      await expect(readRetainedPackage(cache, "../0.1.2")).rejects.toThrow();
+      await expect(readRetainedPackage(cache, "0.0.34-myharness-d")).rejects.toThrow();
+      await expect(readRetainedPackage(cache, "0.0.99")).rejects.toThrow();
+      await expect(readRetainedPackage("\\\\server\\share\\cache", "0.1.2")).rejects.toThrow();
 
-      await createDirLink(target, NodePath.join(cache, "0.0.31-myharness-a"));
-      await expect(readRetainedPackage(cache, "0.0.31-myharness-a")).rejects.toThrow();
+      await createDirLink(target, NodePath.join(cache, "0.1.2"));
+      await expect(readRetainedPackage(cache, "0.1.2")).rejects.toThrow();
 
       const linkedCache = NodePath.join(root, "linked-cache");
       await createDirLink(cache, linkedCache);
-      await expect(readRetainedPackage(linkedCache, "0.0.31-myharness-a")).rejects.toThrow();
-      await expect(
-        findRetainedPackage(linkedCache, "0.0.30-myharness-a", "update"),
-      ).rejects.toThrow();
+      await expect(readRetainedPackage(linkedCache, "0.1.2")).rejects.toThrow();
+      await expect(findRetainedPackage(linkedCache, "0.1.0", "update")).rejects.toThrow();
     });
   });
 
-  it("finds the latest verified update or rollback using myHarness semver ordering", async () => {
+  it("offers no package of the older app and leaves its files alone", async () => {
+    await withTempDir(async (root) => {
+      const cache = NodePath.join(root, "cache");
+      const legacy: ReadonlyArray<readonly [version: string, fileName: string]> = [
+        ["0.0.34-myharness-d", "codeQomposer-Setup-0.0.34-myharness-d-x64.exe"],
+        [
+          "0.1.11-myharness-preview.29",
+          "myHarness-Preview-Setup-0.1.11-myharness-preview.29-x64.exe",
+        ],
+        ["0.0.99", "codeQomposer-Setup-0.0.99-x64.exe"],
+      ];
+      for (const [version, fileName] of legacy) {
+        await writeFixturePackage(NodePath.join(cache, version), version, version, { fileName });
+      }
+      const first = await writeFixturePackage(NodePath.join(root, "0.1.0"), "0.1.0", "first");
+      await retainPackage(cache, await inspectPackage(first.filePath), "0.1.0");
+
+      expect(await findRetainedPackage(cache, "0.1.0", "rollback")).toBeNull();
+      expect(await findRetainedPackage(cache, "0.1.0", "update")).toBeNull();
+      expect((await findRetainedPackage(cache, "0.1.1", "rollback"))?.version).toBe("0.1.0");
+      for (const [version, fileName] of legacy) {
+        const kept = await NodeFSP.readdir(NodePath.join(cache, version));
+        expect(kept.toSorted()).toEqual([SHA256SUMS, fileName].toSorted());
+      }
+    });
+  });
+
+  it("finds the latest verified update or rollback using semver ordering", async () => {
     await withTempDir(async (root) => {
       const cache = NodePath.join(root, "cache");
       expect(
-        await findRetainedPackage(NodePath.join(root, "missing"), "0.0.1-myharness-a", "update"),
+        await findRetainedPackage(NodePath.join(root, "missing"), "0.1.0", "update"),
       ).toBeNull();
 
-      const versions = [
-        "0.0.1-myharness-a",
-        "0.0.1-myharness-b",
-        "0.0.1-myharness-z",
-        "0.0.2-myharness-a",
-        "0.0.9-myharness-z",
-        "0.0.12-myharness-c",
-      ];
+      const versions = ["0.1.0", "0.1.1", "0.1.10", "0.2.0", "0.10.0", "0.12.0"];
       for (const version of versions) {
         const fixture = await writeFixturePackage(
           NodePath.join(cache, version),
@@ -417,30 +408,18 @@ describe("firstLightPackages", () => {
       }
 
       // Corrupt the newest update and link an even newer version so lookup skips both.
-      await NodeFSP.writeFile(
-        NodePath.join(cache, "0.0.12-myharness-c", installerName("0.0.12-myharness-c")),
-        "bad",
-      );
+      await NodeFSP.writeFile(NodePath.join(cache, "0.12.0", installerName("0.12.0")), "bad");
       const outside = NodePath.join(root, "outside");
-      await writeFixturePackage(outside, "0.0.13-myharness-a", "outside");
-      await createDirLink(outside, NodePath.join(cache, "0.0.13-myharness-a"));
-      await NodeFSP.writeFile(NodePath.join(cache, "0.0.14-myharness-a"), "not a dir");
+      await writeFixturePackage(outside, "0.13.0", "outside");
+      await createDirLink(outside, NodePath.join(cache, "0.13.0"));
+      await NodeFSP.writeFile(NodePath.join(cache, "0.14.0"), "not a dir");
 
-      expect(
-        (await findRetainedPackage(cache, "0.1.11-myharness-preview.29", "update"))?.version,
-      ).toBe("0.0.9-myharness-z");
-      expect(
-        await findRetainedPackage(cache, "0.1.11-myharness-preview.29", "rollback"),
-      ).toBeNull();
-      expect((await findRetainedPackage(cache, "0.0.2-myharness-a", "update"))?.version).toBe(
-        "0.0.9-myharness-z",
-      );
-      expect((await findRetainedPackage(cache, "0.0.2-myharness-a", "rollback"))?.version).toBe(
-        "0.0.1-myharness-z",
-      );
-      expect(await findRetainedPackage(cache, "0.0.1-myharness-a", "rollback")).toBeNull();
-      await expect(findRetainedPackage(cache, "not-a-version", "update")).rejects.toThrow();
-      await expect(findRetainedPackage(cache, "0.0.1-myharness-a/..", "update")).rejects.toThrow();
+      expect((await findRetainedPackage(cache, "0.2.0", "update"))?.version).toBe("0.10.0");
+      expect((await findRetainedPackage(cache, "0.2.0", "rollback"))?.version).toBe("0.1.10");
+      expect(await findRetainedPackage(cache, "0.1.0", "rollback")).toBeNull();
+      for (const current of ["not-a-version", "0.1.0/..", "0.0.34-myharness-d"]) {
+        await expect(findRetainedPackage(cache, current, "update"), current).rejects.toThrow();
+      }
     });
   });
 });

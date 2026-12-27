@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { projectProductionRepositoryKey } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -24,6 +25,45 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
   }).pipe(Effect.provide(ProcessRunner.layer));
 
 it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
+  it.effect("isolates an origin lookup from the marked PR remote and its cached identity", () =>
+    Effect.gen(function* () {
+      const cwd = (yield* Path.Path).resolve(".");
+      let remotes = "upstream\thttps://github.com/upstream/app.git (fetch)\n";
+      remotes += "origin\thttps://github.example:8443/team/app.git (fetch)\n";
+      const resolver = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: ({ args }) =>
+            Effect.succeed({
+              stdout: args.includes("rev-parse")
+                ? cwd + "\n"
+                : args.includes("remote")
+                  ? remotes
+                  : "remote.upstream.gh-resolved base\n",
+              stderr: "",
+              code: ChildProcessSpawner.ExitCode(0),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            }),
+        }),
+      );
+      const primary = yield* resolver.resolve(cwd);
+      expect(primary?.canonicalKey).toBe("github.com/upstream/app");
+      const origin = yield* resolver.resolve(cwd, { originOnly: true });
+      expect(origin && projectProductionRepositoryKey(origin)).toBe("github.example:8443/team/app");
+      expect(primary && projectProductionRepositoryKey(primary)).toBe(
+        "github.example:8443/team/app",
+      );
+      expect(origin?.provider).toBe("github");
+      expect(origin?.canonicalKey).toBe(primary?.origin?.canonicalKey);
+      remotes = "upstream\thttps://github.com/upstream/app.git (fetch)\n";
+      expect(yield* resolver.resolve(cwd, { originOnly: true, refresh: true })).toBeNull();
+      expect(yield* resolver.resolve(cwd)).toBe(primary);
+    }),
+  );
+
   it.effect("normalizes equivalent GitHub remotes into a stable repository identity", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

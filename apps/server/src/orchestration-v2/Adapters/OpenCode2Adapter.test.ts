@@ -981,6 +981,31 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("says why a free model can refuse Design, and only there", () =>
+    Effect.gen(function* () {
+      const refused = { type: "provider.unknown", message: "Request refused.", status: 403 };
+      const { thread } = yield* openResumed([
+        ...req("agent.list", "<any>", agentList),
+        ...req("session.update", "<any>"),
+        ...promptSeq(),
+        execFail(refused),
+        ...req("session.update", "<any>"),
+        ...promptSeq(),
+        execFail(refused),
+      ]);
+      const design = {
+        ...policy("approval-required"),
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+      };
+      const designed = (yield* thread.turn("hi", { runtimePolicy: design })).terminal.failure;
+      assert.include(designed?.message, "Request refused.");
+      assert.include(designed?.message, "OpenCode's free models");
+      const coded = (yield* thread.turn("hi", { runtimePolicy: policy() })).terminal.failure;
+      assert.equal(coded?.message, "Request refused.");
+    }),
+  );
+
   it.effect("parses weekly limit resetAt and ends unknown interrupt reasons", () =>
     Effect.gen(function* () {
       const weekly =
@@ -1484,6 +1509,115 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           assert.deepEqual(yield* mcp.takeToolResult(threadId, "send_to_user", childResult), {
             sentMessage: childResult.message,
           });
+      }),
+  );
+
+  it.effect(
+    "allows only filtered MCP servers alongside project reads in Design, then restores Code",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => sessions.clear(threadId));
+        const headers = { Authorization: "Bearer thread-credential" };
+        const url = "http://127.0.0.1:3773/mcp/up/!mobbin";
+        const direct = "https://example.com/mcp";
+        yield* setMcpSession(sessions, {
+          servers: [{ name: "mobbin", transport: { type: "http", url: direct, headers: [] } }],
+          designServers: [
+            {
+              name: "mobbin",
+              transport: {
+                type: "http",
+                url,
+                headers: [{ name: "Authorization", value: headers.Authorization, sensitive: true }],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "mobbin",
+        });
+        const filtered = "t3u-dc26f2f1f-mobbin";
+        const raw = "t3u-c26f2f1f-mobbin";
+        const target = (server: string) => ({ server, "location[directory]": WORK });
+        const t3 = target("t3-code-c26f2f1fb6fbbcc2");
+        const addT3 = req("mcp.add", {
+          ...t3,
+          config: { type: "remote", url: "http://127.0.0.1:3773/mcp", headers, oauth: false },
+        });
+        const designRules = [
+          rule("*", "*", "deny"),
+          ...["read", "glob", "grep", "skill", "question", "todowrite"].map((action) =>
+            rule(action, "*", "allow"),
+          ),
+          rule("read", "*.env", "deny"),
+          rule("read", "*.env.*", "deny"),
+          rule("read", "*.env.example", "allow"),
+          ...buildPaths,
+          ...mcpRules,
+        ];
+        const harness = yield* openHarness([
+          ...opening,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...req("session.update", {
+            sessionID: SESSION,
+            permissions: [...t3Rules, rule(`${raw}_*`, "*", "allow")],
+          }),
+          ...req("agent.list", "<any>", agentList),
+          ...req("session.update", { sessionID: SESSION, permissions: designRules }),
+          ...addT3,
+          ...req("mcp.add", {
+            ...target(filtered),
+            config: { type: "remote", url, headers, oauth: false, disabled: true, codemode: false },
+          }),
+          ...listMcp(filtered, "connected"),
+          ...req("session.update", {
+            sessionID: SESSION,
+            permissions: [...designRules, rule(`${filtered}_*`, "*", "allow")],
+          }),
+          ...req("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "t3-code",
+            value: "<any>",
+          }),
+          ...promptSeq(),
+          ev("permission.asked", shellAsk),
+          ...permReply(shellAsk.id, SESSION, "reject"),
+          execOk(),
+          ...req("session.update", {
+            sessionID: SESSION,
+            permissions: [
+              ...t3Rules,
+              rule(`${raw}_*`, "*", "allow"),
+              rule(`${filtered}_*`, "*", "deny"),
+            ],
+          }),
+          ...addT3,
+          ...req("mcp.remove", target(filtered)),
+          ...req("mcp.add", {
+            ...target(raw),
+            config: { type: "remote", url: direct, disabled: true },
+          }),
+          ...listMcp(raw, "connected"),
+          ...promptSeq(),
+          execOk(),
+          ...req("mcp.remove", t3),
+          ...req("mcp.remove", target(raw)),
+        ]);
+        const thread = yield* harness.ensureThread({
+          existingProviderThread: baseProviderThread(yield* DateTime.now),
+        });
+        const design = {
+          ...policy("approval-required"),
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "readOnly", networkAccess: false },
+        };
+        for (const runtimePolicy of [design, policy()]) {
+          const started = yield* thread.startTurn("hi", { runtimePolicy }).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("500 millis");
+          assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+        }
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
       }),
   );
 

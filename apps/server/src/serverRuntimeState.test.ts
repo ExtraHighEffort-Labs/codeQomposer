@@ -319,11 +319,10 @@ describe("server ownership", () => {
           const { result } = yield* startBesideBootService({ ...fixture, activeVersion: "0.1.0" });
           assert.equal(result._tag, "Success");
         }
-        // codeQomposer numbers restarted at 0.0.x on a lock-aware upstream base.
         const { result: release } = yield* startBesideBootService({
           platform: "linux",
           outputs: { "systemctl is-active": { code: 0, stdout: "active\n" } },
-          activeVersion: "0.0.1-myharness-a",
+          activeVersion: "0.1.1",
         });
         assert.equal(release._tag, "Success");
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

@@ -31,6 +31,7 @@ import {
   type ScheduledTaskUpsertInput,
   managedPolicyDeniedMessage,
   scheduledTaskEffectiveSendMode,
+  scheduledTaskPromptTooLong,
   scheduledTaskThreadMode,
   managedRuntimeModeDenial,
 } from "@t3tools/contracts";
@@ -61,6 +62,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import { MISSING_PROJECT_REJECTION } from "../orchestration-v2/EventSink.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -127,6 +129,7 @@ const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
+const TASK_PROMPT_TOO_LONG = `Shorten the prompt to ${PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US")} characters or fewer.`;
 const GATE_TIMEOUT = "60 seconds";
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
@@ -1691,8 +1694,9 @@ export const layer = Layer.effect(
             );
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-        const dispatch =
-          boundThreadId === null
+        const dispatch = scheduledTaskPromptTooLong(prompt)
+          ? Exit.fail(taskError(TASK_PROMPT_TOO_LONG, { taskId: active.id }))
+          : boundThreadId === null
             ? yield* Effect.exit(
                 resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
                   Effect.flatMap((workspaceStrategy) =>
@@ -2266,6 +2270,20 @@ export const layer = Layer.effect(
       },
     );
 
+    const requireRunnableInput = Effect.fn("ScheduledTaskService.requireRunnableInput")(function* (
+      taskId: ScheduledTaskId,
+      input: Pick<ScheduledTask, "projectId" | "prompt">,
+    ) {
+      if (scheduledTaskPromptTooLong(input.prompt)) {
+        return yield* taskError(TASK_PROMPT_TOO_LONG, { taskId });
+      }
+      const [project] = yield* sql`
+          SELECT 1 FROM projection_projects
+          WHERE project_id = ${input.projectId} AND deleted_at IS NULL
+        `;
+      if (!project) return yield* taskError(MISSING_PROJECT_REJECTION, { taskId });
+    });
+
     const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
     )(function* (input) {
@@ -2332,6 +2350,7 @@ export const layer = Layer.effect(
       if (input.requireExisting === true && existingTask === null) {
         return yield* taskError("Schedule task not found.", { taskId: id });
       }
+      yield* requireRunnableInput(id, input);
       // Preserve a concurrent toggle or departure disable on an unrelated edit.
       const enabled =
         initial?.enabled === input.enabled && existingTask !== null
@@ -2501,6 +2520,7 @@ export const layer = Layer.effect(
         return yield* taskError("Schedule task not found.", { taskId: input.id });
       }
       if (existing.enabled === input.enabled) return { task: existing, changed: false };
+      if (input.enabled) yield* requireRunnableInput(input.id, existing);
       if (
         input.enabled &&
         existing.schedule.type === "webhook" &&
@@ -3386,7 +3406,7 @@ export const layer = Layer.effect(
           const rendered = renderWebhookPrompt(task.prompt, request, frameId);
           // Providers trim the prompt before checking, so whitespace around
           // it is free.
-          if (rendered.prompt.trim().length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
+          if (scheduledTaskPromptTooLong(rendered.prompt)) {
             yield* log("dispatch_failed", {
               signatureVerified: signature !== null,
               missing: rendered.missing,
@@ -3605,7 +3625,7 @@ export const layer = Layer.effect(
                 continue;
               }
               const { task, taskJson, rendered } = prepared.value;
-              if (rendered.prompt.trim().length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
+              if (scheduledTaskPromptTooLong(rendered.prompt)) {
                 yield* markDeliveryFailed(entry.delivery_id, PROMPT_TOO_LONG);
                 yield* releaseFailedDelivery(entry.delivery_id);
               } else {

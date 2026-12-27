@@ -135,15 +135,15 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--fc-apricot);
-  color: var(--fc-apricot-ink);
+  background: var(--pin-fill);
+  color: var(--pin-ink);
   font: inherit;
   font-size: 11px;
   font-weight: 760;
   line-height: 1;
   box-shadow:
     0 0 0 1.5px var(--surface-raised),
-    0 0 0 2.5px #e7905a;
+    0 0 0 2.5px color-mix(in srgb, var(--pin-fill) 70%, #6b4a2f);
   cursor: pointer;
 }
 [data-feedback-row] > button[data-feedback-badge]::after {
@@ -184,8 +184,17 @@
   block-size: 8px;
   margin: -4px 0 0 -4px;
   border-radius: 50%;
-  background: var(--fc-apricot);
+  background: var(--pin-fill);
   box-shadow: 0 0 0 1.5px #fffaf2;
+}
+[data-feedback-thumb] > i[data-area] {
+  inline-size: auto;
+  block-size: auto;
+  margin: 0;
+  border: 1.5px solid var(--pin-fill);
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--pin-fill) 15%, transparent);
+  box-shadow: 0 0 0 1px #00000073;
 }
 [data-feedback-row][data-hidden] > [data-feedback-thumb] {
   opacity: 0.55;

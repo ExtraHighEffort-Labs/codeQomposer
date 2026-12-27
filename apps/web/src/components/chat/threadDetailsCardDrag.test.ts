@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { createThreadDetailsCardDrag } from "./threadDetailsCardDrag";
+import type { CardEdge, ThreadDetailsCardPosition } from "./threadDetailsCardPosition";
 
 const send = (target: EventTarget, type: string, fields: object = {}) => {
   const event = Object.assign(new Event(type, { cancelable: true }), { pointerId: 1, ...fields });
@@ -8,15 +9,15 @@ const send = (target: EventTarget, type: string, fields: object = {}) => {
   return event;
 };
 
-/** A card pressed by its header and already dragged, over a stand-in window. */
-function lift() {
+/** A card already dragged over a stand-in window. */
+function lift(edge?: CardEdge, position: ThreadDetailsCardPosition | null = null) {
   const view = Object.assign(new EventTarget(), { innerHeight: 900 });
   const root = Object.assign(new EventTarget(), {
     clientWidth: 1600,
     setPointerCapture: () => {},
     releasePointerCapture: () => {},
   });
-  const body = { style: { removeProperty: () => {} } };
+  const body = { style: { cursor: "", userSelect: "" } };
   const doc = { defaultView: view, documentElement: root, body };
   Object.assign(root, { ownerDocument: doc });
   const card = {
@@ -25,6 +26,7 @@ function lift() {
   };
   const header = { contains: () => true, closest: () => card };
   const drag = createThreadDetailsCardDrag();
+  let saved: ThreadDetailsCardPosition | undefined;
   let finish: (outcome: "saved" | "cancelled") => void;
   const outcome = new Promise((resolve) => {
     finish = resolve;
@@ -34,13 +36,21 @@ function lift() {
     { ...press, pointerId: 1, currentTarget: header, target: { closest: () => null } } as never,
     {
       top: 40,
+      workspace: {
+        getBoundingClientRect: () => ({ left: 350, right: 1350, top: 80, bottom: 780 }),
+      } as never,
+      edge,
+      position,
       onLift: () => {},
-      onDrop: () => finish("saved"),
+      onDrop: (position) => {
+        saved = position;
+        finish("saved");
+      },
       onCancel: () => finish("cancelled"),
     },
   );
   send(view, "pointermove", { ...press, clientX: 900 });
-  return { drag, view, root, outcome };
+  return { drag, view, root, outcome, saved: () => saved };
 }
 
 describe("thread details card drag", () => {
@@ -48,6 +58,16 @@ describe("thread details card drag", () => {
     const { view, outcome } = lift();
     send(view, "pointerup");
     expect(await outcome).toBe("saved");
+    const resize = lift("nw");
+    send(resize.view, "pointermove", { clientX: 0, clientY: 0, buttons: 1 });
+    send(resize.view, "pointerup");
+    expect(resize.saved()).toEqual({ side: "left", x: 0, y: 80, width: 950, height: 420 });
+    const move = lift(undefined, resize.saved());
+    send(move.view, "pointerup");
+    expect(move.saved()).toMatchObject({ width: 950, height: 420 });
+    const widthOnly = lift("w");
+    send(widthOnly.view, "pointerup");
+    expect(widthOnly.saved()).toEqual({ side: "right", x: 50, y: 100, width: 500 });
   });
 
   it.each<[string, (drag: ReturnType<typeof lift>) => void]>([
@@ -57,10 +77,12 @@ describe("thread details card drag", () => {
     ["the card going away", ({ drag }) => drag.card({} as never)?.()],
     ["Escape", ({ view }) => send(view, "keydown", { key: "Escape" })],
   ])("saves nothing after %s", async (_, interrupt) => {
-    const lifted = lift();
-    interrupt(lifted);
-    send(lifted.view, "pointerup");
-    expect(await lifted.outcome).toBe("cancelled");
+    for (const lifted of [lift(), lift("se")]) {
+      interrupt(lifted);
+      send(lifted.view, "pointerup");
+      expect(await lifted.outcome).toBe("cancelled");
+      expect(lifted.saved()).toBeUndefined();
+    }
   });
 
   it("keeps a drag's Escape, and its repeats, from stopping the agent", () => {

@@ -97,7 +97,13 @@ it("opens a project's overview from its first draft, before any conversation", a
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId);
   await using app = await openApp(`/draft/${draftId}`);
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  const overview = page.getByRole("button", { name: "Overview of render", exact: true });
+  // The header names the project too, and leads to the same overview.
+  const header = page.getByRole("navigation", { name: "Thread breadcrumb" });
+  await expect.element(header.getByText("render", { exact: true })).toBeVisible();
+  await expect.element(header.getByText("New conversation", { exact: true })).toBeVisible();
+  const overview = page
+    .getByTestId("sidebar-project-folder")
+    .getByRole("button", { name: "Overview of render", exact: true });
   await expect.element(overview).toBeVisible();
   // The shift guard drops pointer presses on a row that appeared under 500ms ago; keys pass.
   overview.element().focus();

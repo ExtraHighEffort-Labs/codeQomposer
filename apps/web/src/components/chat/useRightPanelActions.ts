@@ -92,6 +92,8 @@ interface RightPanelActionsInput {
   readonly gitCwd: string | null;
   readonly activeProjectCwd: string | null;
   readonly onDiffPanelOpen: (() => void) | undefined;
+  /** The user chose the Design tab. */
+  readonly onDesignOpened: () => void;
 }
 
 export function needsDeviceSetup(
@@ -133,6 +135,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     gitCwd,
     activeProjectCwd,
     onDiffPanelOpen,
+    onDesignOpened,
   } = input;
 
   // The window that shows this chat, whose panel and focus these actions move.
@@ -280,6 +283,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (surface.kind === "diff" && !diffOpen) {
       onDiffPanelOpen?.();
     }
+    if (surface.kind === "design") onDesignOpened();
   };
   const activateRightPanelSurfaceStable = useStableCallback(activateRightPanelSurface);
   const toggleRightPanel = () => {
@@ -296,11 +300,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const toggleThreadPanel = () => {
     if (!activeThreadRef) return;
     const store = useRightPanelStore.getState();
-    const open = selectThreadPanelOpen(
-      store.threadPanelVisibilityByThreadKey,
-      activeThreadRef,
-      threadPanelPresentation,
-    );
+    const open = selectThreadPanelOpen(store, activeThreadRef, threadPanelPresentation);
     if (!open) requestWorkspaceFocus({ area: "details" }, view.document);
     else if (
       threadPanelPresentation === "inline" &&

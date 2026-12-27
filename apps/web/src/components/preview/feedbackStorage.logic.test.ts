@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   createFeedbackStorage,
   FEEDBACK_LIMITS,
+  feedbackReceipt,
   type FeedbackBackend,
   type FeedbackWrite,
 } from "./feedbackStorage.logic";
@@ -35,7 +36,15 @@ function draft(id: string, overrides: Partial<FeedbackDraft> = {}): FeedbackDraf
     capturedAt: "2026-12-18T10:00:00.000Z",
     hints: { elements: [], fields: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.05 }] },
     pins: [
-      { id: "pin-1", x: 0.5, y: 0.25, note: "Make this bolder", hidden: false, element: null },
+      {
+        id: "pin-1",
+        x: 0.5,
+        y: 0.25,
+        note: "Make this bolder",
+        hidden: false,
+        element: null,
+        area: { x: 0.5, y: 0.25, width: 0.2, height: 0.1 },
+      },
     ],
     masks: [],
     hideSensitive: true,
@@ -141,6 +150,26 @@ describe("feedback storage", () => {
     });
     expect(loaded?.frame.src).toBe(SRC);
     expect(await storage.loadFeedbackDraft(ref("env-1", "thread-b"))).toBeNull();
+  });
+
+  it("keeps which design and element a pin is on, through a reload and into its receipt", async () => {
+    const { storage } = setup();
+    const element = {
+      tag: "section",
+      label: "hero",
+      rect: { x: 0, y: 0, width: 1, height: 0.5 },
+      styles: {},
+      designId: "hero",
+    };
+    const pins = [{ ...draft("d").pins[0]!, element }];
+    const saved = draft("d2", { pins, versionNumber: null, design: { number: 2 } });
+    await storage.saveFeedbackDraft(threadA, saved);
+    expect(await storage.loadFeedbackDraft(threadA)).toEqual(saved);
+
+    const sent = feedbackReceipt(saved, { runId: null, sentAt: "2026-12-18T10:05:00.000Z" });
+    await storage.saveFeedbackReceipt(threadA, sent);
+    expect(await storage.loadFeedbackReceipts(threadA)).toEqual([sent]);
+    expect(sent).toMatchObject({ design: { number: 2 }, pins });
   });
 
   it("writes the screenshot once per draft, not on every edit", async () => {

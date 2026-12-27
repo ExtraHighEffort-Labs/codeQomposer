@@ -49,9 +49,9 @@ describe("formatSha256Lines", () => {
 
 describe("splitLocationLabel", () => {
   it("splits slash-delimited labels onto separate lines", () => {
-    expect(splitLocationLabel("Programs / myharness-preview")).toEqual([
+    expect(splitLocationLabel("Programs / codeqomposer")).toEqual([
       { offset: 0, text: "Programs /" },
-      { offset: 11, text: "myharness-preview" },
+      { offset: 11, text: "codeqomposer" },
     ]);
   });
 
@@ -65,7 +65,7 @@ describe("splitLocationLabel", () => {
 
 describe("resolveInstallReadiness", () => {
   const base = {
-    directory: "C:\\Users\\Alex\\AppData\\Local\\Programs\\myharness-preview",
+    directory: "C:\\Users\\Alex\\AppData\\Local\\Programs\\codeqomposer",
     verified: true,
     sha256: VALID_SHA256,
     freeBytes: 46 * GIB,

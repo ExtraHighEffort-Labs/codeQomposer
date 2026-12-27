@@ -1,7 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { ArrowLeftIcon } from "lucide-react";
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { RunsPage } from "../components/runs/RunsPage";
+import { ConversationHistory } from "../components/sidebar/ConversationHistory";
 import { NeedsYouPane } from "../components/sidebar/InboxDialog";
 import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import { usePendingDecisionCount } from "../components/sidebar/SidebarAttentionBlock";
@@ -9,15 +11,6 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { Button } from "../components/ui/button";
 import { useQuietThreadShells } from "../state/entities";
 import "../styles/conversations-page.css";
-
-const RunsPage = lazy(() =>
-  import("../components/runs/RunsPage").then((m) => ({ default: m.RunsPage })),
-);
-const History = lazy(() =>
-  import("../components/sidebar/ConversationHistory").then((m) => ({
-    default: m.ConversationHistory,
-  })),
-);
 
 type ConversationsSearch = {
   view?: "history" | "live" | "needs-you";
@@ -93,7 +86,7 @@ function ConversationsPage() {
           ) : view === "needs-you" ? (
             <NeedsYouPane onClose={() => void back()} />
           ) : (
-            <History
+            <ConversationHistory
               filter={filter}
               project={project ?? null}
               onFilter={(next, key) =>

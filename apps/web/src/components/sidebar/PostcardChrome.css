@@ -358,8 +358,9 @@ html[data-theme-id]:not([data-theme-id="t3-chat"]) .cq-conversations [data-postc
 [data-account-usage] button:hover {
   background: var(--accent);
 }
-[data-account-usage] button:focus-visible {
+[data-account-usage] :is(button, summary):focus-visible {
   outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 [data-account-usage] [data-usage-full] {
   margin-block-start: 0.35rem;
@@ -400,6 +401,7 @@ html[data-theme-id]:not([data-theme-id="t3-chat"]) .cq-conversations [data-postc
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  padding-block: 0.25rem;
 }
 [data-allowance-quiet] ~ [data-allowance-quiet] {
   margin-block-start: 0;
@@ -408,7 +410,57 @@ html[data-theme-id]:not([data-theme-id="t3-chat"]) .cq-conversations [data-postc
 }
 [data-allowance-quiet] button {
   padding-inline: 0.4rem;
+  background: var(--muted);
   font-weight: 600;
+}
+[data-allowance-quiet] button:disabled {
+  color: var(--muted-foreground);
+  cursor: progress;
+}
+[data-allowance-quiet] strong {
+  font-weight: 600;
+}
+[data-allowance-quiet] details {
+  flex: 1;
+  min-width: 0;
+}
+[data-allowance-quiet] details[open] + button {
+  align-self: flex-start;
+}
+[data-allowance-quiet] summary,
+[data-allowance-quiet] li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 24px;
+}
+[data-allowance-quiet] summary {
+  list-style: none;
+  cursor: pointer;
+  font-weight: 550;
+  padding-inline: 0.2rem;
+}
+[data-allowance-quiet] summary::-webkit-details-marker {
+  display: none;
+}
+[data-allowance-quiet] details:only-child summary {
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+[data-allowance-quiet] summary:is(:hover, :focus-visible) {
+  background: var(--accent);
+}
+[data-allowance-quiet] summary svg {
+  flex: none;
+}
+[data-allowance-quiet] details[open] svg {
+  transform: rotate(180deg);
+}
+[data-allowance-quiet] ul {
+  margin-block-start: 0.125rem;
+  padding-inline-start: 0.6rem;
+  border-inline-start: 1px solid var(--border);
 }
 
 /* Rail and phone tab bar ------------------------------------------------------------------------ */
@@ -509,6 +561,7 @@ html:is(:not([data-theme-id]), [data-theme-id="t3-chat"]) [data-postcard-chrome=
     min-height: 38px;
   }
   [data-chrome-action],
+  [data-account-usage] summary,
   [data-account-usage] button {
     min-width: 44px;
     min-height: 44px;

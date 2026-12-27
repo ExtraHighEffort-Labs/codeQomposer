@@ -13,6 +13,8 @@ const StoredPosition = Schema.NullOr(
     side: Schema.Literals(["left", "right"]),
     x: Schema.Finite,
     y: Schema.Finite,
+    width: Schema.optionalKey(Schema.Finite),
+    height: Schema.optionalKey(Schema.Finite),
   }),
 );
 export type ThreadDetailsCardPosition = NonNullable<typeof StoredPosition.Type>;
@@ -25,9 +27,65 @@ interface Size {
   readonly width: number;
   readonly height: number;
 }
-/** The window, and the strip at its top that native window controls draw over. */
-interface CardViewport extends Size {
+/** The visible workspace in window coordinates. */
+interface CardViewport {
+  readonly left: number;
+  readonly right: number;
   readonly top: number;
+  readonly bottom: number;
+}
+
+export const CARD_EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
+export type CardEdge = (typeof CARD_EDGES)[number];
+export const MIN_CARD_WIDTH = 272;
+export const MIN_CARD_HEIGHT = 144;
+
+function resizeAxis(
+  origin: number,
+  length: number,
+  delta: number,
+  leading: boolean,
+  trailing: boolean,
+  min: number,
+  max: number,
+  minimum: number,
+) {
+  const anchor = Math.round(leading ? origin + length : origin);
+  const fixed = Math.min(max, Math.max(min, anchor));
+  const requested = Math.round(length + (leading ? -delta : trailing ? delta : 0));
+  const available = leading ? fixed - min : max - fixed;
+  const size = Math.min(available, Math.max(minimum, requested));
+  return [leading ? fixed - size : fixed, size] as const;
+}
+
+export function resizeCard(
+  start: Point & Size,
+  edge: CardEdge,
+  dx: number,
+  dy: number,
+  bounds: CardViewport,
+) {
+  const [left, width] = resizeAxis(
+    start.left,
+    start.width,
+    dx,
+    edge.includes("w"),
+    edge.includes("e"),
+    bounds.left,
+    bounds.right,
+    MIN_CARD_WIDTH,
+  );
+  const [top, height] = resizeAxis(
+    start.top,
+    start.height,
+    dy,
+    edge.includes("n"),
+    edge.includes("s"),
+    bounds.top,
+    bounds.bottom,
+    MIN_CARD_HEIGHT,
+  );
+  return { left, top, width, height };
 }
 
 // Each window keeps its own place; storage only hands the last one to a window that has none yet.
@@ -63,8 +121,8 @@ export function useThreadDetailsCardPosition(view: Window) {
 
 export function clampCardPoint(point: Point, card: Size, viewport: CardViewport): Point {
   return {
-    left: Math.round(Math.max(0, Math.min(point.left, viewport.width - card.width))),
-    top: Math.round(Math.max(viewport.top, Math.min(point.top, viewport.height - card.height))),
+    left: Math.round(Math.max(viewport.left, Math.min(point.left, viewport.right - card.width))),
+    top: Math.round(Math.max(viewport.top, Math.min(point.top, viewport.bottom - card.height))),
   };
 }
 
@@ -73,7 +131,10 @@ export function resolveCardPoint(
   card: Size,
   viewport: CardViewport,
 ) {
-  const left = position.side === "left" ? position.x : viewport.width - card.width - position.x;
+  const left =
+    position.side === "left"
+      ? viewport.left + position.x
+      : viewport.right - card.width - position.x;
   return clampCardPoint({ left, top: position.y }, card, viewport);
 }
 
@@ -82,10 +143,11 @@ export function toCardPosition(
   card: Size,
   viewport: CardViewport,
 ): ThreadDetailsCardPosition {
-  const side = point.left + card.width / 2 <= viewport.width / 2 ? "left" : "right";
+  const side =
+    point.left + card.width / 2 <= (viewport.left + viewport.right) / 2 ? "left" : "right";
   return {
     side,
-    x: side === "left" ? point.left : viewport.width - card.width - point.left,
+    x: side === "left" ? point.left - viewport.left : viewport.right - card.width - point.left,
     y: point.top,
   };
 }
@@ -100,8 +162,8 @@ export function snapCardPoint(point: Point, card: Size, viewport: CardViewport) 
         : value;
   return clampCardPoint(
     {
-      left: snap(point.left, 0, viewport.width - card.width),
-      top: snap(point.top, viewport.top, viewport.height - card.height),
+      left: snap(point.left, viewport.left, viewport.right - card.width),
+      top: snap(point.top, viewport.top, viewport.bottom - card.height),
     },
     card,
     viewport,

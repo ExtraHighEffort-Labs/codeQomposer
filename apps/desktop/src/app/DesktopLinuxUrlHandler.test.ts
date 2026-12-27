@@ -283,8 +283,10 @@ describe("DesktopLinuxUrlHandler", () => {
 
   it.effect("falls back to the process executable outside an AppImage", () => {
     const recorded = emptyRecording();
+    const execPath = process.execPath;
 
     return Effect.gen(function* () {
+      process.execPath = "/usr/bin/t3code";
       yield* runRegister(recorded, { environment: { appImagePath: Option.none() } });
 
       assert.include(
@@ -296,7 +298,13 @@ describe("DesktopLinuxUrlHandler", () => {
           iconPath: "/home/alice/.local/share/icons/com.t3tools.T3Code.desktop.png",
         }),
       );
-    });
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          process.execPath = execPath;
+        }),
+      ),
+    );
   });
 
   it.effect("registers a .deb install in a path with spaces so generic xdg-open finds it", () => {

@@ -6,6 +6,7 @@ import {
   type PreviewViewportSetting,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import { useGT } from "gt-react";
 import {
@@ -21,7 +22,7 @@ import {
   Tablet,
   X,
 } from "lucide-react";
-import { use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { use, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { acquirePreviewGuestGuard } from "~/browser/previewGuestLifecycleStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { randomUUID } from "~/lib/utils";
@@ -31,6 +32,8 @@ import { toastManager } from "../ui/toast";
 import { FrameComparison, FrameNotes, type PinnedFrame } from "./FrameReview";
 import { LiveVersionBadge } from "./PreviewVersionSurface";
 import { useCompareReference } from "./CompareReference";
+import { DesignDockTools } from "./DesignDockTools";
+import { LiveTokens } from "./LiveTokens";
 import { StudioTool } from "./StudioTool";
 import { sameBaselinePage } from "./previewSiteIdentity";
 import { captureFrame, prepareFrameAnnotation, type PreviewFrame } from "./previewFrame";
@@ -57,6 +60,8 @@ interface Props {
   available: boolean;
   disabled: boolean;
   viewportDisabled?: boolean;
+  /** Null while this connection can't use the page. */
+  onReload: (() => void) | null;
   visible: boolean;
   viewport: PreviewViewportSetting;
   onViewport: (value: PreviewViewportSetting) => void;
@@ -159,6 +164,7 @@ export function PreviewStudio({
   available,
   disabled,
   viewportDisabled,
+  onReload,
   viewport,
   onViewport,
   canvas,
@@ -174,6 +180,8 @@ export function PreviewStudio({
   const [notes, setNotes] = useState<PinnedFrame | null>(null);
   const [pair, setPair] = useState<{ before: PreviewFrame; after: PreviewFrame } | null>(null);
   const [editing, setEditing] = useState(false);
+  const tokensId = useId();
+  const [tokensOpen, setTokensOpen] = useState(false);
   const [pageDraft, setPageDraft] = useState({ url, text: "" });
   const question = pageDraft.url === url ? pageDraft.text : "";
   const [busy, setBusy] = useState(false);
@@ -345,6 +353,16 @@ export function PreviewStudio({
       <span>{gt`Changes`}</span>
     </StudioTool>
   );
+  const { design, compareDesign } = versions ?? {};
+  const designTools = studio && tabId && !privateTab && design && compareDesign && (
+    <DesignDockTools
+      threadRef={threadRef}
+      reference={design}
+      canAsk={permitted}
+      onCompare={() => compareDesign(design.snapshotId, version ?? { tabId })}
+      tokens={{ id: tokensId, open: tokensOpen, toggle: () => setTokensOpen(!tokensOpen) }}
+    />
+  );
   return (
     <div
       className="cq-studio"
@@ -492,56 +510,68 @@ export function PreviewStudio({
         >
           {changes}
         </FrameComparison>
-      ) : live && (changes || (studio && canPin)) ? (
-        <div className="cq-studio-below" data-preview-footer="">
-          <div className="cq-studio-dock">
-            {studio && canPin && (
-              <form
-                className="cq-page-question"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const comment = question.trim();
-                  if (
-                    !comment ||
-                    blocked ||
-                    !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
-                  )
-                    return;
-                  useComposerDraftStore.getState().addPreviewAnnotation(threadRef, {
-                    id: randomUUID(),
-                    pageUrl: url,
-                    pageTitle: title?.slice(0, 2048) ?? null,
-                    comment,
-                    elements: [],
-                    regions: [],
-                    strokes: [],
-                    styleChanges: [],
-                    screenshot: null,
-                    createdAt: new Date().toISOString(),
-                  });
-                  setPageDraft({ url, text: "" });
-                  studio.onAdded();
-                }}
-              >
-                <input
-                  placeholder={gt`Ask about this page…`}
-                  aria-label={gt`Ask about this page…`}
-                  value={question}
-                  maxLength={COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS}
-                  onChange={(event) => setPageDraft({ url, text: event.currentTarget.value })}
-                />
-                <StudioTool
-                  type="submit"
-                  disabled={blocked || !question.trim()}
-                  label={gt`Add to chat`}
+      ) : live && (changes || designTools || (studio && canPin)) ? (
+        <>
+          {designTools && tokensOpen ? (
+            <LiveTokens
+              key={scopedThreadKey(threadRef)}
+              id={tokensId}
+              threadRef={threadRef}
+              canAsk={permitted}
+              onReload={onReload}
+            />
+          ) : null}
+          <div className="cq-studio-below" data-preview-footer="">
+            <div className="cq-studio-dock">
+              {studio && canPin && (
+                <form
+                  className="cq-page-question"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const comment = question.trim();
+                    if (
+                      !comment ||
+                      blocked ||
+                      !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+                    )
+                      return;
+                    useComposerDraftStore.getState().addPreviewAnnotation(threadRef, {
+                      id: randomUUID(),
+                      pageUrl: url,
+                      pageTitle: title?.slice(0, 2048) ?? null,
+                      comment,
+                      elements: [],
+                      regions: [],
+                      strokes: [],
+                      styleChanges: [],
+                      screenshot: null,
+                      createdAt: new Date().toISOString(),
+                    });
+                    setPageDraft({ url, text: "" });
+                    studio.onAdded();
+                  }}
                 >
-                  <ArrowRight />
-                </StudioTool>
-              </form>
-            )}
-            {changes}
+                  <input
+                    placeholder={gt`Ask about this page…`}
+                    aria-label={gt`Ask about this page…`}
+                    value={question}
+                    maxLength={COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS}
+                    onChange={(event) => setPageDraft({ url, text: event.currentTarget.value })}
+                  />
+                  <StudioTool
+                    type="submit"
+                    disabled={blocked || !question.trim()}
+                    label={gt`Add to chat`}
+                  >
+                    <ArrowRight />
+                  </StudioTool>
+                </form>
+              )}
+              {designTools}
+              {changes}
+            </div>
           </div>
-        </div>
+        </>
       ) : null}
     </div>
   );

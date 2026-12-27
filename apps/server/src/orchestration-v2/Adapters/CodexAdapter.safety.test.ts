@@ -44,6 +44,7 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
+import { DESIGN_ACCESS } from "../RuntimePolicy.ts";
 import * as CodexAdapterSupport from "./CodexAdapterSupport.ts";
 import { withCodexReplayChildMetadata } from "./CodexAdapter.testkit.ts";
 
@@ -100,6 +101,27 @@ describe("CodexAdapter runtime policy", () => {
       const local = yield* build(false);
       assert.include(local.additionalContext?.["t3_code_orchestration_01"]?.value, "spawn_agent");
       assert.equal(local.serviceTier, "fast");
+    }),
+  );
+
+  it.effect("designs in a read-only sandbox that nobody can approve a way out of", () =>
+    Effect.gen(function* () {
+      const params = yield* CodexAdapter.buildCodexTurnStartParams({
+        nativeThreadId: "native-design",
+        codexInput: [{ type: "text", text: "test" }],
+        runtimePolicy: {
+          ...DESIGN_ACCESS,
+          cwd: "/project",
+          workspace: {
+            folders: [{ name: "docs", path: "/docs", isGitRepository: false }],
+            extraRoots: ["/docs"],
+          },
+        },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      });
+      assert.equal(params.approvalPolicy, "never");
+      assert.deepEqual(params.sandboxPolicy, { type: "readOnly", networkAccess: false });
+      assert.equal(params.collaborationMode?.mode, "default");
     }),
   );
 

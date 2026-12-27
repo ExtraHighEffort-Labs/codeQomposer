@@ -37,6 +37,7 @@ import {
   type HistoryEntry,
 } from "./PreviewVersionHistory.logic";
 import { usePreviewVersionImage } from "./usePreviewVersions";
+import { useVersionNames } from "./versionNames";
 import "./PreviewVersionHistory.css";
 
 /** Opens a site's version history from the conversation header. */
@@ -284,7 +285,9 @@ function HistoryItem({
 }: EntryContext & { entry: HistoryEntry }) {
   const gt = useGT();
   const titleId = useId();
+  const names = useVersionNames();
   const { version, viewing, live, current } = entry;
+  const named = names.special(version) ? names.name(version) : null;
   const number = version.version;
   const prompt = promptFor(version);
   const backToLive = live && viewingSnapshot;
@@ -305,11 +308,11 @@ function HistoryItem({
                 id={titleId}
                 type="button"
                 data-pvh="view"
-                aria-label={gt`Version ${{ number }}`}
+                aria-label={named ?? gt`Version ${{ number }}`}
                 aria-current={current ? "true" : undefined}
                 onClick={() => onView(version)}
               >
-                {gt`V${{ number }}`}
+                {named ?? gt`V${{ number }}`}
               </button>
               {viewing && <span data-pvh="chip">{gt`Viewing`}</span>}
               {live && (
@@ -327,7 +330,11 @@ function HistoryItem({
         <button
           type="button"
           data-pvh="jump"
-          aria-label={gt`Jump to turn for Version ${{ number }}`}
+          aria-label={
+            named === null
+              ? gt`Jump to turn for Version ${{ number }}`
+              : gt`Jump to turn for ${{ version: named }}`
+          }
           aria-describedby={prompt ? `${titleId}-request` : undefined}
           onClick={() => onJump(version)}
         >
@@ -383,6 +390,7 @@ function VersionShot({
   version: PreviewVersion;
 }) {
   const gt = useGT();
+  const names = useVersionNames();
   const errorId = useId();
   const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
   const image = usePreviewVersionImage(threadRef, near ? version.id : null);
@@ -421,7 +429,11 @@ function VersionShot({
                 <button
                   type="button"
                   data-pvh="retry"
-                  aria-label={gt`Retry Version ${{ number: version.version }} screenshot`}
+                  aria-label={
+                    names.special(version)
+                      ? gt`Retry ${{ version: names.name(version) }} screenshot`
+                      : gt`Retry Version ${{ number: version.version }} screenshot`
+                  }
                   aria-describedby={errorId}
                   onClick={() => {
                     setBrokenSrc(null);

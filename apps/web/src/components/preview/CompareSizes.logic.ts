@@ -74,7 +74,7 @@ export interface SizeColumn {
   /** The page size, in CSS pixels, that holds both stills at one scale. */
   readonly width: number;
   readonly height: number;
-  /** Whether a fresh capture of the newer version would give this device a divider. */
+  /** Whether a fresh capture of the newest version would give this device a divider. */
   readonly matchable: boolean;
 }
 
@@ -85,14 +85,15 @@ function sizeIssue(before: CompareFrame | null, after: CompareFrame | null): Siz
 }
 
 // Only the newest version can still be captured, at the device's preset size and, for the saved
-// view, at the top; so it helps only when the older version has a matching still to meet it.
+// view, at the top; so it helps only when the older version or the design has a matching still to meet it.
 function matchWouldAlign(
   before: PreviewVersion,
   after: PreviewVersion,
   device: CompareDevice,
   region: CompareRegion,
 ) {
-  const older = before.version < after.version ? before : after;
+  // A design is a picture of its own numbering, so its number says nothing about its age.
+  const older = before.source || (!after.source && before.version < after.version) ? before : after;
   const target = region === "footer" ? "footer" : "top";
   const fresh = { id: "", ...PREVIEW_VERSION_SIZES[device], scrollX: 0, scrollY: 0 };
   return framesAligned(frameFor(older, device, target), fresh, target);

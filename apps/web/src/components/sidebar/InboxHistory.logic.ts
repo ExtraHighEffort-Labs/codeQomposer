@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import type { AttentionItem } from "../../state/attention";
 
-type Outcome = "answered" | "allowed" | "declined" | "session" | "always" | "cancelled";
+type Outcome = "answered" | "allowed" | "declined" | "session" | "thread" | "always" | "cancelled";
 
 export interface InboxDecision {
   readonly key: string;

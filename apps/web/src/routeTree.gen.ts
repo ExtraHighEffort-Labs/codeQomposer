@@ -45,6 +45,7 @@ import { Route as ChatSettingsOpenSourceLicensesRouteImport } from './routes/_ch
 import { Route as ChatSettingsMaintenanceRouteImport } from './routes/_chat.settings.maintenance'
 import { Route as ChatSettingsLimitsRouteImport } from './routes/_chat.settings.limits'
 import { Route as ChatSettingsLabsRouteImport } from './routes/_chat.settings.labs'
+import { Route as ChatSettingsKnowledgeRouteImport } from './routes/_chat.settings.knowledge'
 import { Route as ChatSettingsKeybindingsRouteImport } from './routes/_chat.settings.keybindings'
 import { Route as ChatSettingsIntegrationsRouteImport } from './routes/_chat.settings.integrations'
 import { Route as ChatSettingsInstructionsRouteImport } from './routes/_chat.settings.instructions'
@@ -250,6 +251,11 @@ const ChatSettingsLabsRoute = ChatSettingsLabsRouteImport.update({
   path: '/labs',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatSettingsKnowledgeRoute = ChatSettingsKnowledgeRouteImport.update({
+  id: '/knowledge',
+  path: '/knowledge',
+  getParentRoute: () => ChatSettingsRoute,
+} as any)
 const ChatSettingsKeybindingsRoute = ChatSettingsKeybindingsRouteImport.update({
   id: '/keybindings',
   path: '/keybindings',
@@ -401,6 +407,7 @@ export interface FileRoutesByFullPath {
   '/settings/instructions': typeof ChatSettingsInstructionsRoute
   '/settings/integrations': typeof ChatSettingsIntegrationsRoute
   '/settings/keybindings': typeof ChatSettingsKeybindingsRoute
+  '/settings/knowledge': typeof ChatSettingsKnowledgeRoute
   '/settings/labs': typeof ChatSettingsLabsRoute
   '/settings/limits': typeof ChatSettingsLimitsRoute
   '/settings/maintenance': typeof ChatSettingsMaintenanceRoute
@@ -459,6 +466,7 @@ export interface FileRoutesByTo {
   '/settings/instructions': typeof ChatSettingsInstructionsRoute
   '/settings/integrations': typeof ChatSettingsIntegrationsRoute
   '/settings/keybindings': typeof ChatSettingsKeybindingsRoute
+  '/settings/knowledge': typeof ChatSettingsKnowledgeRoute
   '/settings/labs': typeof ChatSettingsLabsRoute
   '/settings/limits': typeof ChatSettingsLimitsRoute
   '/settings/maintenance': typeof ChatSettingsMaintenanceRoute
@@ -519,6 +527,7 @@ export interface FileRoutesById {
   '/_chat/settings/instructions': typeof ChatSettingsInstructionsRoute
   '/_chat/settings/integrations': typeof ChatSettingsIntegrationsRoute
   '/_chat/settings/keybindings': typeof ChatSettingsKeybindingsRoute
+  '/_chat/settings/knowledge': typeof ChatSettingsKnowledgeRoute
   '/_chat/settings/labs': typeof ChatSettingsLabsRoute
   '/_chat/settings/limits': typeof ChatSettingsLimitsRoute
   '/_chat/settings/maintenance': typeof ChatSettingsMaintenanceRoute
@@ -579,6 +588,7 @@ export interface FileRouteTypes {
     | '/settings/instructions'
     | '/settings/integrations'
     | '/settings/keybindings'
+    | '/settings/knowledge'
     | '/settings/labs'
     | '/settings/limits'
     | '/settings/maintenance'
@@ -637,6 +647,7 @@ export interface FileRouteTypes {
     | '/settings/instructions'
     | '/settings/integrations'
     | '/settings/keybindings'
+    | '/settings/knowledge'
     | '/settings/labs'
     | '/settings/limits'
     | '/settings/maintenance'
@@ -696,6 +707,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/instructions'
     | '/_chat/settings/integrations'
     | '/_chat/settings/keybindings'
+    | '/_chat/settings/knowledge'
     | '/_chat/settings/labs'
     | '/_chat/settings/limits'
     | '/_chat/settings/maintenance'
@@ -981,6 +993,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsLabsRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/settings/knowledge': {
+      id: '/_chat/settings/knowledge'
+      path: '/knowledge'
+      fullPath: '/settings/knowledge'
+      preLoaderRoute: typeof ChatSettingsKnowledgeRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
     '/_chat/settings/keybindings': {
       id: '/_chat/settings/keybindings'
       path: '/keybindings'
@@ -1148,6 +1167,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsInstructionsRoute: typeof ChatSettingsInstructionsRoute
   ChatSettingsIntegrationsRoute: typeof ChatSettingsIntegrationsRoute
   ChatSettingsKeybindingsRoute: typeof ChatSettingsKeybindingsRoute
+  ChatSettingsKnowledgeRoute: typeof ChatSettingsKnowledgeRoute
   ChatSettingsLabsRoute: typeof ChatSettingsLabsRoute
   ChatSettingsLimitsRoute: typeof ChatSettingsLimitsRoute
   ChatSettingsMaintenanceRoute: typeof ChatSettingsMaintenanceRoute
@@ -1183,6 +1203,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsInstructionsRoute: ChatSettingsInstructionsRoute,
   ChatSettingsIntegrationsRoute: ChatSettingsIntegrationsRoute,
   ChatSettingsKeybindingsRoute: ChatSettingsKeybindingsRoute,
+  ChatSettingsKnowledgeRoute: ChatSettingsKnowledgeRoute,
   ChatSettingsLabsRoute: ChatSettingsLabsRoute,
   ChatSettingsLimitsRoute: ChatSettingsLimitsRoute,
   ChatSettingsMaintenanceRoute: ChatSettingsMaintenanceRoute,

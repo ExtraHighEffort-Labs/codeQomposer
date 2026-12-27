@@ -8,6 +8,7 @@ import {
   normalizeSubagentStatus,
   reconcileProjectedSubagentWithShell,
 } from "@t3tools/client-runtime/state/thread-subagents";
+import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   AuthOrchestrationOperateScope,
   isOrchestrationV2WorkActive,
@@ -15,6 +16,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -133,7 +135,16 @@ function SubagentHeading(props: {
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const thread = shell ?? projection?.thread ?? null;
   // `EnvironmentThreadShell` omits `creationSource`; read the underlying wire shell or projection thread.
-  const threadMeta = shell?.source ?? projection?.thread ?? null;
+  const threadMeta =
+    shell?.source ??
+    (projection
+      ? {
+          lineage: projection.thread.lineage,
+          creationSource: projection.thread.creationSource,
+          activeRunId: resolveActiveThreadRun(projection)?.id ?? null,
+          latestRunId: latestExecutedRun(projection.runs)?.id ?? null,
+        }
+      : null);
   const ownerParentId = thread?.lineage.parentThreadId ?? null;
   const ownerParentRef =
     ownerParentId !== null && ownerParentId !== threadId

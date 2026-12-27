@@ -23,6 +23,7 @@ import {
   createContext,
   memo,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
   useContext,
@@ -39,6 +40,7 @@ import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "../../lib/windowControlsOverlay";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
+import { focusEffortRow } from "./ComposerModelEffort.logic";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
@@ -111,6 +113,10 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
   };
 }
 
+/** How long after a pick, and how near it, another press is part of the same double click. */
+const PICK_PRESS_GUARD_MS = 400;
+const DOUBLE_CLICK_DISTANCE_PX = 8;
+
 /** What a docked effort column needs from its picker: the model it serves. */
 export const DockedPickerContext = createContext<{ modelLabel: string }>({ modelLabel: "" });
 
@@ -160,6 +166,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
    * until Escape or an outside press, and picking a model moves focus to its levels.
    */
   effortColumn?: ReactNode;
+  /** The model's other options, under the list at full width. */
+  options?: ReactNode;
   footer?: ReactNode;
 }) {
   const composerFloatingLayerProps = useComposerMenuProps();
@@ -186,6 +194,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const pendingEffortFocus = useRef<string | null>(null);
+  const pickedAt = useRef(Number.NEGATIVE_INFINITY);
+  const isStrayPress = useRef(false);
+  const lastPress = useRef({ x: 0, y: 0 });
   // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const titlebarHeight = useNativeTitlebarHeight();
@@ -232,17 +243,46 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   };
 
   const focusEffort = () => {
-    const column = popupRef.current?.querySelector("[data-model-picker-effort]");
-    const level =
-      column?.querySelector<HTMLElement>(
-        '[data-effort-level][aria-checked="true"]:not(:disabled)',
-      ) ?? column?.querySelector<HTMLElement>("[data-effort-level]:not(:disabled)");
-    const row = level ?? column?.querySelector<HTMLElement>("[data-effort-row]:not(:disabled)");
+    const list = popupRef.current?.querySelector("[data-effort-list]");
+    const row =
+      list?.querySelector<HTMLElement>('[data-effort-level][aria-checked="true"]:not(:disabled)') ??
+      list?.querySelector<HTMLElement>("[data-effort-row]:not(:disabled)");
     if (!row && document.activeElement === document.body) {
       popupRef.current?.focus({ preventScroll: true });
     }
-    row?.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: "nearest" });
+    if (row) focusEffortRow(row);
+  };
+  const returnToSearch = (event: KeyboardEvent<HTMLElement>) => {
+    if (
+      !event.currentTarget.contains(event.target as Node) ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.shiftKey ||
+      event.key !== "ArrowLeft" ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      // An option's segments move between themselves.
+      (event.target as Element).closest('[data-slot="toggle-group"]')
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    searchInputRef.current?.focus();
+  };
+  // A pick can move an option or another model under the pointer, where a second press lands.
+  const ignoreStrayPress = (event: MouseEvent<HTMLElement>) => {
+    if (event.type === "pointerdown") {
+      const last = lastPress.current;
+      isStrayPress.current =
+        Date.now() - pickedAt.current < PICK_PRESS_GUARD_MS &&
+        Math.hypot(event.clientX - last.x, event.clientY - last.y) < DOUBLE_CLICK_DISTANCE_PX;
+      lastPress.current = { x: event.clientX, y: event.clientY };
+    }
+    // A click with no press count comes from the keyboard or assistive technology.
+    if (!isStrayPress.current || (event.type === "click" && event.detail === 0)) return;
+    event.preventDefault();
+    event.stopPropagation();
   };
   const openTarget = (target: "effort" | "permissions") => {
     if (target === "effort") {
@@ -268,6 +308,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const handleInstanceModelChange = (instanceId: ProviderInstanceId, model: string) => {
     if (props.disabled) return;
     if (docked) {
+      pickedAt.current = Date.now();
       const key = modelPickerModelKey(instanceId, model);
       if (key === activeModelKey && !props.selectedModels) {
         pendingEffortFocus.current = null;
@@ -602,7 +643,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       >
         {props.effortColumn ? (
           <DockedPickerContext value={{ modelLabel: triggerTitle }}>
-            <div className="s2-b09-sheet flex flex-col">
+            <div
+              className="s2-b09-sheet flex flex-col"
+              onPointerDownCapture={ignoreStrayPress}
+              onMouseDownCapture={ignoreStrayPress}
+              onClickCapture={ignoreStrayPress}
+            >
               <DockedPickerSheet
                 title={selectedEntries ? gt`Choose models` : gt`Choose model`}
                 startComparing={props.startComparing === true && selectedEntries === undefined}
@@ -630,24 +676,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                   <div
                     data-model-picker-effort
                     className="s2-b09-tune"
-                    onKeyDownCapture={(event) => {
-                      if (
-                        !event.currentTarget.contains(event.target as Node) ||
-                        event.defaultPrevented ||
-                        event.nativeEvent.isComposing ||
-                        event.shiftKey ||
-                        event.key !== "ArrowLeft" ||
-                        event.altKey ||
-                        event.ctrlKey ||
-                        event.metaKey
-                      )
-                        return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      searchInputRef.current?.focus();
-                    }}
+                    onKeyDownCapture={returnToSearch}
                   >
                     {props.effortColumn}
+                  </div>
+                }
+                options={
+                  <div className="contents" onKeyDownCapture={returnToSearch}>
+                    {props.options}
                   </div>
                 }
                 footer={props.footer}
@@ -705,6 +741,7 @@ function DockedPickerSheet(props: {
     >,
   ) => ReactNode;
   tune: ReactNode;
+  options: ReactNode;
   footer: ReactNode;
 }) {
   const gt = useGT();
@@ -829,7 +866,7 @@ function DockedPickerSheet(props: {
   ];
   const staged = candidate ? props.describeModel(candidate.instanceId, candidate.model) : null;
   return (
-    <div className="s2-b09-body" onKeyDown={focusSearchOnSlash}>
+    <div className="s2-b09-body" data-effort-list onKeyDown={focusSearchOnSlash}>
       <h2 className="sr-only">{props.title}</h2>
       {props.renderPicker({
         split: {
@@ -849,6 +886,7 @@ function DockedPickerSheet(props: {
               }
             : {}),
       })}
+      {comparing ? null : props.options}
       {paired ? (
         <div className="s2-b09-pair">
           <ol className="s2-b09-duo">

@@ -313,53 +313,17 @@ function expireThreadUndos(target: ScopedThreadRef, kinds: readonly string[]) {
 function guardThreadUndo(
   target: ScopedThreadRef,
   claim: ReturnType<typeof ThreadUndo.begin>,
-  expected:
-    | { action: "settle" }
-    | { action: "snooze"; until: string }
-    | { action: "unpin"; before: EnvironmentThreadShell | null },
+  expected: ThreadUndo.ExpectedPlacement,
 ) {
-  const accepted = readThreadShell(target);
-  // Optimistic and queued-offline wall clocks are replaced by the host's clock once it answers.
-  const timestamp = expected.action === "settle" ? accepted?.settledAt : accepted?.snoozedAt;
-  const checkTime =
-    timestamp != null &&
-    [threadEnvironment.pendingThreadIdsAtom, threadEnvironment.pendingSyncAtom].every(
-      (atom) => !appAtomRegistry.get(atom(target.environmentId)).has(target.threadId),
-    );
-  return (step: ThreadUndo.ThreadUndoStep) => {
-    const current = readThreadShell(target);
-    if (!claim.isCurrent() || !current || current.archivedAt != null) return false;
-    if (expected.action === "snooze") {
-      return (
-        current.snoozedUntil != null &&
-        Date.parse(current.snoozedUntil) === Date.parse(expected.until) &&
-        (!checkTime || current.snoozedAt === timestamp)
-      );
-    }
-    if (step.action === "unsettle") {
-      return (
-        current.settledOverride === "settled" &&
-        current.pinnedAt == null &&
-        current.snoozedUntil == null &&
-        (!checkTime || current.settledAt === timestamp)
-      );
-    }
-    if (current.settledOverride === "settled") return false;
-    if (expected.action === "unpin" && step.action === "pin") {
-      return (
-        current.pinnedAt == null &&
-        current.snoozedUntil === expected.before?.snoozedUntil &&
-        current.snoozedAt === expected.before?.snoozedAt &&
-        current.activeOrderKey === expected.before?.activeOrderKey &&
-        current.unsettledAt === expected.before?.unsettledAt
-      );
-    }
-    // Re-read after every await. A later pin or snooze can land during the unsettle.
-    return (
-      current.snoozedUntil == null &&
-      (step.action === "snooze" || (current.pinnedAt == null && current.activeOrderKey == null))
-    );
-  };
+  const current = ThreadUndo.guardPlacement(
+    () => readThreadShell(target),
+    expected,
+    () =>
+      [threadEnvironment.pendingThreadIdsAtom, threadEnvironment.pendingSyncAtom].some((atom) =>
+        appAtomRegistry.get(atom(target.environmentId)).has(target.threadId),
+      ),
+  );
+  return (step: ThreadUndo.ThreadUndoStep) => claim.isCurrent() && current(step);
 }
 
 function refreshAfterDelete(ref: ScopedThreadRef) {
@@ -900,7 +864,11 @@ export function useThreadActions() {
     return deleteResult;
   };
 
-  const sendUnsettle = async (target: ScopedThreadRef, restoreUnsettledAt?: string | null) => {
+  const sendUnsettle = async (
+    target: ScopedThreadRef,
+    restoreUnsettledAt?: string | null,
+    guard: ThreadUndo.UndoGuard = {},
+  ) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return threadFailure(ThreadSettlementUnsupportedError, target);
     }
@@ -910,6 +878,7 @@ export function useThreadActions() {
       input: {
         threadId: target.threadId,
         reason: "user",
+        ...guard,
         ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
       },
     });
@@ -930,7 +899,11 @@ export function useThreadActions() {
     });
   };
 
-  const sendPin = async (target: ScopedThreadRef, opts: { orderKey?: string | null } = {}) => {
+  const sendPin = async (
+    target: ScopedThreadRef,
+    opts: { orderKey?: string | null } = {},
+    guard: ThreadUndo.UndoGuard = {},
+  ) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return threadFailure(ThreadPinningUnsupportedError, target);
     }
@@ -940,6 +913,7 @@ export function useThreadActions() {
       environmentId: target.environmentId,
       input: {
         threadId: target.threadId,
+        ...guard,
         ...(orderKey !== undefined ? { orderKey } : {}),
       },
     });
@@ -996,7 +970,7 @@ export function useThreadActions() {
     }
     if (!action.isCurrent()) return result;
     expirePlacement();
-    const current = guardThreadUndo(target, action, { action: "settle" });
+    const current = guardThreadUndo(target, action, { action: "settle", before: thread });
     showThreadUndoNotice({
       action: "Settled",
       claim: action,
@@ -1074,24 +1048,28 @@ export function useThreadActions() {
     });
   };
 
-  const reorderActiveThread = async (target: ScopedThreadRef, orderKey: string) => {
+  const reorderActiveThread = async (
+    target: ScopedThreadRef,
+    orderKey: string,
+    guard: ThreadUndo.UndoGuard = {},
+  ) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return threadFailure(ThreadActiveReorderUnsupportedError, target);
     }
     return reorderActiveThreadMutation({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, orderKey },
+      input: { threadId: target.threadId, orderKey, ...guard },
     });
   };
 
-  const unsnoozeThread = async (target: ScopedThreadRef) => {
+  const unsnoozeThread = async (target: ScopedThreadRef, guard: ThreadUndo.UndoGuard = {}) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return threadFailure(ThreadSnoozeUnsupportedError, target);
     }
     ThreadUndo.invalidate("snooze", scopedThreadKey(target));
     return unsnoozeThreadMutation({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, reason: "user" },
+      input: { threadId: target.threadId, reason: "user", ...guard },
     });
   };
 
@@ -1138,7 +1116,7 @@ export function useThreadActions() {
   const runUndoPlan = (
     target: ScopedThreadRef,
     plan: ThreadUndo.ThreadUndoPlan,
-    current: (step: ThreadUndo.ThreadUndoStep) => boolean,
+    current: ReturnType<typeof guardThreadUndo>,
   ) => {
     let cancelledOnDevice = false;
     return ThreadUndo.executeThreadUndo<AtomCommandResult<unknown, unknown>>(
@@ -1150,28 +1128,33 @@ export function useThreadActions() {
         ) {
           return AsyncResult.success(undefined);
         }
-        if (!current(step)) return AsyncResult.failure(Cause.interrupt());
+        const guard = current(step);
+        if (!guard) return AsyncResult.failure(Cause.interrupt());
         switch (step.action) {
           case "unsettle": {
-            const result = await sendUnsettle(target, step.restoreUnsettledAt);
+            const result = await sendUnsettle(target, step.restoreUnsettledAt, guard);
             cancelledOnDevice =
               result._tag === "Success" && ThreadUndo.cancelledOnDevice(result.value);
             return result;
           }
           case "unsnooze":
-            return unsnoozeThread(target);
+            return unsnoozeThread(target, guard);
           case "pin":
-            return sendPin(target, step.orderKey === undefined ? {} : { orderKey: step.orderKey });
+            return sendPin(
+              target,
+              step.orderKey === undefined ? {} : { orderKey: step.orderKey },
+              guard,
+            );
           case "reorderActive":
-            return reorderActiveThread(target, step.orderKey);
+            return reorderActiveThread(target, step.orderKey, guard);
           case "snooze": {
             const result = await ThreadUndo.restoreSnooze(plan, step, () =>
               snoozeThreadMutation({
                 environmentId: target.environmentId,
-                input: { threadId: target.threadId, snoozedUntil: step.snoozedUntil },
+                input: { threadId: target.threadId, snoozedUntil: step.snoozedUntil, ...guard },
               }),
             );
-            if (result === "wake") return unsnoozeThread(target);
+            if (result === "wake") return unsnoozeThread(target, guard);
             return result === "skip" ? AsyncResult.success(undefined) : result;
           }
         }

@@ -13,6 +13,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export function TriageDraftHero(props: {
   readonly machineLabel: string | null;
   readonly serverVersion: string | null;
+  readonly serverBranded: boolean;
 }) {
   const versionName = useVersionName();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
@@ -44,7 +45,7 @@ export function TriageDraftHero(props: {
           {props.machineLabel ?? <T>This machine</T>}
           {props.serverVersion === null ? null : (
             <span className="ml-1.5 font-normal text-muted-foreground">
-              {versionName(props.serverVersion)}
+              {versionName(props.serverVersion, props.serverBranded)}
             </span>
           )}
         </SharedTooltipTrigger>

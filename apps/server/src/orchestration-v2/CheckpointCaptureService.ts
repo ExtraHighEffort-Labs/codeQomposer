@@ -17,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as DesignSandbox from "../design/DesignSandbox.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -49,6 +50,16 @@ export interface CheckpointCaptureServiceV2Shape {
   }) => Effect.Effect<void, CheckpointCaptureExecutionError>;
 }
 
+const NAMED_FILES = 3;
+
+/** Says what changed, not who did it: the user, a dev server or another thread can change files. */
+function designFilesChangedMessage(paths: ReadonlyArray<string>): string {
+  const more = paths.length - NAMED_FILES;
+  const named = paths.slice(0, NAMED_FILES).join(", ");
+  const files = more > 0 ? `${named} and ${more} more` : named;
+  return `Changed since the previous turn ended: ${files}. Design turns leave the project alone, so check where this came from. Nothing was undone.`;
+}
+
 export class CheckpointCaptureServiceV2 extends Context.Service<
   CheckpointCaptureServiceV2,
   CheckpointCaptureServiceV2Shape
@@ -58,6 +69,7 @@ export const layer: Layer.Layer<
   CheckpointCaptureServiceV2,
   never,
   | CheckpointService.CheckpointServiceV2
+  | DesignSandbox.DesignSandbox
   | EventSink.EventSinkV2
   | IdAllocator.IdAllocatorV2
   | ProjectionStore.ProjectionStoreV2
@@ -66,6 +78,7 @@ export const layer: Layer.Layer<
   CheckpointCaptureServiceV2,
   Effect.gen(function* () {
     const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+    const designs = yield* DesignSandbox.DesignSandbox;
     const eventSink = yield* EventSink.EventSinkV2;
     const ids = yield* IdAllocator.IdAllocatorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -226,6 +239,22 @@ export const layer: Layer.Layer<
           ],
           { concurrency: 2 },
         );
+      // A checkpoint can't tell who made a change: the user, a dev server or another thread can.
+      // The files the user saved from the design are the one change known to be theirs.
+      const changedWhileDesigning =
+        run.design?.mode !== "design"
+          ? []
+          : [
+              ...(yield* Effect.filter(checkpoint.files, ({ path }) =>
+                Effect.map(
+                  designs.isSavedCopy({ threadId: input.threadId, cwd: scope.cwd, path }),
+                  (saved) => !saved,
+                ),
+              )).map(({ path }) => path),
+              ...repositoryCaptures
+                .flat()
+                .flatMap((capture) => capture.checkpoint.files.map(({ path }) => path)),
+            ];
       const commandId = CommandId.make(`command:effect:checkpoint.capture:${run.id}`);
       const checkpointEvent = (payload: OrchestrationV2Checkpoint) =>
         Effect.map(ids.allocate.event({ threadId: input.threadId, commandId }), (id) => ({
@@ -367,6 +396,41 @@ export const layer: Layer.Layer<
                   completedAt: capturedAt,
                 }),
               },
+              ...(changedWhileDesigning.length === 0
+                ? []
+                : [
+                    {
+                      id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
+                      type: "turn-item.updated" as const,
+                      threadId: input.threadId,
+                      runId: run.id,
+                      nodeId: rootNode.id,
+                      providerInstanceId: run.providerInstanceId,
+                      occurredAt: capturedAt,
+                      payload: {
+                        id: ids.derive.runSignalTurnItem({
+                          runId: run.id,
+                          signal: "design-files-changed",
+                        }),
+                        threadId: input.threadId,
+                        runId: run.id,
+                        nodeId: rootNode.id,
+                        providerThreadId: providerThread.id,
+                        providerTurnId: rootNode.providerTurnId,
+                        nativeItemRef: null,
+                        parentItemId: null,
+                        ordinal: run.ordinal * 100 + 98,
+                        status: "completed" as const,
+                        title: "Files changed while designing",
+                        startedAt: capturedAt,
+                        completedAt: capturedAt,
+                        updatedAt: capturedAt,
+                        type: "system_notice" as const,
+                        level: "warning" as const,
+                        message: designFilesChangedMessage(changedWhileDesigning),
+                      },
+                    },
+                  ]),
               ...(stopRequest?.type !== "run_interrupt_request"
                 ? []
                 : [

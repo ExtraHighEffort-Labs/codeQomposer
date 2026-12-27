@@ -17,6 +17,7 @@ import {
   type ChatAttachment,
   type ComposerContextRecord,
   type EnvironmentContextRecord,
+  type KnowledgeSelection,
   type ResponseContextRecord,
   type EnvironmentId,
   type MessageId,
@@ -183,6 +184,7 @@ interface QueuedRunEditContent {
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly knowledge?: KnowledgeSelection | undefined;
   readonly replyTo?: ResponseContextRecord | null;
 }
 
@@ -270,7 +272,9 @@ async function submitQueuedRunEdit(input: {
           messageId: editing.messageId,
           attachments: uploads,
           context: {
+            ...editing.context,
             version: 1,
+            ...(content.knowledge ? { knowledge: content.knowledge } : {}),
             records: [
               ...new Map(
                 [...keptRecords, ...newRecords].map(
@@ -440,6 +444,13 @@ export function useQueuedRunEdit(input: {
       store.clearComposerContent(target);
       store.clearDraftThread(target);
       store.setPrompt(target, text);
+      if (context?.knowledge && serverProjection) {
+        store.setKnowledge(target, {
+          environmentId,
+          projectId: serverProjection.thread.projectId,
+          selection: context.knowledge,
+        });
+      }
       if (run && !followsThreadSelection)
         store.setModelSelection(target, run.modelSelection, {
           explicit: true,
@@ -523,6 +534,8 @@ export function useQueuedRunEdit(input: {
             threadTarget: threadDraftTarget,
             originalText: edit.originalText,
             deliveredText: delivered?.text,
+            originalKnowledge: edit.context?.knowledge,
+            deliveredKnowledge: message?.context?.knowledge,
             originalReplyTo: reply ?? null,
             deliveredReplyTo: delivered && (delivered.reply ?? null),
             ...models,

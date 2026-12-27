@@ -18,6 +18,7 @@ import {
   scheduledTaskThreadMode,
 } from "@t3tools/contracts";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { scheduledTaskPromptError } from "@t3tools/client-runtime/scheduled-task-prompt";
 import { mSource, getLocale, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -441,9 +442,8 @@ export function validateAlmanacScheduleDraft(
   if (draft.weekdays.size === 0) {
     errors.set("weekdays", resolve(msg("Pick at least one day.")));
   }
-  if (!draft.prompt.trim()) {
-    errors.set("prompt", resolve(msg("Say what the agent should do.")));
-  }
+  const promptError = scheduledTaskPromptError(draft.prompt, resolve);
+  if (promptError) errors.set("prompt", promptError);
   if (!context.projectKnown) {
     errors.set("project", resolve(msg("Choose a project.")));
   }

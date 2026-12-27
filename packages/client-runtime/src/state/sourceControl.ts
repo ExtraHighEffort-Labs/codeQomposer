@@ -38,6 +38,17 @@ export function createSourceControlEnvironmentAtoms<R, E>(
       label: "environment-data:source-control:star",
       tag: WS_METHODS.sourceControlStar,
     }),
+    // Signing in elsewhere changes the answer, so each preview asks again.
+    reportAccount: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:source-control:report-account",
+      tag: WS_METHODS.sourceControlReportAccount,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
+    reportIssue: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:source-control:report-issue",
+      tag: WS_METHODS.sourceControlReportIssue,
+    }),
     repository: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:source-control:repository",
       tag: WS_METHODS.sourceControlLookupRepository,

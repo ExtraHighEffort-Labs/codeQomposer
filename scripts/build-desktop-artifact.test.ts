@@ -34,7 +34,10 @@ import {
   resolveMergedStageDependencies,
   resolveDesktopBuildIconAssets,
   resolveDesktopWebAssetBrand,
+  resolveMockUpdateMetadata,
   StagePackageMutationOutsideStageError,
+  TrustedUpdateKeysError,
+  UnbrandedDesktopBuildError,
   stageWslRuntimeArchive,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
@@ -400,6 +403,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           path.join(root, "build.cjs"),
           `require("node:fs").writeFileSync("version.txt", [
             process.env.APP_VERSION,
+            process.env.CODEQOMPOSER_BUILD,
             require("./apps/web/package.json").version,
             require("./apps/server/package.json").version,
             require("./apps/desktop/package.json").version
@@ -411,7 +415,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         yield* buildDesktopBundles(root, version, false);
         assert.equal(
           yield* fs.readFileString(path.join(root, "version.txt")),
-          [version, version, version, version].join("\n"),
+          [version, "1", version, version, version].join("\n"),
         );
         for (const { relativePath, contents } of afterBuild) {
           assert.equal(yield* fs.readFileString(path.join(root, relativePath)), contents);
@@ -477,31 +481,45 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
-      const fork = yield* createBuildConfig(
+      const brandedBuild = (target: string, version: string) =>
+        createBuildConfig(
+          "win",
+          target,
+          version,
+          false,
+          false,
+          undefined,
+          undefined,
+          false,
+          "x64",
+          [],
+          { branded: true },
+        );
+      const fork = yield* brandedBuild("zip", "0.1.0");
+      const setup = yield* brandedBuild("nsis", "0.1.0");
+      const upstream = yield* createBuildConfig(
         "win",
         "zip",
-        "0.1.11-myharness-preview.1",
+        "0.1.0",
         false,
         false,
         undefined,
         undefined,
       );
-      assert.equal(fork.appId, "com.myharness.preview");
-      assert.equal(fork.productName, "myHarness Preview");
-      const setup = yield* createBuildConfig(
-        "win",
-        "nsis",
-        "0.1.11-myharness-preview.18",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
+      assert.equal(fork.appId, "com.codeqomposer.app");
+      assert.equal(fork.productName, "codeQomposer");
       assert.equal(setup.appId, fork.appId);
-      assert.equal(setup.publish, null);
+      assert.notEqual(upstream.appId, fork.appId);
+      assert.isNull(fork.publish);
+      assert.notProperty(setup, "afterPack");
+      assert.instanceOf(
+        yield* Effect.flip(brandedBuild("nsis", "0.1.000a")),
+        UnbrandedDesktopBuildError,
+      );
       assert.include(setup.nsis, {
         perMachine: false,
         allowElevation: false,
+        packElevateHelper: false,
         deleteAppDataOnUninstall: false,
         createStartMenuShortcut: true,
         runAfterFinish: false,
@@ -510,28 +528,61 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       });
       assert.equal(setup.artifactName, "codeQomposer-Setup-${version}-${arch}.${ext}");
       assert.equal(
-        resolveDesktopBuildIconAssets("0.1.11-myharness-preview.23").windowsIconIco,
-        "assets/myharness/myharness-windows.ico",
+        resolveDesktopBuildIconAssets("0.1.0", true).windowsIconIco,
+        "assets/codeqomposer/codeqomposer-windows.ico",
       );
-      assert.equal(resolveDesktopWebAssetBrand("0.1.11-myharness-preview.23"), "myharness");
-      // Release 0.0.001a keeps the Preview identity, so its setup upgrades Preview.29 in place.
-      const firstRelease = yield* createBuildConfig(
-        "win",
-        "nsis",
-        "0.0.1-myharness-a",
-        false,
-        false,
-        undefined,
-        undefined,
+      assert.equal(resolveDesktopWebAssetBrand("0.1.0", true), "codeqomposer");
+      assert.equal(resolveDesktopWebAssetBrand("0.1.0", false), "production");
+      const patch = yield* brandedBuild("nsis", "0.1.1");
+      assert.equal(patch.appId, setup.appId);
+      assert.equal(patch.productName, setup.productName);
+      assert.deepStrictEqual(patch.nsis, setup.nsis);
+      // GITHUB_REPOSITORY is set here and must never reach a codeQomposer feed.
+      const releaseFeed = (
+        target: string,
+        version: string,
+        mockUpdates: boolean,
+        ...keys: ReadonlyArray<string>
+      ) =>
+        createBuildConfig(
+          "win",
+          target,
+          version,
+          false,
+          mockUpdates,
+          4141,
+          undefined,
+          false,
+          "x64",
+          [],
+          { branded: true, updateKeys: keys },
+        ).pipe(Effect.map((config) => config.publish));
+      const feed = (url: string) => [
+        { provider: "generic", url, channel: "latest", useMultipleRangeRequest: false },
+      ];
+      const key = () =>
+        NodeCrypto.generateKeyPairSync("ed25519")
+          .publicKey.export({ type: "spki", format: "der" })
+          .toString("base64");
+      const current = key();
+      assert.isNull(yield* releaseFeed("nsis", "0.1.0", false));
+      for (const keys of [["not a key"], [current, "not a key"], [current, current]]) {
+        const refused = yield* releaseFeed("nsis", "0.1.0", false, ...keys).pipe(
+          Effect.asVoid,
+          Effect.flip,
+        );
+        assert.instanceOf(refused, TrustedUpdateKeysError);
+      }
+      assert.deepStrictEqual(
+        yield* releaseFeed("nsis", "0.1.0", false, current, key()),
+        feed("https://github.com/ExtraHighEffort-Labs/codeQomposer/releases/download/update-feed"),
       );
-      assert.equal(firstRelease.appId, setup.appId);
-      assert.equal(firstRelease.productName, setup.productName);
-      assert.equal(firstRelease.artifactName, setup.artifactName);
-      assert.deepStrictEqual(firstRelease.nsis, setup.nsis);
-      assert.isNull(firstRelease.publish);
-      assert.notProperty(firstRelease, "afterPack");
-      assert.equal(resolveDesktopWebAssetBrand("0.0.1-myharness-a"), "myharness");
-      assert.isNull(fork.publish);
+      assert.deepStrictEqual(
+        yield* releaseFeed("nsis", "0.1.0", true),
+        feed("http://localhost:4141"),
+      );
+      assert.isNull(yield* releaseFeed("zip", "0.1.0", false, current));
+      assert.isNull(yield* releaseFeed("zip", "0.1.1", true, current));
       assert.deepStrictEqual(release.publish, [
         {
           provider: "github",
@@ -547,6 +598,36 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect("lets only a mock-updates build trust a development update key", () =>
+    Effect.gen(function* () {
+      const build = {
+        version: "0.1.0",
+        branded: true,
+        platform: "win",
+        target: "nsis",
+        arch: "x64",
+      };
+      const resolve = (mockUpdates: boolean, mockUpdateKey: string | undefined) =>
+        resolveMockUpdateMetadata(build, {
+          mockUpdates,
+          mockUpdateServerPort: 4141,
+          mockUpdateKey,
+        });
+      const key = NodeCrypto.generateKeyPairSync("ed25519")
+        .publicKey.export({ type: "spki", format: "der" })
+        .toString("base64");
+
+      assert.equal((yield* Effect.flip(resolve(false, key))).reason, "release-build");
+      assert.equal((yield* Effect.flip(resolve(true, undefined))).reason, "missing");
+      assert.equal((yield* Effect.flip(resolve(true, "not a key"))).reason, "invalid");
+      assert.isUndefined(yield* resolve(false, undefined));
+      assert.deepEqual(yield* resolve(true, key), {
+        publicKey: key,
+        url: "http://localhost:4141",
+      });
+    }),
   );
 
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
@@ -641,7 +722,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         NodePath.dirname(generatorPath),
         "../../../templates/nsis",
       );
-      const scripts: Record<string, string> = { "generated flags": generator.build() };
+      const scripts: Record<string, string> = {
+        "generated flags": generator.build(),
+        "our installer.nsh": yield* fs.readFileString(
+          NodePath.join(import.meta.dirname, "../apps/desktop/resources/installer.nsh"),
+        ),
+      };
       for (const file of yield* fs.readDirectory(templatesDir, { recursive: true })) {
         if (!/\.(?:nsh|nsi)$/.test(file) || NodePath.basename(file) === "StdUtils.nsh") continue;
         scripts[file] = yield* fs.readFileString(NodePath.join(templatesDir, file));

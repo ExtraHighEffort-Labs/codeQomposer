@@ -370,6 +370,11 @@ function baseSnapshot(
         }),
     slashCommands: input.probe?.slashCommands ?? [],
     skills: input.probe?.skills ?? [],
+    design: {
+      available: true,
+      protection: "checked",
+      detail: "This agent decides when to ask, so it could change files without asking.",
+    },
   };
 }
 

@@ -13,7 +13,8 @@ export interface RailChip {
 /**
  * The chat folded into a rail reads top to bottom in the order the turns happened, while the list
  * arrives newest first. A swapped pair keeps each chip's own side. Only the newest version can be
- * the live page.
+ * the live page, and a design never is. A design used as the reference comes last in the list, so it
+ * opens the rail.
  */
 export function railChips(
   versions: readonly PreviewVersion[],
@@ -25,8 +26,13 @@ export function railChips(
   return versions.toReversed().map((version) => ({
     version,
     side: version.id === beforeId ? "before" : version.id === afterId ? "after" : null,
-    live: hasLive && version.id === newest,
+    live: hasLive && version.id === newest && version.source === undefined,
   }));
+}
+
+/** A design someone saved by hand belongs to no turn; the server gives it a stand-in run. */
+export function hasTurn(version: Pick<PreviewVersion, "runId" | "source">): boolean {
+  return version.source === undefined || !version.runId.startsWith("design:");
 }
 
 /** The item a roving-focus key moves to, wrapping at the ends, or null for keys it ignores. */

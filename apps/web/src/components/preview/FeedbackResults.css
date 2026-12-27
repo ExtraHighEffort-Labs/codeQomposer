@@ -108,7 +108,7 @@
   block-size: 8px;
   margin: -4px 0 0 -4px;
   border-radius: 50%;
-  background: var(--fr-apricot);
+  background: var(--pin-fill);
   box-shadow: 0 0 0 1.5px #fffaf2;
 }
 

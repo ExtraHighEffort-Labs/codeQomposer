@@ -7,14 +7,30 @@ import {
   preloadThreadPullRequestsPanel,
 } from "./chat/rightPanelSurfacePreload";
 import type { MessageResolver } from "../i18n/messages";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  parseScopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { Atom } from "effect/reactivity";
-import { useProjects, useServerConfigs } from "~/state/entities";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import {
+  useProject,
+  useProjects,
+  useQuietThreadProjection,
+  useServerConfigs,
+  useThreadWorkspace,
+} from "~/state/entities";
+import { serverEnvironment } from "~/state/server";
 import { environmentThreadShells } from "~/state/threads";
+import { openKnowledge } from "./knowledge/openKnowledge";
+import { openTickets } from "./tickets/openTickets";
+import { useTicketsMode } from "./chat/useTicketsMode";
+import { hasKnowledgeMapping } from "@t3tools/contracts";
 import type {
   ContextMenuItem,
   EnvironmentId,
@@ -45,6 +61,9 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
+  BookOpen,
+  FileText,
+  Orbit,
   CircleDotIcon,
   Smartphone,
   ChevronDown,
@@ -55,6 +74,7 @@ import {
   Globe2,
   History,
   MessagesSquare,
+  PenTool,
   Plus,
   TerminalSquare,
   Volume2Icon,
@@ -192,6 +212,10 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Absent where Design is not offered. */
+  onAddDesign?: (() => void) | undefined;
+  onAddKnowledge?: (() => void) | undefined;
+  onAddTickets?: ((view: "tickets" | "spec") => void) | undefined;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -392,6 +416,10 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Absent where Design is not offered. */
+  onAddDesign?: (() => void) | undefined;
+  onAddKnowledge?: (() => void) | undefined;
+  onAddTickets?: ((view: "tickets" | "spec") => void) | undefined;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -471,6 +499,33 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddDesign
+      ? [
+          {
+            label: messages(msg({ context: "right panel tab: visual prototype" })`Design`),
+            description: msg("Shape a prototype before building it in the project."),
+            icon: PenTool,
+            shortcut: "G",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddDesign,
+          },
+        ]
+      : []),
+    ...ticketActions(props.onAddTickets),
+    ...(props.onAddKnowledge
+      ? [
+          {
+            label: msg("Knowledge"),
+            description: msg("Browse project notes and review proposed updates."),
+            icon: BookOpen,
+            shortcut: "K",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddKnowledge,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -681,6 +736,14 @@ function surfaceTitle(
   resolve: MessageResolver = mSource,
 ): string {
   switch (surface.kind) {
+    case "design":
+      return resolve(msg({ context: "right panel tab: visual prototype" })`Design`);
+    case "knowledge":
+      return resolve(msg("Knowledge"));
+    case "tickets":
+      return resolve(msg("Swarm"));
+    case "spec":
+      return resolve(msg("Spec"));
     case "diff":
       return resolve(msg("Diff"));
     case "files":
@@ -781,6 +844,14 @@ function SurfaceIcon({
       return <History className="size-3 shrink-0" />;
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
+    case "design":
+      return <PenTool className="size-3 shrink-0" />;
+    case "knowledge":
+      return <BookOpen className="size-3 shrink-0" />;
+    case "tickets":
+      return <Orbit className="size-3 shrink-0" />;
+    case "spec":
+      return <FileText className="size-3 shrink-0" />;
     case "diff":
       return <FileDiff className="size-3 shrink-0" />;
     case "files":
@@ -1318,7 +1389,63 @@ function RightPanelTab(
   );
 }
 
-export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+const NO_CONFIG = Atom.make(null);
+
+function ticketActions(open: RightPanelTabsProps["onAddTickets"]) {
+  if (!open) return [];
+  return [
+    {
+      label: msg("Swarm"),
+      description: msg("Review work, steer agents and inspect changes."),
+      icon: Orbit,
+      shortcut: "R",
+      available: true,
+      disabledReason: "",
+      onClick: () => open("tickets"),
+    },
+    {
+      label: msg("Spec"),
+      description: msg("Edit the shared spec and sync it to active tasks."),
+      icon: FileText,
+      shortcut: "E",
+      available: true,
+      disabledReason: "",
+      onClick: () => open("spec"),
+    },
+  ];
+}
+
+function useProjectSurfaces({ selectionScope, environmentId }: RightPanelTabsProps) {
+  const scoped = selectionScope ? parseScopedThreadKey(selectionScope) : null;
+  const thread = scoped?.environmentId === environmentId ? scoped : null;
+  const workspace = useThreadWorkspace(thread);
+  const draftProjectId = useComposerDraftStore((store) =>
+    thread && !workspace ? store.getDraftSessionByRef(thread)?.projectId : undefined,
+  );
+  const detail = useQuietThreadProjection(!workspace && !draftProjectId ? thread : null);
+  const projectId = workspace?.projectId ?? draftProjectId ?? detail?.projection.thread.projectId;
+  const project = useProject(
+    thread && projectId ? scopeProjectRef(thread.environmentId, projectId) : null,
+  );
+  const linked = useAtomValue(
+    thread && project ? serverEnvironment.configValueAtom(thread.environmentId) : NO_CONFIG,
+    (config) => !!config && !!project && hasKnowledgeMapping(config.settings, project.id),
+  );
+  const tickets = useTicketsMode(thread);
+  return {
+    knowledge: linked && thread ? () => openKnowledge(thread) : undefined,
+    tickets:
+      tickets && thread ? (view: "tickets" | "spec") => openTickets(thread, view) : undefined,
+  };
+}
+
+export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
+  const surfaces = useProjectSurfaces(input);
+  const props = {
+    ...input,
+    onAddKnowledge: input.onAddKnowledge ?? surfaces.knowledge,
+    onAddTickets: input.onAddTickets ?? surfaces.tickets,
+  };
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
@@ -1462,6 +1589,31 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddDesign
+      ? [
+          {
+            label: messages(msg({ context: "right panel tab: visual prototype" })`Design`),
+            icon: PenTool,
+            shortcut: "G",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddDesign,
+          },
+        ]
+      : []),
+    ...ticketActions(props.onAddTickets),
+    ...(props.onAddKnowledge
+      ? [
+          {
+            label: msg("Knowledge"),
+            icon: BookOpen,
+            shortcut: "K",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddKnowledge,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -2076,6 +2228,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               onAddPullRequest={props.onAddPullRequest}
               onAddPullRequests={props.onAddPullRequests}
               onAddDevice={props.onAddDevice}
+              onAddDesign={props.onAddDesign}
+              onAddKnowledge={props.onAddKnowledge}
+              onAddTickets={props.onAddTickets}
               onAddSubagents={props.onAddSubagents}
               onAddSideChat={props.onAddSideChat}
               browserAvailable={props.browserAvailable}

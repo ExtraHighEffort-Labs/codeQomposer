@@ -20,8 +20,10 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+import { ApproveButton, useCanApprove } from "../GitApprove";
 import { FileMark, Numbers, Tool } from "./ChangesShared";
 import { Observatory } from "./ChangesObservatory";
+import { IncompleteNote, ReviewGaps } from "./ReviewGaps";
 import { reviewStop, type reviewChecks, type ReviewEntry } from "./changesReview.logic";
 import { formatReviewPinRange } from "./reviewPins";
 import type { ChangesReview } from "./useChangesReview";
@@ -155,9 +157,25 @@ function Overview({ c }: { c: ChangesReview }) {
   );
 }
 
+function finishedText(
+  gt: ReturnType<typeof useGT>,
+  { approval, ignoreWhitespace }: ChangesReview["options"],
+  canApprove: boolean,
+) {
+  if (!canApprove) return gt`Every file has been reviewed.`;
+  if (approval === "part")
+    return gt`Every file in this comparison has been reviewed. Approving can include changes it leaves out, so review all changes on the branch first.`;
+  if (approval !== "full")
+    return gt`Every file in ${{ repository: approval.repository }} has been reviewed. You can't approve it here, because approving works on the thread's own folder. Commit and push ${{ repository: approval.repository }} separately.`;
+  return ignoreWhitespace
+    ? gt`Every file has been reviewed, with whitespace changes hidden. Approving includes those too.`
+    : gt`Every file has been reviewed. Approve the changes when you are ready.`;
+}
+
 function Finish({ c }: { c: ChangesReview }) {
   const gt = useGT(),
     messages = useMessages();
+  const canApprove = useCanApprove();
   const { notes, draft } = c.pins;
   const left = c.all.filter((file) => !file.reviewed);
   return (
@@ -198,6 +216,7 @@ function Finish({ c }: { c: ChangesReview }) {
           ))}
         </details>
       )}
+      {c.finished ? <IncompleteNote c={c} /> : <ReviewGaps c={c} />}
       {notes.length > 0 ? (
         <>
           <div className="cr-subhead cr-row">
@@ -237,7 +256,7 @@ function Finish({ c }: { c: ChangesReview }) {
       ) : (
         <p className="cr-lead">
           {c.finished
-            ? gt`Review complete`
+            ? finishedText(gt, c.options, canApprove)
             : c.complete
               ? gt`Every file has been reviewed.`
               : gt`Pin feedback from a line number, or mark files as you review them.`}
@@ -262,7 +281,7 @@ function Finish({ c }: { c: ChangesReview }) {
         <span>
           {notes.length
             ? gt`Pins go into your chat draft. Nothing is sent to the repository host.`
-            : gt`Review progress stays in this tab.`}
+            : gt`Review progress is kept on this device. A file that changes needs a new look.`}
         </span>
       </div>
     </>
@@ -430,11 +449,13 @@ function Modal({
   const gt = useGT();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [priorNotice] = useState(c.notice);
   const file = typeof modal === "object" ? (c.byKey.get(modal.file.key) ?? modal.file) : null;
   const pins = c.pins.notes.length;
   const draft = !!c.pins.draft;
-  const blocked = c.options.incomplete || c.all.some((f) => f.pending || f.unavailable);
+  const canApprove = useCanApprove();
+  const { approval } = c.options;
   const label =
     typeof modal === "object"
       ? fileBasename(modal.file.path)
@@ -446,6 +467,10 @@ function Modal({
           reset: gt`Reset review?`,
         }[modal];
   const close = () => c.show(null);
+  const finish = () => {
+    c.finish();
+    titleRef.current?.focus();
+  };
   const chat = () => {
     close();
     c.options.onChat();
@@ -531,12 +556,12 @@ function Modal({
             {gt`Reopen review`}
           </button>
         ) : c.read < c.all.length ? (
-          <button type="button" className="cr-btn" disabled={blocked || draft} onClick={c.markAll}>
+          <button type="button" className="cr-btn" disabled={draft} onClick={c.markAll}>
             <CheckCheck size={16} />
             {gt`Mark all reviewed`}
           </button>
         ) : c.complete && pins > 0 ? (
-          <button type="button" className="cr-btn" disabled={draft || blocked} onClick={c.finish}>
+          <button type="button" className="cr-btn" disabled={draft} onClick={finish}>
             {gt`Finish locally`}
           </button>
         ) : (
@@ -550,17 +575,33 @@ function Modal({
             <ArrowRight size={15} />
           </button>
         ) : c.finished ? (
-          <button type="button" className="cr-ink cr-end" onClick={chat}>
-            {gt`Back to chat`}
-            <ArrowRight size={15} />
-          </button>
+          canApprove && (approval === "full" || approval === "part") ? (
+            <>
+              <button type="button" className="cr-btn cr-end" onClick={chat}>
+                {gt`Back to chat`}
+              </button>
+              {approval === "full" ? (
+                <ApproveButton
+                  showReason
+                  render={<button type="button" className="cr-ink" />}
+                  moreRender={<button type="button" className="cr-icon" />}
+                  onStart={close}
+                />
+              ) : (
+                <button type="button" className="cr-ink" onClick={c.options.onReviewAll}>
+                  {gt`Review all changes`}
+                  <ArrowRight size={15} />
+                </button>
+              )}
+            </>
+          ) : (
+            <button type="button" className="cr-ink cr-end" onClick={chat}>
+              {gt`Back to chat`}
+              <ArrowRight size={15} />
+            </button>
+          )
         ) : c.complete ? (
-          <button
-            type="button"
-            className="cr-ink cr-end"
-            disabled={draft || blocked}
-            onClick={c.finish}
-          >
+          <button type="button" className="cr-ink cr-end" disabled={draft} onClick={finish}>
             {gt`Finish review`}
             <CheckCheck size={16} />
           </button>
@@ -606,7 +647,9 @@ function Modal({
           <span className="cr-eyebrow">
             {title} · {scope}
           </span>
-          <h2 id={heading}>{label}</h2>
+          <h2 id={heading} ref={titleRef} tabIndex={-1} className="outline-none">
+            {label}
+          </h2>
         </div>
         <Tool icon={X} label={gt`Close dialog`} onClick={close} />
       </div>
@@ -632,12 +675,6 @@ function Modal({
       ) : (
         <>
           <div className="cr-modal-body">
-            {(modal === "finish" || modal === "overview") && blocked && (
-              <p className="cr-local mb-3" role="status">
-                <Info size={14} />
-                {gt`Some changes are unavailable or still loading. Review counts may be incomplete.`}
-              </p>
-            )}
             {modal === "overview" && <Overview c={c} />}
             {modal === "checks" && <CheckList checks={checks} />}
             {modal === "keys" && <Keys />}

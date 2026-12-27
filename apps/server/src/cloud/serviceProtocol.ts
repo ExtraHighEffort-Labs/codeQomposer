@@ -1,5 +1,4 @@
 import type { ServerSelfUpdateOutcome } from "@t3tools/contracts";
-import { myHarnessOrderingVersion } from "@t3tools/shared/semver";
 
 // Protocol 4 launchers coordinate selection writes and reconcile the unit. A remote update
 // replaces only the child, so an installed protocol-3 launcher stays until a local update or
@@ -227,9 +226,8 @@ export function compareExactServiceVersions(left: string, right: string): number
       prerelease: prerelease?.split(".") ?? [],
     };
   };
-  // A codeQomposer release (0.0.1-myharness-a) is newer than every 0.1.11-myharness-preview.N.
-  const a = parse(myHarnessOrderingVersion(left));
-  const b = parse(myHarnessOrderingVersion(right));
+  const a = parse(left);
+  const b = parse(right);
   for (let index = 0; index < 3; index += 1) {
     const x = a.core[index] ?? 0n;
     const y = b.core[index] ?? 0n;

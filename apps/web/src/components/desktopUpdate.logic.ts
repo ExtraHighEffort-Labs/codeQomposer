@@ -5,6 +5,7 @@ import type {
   DesktopUpdateState,
 } from "@t3tools/contracts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { displayedVersion } from "@t3tools/shared/releaseResource";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -125,7 +126,7 @@ export function getDesktopUpdateButtonTooltip(
     getDesktopUpdateDownloadedVersion(state) === state.notAppliedVersion
   ) {
     return resolve(
-      msg`Update ${{ version: state.notAppliedVersion }} did not apply. Click to retry.`,
+      msg`Update ${{ version: displayedVersion(state.notAppliedVersion) }} did not apply. Click to retry.`,
     );
   }
   if (
@@ -134,13 +135,15 @@ export function getDesktopUpdateButtonTooltip(
     state.availableVersion
   ) {
     return resolve(
-      msg`Download failed for ${{ version: state.availableVersion }}. Click to retry.`,
+      msg`Download failed for ${{ version: displayedVersion(state.availableVersion) }}. Click to retry.`,
     );
   }
   if (state.status === "available") {
     return state.availableVersion === null
       ? resolve(msg("Update available ready to download"))
-      : resolve(msg`Update ${{ version: state.availableVersion }} ready to download`);
+      : resolve(
+          msg`Update ${{ version: displayedVersion(state.availableVersion) }} ready to download`,
+        );
   }
   if (state.status === "downloading") {
     return typeof state.downloadPercent === "number"
@@ -150,23 +153,25 @@ export function getDesktopUpdateButtonTooltip(
   if (state.status === "downloaded") {
     if (state.errorContext === "install" && state.downloadedVersion) {
       return resolve(
-        msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`,
+        msg`Install failed for ${{ version: displayedVersion(state.downloadedVersion) }}. Click to retry.`,
       );
     }
     const version = state.downloadedVersion ?? state.availableVersion;
     return version === null
       ? resolve(msg("Update ready downloaded. Click to restart and install."))
-      : resolve(msg`Update ${{ version }} downloaded. Click to restart and install.`);
+      : resolve(
+          msg`Update ${{ version: displayedVersion(version) }} downloaded. Click to restart and install.`,
+        );
   }
   if (state.status === "error") {
     if (state.errorContext === "install" && state.downloadedVersion) {
       return resolve(
-        msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`,
+        msg`Install failed for ${{ version: displayedVersion(state.downloadedVersion) }}. Click to retry.`,
       );
     }
     if (state.downloadedVersion) {
       return resolve(
-        msg`Update ${{ version: state.downloadedVersion }} downloaded. Click to restart and install.`,
+        msg`Update ${{ version: displayedVersion(state.downloadedVersion) }} downloaded. Click to restart and install.`,
       );
     }
     if (state.trackMismatch !== undefined) {
@@ -209,14 +214,41 @@ export function getDesktopUpdateCardTitle(
   return getDesktopUpdateButtonTooltip(state, resolve);
 }
 
+/** What an update costs when this build's own installer is not kept on the PC, or null. */
+export function lostRollbackWarning(
+  state: Pick<DesktopUpdateState, "currentVersion" | "rollbackUnavailable">,
+  resolve: MessageResolver = mSource,
+): string | null {
+  return state.rollbackUnavailable
+    ? resolve(
+        msg`${{ version: displayedVersion(state.currentVersion) }} won’t be kept on this PC. You won’t be able to roll back from Settings after updating.`,
+      )
+    : null;
+}
+
+/** `losses` names what this restart stops or discards. */
 export function getDesktopUpdateInstallConfirmationMessage(
-  state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion">,
+  state: Pick<
+    DesktopUpdateState,
+    "availableVersion" | "downloadedVersion" | "currentVersion" | "rollbackUnavailable"
+  >,
+  losses: ReadonlyArray<string>,
   resolve: MessageResolver = mSource,
 ): string {
   const version = state.downloadedVersion ?? state.availableVersion;
-  return version
+  const rollback = lostRollbackWarning(state, resolve);
+  const notes = rollback === null ? losses : [...losses, rollback];
+  if (losses.length > 0) {
+    const question = version
+      ? resolve(
+          msg`Install update ${{ version: displayedVersion(version) }} and restart codeQomposer?`,
+        )
+      : resolve(msg("Install update and restart codeQomposer?"));
+    return [question, ...notes].join("\n\n");
+  }
+  const message = version
     ? resolve(
-        msg`Install update ${{ version }} and restart codeQomposer?
+        msg`Install update ${{ version: displayedVersion(version) }} and restart codeQomposer?
 
 Any running tasks will be interrupted. Make sure you're ready before continuing.`,
       )
@@ -225,6 +257,7 @@ Any running tasks will be interrupted. Make sure you're ready before continuing.
           "Install update and restart codeQomposer?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
         ),
       );
+  return [message, ...notes].join("\n\n");
 }
 
 export function getDesktopUpdateActionError(

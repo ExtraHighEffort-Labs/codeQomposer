@@ -8,12 +8,17 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthSessionId,
+  DEFAULT_PROJECT_RELEASE_STAGES,
   DEFAULT_SERVER_SETTINGS,
+  type EnvironmentAuthorizationError,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProjectAgentSetupError,
   ProjectId,
   IssueTrackerKind,
+  KnowledgeError,
+  TicketError,
   SecretProviderId,
   ThreadId,
   TurnItemId,
@@ -24,6 +29,7 @@ import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
   CLIENT_GUARDED_RPC_SCOPES,
+  clientRpcRequiredScopes,
   CommandId,
   mcpClientScopes,
   MessageId,
@@ -99,6 +105,15 @@ describe("RPC authorization scopes", () => {
     );
   });
 
+  it("lets a reader see who a report would post as, but keeps posting it behind source control write", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.sourceControlReportAccount)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.sourceControlReportIssue)).toBe(
+      AuthSourceControlWriteScope,
+    );
+  });
+
   it("separates passive terminal observation from operations that can change a shell", () => {
     for (const method of [WS_METHODS.terminalObserve, WS_METHODS.subscribeTerminalMetadata]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalReadScope);
@@ -131,6 +146,24 @@ describe("RPC authorization scopes", () => {
     );
   });
 
+  it("lets thread readers see a design, and needs every scope a snapshot or project save uses", () => {
+    for (const method of [WS_METHODS.designSubscribe, WS_METHODS.designReadFile]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    }
+    expect(requiredScopeForRpcMethod(WS_METHODS.designEdit)).toBe(AuthOrchestrationOperateScope);
+    for (const method of [WS_METHODS.designCaptureSnapshot, WS_METHODS.designCaptureFrame]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthPreviewOperateScope);
+    }
+    expect(clientRpcRequiredScopes(WS_METHODS.designSnapshot, undefined)).toEqual([
+      AuthOrchestrationOperateScope,
+      AuthPreviewOperateScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.designSaveToRepo, undefined)).toEqual([
+      AuthFilesystemWriteScope,
+      AuthFilesystemReadScope,
+    ]);
+  });
+
   it("still lets readers load settings the way installed Swift clients ask", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
   });
@@ -150,6 +183,15 @@ describe("RPC authorization scopes", () => {
       AuthTerminalOperateScope,
     );
     expect(mcpClientScopes("full-access")).not.toContain(AuthTerminalOperateScope);
+  });
+
+  it("protects production reports and logs like pull request checks", () => {
+    for (const method of [
+      WS_METHODS.projectProductionFeed,
+      WS_METHODS.projectProductionInvestigate,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    }
   });
 
   it("lets readers inspect workflow runs while keeping steering behind operate scope", () => {
@@ -532,6 +574,25 @@ describe("settings mutation authorization", () => {
         },
       });
       expect(handled).toBe(2);
+      for (const patch of [
+        { knowledgeRoots: [{ id: "vault", name: "Docs", path: "/private" }] },
+        {
+          projectSettingsOverrides: {
+            [ProjectId.make("project")]: {
+              knowledge: {
+                mappings: [{ rootId: "vault", folder: ".", writable: true }],
+                policy: "auto" as const,
+                budget: 600,
+                pins: [],
+              },
+            },
+          },
+        },
+      ]) {
+        expect(
+          yield* client[WS_METHODS.serverUpdateSettings]({ patch }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+      }
       expect(
         yield* client[WS_METHODS.serverUpdateSettings]({
           patch: { removeProjectMcpServer: { projectId: ProjectId.make("project"), name: "docs" } },
@@ -1090,6 +1151,170 @@ it.effect("checks every Tool guide grant before dispatch", () =>
   }),
 );
 
+it.effect("checks project metadata, file access and release privileges before dispatch", () =>
+  Effect.gen(function* () {
+    const tested = [
+      WS_METHODS.projectAgentSetup,
+      WS_METHODS.projectAlertHook,
+      WS_METHODS.projectReleaseStart,
+    ] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const starts: boolean[] = [];
+    const handlers = group.toLayer({
+      [WS_METHODS.projectAgentSetup]: () =>
+        Effect.fail(new ProjectAgentSetupError({ message: "Reached setup." })),
+      [WS_METHODS.projectAlertHook]: () => Effect.succeed({ path: null }),
+      [WS_METHODS.projectReleaseStart]: ({ stages }) =>
+        Effect.sync(() => {
+          starts.push(stages.publish);
+          return { runId: "run" };
+        }),
+    });
+    const projectId = ProjectId.make("project");
+    const reads = [AuthOrchestrationReadScope, AuthFilesystemReadScope] as const;
+    for (const missing of [...reads, undefined]) {
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(handlers, RpcAuthorization.layer(reads.filter((scope) => scope !== missing))),
+        ),
+      );
+      const setup = client[WS_METHODS.projectAgentSetup]({ projectId });
+      expect(yield* Effect.flip(setup)).toMatchObject(
+        missing === undefined
+          ? { _tag: "ProjectAgentSetupError" }
+          : { _tag: "EnvironmentAuthorizationError", requiredPermission: missing },
+      );
+    }
+    const grants = [
+      ...reads,
+      AuthOrchestrationOperateScope,
+      AuthTerminalOperateScope,
+      AuthFilesystemWriteScope,
+      AuthSourceControlWriteScope,
+    ];
+    const input = { projectId, requestId: "release", stages: DEFAULT_PROJECT_RELEASE_STAGES };
+    for (const missing of [...grants, undefined]) {
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(
+            handlers,
+            RpcAuthorization.layer(grants.filter((scope) => scope !== missing)),
+          ),
+        ),
+      );
+      const hook = client[WS_METHODS.projectAlertHook]({ projectId });
+      if (missing === AuthOrchestrationOperateScope || missing === AuthTerminalOperateScope) {
+        expect(yield* Effect.flip(hook)).toMatchObject({ requiredPermission: missing });
+      } else {
+        expect(yield* hook).toEqual({ path: null });
+      }
+      const start = client[WS_METHODS.projectReleaseStart];
+      if (missing === AuthSourceControlWriteScope) {
+        yield* start(input);
+        const website = start({
+          ...input,
+          stages: { ...input.stages, website: true, websitePr: true },
+        });
+        expect(yield* Effect.flip(website)).toMatchObject({ requiredPermission: missing });
+      }
+      const publish = start({ ...input, stages: { ...input.stages, publish: true } });
+      if (missing === undefined) yield* publish;
+      else expect(yield* Effect.flip(publish)).toMatchObject({ requiredPermission: missing });
+    }
+    expect(starts).toEqual([false, true]);
+  }),
+);
+
+it.effect("checks every Knowledge and Tickets grant before reaching the service", () =>
+  Effect.gen(function* () {
+    const reads = [AuthOrchestrationReadScope, AuthFilesystemReadScope] as const;
+    const writes = [...reads, AuthOrchestrationOperateScope, AuthFilesystemWriteScope] as const;
+    const controls = [AuthOrchestrationOperateScope, AuthOrchestrationReadScope] as const;
+    const cases = [
+      [WS_METHODS.ticketSubscribe, [AuthOrchestrationReadScope]],
+      [WS_METHODS.ticketDiff, reads],
+      [WS_METHODS.ticketEdit, controls],
+      [WS_METHODS.ticketResume, controls],
+      [WS_METHODS.ticketSteer, controls],
+      [WS_METHODS.knowledgeSubscribe, reads],
+      [WS_METHODS.knowledgeBrowse, [AuthSettingsWriteScope, AuthFilesystemReadScope]],
+      [WS_METHODS.knowledgeImport, [AuthSettingsWriteScope, ...writes]],
+      [WS_METHODS.knowledgeLookup, reads],
+      [WS_METHODS.knowledgeRead, reads],
+      [WS_METHODS.knowledgeReceipt, reads],
+      [WS_METHODS.knowledgeWrite, writes],
+      [WS_METHODS.knowledgeDecide, writes],
+    ] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof cases)[number][0]> =>
+          !cases.some(([method]) => method === tag),
+      ),
+    );
+    const reached = new KnowledgeError({ message: "Reached the vault." });
+    const board = new TicketError({ message: "Reached the board." });
+    const handlers = group.toLayer({
+      [WS_METHODS.ticketSubscribe]: () => Stream.fail(board),
+      [WS_METHODS.ticketDiff]: () => Effect.fail(board),
+      [WS_METHODS.ticketEdit]: () => Effect.fail(board),
+      [WS_METHODS.ticketResume]: () => Effect.fail(board),
+      [WS_METHODS.ticketSteer]: () => Effect.fail(board),
+      [WS_METHODS.knowledgeSubscribe]: () => Stream.fail(reached),
+      [WS_METHODS.knowledgeBrowse]: () => Effect.fail(reached),
+      [WS_METHODS.knowledgeImport]: () => Effect.fail(reached),
+      [WS_METHODS.knowledgeLookup]: () => Effect.fail(reached),
+      [WS_METHODS.knowledgeRead]: () => Effect.fail(reached),
+      [WS_METHODS.knowledgeReceipt]: () => Effect.fail(reached),
+      [WS_METHODS.knowledgeWrite]: () => Effect.fail(reached),
+      [WS_METHODS.knowledgeDecide]: () => Effect.fail(reached),
+    });
+    const input = {
+      projectId: ProjectId.make("project"),
+      threadId: ThreadId.make("thread"),
+      id: "11111111-2222-4333-8444-555555555555",
+      query: "rules",
+      rootId: "vault",
+      source: "/vault",
+      noteId: "vault/Rules.md",
+      ticketId: "T-1",
+      message: "Check the tests",
+      expectedVersion: 1,
+      title: "Rules",
+      revision: "original",
+      content: "Updated",
+      action: "approve" as const,
+    };
+    for (const [method, grants] of cases) {
+      for (const missing of [...grants, undefined]) {
+        const client = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.merge(handlers, RpcAuthorization.layer(grants.filter((s) => s !== missing))),
+          ),
+        );
+        const call: Effect.Effect<
+          unknown,
+          KnowledgeError | TicketError | EnvironmentAuthorizationError
+        > =
+          method === WS_METHODS.knowledgeSubscribe
+            ? Stream.runDrain(client[method](input))
+            : method === WS_METHODS.ticketSubscribe
+              ? Stream.runDrain(client[method](input))
+              : client[method](input);
+        expect(yield* call.pipe(Effect.asVoid, Effect.flip)).toMatchObject(
+          missing === undefined
+            ? { _tag: method.startsWith("ticket.") ? "TicketError" : "KnowledgeError" }
+            : { _tag: "EnvironmentAuthorizationError", requiredPermission: missing },
+        );
+      }
+    }
+  }),
+);
+
 it.effect("checks every Machine handoff grant before dispatch", () =>
   Effect.gen(function* () {
     const cases = [
@@ -1287,6 +1512,9 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
     yield* client[WS_METHODS.assetsCreateUrl]({
       resource: { _tag: "native-app-icon", app: { _tag: "app-id", appId: "com.apple.calculator" } },
     });
+    yield* client[WS_METHODS.assetsCreateUrl]({
+      resource: { _tag: "design-document", threadId: ThreadId.make("thread"), revision: 1 },
+    });
     for (const resource of [
       { _tag: "workspace-file", threadId: ThreadId.make("thread"), path: "file.txt" },
       { _tag: "media-file", threadId: ThreadId.make("thread"), path: "/repo/image.png" },
@@ -1300,7 +1528,7 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
         requiredPermission: AuthFilesystemReadScope,
       });
     }
-    expect(handled).toBe(2);
+    expect(handled).toBe(3);
   }),
 );
 

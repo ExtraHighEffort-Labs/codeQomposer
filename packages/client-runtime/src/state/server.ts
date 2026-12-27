@@ -27,6 +27,7 @@ import {
   type WorkflowRunsSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { displayedVersion } from "@t3tools/shared/releaseResource";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
@@ -319,7 +320,7 @@ export class ServerUpdateResumeTimeoutError extends Schema.TaggedError<ServerUpd
 
   get i18nMessage(): MarkedText {
     return [
-      msg`Could not confirm that the server resumed on codeQomposer ${{ version: this.targetVersion }}. Reconnect to check the update outcome.`,
+      msg`Could not confirm that the server resumed on codeQomposer ${{ version: displayedVersion(this.targetVersion) }}. Reconnect to check the update outcome.`,
     ];
   }
 }
@@ -336,7 +337,7 @@ export class ServerUpdateProgressIncompleteError extends Schema.TaggedError<Serv
 
   get i18nMessage(): MarkedText {
     return [
-      msg`The codeQomposer ${{ version: this.targetVersion }} update ended before the server accepted the restart.`,
+      msg`The codeQomposer ${{ version: displayedVersion(this.targetVersion) }} update ended before the server accepted the restart.`,
     ];
   }
 }
@@ -366,7 +367,7 @@ export class ServerUpdateTerminalError extends Schema.TaggedError<ServerUpdateTe
   }
 
   private get statusText(): MarkedText {
-    const version = this.targetVersion;
+    const version = displayedVersion(this.targetVersion);
     switch (this.status) {
       case "committed":
         return [msg`The codeQomposer ${{ version }} update committed.`];

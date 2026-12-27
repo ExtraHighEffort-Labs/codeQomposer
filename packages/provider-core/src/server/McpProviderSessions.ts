@@ -11,6 +11,7 @@ import { stableStringify } from "@t3tools/shared/relaySigning";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
@@ -109,6 +110,11 @@ export class McpProviderSessions extends Context.Service<
     ) => Effect.Effect<void>;
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
+    /** A disable followed by a re-enable must invalidate even grants that were idle throughout. */
+    readonly designMcpScope: (threadId: ThreadId) => Effect.Effect<{
+      readonly session: McpProviderSessionConfig | undefined;
+      readonly revision: symbol | undefined;
+    }>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
     readonly recordHtmlRender: (
       threadId: ThreadId,
@@ -294,6 +300,7 @@ const clearThreadToolResults = (state: ToolResultState, threadId: ThreadId): Too
 
 interface ThreadStoreState {
   readonly sessions: ReadonlyMap<ThreadId, McpProviderSessionConfig>;
+  readonly designMcpRevisions: ReadonlyMap<ThreadId, symbol>;
   readonly htmlRenders: ReadonlyMap<ThreadId, ReadonlyArray<KeptHtmlRender>>;
   readonly toolResultState: ToolResultState;
   readonly approvalRequests: ReadonlyMap<ThreadId, ReadonlyArray<KeptApprovalRequest>>;
@@ -334,6 +341,7 @@ const make = Effect.gen(function* () {
   };
   const store = yield* Ref.make<ThreadStoreState>({
     sessions: new Map(),
+    designMcpRevisions: new Map(),
     htmlRenders: new Map(),
     toolResultState: { entries: new Map(), epochs: new Map() },
     approvalRequests: new Map(),
@@ -439,14 +447,29 @@ const make = Effect.gen(function* () {
     ),
     set: Effect.fn("McpProviderSessions.set")(function (config) {
       return Ref.update(store, (current) => {
-        const replaced =
-          current.sessions.get(config.threadId)?.providerSessionId !== config.providerSessionId;
+        const previous = current.sessions.get(config.threadId);
+        const replaced = previous?.providerSessionId !== config.providerSessionId;
+        const designMcpRevisions =
+          !replaced &&
+          previous?.providerInstanceId === config.providerInstanceId &&
+          previous.environmentId === config.environmentId &&
+          previous.subagent === config.subagent &&
+          Equal.equals(
+            previous.tools?.disabledAgentMcpServers,
+            config.tools?.disabledAgentMcpServers,
+          ) &&
+          previous.tools?.fingerprint === config.tools?.fingerprint &&
+          previous.endpoint === config.endpoint &&
+          previous.authorizationHeader === config.authorizationHeader
+            ? current.designMcpRevisions
+            : new Map(current.designMcpRevisions).set(config.threadId, Symbol());
         const sessions = new Map(current.sessions).set(config.threadId, config);
         if (!replaced) {
-          return { ...current, sessions };
+          return { ...current, sessions, designMcpRevisions };
         }
         return {
           sessions,
+          designMcpRevisions,
           htmlRenders: withoutThread(current.htmlRenders, config.threadId),
           toolResultState: clearThreadToolResults(current.toolResultState, config.threadId),
           approvalRequests: withoutThread(current.approvalRequests, config.threadId),
@@ -456,9 +479,18 @@ const make = Effect.gen(function* () {
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
       return Ref.get(store).pipe(Effect.map((current) => current.sessions.get(threadId)));
     }),
+    designMcpScope: Effect.fn("McpProviderSessions.designMcpScope")(function (threadId) {
+      return Ref.get(store).pipe(
+        Effect.map((current) => ({
+          session: current.sessions.get(threadId),
+          revision: current.designMcpRevisions.get(threadId),
+        })),
+      );
+    }),
     clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
       return Ref.update(store, (current) => ({
         sessions: withoutThread(current.sessions, threadId),
+        designMcpRevisions: withoutThread(current.designMcpRevisions, threadId),
         htmlRenders: withoutThread(current.htmlRenders, threadId),
         toolResultState: clearThreadToolResults(current.toolResultState, threadId),
         approvalRequests: withoutThread(current.approvalRequests, threadId),

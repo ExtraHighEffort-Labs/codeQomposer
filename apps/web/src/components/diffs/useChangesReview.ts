@@ -22,13 +22,24 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { getDiffLineStat, resolveFileDiffPath } from "~/lib/diffRendering";
 import { featureGroups } from "./changesNavigator.logic";
 import {
+  canMark,
   guideFiles,
+  isBinaryChange,
   matchingFiles,
-  reconcileReviewMarks,
   selectedReviewFiles,
   reviewStop,
   type ReviewEntry,
 } from "./changesReview.logic";
+import {
+  forgetReviews,
+  isReviewed,
+  reconcileReviewMarks,
+  reviewMark,
+  saveReview,
+  useSavedReview,
+  withoutMark,
+  type ReviewMarks,
+} from "./reviewMarks";
 import { useReviewPins, type ReviewPin } from "./reviewPins";
 import type { ChangeGrouping } from "./changesTypes";
 
@@ -48,8 +59,17 @@ interface ViewOptions {
   stats: ReadonlyMap<string, ReviewDiffFileStat>;
   fileStates: ReadonlyMap<
     string,
-    { error: boolean; stale: boolean; truncated: boolean; refreshing: boolean }
+    {
+      error: boolean;
+      stale: boolean;
+      truncated: boolean;
+      refreshing: boolean;
+      diffHash?: string | undefined;
+      patchTexts?: ReadonlyMap<FileDiffMetadata, string | null> | undefined;
+    }
   >;
+  /** When the shown file list was read; undefined when that is not known. */
+  listRead: number | undefined;
   resolved: boolean;
   stale: boolean;
   hideTests: boolean;
@@ -65,23 +85,32 @@ interface ViewOptions {
   onChat: () => void;
   onClose: () => void;
   visible: boolean;
-  incomplete: boolean;
+  /** Why the file list is not the whole comparison; null when it is. */
+  incomplete: IncompleteList | null;
+  approval: ApprovalReach;
+  /** Opens the comparison whose review covers everything approving includes. */
+  onReviewAll: () => void;
 }
+/** Whether this comparison covers what approving commits and pushes, or names another repository. */
+export type ApprovalReach = "full" | "part" | { readonly repository: string };
+export type IncompleteList = "untracked" | "cut" | "failed" | { readonly omitted: number };
 const grouping = Schema.Literals(["feature", "folder", "flat"]);
-const Progress = Schema.Struct({
-  marks: Schema.Record(Schema.String, Schema.Number),
-  finished: Schema.Boolean,
+const Place = Schema.Struct({
   walk: Schema.NullOr(Schema.String),
   active: Schema.NullOr(Schema.String),
   dismissed: Schema.Array(Schema.String),
 });
-type Progress = typeof Progress.Type;
-const decodeProgress = Schema.decodeSync(Schema.fromJsonString(Progress));
-const empty: Progress = { marks: {}, finished: false, active: null, walk: null, dismissed: [] };
-function readProgress(name: string) {
+type Place = typeof Place.Type;
+interface Progress extends Place {
+  readonly marks: ReviewMarks;
+  readonly finished: boolean;
+}
+const decodePlace = Schema.decodeSync(Schema.fromJsonString(Place));
+const empty: Place = { active: null, walk: null, dismissed: [] };
+function readPlace(name: string) {
   try {
     const value = sessionStorage.getItem(name);
-    return value ? decodeProgress(value) : empty;
+    return value ? decodePlace(value) : empty;
   } catch {
     return empty;
   }
@@ -149,9 +178,9 @@ export function useChangesReview(options: ViewOptions) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const prefix = "codeqomposer.changes.v1." + composerTargetKey(target) + ":";
   const name = prefix + scopeKey;
-  const [saved, setSaved] = useState(() => ({ name, value: readProgress(name) }));
+  const [saved, setSaved] = useState(() => ({ name, value: readPlace(name) }));
   if (saved.name !== name) {
-    setSaved({ name, value: readProgress(name) });
+    setSaved({ name, value: readPlace(name) });
     setFocus(null);
     setShowAll(false);
     setRevealed(null);
@@ -161,13 +190,14 @@ export function useChangesReview(options: ViewOptions) {
     setModal(null);
     setNotice(null);
   }
-  const progress = saved.value;
-  const update = (patch: Partial<Progress>) => {
+  const review = useSavedReview(name);
+  const update = ({ marks, finished, ...place }: Partial<Progress>) => {
+    saveReview(name, marks, finished);
     setSaved((current) =>
-      current.name === name ? { name, value: { ...current.value, ...patch } } : current,
+      current.name === name ? { name, value: { ...current.value, ...place } } : current,
     );
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep per-comparison progress in this browser tab across reloads
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the reader's place in this browser tab across reloads
   useEffect(() => {
     if (saved.name !== name) return;
     try {
@@ -218,57 +248,70 @@ export function useChangesReview(options: ViewOptions) {
   const here = pins.notes.filter((note) => note.scopeKey === scopeKey);
   const pinned = new Set(here.map((note) => note.fileKey));
   const labels = featureGroups(options.files.map((f) => resolveFileDiffPath(f.fileDiff)));
-  const all: ReviewEntry[] = options.files.map(
-    ({ fileDiff: diff, fileKey: key, fileVersion: version }) => {
-      const path = resolveFileDiffPath(diff),
-        test = isTestChangedFile(path);
-      const stat = options.stats.get(path) ?? getDiffLineStat([diff]);
-      const state = options.fileStates.get(path);
-      const pending = diff.cacheKey?.endsWith(":pending") === true;
-      const unavailable = Boolean(
-        options.stale || state?.error || state?.stale || state?.truncated || state?.refreshing,
-      );
-      return {
-        diff,
-        key,
-        version,
-        path,
-        feature: test ? gt`Tests` : labels.get(path) || gt`Project`,
-        test,
-        additions: stat.additions,
-        deletions: stat.deletions,
-        pending,
-        unavailable,
-        reviewed: !pending && !unavailable && progress.marks[key] === version,
-        hasPins: pinned.has(key),
-      };
-    },
-  );
+  const files = options.files.map(({ fileDiff: diff, fileKey: key, fileVersion: version }) => {
+    const path = resolveFileDiffPath(diff),
+      test = isTestChangedFile(path);
+    const stat = options.stats.get(path) ?? getDiffLineStat([diff]);
+    const state = options.fileStates.get(path);
+    const pending = diff.cacheKey?.endsWith(":pending") === true;
+    const unavailable = Boolean(
+      options.stale || state?.error || state?.stale || state?.truncated || state?.refreshing,
+    );
+    const unshown: ReviewEntry["unshown"] = state?.truncated
+      ? "large"
+      : state?.error
+        ? "failed"
+        : state?.stale
+          ? "moved"
+          : !pending &&
+              (state?.patchTexts?.get(diff) === null ||
+                (!options.ignoreWhitespace && isBinaryChange(diff)))
+            ? "binary"
+            : null;
+    return {
+      diff,
+      key,
+      version,
+      path,
+      feature: test ? gt`Tests` : labels.get(path) || gt`Project`,
+      test,
+      additions: stat.additions,
+      deletions: stat.deletions,
+      pending,
+      unavailable,
+      unshown,
+      print: options.stats.get(path)?.fingerprint,
+      patch: state?.truncated && !state.refreshing ? state.diffHash : undefined,
+      read: options.listRead,
+      whitespaceHidden: options.ignoreWhitespace,
+      hasPins: pinned.has(key),
+    };
+  });
+  // Settled lists only: a list still loading would drop the marks of files it has not named yet.
+  const marks =
+    options.resolved && !options.incomplete && !options.stale
+      ? reconcileReviewMarks(review.marks, files, options.ignoreWhitespace)
+      : review.marks;
+  const progress: Progress = { ...saved.value, marks, finished: review.finished };
+  const all: ReviewEntry[] = files.map((file) => ({
+    ...file,
+    reviewed: isReviewed(marks[file.key], file),
+  }));
   if (group === "feature") {
     const rank = (file: ReviewEntry) =>
       file.test ? 2 : /(?:^|[/\\])hooks[/\\]/.test(file.path) ? 0 : 1;
     all.sort((a, b) => rank(a) - rank(b));
   }
   const byKey = new Map(all.map((f) => [f.key, f]));
-  if (saved.name === name && options.resolved && !options.incomplete && !options.stale) {
-    const marks = reconcileReviewMarks(progress.marks, all);
-    if (
-      marks !== progress.marks ||
-      (progress.finished &&
-        all.some((file) => !file.pending && !file.unavailable && !file.reviewed))
-    ) {
-      update({ marks, finished: false });
-    }
-  }
   const filters = { group, query, hideReviewed, hideTests: options.hideTests, focus };
   const visible = matchingFiles(all, filters, revealed);
-  const stops = guideFiles(all);
+  const { stops, keyStops } = guideFiles(all);
   const walkIndex = stops.findIndex((f) => f.key === progress.walk);
   const guide = walkIndex >= 0 ? stops[walkIndex] : undefined;
   const reading = guide ? [guide] : selectedReviewFiles(visible, progress.active, showAll);
   const active = reading.find((f) => f.key === progress.active) ?? reading[0];
   const read = all.filter((f) => f.reviewed).length;
-  const complete = read === all.length && all.length > 0 && !options.incomplete;
+  const complete = read === all.length && all.length > 0;
   const finished = progress.finished && complete;
   const filterActive = Boolean(
     query || focus || hideReviewed || options.hideTests || options.ignoreWhitespace,
@@ -417,11 +460,13 @@ export function useChangesReview(options: ViewOptions) {
       notify(gt`Save or cancel your comment first.`);
       return;
     }
-    if (file.unavailable || file.pending) return;
-    const marks = { ...progress.marks };
-    if (file.reviewed) delete marks[file.key];
-    else marks[file.key] = file.version;
-    update({ marks, finished: false });
+    if (!file.reviewed && !canMark(file)) return;
+    update({
+      marks: file.reviewed
+        ? withoutMark(marks, file.key)
+        : { ...marks, [file.key]: reviewMark(file) },
+      finished: false,
+    });
     if (!guide) options.collapse(file.key, !file.reviewed);
     if (!file.reviewed)
       notify(gt`Reviewed · ${{ file: fileBasename(file.path) }}`, () => {
@@ -436,17 +481,17 @@ export function useChangesReview(options: ViewOptions) {
       notify(gt`Save or cancel your comment first.`);
       return;
     }
-    const marks = Object.fromEntries(
-      all.filter((f) => !f.pending && !f.unavailable).map((f) => [f.key, f.version]),
-    );
-    update({ marks, finished: false });
+    update({
+      marks: Object.fromEntries(
+        all.map((f) => [f.key, (f.reviewed ? marks[f.key] : undefined) ?? reviewMark(f)]),
+      ),
+      finished: false,
+    });
     notify(gt`Marked all files reviewed`, () => update({ marks: progress.marks, finished: false }));
   }
   function finish() {
     if (!complete || pins.draft) return;
     update({ finished: true });
-    show(null);
-    notify(gt`Review complete · Saved locally`, () => update({ finished: false }));
   }
   function reset() {
     try {
@@ -455,6 +500,7 @@ export function useChangesReview(options: ViewOptions) {
     } catch {
       /* Session state remains usable when storage is disabled. */
     }
+    forgetReviews(prefix);
     pins.reset();
     setSaved({ name, value: empty });
     clear();
@@ -557,6 +603,7 @@ export function useChangesReview(options: ViewOptions) {
     setShowAll,
     active,
     stops,
+    keyStops,
     guide,
     walkIndex,
     progress,

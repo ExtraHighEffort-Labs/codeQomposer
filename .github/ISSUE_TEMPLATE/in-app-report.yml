@@ -1,0 +1,15 @@
+name: Report from the app
+description: codeQomposer opens this form with your report filled in.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Leave out credentials, private paths, project names and real prompts.
+        Report security problems [privately](https://github.com/ExtraHighEffort-Labs/codeQomposer/security/advisories/new), not here.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: If this is empty, paste the text you copied from codeQomposer.
+    validations:
+      required: true

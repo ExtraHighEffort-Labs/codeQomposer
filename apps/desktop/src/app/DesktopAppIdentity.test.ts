@@ -158,9 +158,22 @@ describe("DesktopAppIdentity", () => {
     ),
   );
 
-  it.effect.each([{ stage: "Beta", environment: {} }])(
+  it.effect.each([
+    {
+      stage: "Beta",
+      environment: { appVersion: "0.1.0", isCodeQomposerBuild: false },
+      applicationName: "codeQomposer (Beta)",
+      applicationVersion: "based on T3 Code 0.1.0",
+    },
+    {
+      stage: "Preview",
+      environment: { appVersion: "0.1.0", isCodeQomposerBuild: true },
+      applicationName: "codeQomposer",
+      applicationVersion: "0.1.0",
+    },
+  ])(
     "uses a valid native User-Agent product name for $stage",
-    ({ stage, environment }) => {
+    ({ stage, environment, applicationName, applicationVersion }) => {
       const calls: ElectronAppCalls = {
         setAboutPanelOptions: [],
         setDockIcon: [],
@@ -174,9 +187,13 @@ describe("DesktopAppIdentity", () => {
 
           const runtimeName = calls.setName[0];
           assert.isDefined(runtimeName);
-          assert.equal(runtimeName, `codeQomposer ${stage}`);
+          assert.equal(
+            runtimeName,
+            environment.isCodeQomposerBuild ? applicationName : `codeQomposer ${stage}`,
+          );
           assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `codeQomposer (${stage})`);
+          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, applicationName);
+          assert.equal(calls.setAboutPanelOptions[0]?.applicationVersion, applicationVersion);
         }),
         { calls, environment },
       );

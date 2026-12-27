@@ -5,7 +5,7 @@ import {
   toggleCommitExclusion,
 } from "@t3tools/client-runtime/state/vcs";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
-import { mSource, msg, T, useGT, useMessages, Var, select } from "gt-react";
+import { mSource, msg, part, plural, T, useGT, useMessages, Var, select } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { useDiffTotalFormat } from "./chat/DiffStatLabel";
@@ -37,7 +37,16 @@ import type {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { memo, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  memo,
+  type Ref,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNowSecond } from "../hooks/useNowSecond";
 import { flushSync } from "react-dom";
@@ -83,6 +92,7 @@ import {
   resolveThreadBranchUpdate,
 } from "./GitActionsControl.logic";
 import { toBranchActionErrorMessage } from "./BranchToolbar.logic";
+import type { ApproveStep } from "./gitApprove.logic";
 import { WizardPopup, WizardHeader, WizardSteps, WizardPanel, WizardFooter } from "./ui/wizard";
 import { StartTruncatedPath } from "./StartTruncatedPath";
 import { Button } from "~/components/ui/button";
@@ -153,7 +163,10 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
+import { useOpenInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
 import { useOpenLink } from "~/browser/useOpenLink";
+import { pullRequestLinkPanelTarget } from "~/lib/openPullRequestLink";
+import { useRightPanelStore } from "~/rightPanelStore";
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
 export interface GitActionsTarget {
@@ -177,6 +190,12 @@ interface GitActionsViewProps {
   showChanges?: boolean;
   onOpenChanges?: () => void;
   workspaceMutationId?: string | null;
+  /** Starts the flow from elsewhere. Its outcome is then a toast, as no row here shows it. */
+  approveRef?: Ref<GitApproveHandle>;
+}
+
+export interface GitApproveHandle {
+  readonly start: (step: ApproveStep) => void;
 }
 
 interface GitActionsControlProps extends GitActionsViewProps {
@@ -1067,6 +1086,7 @@ function CheckoutGitActionsControl({
   showChanges = true,
   onOpenChanges,
   workspaceMutationId = null,
+  approveRef,
 }: GitActionsControlProps) {
   const gt = useGT();
   const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
@@ -1095,6 +1115,35 @@ function CheckoutGitActionsControl({
   const threadToastData = activeThreadRef ? { threadRef: activeThreadRef } : undefined;
   const canCreateFeatureBranch = canWriteSourceControl && (branchFollower?.canFollow() ?? true);
   const [isCommitDialogOpen, setIsCommitDialogOpen] = useState(false);
+  const openInSystemBrowser = useOpenInSystemBrowser(activeEnvironmentId);
+  const viewPullRequest = (url: string, number: number | undefined) => {
+    if (!activeThreadRef) return;
+    // The branch's PR may differ from the thread's current linked PR, even at the same number.
+    const pr = pullRequestLinkPanelTarget({
+      url,
+      environmentId: activeThreadRef.environmentId,
+      projectId: owner?.projectId,
+      primaryEnvironmentId: activeThreadRef.environmentId,
+      lendHostProject: true,
+    });
+    if (pr === null || (number !== undefined && pr.number !== number)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Unable to open pull request link`,
+        data: threadToastData,
+      });
+      return;
+    }
+    useRightPanelStore.getState().openPullRequest(activeThreadRef, {
+      projectId: pr.project.id,
+      ...(pr.host === undefined ? {} : { host: pr.host }),
+      repository: pr.repository,
+      number: pr.number,
+      url,
+    });
+  };
+  const [approving, setApproving] = useState<Extract<ApproveStep, { kind: "commit" }> | null>(null);
+  const pushesCommit = approving !== null && approving.action !== "commit";
   const { dialogCommitMessage, setDialogCommitMessage, excludedFiles, setExcludedFiles } =
     useWorkspaceToolDrafts(Boolean(workspaceProject));
   const [featureCommitSelection, setFeatureCommitSelection] = useState<{
@@ -1293,7 +1342,7 @@ function CheckoutGitActionsControl({
 
   useAtomMount(
     vcsStatusRevalidation(
-      activeEnvironmentId !== null && gitCwd !== null
+      !approveRef && activeEnvironmentId !== null && gitCwd !== null
         ? { environmentId: activeEnvironmentId, cwd: gitCwd }
         : null,
     ),
@@ -1355,7 +1404,7 @@ function CheckoutGitActionsControl({
     const scopedToastData = threadToastData ? { ...threadToastData } : undefined;
     const actionId = randomUUID();
     const submittedSelection =
-      action === "commit" && featureBranch && filePaths ? { createdBranch: null } : null;
+      actionCanCommit && featureBranch && filePaths ? { createdBranch: null } : null;
     let createdBranch: string | undefined;
     if (submittedSelection) setFeatureCommitSelection(submittedSelection);
 
@@ -1425,6 +1474,30 @@ function CheckoutGitActionsControl({
     const branchUpdate = resolveThreadBranchUpdate(actionResult);
     if (branchUpdate) branchFollower?.follow(branchUpdate.branch);
     const createdPullRequest = actionResult.pr.status === "created";
+    if (approveRef) {
+      const url = actionResult.pr.url;
+      toastManager.add(
+        stackedThreadToast({
+          type: "success",
+          title: actionResult.toast.title,
+          ...(actionResult.toast.description
+            ? { description: actionResult.toast.description }
+            : {}),
+          ...(url
+            ? {
+                actionProps: {
+                  children: gt`View ${select(
+                    { term: changeRequestTermKind(changeRequestTerminology) },
+                    { mr: "MR", cr: "change request", other: "PR" },
+                  )}`,
+                  onClick: () => viewPullRequest(url, actionResult.pr.number),
+                },
+              }
+            : {}),
+          ...(scopedToastData !== undefined ? { data: scopedToastData } : {}),
+        }),
+      );
+    }
     setInlineSuccess({
       title: createdPullRequest
         ? gt`Created ${select(
@@ -1448,6 +1521,7 @@ function CheckoutGitActionsControl({
       return;
     const { action, shown, commitMessage, onConfirmed, filePaths } = pendingDefaultBranchAction;
     setPendingDefaultBranchAction(null);
+    if (approving) setDialogCommitMessage("");
     void runGitActionWithToast({
       action,
       ...(commitMessage ? { commitMessage } : {}),
@@ -1456,6 +1530,10 @@ function CheckoutGitActionsControl({
       featureBranch,
       skipDefaultBranchPrompt: true,
       shown,
+    }).then((done) => {
+      if (!done && approving && commitMessage) {
+        setDialogCommitMessage((current) => current || commitMessage);
+      }
     });
   };
 
@@ -1468,7 +1546,7 @@ function CheckoutGitActionsControl({
     setIsEditingFiles(false);
 
     const committed = await runGitActionWithToast({
-      action: "commit",
+      action: approving?.action ?? "commit",
       ...(commitMessage ? { commitMessage } : {}),
       ...(!allSelected ? { filePaths: selectedFiles.map((f) => f.path) } : {}),
       statusOverride: commitFilesStatus,
@@ -1552,9 +1630,40 @@ function CheckoutGitActionsControl({
       return;
     }
     if (workspaceProject) return;
+    setApproving(null);
     setIsEditingFiles(false);
     setIsCommitDialogOpen(true);
   };
+
+  useImperativeHandle(approveRef, () => ({
+    start: (step) => {
+      if (step.kind === "view") {
+        if (step.target === "panel") viewPullRequest(step.url, step.number);
+        else {
+          void openInSystemBrowser(step.url).catch(() => {
+            toastManager.add({
+              type: "error",
+              title: gt`Could not open the link`,
+              data: threadToastData,
+            });
+          });
+        }
+        return;
+      }
+      if (step.kind === "publish") {
+        setIsPublishDialogOpen(true);
+        return;
+      }
+      if (step.kind === "run") {
+        setApproving(null);
+        void runGitActionWithToast({ action: step.action });
+        return;
+      }
+      setApproving(step);
+      setIsEditingFiles(false);
+      setIsCommitDialogOpen(true);
+    },
+  }));
 
   const openChangedFileInEditor = (filePath: string) => {
     if (workingTreeRoot === null) {
@@ -1740,6 +1849,17 @@ function CheckoutGitActionsControl({
 
   if (!gitCwd) return null;
 
+  // Beside uncommitted work the main action commits first, which hides that commits are waiting.
+  const waitingPush =
+    gitStatusForActions?.hasWorkingTreeChanges === true &&
+    canWriteSourceControl &&
+    gitActionMenuItems.some((item) => item.id === "push" && !item.disabled)
+      ? gt`${plural(gitStatusForActions.aheadCount, {
+          one: part`Push ${{ count: gitStatusForActions.aheadCount }} commit`,
+          other: part`Push ${{ count: gitStatusForActions.aheadCount }} commits`,
+        })}`
+      : null;
+  const pushWaitingCommits = () => void runGitActionWithToast({ action: "push" });
   const changesRow =
     showChanges && isRepo && !quietEmptyDraft ? (
       <Tooltip>
@@ -2045,6 +2165,17 @@ function CheckoutGitActionsControl({
                 </Button>
               ) : (
                 <>
+                  {waitingPush ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={isGitActionRunning}
+                      onClick={pushWaitingCommits}
+                    >
+                      <CloudUploadIcon />
+                      {waitingPush}
+                    </Button>
+                  ) : null}
                   {gitStatus && !gitStatus.hasWorkingTreeChanges && !quickAction.disabled && (
                     <Button
                       size="xs"
@@ -2076,10 +2207,24 @@ function CheckoutGitActionsControl({
           {changesRow}
         </>
       ) : changesRow || panelActions ? (
-        <div className="td-git-row">
-          {changesRow}
-          {panelActions}
-        </div>
+        <>
+          <div className="td-git-row">
+            {changesRow}
+            {panelActions}
+          </div>
+          {panelActions && waitingPush && !gitActionProgress ? (
+            <ThreadDetailsControl
+              type="button"
+              variant="ghost"
+              size="sm"
+              part="row"
+              onClick={pushWaitingCommits}
+            >
+              <CloudUploadIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+              <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>{waitingPush}</span>
+            </ThreadDetailsControl>
+          ) : null}
+        </>
       ) : null}
 
       <Dialog
@@ -2097,7 +2242,16 @@ function CheckoutGitActionsControl({
       >
         <DialogPopup>
           <DialogHeader>
-            <DialogTitle>{messages(COMMIT_DIALOG_TITLE)}</DialogTitle>
+            <DialogTitle>
+              {approving === null || !pushesCommit
+                ? messages(COMMIT_DIALOG_TITLE)
+                : approving.action === "commit_push_pr"
+                  ? gt`Commit, push & create ${select(
+                      { term: changeRequestTermKind(changeRequestTerminology) },
+                      { mr: "MR", cr: "change request", other: "PR" },
+                    )}`
+                  : gt`Commit & push`}
+            </DialogTitle>
             <DialogDescription>{messages(COMMIT_DIALOG_DESCRIPTION)}</DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -2114,14 +2268,28 @@ function CheckoutGitActionsControl({
                 </span>
                 <span className="flex min-w-0 items-center justify-between gap-2">
                   <span className="min-w-0 font-medium wrap-anywhere">
-                    {commitFilesStatus?.refName ?? gt`(detached HEAD)`}
+                    {approving?.newBranch
+                      ? gt`New branch from ${{ branch: commitFilesStatus?.refName ?? "HEAD" }}, named for you`
+                      : (commitFilesStatus?.refName ?? gt`(detached HEAD)`)}
                   </span>
-                  {commitDialogIsDefaultRef && (
+                  {commitDialogIsDefaultRef && !approving?.newBranch && (
                     <span className="text-right text-warning">
                       <T>Default branch</T>
                     </span>
                   )}
                 </span>
+                {pushesCommit ? (
+                  <>
+                    <span className="text-muted-foreground">
+                      <T context="the remote branch commits are pushed to">Push to</T>
+                    </span>
+                    <span className="min-w-0 font-medium wrap-anywhere">
+                      {approving.newBranch
+                        ? gt`The new branch on the remote`
+                        : gt`${{ branch: commitFilesStatus?.refName ?? "HEAD" }} on the remote`}
+                    </span>
+                  </>
+                ) : null}
               </div>
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
@@ -2328,27 +2496,50 @@ function CheckoutGitActionsControl({
             >
               <T>Cancel</T>
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!canCreateFeatureBranch || noneSelected}
-              onClick={() => void runDialogAction(true)}
-            >
-              <T>Commit on new branch</T>
-            </Button>
-            <Button
-              size="sm"
-              disabled={!canWriteSourceControl || noneSelected}
-              onClick={() => void runDialogAction(false)}
-            >
-              <T context="verb">Commit</T>
-            </Button>
+            {approving ? (
+              <Button
+                size="sm"
+                disabled={
+                  isGitActionRunning ||
+                  noneSelected ||
+                  (approving.newBranch ? !canCreateFeatureBranch : !canWriteSourceControl)
+                }
+                onClick={() => void runDialogAction(approving.newBranch)}
+              >
+                {approving.action === "commit_push_pr"
+                  ? gt`Commit, push & create ${select(
+                      { term: changeRequestTermKind(changeRequestTerminology) },
+                      { mr: "MR", cr: "change request", other: "PR" },
+                    )}`
+                  : approving.action === "commit_push"
+                    ? gt`Commit & push`
+                    : gt({ context: "verb" })`Commit`}
+              </Button>
+            ) : (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!canCreateFeatureBranch || noneSelected}
+                  onClick={() => void runDialogAction(true)}
+                >
+                  <T>Commit on new branch</T>
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={!canWriteSourceControl || noneSelected}
+                  onClick={() => void runDialogAction(false)}
+                >
+                  <T context="verb">Commit</T>
+                </Button>
+              </>
+            )}
           </DialogFooter>
         </DialogPopup>
       </Dialog>
 
       {/* Its discovery query should stop when the Git actions row that opens it is hidden. */}
-      {showActions ? (
+      {showActions || isPublishDialogOpen ? (
         <PublishRepositoryDialog
           open={isPublishDialogOpen}
           onOpenChange={setIsPublishDialogOpen}

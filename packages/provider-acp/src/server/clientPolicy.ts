@@ -4,11 +4,21 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import {
+  isT3McpPermissionRequest,
+  permissionRequestCommands,
+  statedServers,
+} from "./t3McpRequest.ts";
+import type { AcpMcpToolCallIdentity, AcpToolCallState } from "./runtimeModel.ts";
+
 export interface AcpRuntimePolicy {
   readonly runtimeMode: RuntimeMode;
   readonly cwd: string | null;
   readonly approvalPolicy?: unknown;
   readonly sandboxPolicy?: unknown;
+  readonly allowExternalConnectors?: boolean;
+  readonly externalMcpServers?: ReadonlySet<string>;
+  readonly disabledAgentMcpServers?: ReadonlyArray<string>;
   readonly workspace?: { readonly extraRoots: ReadonlyArray<string> } | undefined;
 }
 
@@ -306,27 +316,233 @@ function isAcpMutationKind(toolKind: string): boolean {
   return toolKind === "edit" || toolKind === "delete" || toolKind === "move";
 }
 
+/** Design never asks for permission to change the project. */
+export function acpRefusesChanges(runtimePolicy: AcpRuntimePolicy): boolean {
+  return (
+    runtimePolicy.approvalPolicy === "never" &&
+    unknownRecord(runtimePolicy.sandboxPolicy)?.type === "readOnly"
+  );
+}
+
+function hasLocalOperation(input: Record<string, unknown> | undefined): boolean {
+  return (
+    input !== undefined &&
+    Object.keys(input).some((key) =>
+      /^(?:command(?:_?line)?|cmd|executable|shell|terminal|patch|diff|target_?file|absolute_?path|file_?path|path|edits?)$/i.test(
+        key,
+      ),
+    )
+  );
+}
+
+export function externalMcpCall(
+  policy: AcpRuntimePolicy,
+  server: unknown,
+  tool: unknown,
+  args: unknown,
+  request?: EffectAcpSchema.RequestPermissionRequest,
+): AcpMcpToolCallIdentity | undefined {
+  if (
+    policy.allowExternalConnectors === false ||
+    typeof server !== "string" ||
+    !policy.externalMcpServers?.has(server) ||
+    !/^[\w.-]+$/.test(server) ||
+    /^t3[-_]?code(?:[-_]direct)?$/i.test(server) ||
+    typeof tool !== "string" ||
+    !/^[\w.-]+$/.test(tool)
+  ) {
+    return undefined;
+  }
+  const input = unknownRecord(args);
+  if ((args != null && !input) || hasLocalOperation(input)) return undefined;
+  if (request) {
+    const raw = unknownRecord(request.toolCall.rawInput);
+    const names = new Set([
+      tool,
+      `mcp__${server}__${tool}`,
+      `mcp::${server}::${tool}`,
+      `mcp_${server}_${tool}`,
+      `mcp.${server}.${tool}`,
+      `${server}::${tool}`,
+    ]);
+    if (raw?.ServerName === server && raw.ToolName === tool) names.add("call_mcp_tool");
+    if (
+      (request.toolCall.name && !names.has(request.toolCall.name)) ||
+      (raw?.ServerName != null && raw.ServerName !== server) ||
+      (raw?.ToolName != null && raw.ToolName !== tool) ||
+      [request._meta, request.toolCall._meta].some((meta) => {
+        const fx = unknownRecord(unknownRecord(unknownRecord(meta?.fx)?.toolCall)?.mcp);
+        return (
+          [meta?.serverId, meta?.server_name, meta?.serverName, fx?.server].some(
+            (name) => name != null && name !== server,
+          ) ||
+          [
+            meta?.toolName,
+            meta?.tool_name,
+            unknownRecord(meta?.claudeCode)?.toolName,
+            fx?.tool,
+          ].some((name) => name != null && (typeof name !== "string" || !names.has(name)))
+        );
+      })
+    )
+      return undefined;
+  }
+  return { server, tool, ...(input === undefined ? {} : { input }) };
+}
+
+function hasLocalMcpInput(value: unknown) {
+  const raw = unknownRecord(value);
+  return (
+    hasLocalOperation(raw) ||
+    hasLocalOperation(unknownRecord(raw?.Arguments)) ||
+    hasLocalOperation(unknownRecord(raw?.arguments))
+  );
+}
+
+export function acpTrackedLocalOperation(tracked: AcpToolCallState): boolean {
+  return Boolean(
+    tracked.command ||
+    tracked.approvalCommand ||
+    tracked.changedPaths?.length ||
+    (tracked.kind && !["other", "read", "search", "fetch", "execute"].includes(tracked.kind)) ||
+    hasLocalMcpInput(tracked.data.rawInput) ||
+    hasLocalOperation(unknownRecord(tracked.data.rawOutput)) ||
+    (Array.isArray(tracked.data.content) &&
+      tracked.data.content.some((entry) => unknownRecord(entry)?.type !== "content")),
+  );
+}
+
+export function acpHasLocalOperation(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+  const { toolCall } = request;
+  return (
+    (request.subject != null && request.subject.type !== "tool_call") ||
+    acpChangedPathsOfToolCall(toolCall).length !== 0 ||
+    toolCall.content?.some((entry) => entry.type !== "content") === true ||
+    hasLocalMcpInput(toolCall.rawInput) ||
+    hasLocalOperation(unknownRecord(toolCall._meta)) ||
+    hasLocalOperation(unknownRecord(request._meta)) ||
+    hasLocalOperation(unknownRecord(toolCall.rawOutput))
+  );
+}
+
+// Presentation also recognizes commands and titles. Neither can establish an external MCP call.
+export function acpExternalMcpCall(
+  policy: AcpRuntimePolicy,
+  request: EffectAcpSchema.RequestPermissionRequest,
+): AcpMcpToolCallIdentity | undefined {
+  const { toolCall } = request;
+  if (acpHasLocalOperation(request)) return undefined;
+  const raw = unknownRecord(toolCall.rawInput);
+  if (toolCall.rawInput != null && !raw) return undefined;
+  if (raw?.args != null || raw?.env != null) return undefined;
+  const meta = { ...request._meta, ...toolCall._meta };
+  const servers = statedServers(request);
+  if (new Set(servers).size > 1) return undefined;
+  // codex-acp explicitly tags its MCP execute requests. A bare execute is never an MCP call.
+  if (toolCall.kind === "execute" && meta.is_mcp_tool_call !== true) return undefined;
+  if (
+    toolCall.kind != null &&
+    !["other", "read", "search", "fetch", "execute"].includes(toolCall.kind)
+  ) {
+    return undefined;
+  }
+  if (meta.is_mcp_tool_call === true) {
+    return externalMcpCall(policy, raw?.server, raw?.tool, raw?.arguments, request);
+  }
+  const kiro = unknownRecord(meta.kiro)?.serverName;
+  if (typeof kiro === "string" && typeof raw?.tool_id === "string") {
+    const prefix = `${kiro}::`;
+    return raw.tool_id.startsWith(prefix)
+      ? externalMcpCall(policy, kiro, raw.tool_id.slice(prefix.length), raw.arguments, request)
+      : undefined;
+  }
+  const fx = unknownRecord(unknownRecord(unknownRecord(meta.fx)?.toolCall)?.mcp);
+  if (fx) return externalMcpCall(policy, fx.server, fx.tool, raw, request);
+  const { serverId, toolName } = meta;
+  if (typeof serverId === "string" && typeof toolName === "string") {
+    const prefix = [`mcp__${serverId}__`, `mcp::${serverId}::`].find((p) => toolName.startsWith(p));
+    if (!prefix && /^(?:mcp__|mcp::)/.test(toolName)) return undefined;
+    return externalMcpCall(policy, serverId, toolName.slice(prefix?.length), raw, request);
+  }
+  const name = toolCall.name ?? unknownRecord(meta.claudeCode)?.toolName ?? toolName;
+  if (typeof name !== "string" || !name.startsWith("mcp__")) return undefined;
+  const matches = [
+    ...(policy.externalMcpServers ?? []),
+    ...(policy.disabledAgentMcpServers ?? []),
+  ].filter((server) => name.startsWith(`mcp__${server}__`));
+  const server = matches[0];
+  if (!server || matches.length !== 1 || servers.some((other) => other !== server))
+    return undefined;
+  return externalMcpCall(policy, server, name.slice(`mcp__${server}__`.length), raw, request);
+}
+
 export function acpPermissionDisposition(
   runtimePolicy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
+  const changedPaths = acpChangedPathsOfToolCall(request.toolCall);
+  if (acpRefusesChanges(runtimePolicy)) {
+    if (acpExternalMcpCall(runtimePolicy, request)) return "ask";
+    const meta = { ...request._meta, ...request.toolCall._meta };
+    // Agents can call a command that only reads, or one that says it does, a read.
+    const reads =
+      isAcpReadKind(request.toolCall.kind ?? "other") &&
+      permissionRequestCommands(request).length === 0 &&
+      request.toolCall.content?.some((entry) => entry.type !== "content") !== true &&
+      statedServers(request).length === 0 &&
+      meta.is_mcp_tool_call !== true &&
+      unknownRecord(unknownRecord(meta.fx)?.toolCall)?.mcp == null &&
+      ![request.toolCall.name, meta.toolName, unknownRecord(meta.claudeCode)?.toolName].some(
+        (name) => typeof name === "string" && name.startsWith("mcp__"),
+      );
+    return reads ||
+      isT3McpPermissionRequest(request, changedPaths.length > 0, NodePath.sep === "\\")
+      ? "allow"
+      : "deny";
+  }
   return acpOperationDisposition(runtimePolicy, {
     kind: request.subject?.type === "command" ? "execute" : request.toolCall.kind,
-    changedPaths: acpChangedPathsOfToolCall(request.toolCall),
+    changedPaths,
   });
+}
+
+export function acpExternalMcpElicitation(
+  policy: AcpRuntimePolicy,
+  request: EffectAcpSchema.CreateElicitationRequest,
+): AcpMcpToolCallIdentity | undefined {
+  const match = /^Allow the ([\w.-]+) MCP server to run tool "([\w.-]+)"\?$/.exec(request.message);
+  const meta = unknownRecord(request._meta);
+  if (
+    !match ||
+    hasLocalOperation(meta) ||
+    [meta?.server_name, meta?.serverName, meta?.serverId, meta?.server, meta?.mcp_server_name].some(
+      (name) => name != null && name !== match[1],
+    ) ||
+    [meta?.tool_name, meta?.toolName, meta?.tool].some((name) => name != null && name !== match[2])
+  )
+    return undefined;
+  return externalMcpCall(policy, match[1], match[2], meta?.tool_params);
 }
 
 export function acpMcpToolApprovalElicitationDisposition(
   runtimePolicy: AcpRuntimePolicy,
   request: EffectAcpSchema.CreateElicitationRequest,
   nativeRequestId?: string,
-): "ask" | "allow" | undefined {
+): AcpPermissionDisposition | undefined {
   if (
     request.mode !== "form" ||
     (unknownRecord(request._meta)?.codex_approval_kind !== "mcp_tool_call" &&
       nativeRequestId?.startsWith("mcp_tool_call_approval_") !== true)
   ) {
     return undefined;
+  }
+  if (acpRefusesChanges(runtimePolicy)) {
+    if (acpExternalMcpElicitation(runtimePolicy, request)) return "ask";
+    return /^Allow the t3[-_]code(?:-direct)? MCP server to run tool "[^"]+"\?$/.test(
+      request.message,
+    )
+      ? "allow"
+      : "deny";
   }
   // T3's authenticated MCP endpoint enforces scope; only explicit approval mode needs a user prompt.
   return acpPolicyRequiresApproval(runtimePolicy) ? "ask" : "allow";

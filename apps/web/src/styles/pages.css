@@ -63,7 +63,7 @@
   }
 }
 
-/* Usage and timing: one report, in its own page-sized dialog and inside Plans. It follows the width
+/* Usage and timing: one report, in its own dialog and inside Plans. It follows the width
    it is given. Wide tables scroll inside their own box; the report never widens its panel. */
 @layer components {
   .mh-usage {
@@ -108,9 +108,6 @@
     font-size: 0.875rem;
     line-height: 1.6;
     color: var(--contrast-secondary-label);
-  }
-  .mh-usage-dialog-head {
-    padding: 0 32px 0 0;
   }
   .mh-usage-actions {
     display: flex;
@@ -385,6 +382,64 @@
     }
     .mh-usage-detail dd + dt {
       margin-top: 6px;
+    }
+  }
+
+  .mh-usage-dialog-head {
+    align-items: center;
+    gap: 0.5rem 1rem;
+    padding: 0.875rem 3.25rem 0.625rem 1.125rem;
+  }
+  .mh-usage-dialog-head .mh-page-title {
+    flex: 1 1 14rem;
+  }
+  .mh-usage-dialog-head .mh-page-eyebrow {
+    margin-bottom: 2px;
+  }
+  .mh-usage-dialog-head .mh-page-heading {
+    margin: 0;
+    font-size: 1.25rem;
+  }
+  [data-usage-dialog] {
+    & .mh-usage-body {
+      gap: 0.75rem;
+      padding: 0.25rem 1.125rem 1rem;
+    }
+    & .mh-usage-head {
+      gap: 0.5rem 1rem;
+    }
+    & .mh-usage-lede {
+      font-size: 0.8125rem;
+      line-height: 1.45;
+    }
+    & .mh-usage-sections {
+      gap: 0.875rem;
+    }
+    & .mh-lane-head {
+      min-height: 1.625rem;
+      padding-bottom: 0.25rem;
+    }
+    & .mh-stats:not([data-size="tight"]) {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.875rem), 1fr));
+    }
+    & .mh-stats > div {
+      padding: 0.375rem 0.375rem 0.375rem 0;
+    }
+    & .mh-usage-table :is(th, td) {
+      padding: 0.25rem 0.75rem 0.25rem 0;
+    }
+    & .mh-usage-table :is(th, td):last-child {
+      padding-inline-end: 0;
+    }
+    & .mh-usage-requests summary {
+      column-gap: 0.5rem;
+      min-height: max(24px, 1.75rem);
+      padding-block: 0.1875rem;
+    }
+    @media (pointer: coarse) {
+      & .mh-usage-requests summary {
+        min-height: 44px;
+      }
     }
   }
 

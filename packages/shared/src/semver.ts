@@ -96,30 +96,9 @@ function comparePrereleaseIdentifier(left: string, right: string): number {
   return left === right ? 0 : left < right ? -1 : 1;
 }
 
-const MY_HARNESS_RELEASE_VERSION = /^(\d+)\.(\d+)\.(\d+)-myharness-([a-z])$/;
-
-/** The parts of a codeQomposer release version such as `0.0.1-myharness-a`; otherwise undefined. */
-export function parseMyHarnessRelease(version: string) {
-  const match = MY_HARNESS_RELEASE_VERSION.exec(version);
-  if (match === null) return undefined;
-  const [, major = "", minor = "", patch = "", letter = ""] = match;
-  return { major, minor, patch, letter };
-}
-
-// A codeQomposer release X.Y.Z-myharness-L compares as 0.1.11-myharness-release.X.Y.Z.L, newer than
-// every 0.1.11-myharness-preview.N it continues and in its own order. 0.1.11 is the preview line's
-// core, not the upstream base, so a rebase never reorders the two. Other versions stay as written.
-export function myHarnessOrderingVersion(version: string): string {
-  const [withoutBuild = "", ...build] = version.trim().replace(/^v/, "").split("+");
-  const release = parseMyHarnessRelease(withoutBuild);
-  if (release === undefined) return version;
-  const { major, minor, patch, letter } = release;
-  return [`0.1.11-myharness-release.${major}.${minor}.${patch}.${letter}`, ...build].join("+");
-}
-
 export function compareSemverVersions(left: string, right: string): number {
-  const parsedLeft = parseSemver(myHarnessOrderingVersion(left));
-  const parsedRight = parseSemver(myHarnessOrderingVersion(right));
+  const parsedLeft = parseSemver(left);
+  const parsedRight = parseSemver(right);
   if (!parsedLeft || !parsedRight) {
     return left.localeCompare(right);
   }

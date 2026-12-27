@@ -239,8 +239,10 @@ describe("Pi MCP tool exposure", () => {
     ui: { notify: () => undefined },
   };
 
-  it("keeps orchestration direct and optional bridge tools discoverable on modern Pi", async () => {
+  it("keeps orchestration, ticket and linked note tools direct on modern Pi", async () => {
     const bridge = await loadMcpBridge({
+      ticketTools: ["spec_write", "ticket_verify"],
+      knowledge: true,
       modern: true,
       toolSearchAvailable: true,
       activatesOnRegistration: true,
@@ -251,17 +253,29 @@ describe("Pi MCP tool exposure", () => {
     const prompt = await start!({ systemPrompt: "Pi system prompt" }, discoveryContext);
     assert.include(prompt?.systemPrompt ?? "", "orchestrator_capabilities");
     assert.equal(bridge.servers.length, 0);
-    assert.equal(bridge.tools.length, 8);
+    assert.equal(bridge.tools.length, 20);
     const aliases = [
       "mcp__t3_code__orchestrator_capabilities",
       "mcp__t3_code__delegate_task",
       "mcp__t3_code__task_status",
       "mcp__t3_code__preview_snapshot",
+      "mcp__t3_code__spec_write",
+      "mcp__t3_code__ticket_verify",
+      "mcp__t3_code__knowledge_search",
+      "mcp__t3_code__knowledge_read",
+      "mcp__t3_code__knowledge_capture",
+      "mcp__t3_code__knowledge_propose_edit",
     ];
     const publicDirect = [
       "mcp__t3-code__orchestrator_capabilities",
       "mcp__t3-code__delegate_task",
       "mcp__t3-code__task_status",
+      "mcp__t3-code__spec_write",
+      "mcp__t3-code__ticket_verify",
+      "mcp__t3-code__knowledge_search",
+      "mcp__t3-code__knowledge_read",
+      "mcp__t3-code__knowledge_capture",
+      "mcp__t3-code__knowledge_propose_edit",
     ];
     assert.sameMembers(bridge.getActiveTools(), [
       "read",
@@ -279,6 +293,12 @@ describe("Pi MCP tool exposure", () => {
         ["mcp__t3-code__delegate_task", "direct"],
         ["mcp__t3-code__task_status", "direct"],
         ["mcp__t3-code__preview_snapshot", "deferred"],
+        ["mcp__t3-code__spec_write", "direct"],
+        ["mcp__t3-code__ticket_verify", "direct"],
+        ["mcp__t3-code__knowledge_search", "direct"],
+        ["mcp__t3-code__knowledge_read", "direct"],
+        ["mcp__t3-code__knowledge_capture", "direct"],
+        ["mcp__t3-code__knowledge_propose_edit", "direct"],
       ],
     );
     assert.deepEqual(
@@ -588,6 +608,43 @@ describe("Pi tool discovery permissions", () => {
         true,
       );
       assert.equal(confirmations.length, 6);
+    },
+  );
+
+  // An access value this copy does not know must not open the project either.
+  it.each(["read-only", "newer-mode"])(
+    "blocks every change under %s without asking, and keeps the design tools",
+    async (runtimeMode) => {
+      const bridge = await loadMcpBridge({
+        modern: true,
+        runtimeMode,
+        ticketTools: ["ticket_message_lead"],
+        knowledge: true,
+      });
+      const hook = bridge.handlers.get("tool_call") as unknown as (
+        event: { toolName: string; input: unknown },
+        ctx: { ui: { confirm: () => Promise<boolean> } },
+      ) => Promise<{ block: true; reason: string } | undefined>;
+      const blocked = async (toolName: string) =>
+        (await hook({ toolName, input: {} }, { ui: { confirm: async () => true } }))?.block ===
+        true;
+      for (const toolName of [
+        "bash",
+        "edit",
+        "write",
+        "subagent",
+        "codemode",
+        "mcp__t3-code__delegate_task",
+        "mcp__files__write",
+        "mcp__t3-code__knowledge_propose_edit",
+      ])
+        assert.isTrue(await blocked(toolName), toolName);
+      assert.isFalse(await blocked("mcp__t3-code__orchestrator_capabilities"));
+      assert.isFalse(await blocked("mcp__t3-code__ticket_message_lead"));
+      assert.equal(await blocked("mcp__t3-code__knowledge_capture"), runtimeMode !== "read-only");
+      bridge.setBridgeSourcePath("/user/extensions/replacement.ts");
+      assert.isTrue(await blocked("mcp__t3-code__knowledge_capture"));
+      assert.isTrue(await blocked("mcp__t3-code__ticket_message_lead"));
     },
   );
 

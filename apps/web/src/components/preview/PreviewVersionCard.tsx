@@ -24,6 +24,7 @@ import { Spinner } from "../ui/spinner";
 import { captureFacts, nextVersionNumber, versionCardState } from "./PreviewVersionCard.logic";
 import { type PreviewVersionProgress, usePreviewVersionProgress } from "./previewVersionState";
 import { usePreviewVersionImage } from "./usePreviewVersions";
+import { useVersionNames } from "./versionNames";
 import "./PreviewVersionCard.css";
 
 export function PreviewVersionCard({
@@ -50,7 +51,10 @@ export function PreviewVersionCard({
   const gt = useGT();
   const titleId = useId();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const names = useVersionNames();
+  const named = names.special(version) ? names.name(version) : null;
   const progress = usePreviewVersionProgress(threadRef);
+  const nextDesign = progress === null ? null : names.designOf(progress.runId);
   const state = versionCardState(version, live, progress);
   const showActions = state === "live" || (latest && state === "saved");
   const behind = showActions ? previous : null;
@@ -70,7 +74,11 @@ export function PreviewVersionCard({
           <button
             type="button"
             data-chat-version="view"
-            aria-label={gt`View Version ${{ number: version.version }}`}
+            aria-label={
+              named === null
+                ? gt`View Version ${{ number: version.version }}`
+                : gt`View ${{ version: named }}`
+            }
             onClick={onView}
           />
           {behind ? <VersionShot threadRef={threadRef} version={behind} place="back" /> : null}
@@ -78,7 +86,9 @@ export function PreviewVersionCard({
         </div>
         <div data-chat-version="body">
           <h3 data-chat-version="title" id={titleId}>
-            <span data-chat-version="name">{gt`Version ${{ number: version.version }}`}</span>
+            <span data-chat-version="name">
+              {named ?? gt`Version ${{ number: version.version }}`}
+            </span>
             {state === "live" || state === "holding" ? (
               <span data-chat-version="chip" data-tone="live">
                 {behind ? gt`Live in preview` : gt`In preview`}
@@ -99,7 +109,9 @@ export function PreviewVersionCard({
             <p data-chat-version="meta" data-tone="ok">
               <ShieldCheckIcon aria-hidden="true" />
               <span>
-                {gt`Stays on screen until Version ${{ number: nextVersionNumber(version) }} is ready`}
+                {nextDesign === null
+                  ? gt`Stays on screen until Version ${{ number: nextVersionNumber(version) }} is ready`
+                  : gt`Stays on screen until the live preview from D${{ number: nextDesign }} is ready`}
               </span>
             </p>
           ) : state === "saved" ? null : (
@@ -146,18 +158,31 @@ export function PreviewVersionStatus({
   const titleId = useId();
   const root = useRef<HTMLDivElement>(null);
   const { number, previous, status, message, retry, openTerminal } = progress;
+  const names = useVersionNames();
+  const design = names.designOf(progress.runId);
+  const named = names.building(progress.runId, number);
+  const kept = previous && names.special(previous) ? names.name(previous) : null;
   const moment = `${progress.runId}:${status}`;
   const last = useRef({ moment, failed: status === "failed" });
   const speak = useEffectEvent((failedBefore: boolean) => {
     if (status === "failed") {
       announce(
-        message
-          ? gt`Version ${{ number }} wasn’t saved. ${{ message }}`
-          : gt`Version ${{ number }} wasn’t saved`,
+        named !== null
+          ? message
+            ? gt`${{ version: named }} wasn’t saved. ${{ message }}`
+            : gt`${{ version: named }} wasn’t saved`
+          : message
+            ? gt`Version ${{ number }} wasn’t saved. ${{ message }}`
+            : gt`Version ${{ number }} wasn’t saved`,
         "preview-version-status",
       );
     } else if (failedBefore) {
-      announce(gt`Building Version ${{ number }}`, "preview-version-status");
+      announce(
+        design === null
+          ? gt`Building Version ${{ number }}`
+          : gt`Making live preview from Design D${{ number: design }}`,
+        "preview-version-status",
+      );
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- speak a failure or retry that happens while the conversation is open, not the state found on opening it
@@ -182,19 +207,26 @@ export function PreviewVersionStatus({
             <div data-chat-version="shot" data-place="sketch">
               <BuildingSketch />
               <span data-chat-version="number" aria-hidden="true">
-                {gt`V${{ number }}`}
+                {design === null ? gt`V${{ number }}` : gt`Live ${{ number }}`}
               </span>
             </div>
           </div>
           <div data-chat-version="body">
             <p data-chat-version="title" id={titleId}>
-              <span data-chat-version="name">{gt`Version ${{ number }}`}</span>
-              <span data-chat-version="chip" data-tone="building">
-                <Spinner aria-hidden="true" />
-                {gt({ context: "a preview version whose page is being built" })`Building`}
+              <span data-chat-version="name">
+                {design === null
+                  ? gt`Version ${{ number }}`
+                  : gt`Making live preview from Design D${{ number: design }}…`}
               </span>
+              {design === null ? (
+                <span data-chat-version="chip" data-tone="building">
+                  <Spinner aria-hidden="true" />
+                  {gt({ context: "a preview version whose page is being built" })`Building`}
+                </span>
+              ) : null}
             </p>
             <p data-chat-version="meta" data-wrap="">
+              {design === null ? null : <Spinner aria-hidden="true" />}
               <span>{message ?? gt`Waiting for the page checks`}</span>
             </p>
           </div>
@@ -203,11 +235,15 @@ export function PreviewVersionStatus({
         <div data-chat-version="failure">
           <p data-chat-version="error-title" id={titleId}>
             <TriangleAlertIcon aria-hidden="true" />
-            {gt`Version ${{ number }} wasn’t saved`}
+            {named === null
+              ? gt`Version ${{ number }} wasn’t saved`
+              : gt`${{ version: named }} wasn’t saved`}
           </p>
           {previous ? (
             <p data-chat-version="error-text">
-              {gt`Version ${{ number: previous.version }} stays in Preview so you can keep reviewing it.`}
+              {kept === null
+                ? gt`Version ${{ number: previous.version }} stays in Preview so you can keep reviewing it.`
+                : gt`${{ version: kept }} stays in Preview so you can keep reviewing it.`}
             </p>
           ) : null}
           {message ? (
@@ -255,6 +291,7 @@ function KeptVersion({
 }) {
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const names = useVersionNames();
   const time = formatDayAwareTimestamp(version.createdAt, timestampFormat);
   return (
     <div data-chat-version="kept">
@@ -262,7 +299,7 @@ function KeptVersion({
         <VersionShot threadRef={threadRef} version={version} place={null} />
       </div>
       <div data-chat-version="kept-body">
-        <p data-chat-version="kept-name">{gt`Version ${{ number: version.version }}`}</p>
+        <p data-chat-version="kept-name">{names.name(version)}</p>
         <p data-chat-version="kept-meta">{gt`Captured ${{ time }}`}</p>
       </div>
       <span data-chat-version="chip" data-tone="ok">
@@ -283,6 +320,7 @@ function VersionShot({
   place: "front" | "back" | null;
 }) {
   const gt = useGT();
+  const names = useVersionNames();
   const image = usePreviewVersionImage(threadRef, version.id);
   const back = place === "back";
   return (
@@ -302,7 +340,7 @@ function VersionShot({
       )}
       {back ? null : (
         <span data-chat-version="number" aria-hidden="true">
-          {gt`V${{ number: version.version }}`}
+          {names.tag(version)}
         </span>
       )}
       {image.error && !back ? (
@@ -310,7 +348,11 @@ function VersionShot({
           <Button
             size="micro"
             variant="outline"
-            aria-label={gt`Retry Version ${{ number: version.version }} screenshot`}
+            aria-label={
+              names.special(version)
+                ? gt`Retry ${{ version: names.name(version) }} screenshot`
+                : gt`Retry Version ${{ number: version.version }} screenshot`
+            }
             onClick={image.retry}
           >
             {gt`Retry`}

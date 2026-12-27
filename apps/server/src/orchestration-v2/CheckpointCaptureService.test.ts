@@ -51,6 +51,7 @@ import {
   threadCreatedEvent,
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
   checkpointCapturedEvent,
@@ -285,6 +286,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const realEventSink = yield* EventSink.EventSinkV2;
         const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
         const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
+          Layer.provide(DesignFixtures.layerUnused),
           Layer.provide(
             Layer.mergeAll(
               IdAllocator.layer,
@@ -404,6 +406,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       const realEventSink = yield* EventSink.EventSinkV2;
       const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
       const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
+        Layer.provide(DesignFixtures.layerUnused),
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
@@ -494,6 +497,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       const realEventSink = yield* EventSink.EventSinkV2;
       const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
       const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
+        Layer.provide(DesignFixtures.layerUnused),
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
@@ -599,6 +603,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       const realEventSink = yield* EventSink.EventSinkV2;
       const commits = yield* Ref.make(0);
       const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
+        Layer.provide(DesignFixtures.layerUnused),
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
@@ -725,6 +730,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         layerVcsProcess,
         layerCheckpointService,
         Layer.fresh(CheckpointCaptureService.layer).pipe(
+          Layer.provide(DesignFixtures.layerUnused),
           Layer.provide(
             Layer.mergeAll(
               IdAllocator.layer,

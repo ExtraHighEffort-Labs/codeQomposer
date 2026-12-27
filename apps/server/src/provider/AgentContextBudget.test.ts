@@ -51,6 +51,12 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
+import * as DesignMemory from "../../testkit/DesignMemory.ts";
+import * as KnowledgeIndex from "../knowledge/KnowledgeIndex.ts";
+import * as KnowledgeVault from "../knowledge/KnowledgeVaultService.ts";
+import * as TicketStore from "../workflows/TicketStore.ts";
+import { TICKET_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
@@ -209,11 +215,13 @@ const layerIdentityAndStores = Layer.mergeAll(
   AssetSigner.layer,
   AnalyticsService.layer,
   DocumentText.layer,
+  DesignMemory.layer(DesignMemory.makeDesignMemory()),
   EnvironmentThemeService.layer,
   HomeWidgets.layer,
   HostResources.layer,
   ProjectStore.layer,
   ProjectionStoreV2.layer,
+  TicketStore.layer,
   PendingSettleScripts.layer,
   ThreadSearch.layer,
   PreviewManager.layer,
@@ -295,7 +303,10 @@ const layerVcsStatusAndTasks = Layer.mergeAll(
   TaskFolders.layer,
 ).pipe(Layer.provideMerge(layerGitWorkflow));
 
-const layerRuntime = RuntimeLayer.layerProduction.pipe(Layer.provideMerge(layerVcsStatusAndTasks));
+const layerRuntime = RuntimeLayer.layerProduction.pipe(
+  Layer.provideMerge(DesignFixtures.layerUnused),
+  Layer.provideMerge(layerVcsStatusAndTasks),
+);
 
 const layerPeerCore = Layer.mergeAll(PeerLinks.layer, HandoffGit.layer).pipe(
   Layer.provideMerge(layerRuntime),
@@ -314,6 +325,7 @@ const layerPeersAndHandoff = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerPeerForwarding));
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
+  Layer.provide(KnowledgeVault.layer.pipe(Layer.provide(KnowledgeIndex.layer))),
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(PullRequestSyncReactor.layer),
   Layer.provide(layerPeersAndHandoff),
@@ -346,7 +358,7 @@ const codexAdditionalContext = () =>
     .join("");
 
 // The product by an older name. Compatibility ids, such as t3-code and T3CODE_, stay.
-const OLD_PRODUCT_NAME = /\bT3(?![\w-])|\bmyHarness\b/;
+const OLD_PRODUCT_NAME = /\bT3(?![\w-])/;
 
 const acpPrompt = (interactionMode: "default" | "plan") =>
   t3AcpPromptWithInstructions({
@@ -420,20 +432,23 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
   );
 
   // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
-  it.effect(
-    "only t3_background_wait, request_secret, and send_to_user ask Claude Code to load them up front",
-    () =>
-      Effect.gen(function* () {
-        const mcp = yield* McpServer.McpServer;
-        const alwaysLoad = mcp.tools
-          .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
-          .map(({ tool }) => [tool.name, tool._meta]);
-        expect(alwaysLoad).toEqual([
-          ["t3_background_wait", { "anthropic/alwaysLoad": true }],
-          ["request_secret", { "anthropic/alwaysLoad": true }],
-          ["send_to_user", { "anthropic/alwaysLoad": true }],
-        ]);
-      }),
+  it.effect("only core tools, linked Knowledge tools and scoped ticket tools load up front", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpServer.McpServer;
+      const alwaysLoad = mcp.tools
+        .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
+        .map(({ tool }) => [tool.name, tool._meta]);
+      expect(alwaysLoad).toEqual([
+        ["t3_background_wait", { "anthropic/alwaysLoad": true }],
+        ["request_secret", { "anthropic/alwaysLoad": true }],
+        ["send_to_user", { "anthropic/alwaysLoad": true }],
+        ["knowledge_search", { "anthropic/alwaysLoad": true }],
+        ["knowledge_read", { "anthropic/alwaysLoad": true }],
+        ["knowledge_capture", { "anthropic/alwaysLoad": true }],
+        ["knowledge_propose_edit", { "anthropic/alwaysLoad": true }],
+        ...TICKET_TOOLS.map((name) => [name, { "anthropic/alwaysLoad": true }]),
+      ]);
+    }),
   );
 
   // CI rejects a PR that raises any value above the baseline branch's agentContextBudget.json, so

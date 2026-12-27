@@ -294,6 +294,18 @@ it.effect("does not carry the source's rollback, limit recovery, move or title j
   }),
 );
 
+it.effect("leaves the source's design behind, whose files a fork doesn't have", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const projection = makeSourceProjection(sourceRun);
+    const { targetThread } = yield* planFork(sourceRun, {
+      ...projection,
+      thread: { ...projection.thread, design: { mode: "design" } },
+    });
+    assert.isUndefined(targetThread.design);
+  }),
+);
+
 it.effect("rejects in-progress and rolled-back fork sources", () =>
   Effect.gen(function* () {
     for (const status of ["running", "rolled_back"] as const) {

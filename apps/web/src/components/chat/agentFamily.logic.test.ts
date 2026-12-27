@@ -13,7 +13,12 @@ import {
 import { assert, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import { makeStreamingTimelineFixture, makeThreadFixture } from "../../test-fixtures";
-import { completedChildReply, deriveAgentFamily, sideQuestionAction } from "./agentFamily.logic";
+import {
+  completedChildReply,
+  deriveAgentFamily,
+  runsOutsideTickets,
+  sideQuestionAction,
+} from "./agentFamily.logic";
 
 function setup() {
   const parent = makeThreadFixture();
@@ -133,7 +138,17 @@ it("keeps identical local and linked thread ids distinct and checks the remote p
           ? { ...linked, delegatedFrom: { ...parent, title: "Parent" } }
           : input.shell(ref),
     });
-  expect(family(input.main)?.selected?.ref).toEqual(remote);
+  const localAndRemote = family(input.main);
+  assert.isNotNull(localAndRemote);
+  expect(localAndRemote.selected?.ref).toEqual(remote);
+  const tickets = [{ childThreadId: following.threadId }];
+  const { runs } = localAndRemote;
+  expect(runs.map((run) => run.ref)).toContainEqual(following);
+  const visible = runsOutsideTickets(runs, input.main, tickets);
+  expect(visible.map((run) => run.ref)).toEqual(
+    expect.arrayContaining([remote, { ...following, threadId: ThreadId.make("second") }]),
+  );
+  expect(visible.map((run) => run.ref)).not.toContainEqual(following);
   expect(family(following)).toBeNull();
 });
 
@@ -177,6 +192,9 @@ it("keeps a resumed older child live with its current question instead of its ol
     status: "waiting",
     detail: "Which branch?",
   });
+  assert.isNotNull(family);
+  const tickets = [{ childThreadId: following.threadId }];
+  expect(runsOutsideTickets(family.runs, input.main, tickets)).toEqual(family.runs);
   const interrupted = deriveAgentFamily({
     ...input,
     following,

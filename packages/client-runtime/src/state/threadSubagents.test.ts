@@ -10,10 +10,12 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
+  resolveOverviewSubagentStopTarget,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
 } from "./threadSubagents.ts";
@@ -313,6 +315,20 @@ describe("resolveSubagentStopTarget", () => {
         input: { threadId: stopAgent.threadId, subagentId: stopAgent.id },
       });
       expect(resolveSubagentStopTarget({ ...stopAgent, status, childThreadId: null })).toBeNull();
+      const agent = subagent({ id: "worker", status });
+      const latestRunId = RunId.make("child-run");
+      expect(
+        resolveOverviewSubagentStopTarget({
+          subagent: agent,
+          childThreadId: agent.childThreadId,
+          childShell: { ...v2ThreadShell, latestRunId },
+          active: true,
+        })?.input,
+      ).toEqual({
+        threadId: agent.threadId,
+        subagentId: agent.id,
+        expectedLatestRunId: latestRunId,
+      });
     },
   );
 
@@ -542,6 +558,8 @@ describe("deriveThreadSubagentsOverview", () => {
         id: liveGrandchildId,
         status: "running",
         activityRunStatus: "running",
+        activeRunId: RunId.make("grandchild-run"),
+        latestRunId: RunId.make("queued-follow-up"),
         lineage: {
           rootThreadId: parentId,
           parentThreadId: oldChildId,
@@ -563,6 +581,10 @@ describe("deriveThreadSubagentsOverview", () => {
       oldChildId,
       liveGrandchildId,
     ]);
+    expect(overview.primaryRows[2]?.stopTarget).toEqual({
+      kind: "thread",
+      input: { threadId: liveGrandchildId, expectedLatestRunId: "grandchild-run" },
+    });
     expect(overview.earlierCount).toBe(0);
   });
 

@@ -88,7 +88,7 @@ export function changedSite(
   const added = new Set<string>();
   const liveRoot = live?.kind === "file" ? directory(live.path) : "";
   let removedLivePage = false;
-  let script = false;
+  let liveAsset = false;
   for (const input of paths) {
     const { path: raw, kind } = typeof input === "string" ? { path: input, kind: "" } : input;
     const path = relativeFile(cwd, raw);
@@ -110,10 +110,11 @@ export function changedSite(
       if (!roots.get(root) || /(?:^|\/)index\.html?$/iu.test(path)) roots.set(root, path);
     } else if (
       live &&
-      /\.(?:mjs|js)$/iu.test(path) &&
+      (/\.(?:mjs|js)$/iu.test(path) || (live.kind === "file" && /\.css$/iu.test(path))) &&
       (pageScript || directory(path) === liveRoot || (folder && (folder[1] ?? "") === liveRoot))
     ) {
-      script = true;
+      liveAsset = true;
+      if (!roots.has(liveRoot)) roots.set(liveRoot, null);
     } else if (
       /\.(?:[jt]sx|astro|vue|svelte|css|scss|less)$/iu.test(path) ||
       (folder && /\.(?:js|ts|mjs|svg|png|jpe?g|webp|avif|glb|gltf|woff2?)$/iu.test(path)) ||
@@ -123,13 +124,13 @@ export function changedSite(
       if (!roots.has(root)) roots.set(root, null);
     }
   }
-  if (script && !pages.size && live && (!roots.size || (roots.size === 1 && roots.has(liveRoot)))) {
+  if (roots.size !== 1) return null;
+  if (liveAsset && !pages.size && live) {
     if (removedLivePage) return null;
     return live.kind === "file"
       ? { root: liveRoot, html: live.path, standalone: true }
       : { root: liveRoot, html: null, liveServer: live.url };
   }
-  if (roots.size !== 1) return null;
   const [root, html] = roots.entries().next().value!;
   if (added.size === 1) {
     const page = added.values().next().value!;

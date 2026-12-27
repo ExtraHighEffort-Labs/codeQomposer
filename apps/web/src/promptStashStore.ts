@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 
 import {
+  ComposerKnowledge,
   PersistedComposerFileAttachment,
   PersistedComposerImageAttachment,
 } from "./composerDraftStore";
@@ -33,6 +34,7 @@ const StashEntrySchema = Schema.Struct({
   unreadableImageNames: Schema.optionalKey(Schema.Array(Schema.String)),
   pendingImageCount: Schema.optionalKey(Schema.Number),
   records: Schema.optionalKey(ForwardCompatibleArray(ComposerContextRecord)),
+  knowledge: Schema.optionalKey(ComposerKnowledge),
 });
 export type PromptStashEntry = typeof StashEntrySchema.Type;
 

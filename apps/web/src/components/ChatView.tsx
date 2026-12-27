@@ -59,6 +59,11 @@ import {
 } from "./chat/optimisticUserMessages";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
+import { isClosedBySettling, UNSETTLE_FIRST } from "./chat/settledComposer.logic";
+import { DesignStudioProvider } from "./design/DesignStudioProvider";
+import { GitApproveProvider } from "./GitApproveProvider";
+import { useDesignChat } from "./design/useDesignChat";
+import { useDesignStudio } from "./design/useDesignStudio";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
 import { useComposerSend } from "./chat/useComposerSend";
@@ -428,6 +433,7 @@ import {
   ConversationBar,
   ConversationActions,
   ConversationContext,
+  DraftBreadcrumb,
   ThreadWorkContext,
 } from "./chat/ChatHeader";
 import { ChangesBar } from "./chat/ChangesBar";
@@ -2611,7 +2617,7 @@ export default function ChatView(props: ChatViewProps) {
   const detailsPopoverOnly = landing;
   const detailsCardThread = embedded ? null : activeThreadRef;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
+    selectThreadPanelOpen(state, detailsCardThread, "inline"),
   );
   // Selects only the mode, so canvas resizes rerender the chat view only when the
   // card switches presentation.
@@ -2627,11 +2633,7 @@ export default function ChatView(props: ChatViewProps) {
         }).detailsCardMode,
   );
   const threadPanelOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(
-      state.threadPanelVisibilityByThreadKey,
-      activeThreadRef,
-      threadPanelPresentation,
-    ),
+    selectThreadPanelOpen(state, activeThreadRef, threadPanelPresentation),
   );
   const supportsThreadPullRequests = serverConfig !== null;
   const visiblePullRequests = visibleThreadPullRequests(
@@ -2733,6 +2735,29 @@ export default function ChatView(props: ChatViewProps) {
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
   const versionRunId = activeRunningTurnId ?? activeActivityRun?.runId;
+  const design = useDesignStudio({
+    offered:
+      !embedded &&
+      !isProviderSubagent &&
+      serverConfig?.environment.capabilities.designMode === true,
+    threadRef: activeThreadRef,
+    started: isServerThread,
+    main: !poppedOut && !backgroundThread,
+    canOperate: canOperateThread,
+    draftTarget: composerDraftTarget,
+    stored: isServerThread ? serverThread?.design : draftThread?.design,
+    runs: serverProjection?.runs,
+    activeRunId: activeRunningTurnId,
+    provider: selectedProviderEntry ?? null,
+    providers: providerInstanceEntries,
+    storedInstanceId: serverThread?.modelSelection.instanceId ?? null,
+    severalModels: multipleModelSelections !== null,
+    offline: activeEnvironmentUnavailable,
+    hasGit: diffAvailable,
+    editingQueued: queuedRunEdit.isEditing,
+    tabOpen: activeRightPanelSurface?.kind === "design",
+    sheet: prefersPanelSheet,
+  });
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePanelSheet && !embedded,
@@ -2784,6 +2809,8 @@ export default function ChatView(props: ChatViewProps) {
     if (!serverThread) {
       return AsyncResult.success(undefined);
     }
+    const designChange = await design.settled();
+    if (designChange._tag === "Failure") return designChange;
 
     let result: AtomCommandResult<void, unknown> = AsyncResult.success(undefined);
     const metadataUpdate = resolveThreadMetadataUpdateForNextTurn({
@@ -3144,6 +3171,7 @@ export default function ChatView(props: ChatViewProps) {
     gitCwd,
     activeProjectCwd,
     onDiffPanelOpen,
+    onDesignOpened: design.entered,
   });
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
@@ -3612,6 +3640,7 @@ export default function ChatView(props: ChatViewProps) {
       ...terminalShortcuts,
       ...rightPanelShortcuts,
       ...threadLifecycleShortcuts,
+      "design.toggle": ({ event }) => event.repeat || design.toggle(),
       "rightPanel.close": ({ event }) => {
         if (!activeRightPanelSurface) return false;
         if (!event.repeat) closeActiveRightPanelSurfaceStable();
@@ -3917,7 +3946,7 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
-  const { onSend, captureDetachedSend, sendReviewedFeedback } = useComposerSend({
+  const { onSend, captureDetachedSend, sendReviewedFeedback, implementDesign } = useComposerSend({
     environmentId,
     workspaceMissing: missingWorkspace !== null,
     routeThreadKey,
@@ -4007,6 +4036,43 @@ export default function ChatView(props: ChatViewProps) {
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
   const onComposerSendStable = useStableCallback(onSend);
+  const sendDisabledReason = !canOperateThread
+    ? gt`This connection cannot change threads.`
+    : ((missingWorkspace && !queuedRunEdit.isEditing ? gt`Workspace folder missing` : null) ??
+      handoffBlockReason ??
+      (isEnvironmentChanging
+        ? gt`Preparing machine`
+        : isRevertingCheckpoint
+          ? gt`Rewinding conversation`
+          : feedbackUploading
+            ? gt`Sending feedback`
+            : threadDetailLoading
+              ? gt`Messages loading`
+              : worktreeSetupBlocksSend
+                ? gt`Preparing worktree`
+                : projectCloneSendBlockReason));
+  const designChat = useDesignChat({
+    threadRef: activeThreadRef,
+    draftTarget: composerDraftTarget,
+    composerRef,
+    send: onSend,
+    focusComposer: scheduleComposerFocusStable,
+    returnToChat: returnToSplitStable,
+    maximized: rightPanelMaximized,
+    waiting: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
+    needsChat: queuedRunEdit.isEditing
+      ? gt`You are editing a queued message in the chat.`
+      : isClosedBySettling(activeThread)
+        ? messages(UNSETTLE_FIRST)
+        : missingWorkspace !== null
+          ? gt`This chat's workspace folder is missing.`
+          : null,
+    notReady:
+      sendDisabledReason ?? (activeEnvironmentUnavailable ? gt`Reconnect to send messages.` : null),
+    sending: isSendBusy,
+    implement: implementDesign,
+    review: diffAvailable ? addDiffSurfaceStable : null,
+  });
   const machineSendId = useLocation({ select: (location) => location.state.machineSend });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hand an explicit workspace Send click to the destination composer after navigation
   useEffect(() => {
@@ -4073,6 +4139,8 @@ export default function ChatView(props: ChatViewProps) {
       ) {
         throw new Error(gt`Reopen this conversation to deliver feedback.`);
       }
+      const designRefusal = feedback.annotation.design ? design.requireDesign() : null;
+      if (designRefusal !== null) throw new Error(designRefusal);
       if (send) {
         const runId = await sendReviewedFeedback(feedback);
         if (key === currentRouteThreadKeyRef.current) scheduleComposerFocusStable();
@@ -4628,7 +4696,15 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={workspaceSplit || !inlineRightPanelOwnsTitleBar}
+      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+    />
+  );
+  // The panel's own controls sit at its far side, so the chat beside it keeps this one.
+  const splitChatControls = (
+    <PanelLayoutControls
+      {...panelToggleControlProps}
+      showTerminalControl={false}
+      showRightPanelControl={false}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
@@ -4862,7 +4938,12 @@ export default function ChatView(props: ChatViewProps) {
             {inlineRightPanelOwnsTitleBar && !workspaceSplit && !rightPanelMaximized
               ? threadPanelHeaderControl
               : null}
-            {draftHome && (
+            {draftHome && !landing && activeProject && !activeProjectIsScratch ? (
+              <DraftBreadcrumb
+                project={activeProject}
+                onNewThread={poppedOut ? undefined : handleNewThreadInActiveProjectStable}
+              />
+            ) : draftHome ? (
               <>
                 <button
                   type="button"
@@ -4873,7 +4954,7 @@ export default function ChatView(props: ChatViewProps) {
                 </button>
                 <span data-draft-page-name="">{landing ? gt`Home` : gt`New conversation`}</span>
               </>
-            )}
+            ) : null}
             {conversationTitle}
             <VersionHistoryButton />
           </header>
@@ -4894,6 +4975,7 @@ export default function ChatView(props: ChatViewProps) {
               actions={conversationActions}
               branchControl={<ThreadWorkContext {...conversationBranch} />}
               controls={workspaceSplit ? null : panelToggleControls}
+              splitControls={workspaceSplit ? splitChatControls : null}
               threadRef={activeThreadRef}
               project={activeProject ?? null}
               branch={conversationBranch.branch}
@@ -5480,25 +5562,7 @@ export default function ChatView(props: ChatViewProps) {
                                     canResume={canContinue}
                                     stoppedDock={stoppedDock}
                                     isRevertingCheckpoint={isRevertingCheckpoint}
-                                    sendDisabledReason={
-                                      !canOperateThread
-                                        ? gt`This connection cannot change threads.`
-                                        : ((missingWorkspace && !queuedRunEdit.isEditing
-                                            ? gt`Workspace folder missing`
-                                            : null) ??
-                                          handoffBlockReason ??
-                                          (isEnvironmentChanging
-                                            ? gt`Preparing machine`
-                                            : isRevertingCheckpoint
-                                              ? gt`Rewinding conversation`
-                                              : feedbackUploading
-                                                ? gt`Sending feedback`
-                                                : threadDetailLoading
-                                                  ? gt`Messages loading`
-                                                  : worktreeSetupBlocksSend
-                                                    ? gt`Preparing worktree`
-                                                    : projectCloneSendBlockReason))
-                                    }
+                                    sendDisabledReason={sendDisabledReason}
                                     isPreparingWorktree={
                                       isPreparingWorktree && !sendQueuesBehindSetup
                                     }
@@ -5603,7 +5667,13 @@ export default function ChatView(props: ChatViewProps) {
                                     }
                                     onProviderModelSelect={onProviderModelSelectStable}
                                     onOpenProviderSetup={openProviderSetupStable}
-                                    getModelDisabledReason={getModelDisabledReason}
+                                    getModelDisabledReason={
+                                      design.modelDisabledReason
+                                        ? (instanceId, model) =>
+                                            design.modelDisabledReason?.(instanceId) ??
+                                            getModelDisabledReason(instanceId, model)
+                                        : getModelDisabledReason
+                                    }
                                     handleRuntimeModeChange={handleRuntimeModeChangeStable}
                                     focusComposer={focusComposerStable}
                                     scheduleComposerFocus={scheduleComposerFocusStable}
@@ -5991,6 +6061,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
+          onAddDesign={design.studio?.open}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
@@ -6084,44 +6155,55 @@ export default function ChatView(props: ChatViewProps) {
                 : null
             }
           >
-            <PreviewVersionsProvider
-              panelSheet={prefersPanelSheet}
-              onSubmitFeedback={
-                canOperateThread &&
-                canOperatePreview &&
-                activeThreadKey &&
-                !queuedRunEdit.isEditing &&
-                !isRevertingCheckpoint
-                  ? submitPreviewFeedback.bind(null, activeThreadKey)
-                  : null
-              }
-              canOperate={canOperatePreview}
-              projectName={activeProject?.title ?? gt`Project`}
-              threadTitle={activeThread.title}
-              agentLabel={
-                selectedProviderEntry?.enabled &&
-                !activeEnvironmentUnavailable &&
-                !isSendBusy &&
-                !pendingApprovals.length &&
-                !pendingUserInputs.length &&
-                multipleModelSelections === null
-                  ? providerAccountLabel(selectedProviderEntry, providerInstanceEntries, messages)
-                      .name
-                  : null
-              }
-              onFeedback={
-                canOperateThread && activeThreadKey && !queuedRunEdit.isEditing
-                  ? handOffComparison.bind(null, activeThreadKey)
-                  : null
-              }
-              threadRef={
-                !embedded && isServerThread && !isProviderSubagent && !backgroundThread
-                  ? activeThreadRef
-                  : null
-              }
+            <GitApproveProvider
+              threadRef={!embedded && isServerThread && isGitRepo ? activeThreadRef : null}
+              cwd={gitCwd}
+              name={activeProject?.title ?? gt`Project`}
             >
-              <AgentRunsContext value={agents}>{content}</AgentRunsContext>
-            </PreviewVersionsProvider>
+              <DesignStudioProvider studio={design.studio} chat={designChat}>
+                <PreviewVersionsProvider
+                  panelSheet={prefersPanelSheet}
+                  onSubmitFeedback={
+                    canOperateThread &&
+                    canOperatePreview &&
+                    activeThreadKey &&
+                    !queuedRunEdit.isEditing &&
+                    !isRevertingCheckpoint
+                      ? submitPreviewFeedback.bind(null, activeThreadKey)
+                      : null
+                  }
+                  canOperate={canOperatePreview}
+                  projectName={activeProject?.title ?? gt`Project`}
+                  threadTitle={activeThread.title}
+                  agentLabel={
+                    selectedProviderEntry?.enabled &&
+                    !activeEnvironmentUnavailable &&
+                    !isSendBusy &&
+                    !pendingApprovals.length &&
+                    !pendingUserInputs.length &&
+                    multipleModelSelections === null
+                      ? providerAccountLabel(
+                          selectedProviderEntry,
+                          providerInstanceEntries,
+                          messages,
+                        ).name
+                      : null
+                  }
+                  onFeedback={
+                    canOperateThread && activeThreadKey && !queuedRunEdit.isEditing
+                      ? handOffComparison.bind(null, activeThreadKey)
+                      : null
+                  }
+                  threadRef={
+                    !embedded && isServerThread && !isProviderSubagent && !backgroundThread
+                      ? activeThreadRef
+                      : null
+                  }
+                >
+                  <AgentRunsContext value={agents}>{content}</AgentRunsContext>
+                </PreviewVersionsProvider>
+              </DesignStudioProvider>
+            </GitApproveProvider>
           </ConversationPreviewContext>
         </ConversationLayoutContext>
       </TerminalActions>

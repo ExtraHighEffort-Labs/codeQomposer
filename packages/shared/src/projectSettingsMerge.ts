@@ -138,8 +138,10 @@ function replaceEntry(
 ): ProjectSettingsOverrides {
   const storedShortcuts =
     stored.shortcutOverrides === undefined ? {} : { shortcutOverrides: stored.shortcutOverrides };
+  const storedKnowledge = stored.knowledge === undefined ? {} : { knowledge: stored.knowledge };
   if (edited === null) {
     return {
+      ...storedKnowledge,
       ...(stored.workflow === undefined ? {} : { workflow: stored.workflow }),
       ...storedShortcuts,
     };
@@ -157,6 +159,7 @@ function replaceEntry(
   return {
     ...pickKeys(stored, false),
     ...pickKeys(edited, true),
+    ...storedKnowledge,
     ...(workflow === undefined ? {} : { workflow }),
     ...(Object.hasOwn(edited, "providerInstances") || stored.providerInstances === undefined
       ? {}

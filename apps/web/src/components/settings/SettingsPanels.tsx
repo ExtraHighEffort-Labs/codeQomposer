@@ -1,4 +1,3 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
 import { WebPushSettings } from "./WebPushSettings";
@@ -47,8 +46,8 @@ import {
   managedUpdatesDenial,
   managedUpdatesMessage,
 } from "@t3tools/client-runtime/contract-labels";
-import { desktopUpdateChannelOf, desktopDownloadPage } from "@t3tools/shared/cliRelease";
-import { myHarnessVersionName } from "@t3tools/shared/releaseResource";
+import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { codeQomposerVersionName } from "@t3tools/shared/releaseResource";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import {
   APP_VERSION,
@@ -59,14 +58,6 @@ import {
 import { AboutHelp, AboutReleases } from "./AboutReleases";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
-import {
-  canCheckForUpdate,
-  getDesktopUpdateButtonTooltip,
-  getDesktopUpdateDisabledReason,
-  isDesktopUpdateButtonDisabled,
-  manualUpdateGuidance,
-  resolveDesktopUpdateButtonAction,
-} from "../../components/desktopUpdate.logic";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { isElectron } from "../../env";
 import { buildHostedChannelSelectionUrl, type HostedAppChannel } from "../../hostedPairing";
@@ -98,7 +89,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   isProjectGroupingEnabled,
   projectGroupingModeFromToggle,
@@ -140,17 +130,16 @@ import { AdvancedSettings, PreferenceSection } from "./AdvancedSettings";
 import { AutoSettleDaysInput } from "./AutoSettleDaysInput";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
+import { AppUpdateRow } from "./AppUpdateRow";
 import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentSessionStatesAtom } from "~/state/session";
-import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { canUpdateServer } from "../ServerUpdateAction";
-import { confirmAndInstallLocalUpdate, downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
 
-const APP_VERSION_NAME = myHarnessVersionName(APP_VERSION);
+const APP_VERSION_NAME = codeQomposerVersionName(APP_VERSION);
 
 const SIDEBAR_PROJECT_SORT_ORDER_LABELS: Record<SidebarProjectSortOrder, string> = {
   updated_at: msg("Last user message"),
@@ -341,7 +330,6 @@ function UpdateChannelSettings() {
   const messages = useMessages();
   const updateState = useDesktopUpdateState();
   const [switchChannel, setSwitchChannel] = useState<DesktopUpdateChannel | null>(null);
-  const [isUpdateActionPending, setIsUpdateActionPending] = useState(false);
   const { environments } = useEnvironments();
   const sessionStates = useAtomValue(
     environmentSessionStatesAtom(
@@ -350,7 +338,6 @@ function UpdateChannelSettings() {
   );
   // A second run would replace the first run's progress and local download.
   const updateRun = useUpdateEverythingRun();
-  const checkProviderUpdates = useCheckProviderUpdates();
 
   const hasDesktopBridge = typeof window !== "undefined" && Boolean(window.desktopBridge);
   const selectedUpdateChannel = updateState?.channel ?? "latest";
@@ -384,127 +371,9 @@ function UpdateChannelSettings() {
         ),
     ).length;
 
-  const handleButtonClick = async () => {
-    const bridge = window.desktopBridge;
-    if (!bridge) return;
-
-    const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
-
-    if (action === "download") {
-      void downloadLocalUpdate(bridge, { notifyDownloaded: false });
-      return;
-    }
-
-    if (action === "install" && updateState) {
-      if (isUpdateActionPending) return;
-      setIsUpdateActionPending(true);
-      void confirmAndInstallLocalUpdate(bridge, updateState).finally(() =>
-        setIsUpdateActionPending(false),
-      );
-      return;
-    }
-
-    if (typeof bridge.checkForUpdate !== "function") return;
-    void checkProviderUpdates();
-    void bridge
-      .checkForUpdate()
-      .then((result) => {
-        if (!result.checked) {
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: gt`Could not check for updates`,
-              description:
-                updatesDenial ??
-                result.state.message ??
-                gt`Automatic updates are not available in this build.`,
-            }),
-          );
-        }
-      })
-      .catch((error: unknown) => {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not check for updates`,
-            description:
-              error instanceof Error
-                ? (thrownErrorMessage(error, messages) ?? error.message)
-                : gt`Update check failed.`,
-          }),
-        );
-      });
-  };
-
-  const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
-  const disabledReason = getDesktopUpdateDisabledReason(updateState, updatesDenial, messages);
-  const buttonTooltip =
-    action === "none" && disabledReason !== null
-      ? null
-      : updateState
-        ? getDesktopUpdateButtonTooltip(updateState, messages)
-        : null;
-  const buttonDisabled =
-    action === "none"
-      ? !canCheckForUpdate(updateState)
-      : isDesktopUpdateButtonDisabled(updateState);
-
-  const actionLabel: Record<string, string> = { download: gt`Download`, install: gt`Install` };
-  const statusLabel: Record<string, string> = {
-    checking: gt`Checking…`,
-    downloading: gt`Downloading…`,
-    // Off its track, "up to date" only means no switch is pending; Review moves it.
-    ...(appOffTrack ? {} : { "up-to-date": gt`Up to date` }),
-  };
-  const buttonLabel =
-    actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for updates`;
-  const description =
-    updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
-      <>
-        {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
-        {messages(manualUpdateGuidance)}{" "}
-        <Button
-          size="xs"
-          variant="link"
-          onClick={() =>
-            void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
-          }
-        >
-          <T>Open downloads</T>
-        </Button>
-      </>
-    ) : updateState?.enabled === false && disabledReason === null ? (
-      messages(manualUpdateGuidance)
-    ) : action === "download" || action === "install" ? (
-      gt`Update available.`
-    ) : (
-      (disabledReason ?? gt`Looks for a newer release of this app.`)
-    );
-
   return (
     <>
-      <SettingsRow
-        title={gt`App updates`}
-        description={description}
-        managed={updatesDenial}
-        control={
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={buttonDisabled || isUpdateActionPending}
-                  onClick={handleButtonClick}
-                >
-                  {buttonLabel}
-                </Button>
-              }
-            />
-            {buttonTooltip ? <TooltipPopup>{buttonTooltip}</TooltipPopup> : null}
-          </Tooltip>
-        }
-      />
+      <AppUpdateRow />
       {hasDesktopBridge ? (
         <SettingsRow
           {...setting("update-track")}
@@ -1728,11 +1597,13 @@ export function MaintenanceSettingsPanel() {
   );
 }
 
-/** How this build gets newer, which depends on where it came from. */
+/** How this build gets newer, which depends on where it came from. Only a build with an update feed updates itself. */
 function AppUpdates({ byChannel }: { readonly byChannel: boolean }) {
   const gt = useGT();
   const m = useMessages();
+  const updateState = useDesktopUpdateState();
   if (byChannel) return <UpdateChannelSettings />;
+  if (isElectron && updateState && !updateState.installedByHand) return <AppUpdateRow />;
   if (isElectron) {
     return (
       <SettingsRow
@@ -1796,7 +1667,7 @@ export function AboutSettingsPanel() {
       <SettingsSection
         id="help"
         title={gt`Help and support`}
-        description={gt`Documentation and issue reports open on the public GitHub repository. Leave credentials and private project details out of reports.`}
+        description={gt`Documentation and issue reports are on the public GitHub repository. Leave credentials and private project details out of reports.`}
         variant="plain"
       >
         <AboutHelp />

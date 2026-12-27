@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  compareSemverVersions,
-  myHarnessOrderingVersion,
-  parseMyHarnessRelease,
-  satisfiesSemverRange,
-} from "./semver.ts";
+import { compareSemverVersions, satisfiesSemverRange } from "./semver.ts";
 
 describe("semver helpers", () => {
   it("matches supported range groups", () => {
@@ -33,73 +28,13 @@ describe("semver helpers", () => {
     expect(compareSemverVersions("2.1.111-beta.1", "2.1.111")).toBeLessThan(0);
   });
 
-  it("orders every codeQomposer release after every Preview build", () => {
-    expect(
-      compareSemverVersions("0.0.1-myharness-a", "0.1.11-myharness-preview.29"),
-    ).toBeGreaterThan(0);
-    expect(compareSemverVersions("0.1.11-myharness-preview.29", "0.0.1-myharness-a")).toBeLessThan(
-      0,
-    );
-    expect(
-      compareSemverVersions("0.0.1-myharness-a", "0.1.11-myharness-preview.1000"),
-    ).toBeGreaterThan(0);
-  });
-
-  it("keeps the order within releases, within Preview builds and among upstream versions", () => {
-    expect(compareSemverVersions("0.0.1-myharness-a", "0.0.1-myharness-b")).toBeLessThan(0);
-    expect(compareSemverVersions("0.0.1-myharness-z", "0.0.2-myharness-a")).toBeLessThan(0);
-    expect(compareSemverVersions("0.0.12-myharness-c", "0.0.9-myharness-z")).toBeGreaterThan(0);
-    expect(compareSemverVersions("0.0.1-myharness-a", "v0.0.1-myharness-a+build.2")).toBe(0);
-    expect(
-      compareSemverVersions("0.1.11-myharness-preview.9", "0.1.11-myharness-preview.10"),
-    ).toBeLessThan(0);
-    expect(compareSemverVersions("0.0.43", "0.1.0")).toBeLessThan(0);
-  });
-
-  it("places a release where the Preview builds sat against upstream versions", () => {
-    expect(
-      [
-        "0.1.12",
-        "0.0.2-myharness-a",
-        "0.1.11-myharness-preview.29",
-        "0.1.11",
-        "0.0.1-myharness-b",
-        "0.1.10",
-        "0.0.1-myharness-a",
-        "0.1.11-nightly.20261101.1",
-        "0.1.11-myharness-preview.1",
-      ].toSorted(compareSemverVersions),
-    ).toEqual([
+  it("orders codeQomposer installer versions using ordinary semver", () => {
+    expect(["0.2.0", "0.1.10", "0.1.1", "0.1.0"].sort(compareSemverVersions)).toEqual([
+      "0.1.0",
+      "0.1.1",
       "0.1.10",
-      "0.1.11-myharness-preview.1",
-      "0.1.11-myharness-preview.29",
-      "0.0.1-myharness-a",
-      "0.0.1-myharness-b",
-      "0.0.2-myharness-a",
-      "0.1.11-nightly.20261101.1",
-      "0.1.11",
-      "0.1.12",
+      "0.2.0",
     ]);
-  });
-
-  it("maps only the codeQomposer release form to its ordering version", () => {
-    expect(myHarnessOrderingVersion("0.0.1-myharness-a")).toBe("0.1.11-myharness-release.0.0.1.a");
-    expect(myHarnessOrderingVersion("0.0.12-myharness-c+abc")).toBe(
-      "0.1.11-myharness-release.0.0.12.c+abc",
-    );
-    expect(myHarnessOrderingVersion("0.1.11-myharness-preview.29")).toBe(
-      "0.1.11-myharness-preview.29",
-    );
-    expect(myHarnessOrderingVersion("0.1.11")).toBe("0.1.11");
-    expect(myHarnessOrderingVersion("0.0.1-myharness-aa")).toBe("0.0.1-myharness-aa");
-    expect(myHarnessOrderingVersion("0.0.1-myharness-A")).toBe("0.0.1-myharness-A");
-    expect(parseMyHarnessRelease("0.0.12-myharness-c")).toEqual({
-      major: "0",
-      minor: "0",
-      patch: "12",
-      letter: "c",
-    });
-    expect(parseMyHarnessRelease("0.0.1-myharness-a+abc")).toBeUndefined();
   });
 
   it("supports comparison comparators", () => {

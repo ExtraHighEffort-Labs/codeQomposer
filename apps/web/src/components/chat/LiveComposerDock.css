@@ -43,10 +43,12 @@ div[data-live-action] {
   border-block-end: 0;
   border-radius: 1.14rem 1.14rem 0 0;
   /* The composer overlaps its dock by 16px. */
-  padding: 0.57rem 0.86rem calc(16px + 0.57rem) 1.14rem;
+  padding: 0.43rem 0.71rem calc(16px + 0.43rem) 1rem;
 }
 [data-live-task] {
   flex: 1;
+  min-inline-size: 9rem;
+  gap: 0.45rem;
   color: var(--dock-ink);
   white-space: nowrap;
 }
@@ -62,6 +64,10 @@ div[data-live-action] {
 [data-live-task]:is([data-status="waiting"], [data-status="offline"])::before {
   background: var(--warning-foreground);
 }
+[data-live-task][data-status="failed"]::before {
+  background: var(--dock-bad);
+  outline-color: color-mix(in srgb, var(--dock-bad) 12%, transparent);
+}
 @media (prefers-reduced-motion: no-preference) {
   /* Stepped, like .mh-glyph-spin: twelve repaints a cycle instead of a continuous animation. */
   [data-live-task]:is([data-status="working"], [data-status="preparing"])::before {
@@ -75,8 +81,9 @@ div[data-live-action] {
   }
 }
 [data-live-task] > b {
-  font-size: 1rem;
-  font-weight: 645;
+  min-inline-size: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -87,19 +94,33 @@ div[data-live-action] {
   color: var(--dock-muted);
   letter-spacing: -0.035em;
 }
+[data-live-task] time {
+  flex: none;
+  font-size: 0.81rem;
+}
 [data-live-dock-steps] {
   display: inline-flex;
+  flex: 0 0 clamp(5rem, 14cqi, 6.86rem);
+  min-inline-size: max-content;
   flex-direction: column;
-  gap: 3px;
-  font-size: 0.8rem;
+  gap: 2px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--dock-good);
+  font-size: 0.75rem;
+  font-weight: 560;
+  line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
-[data-live-dock-steps] > span {
+[data-live-dock-head]:has([data-live-controls] [data-failed]) [data-live-dock-steps] {
+  color: var(--warning-foreground);
+}
+[data-live-dock-steps] [data-step-bars] {
   display: flex;
-  gap: 2px;
+  gap: 3px;
 }
 [data-live-dock-steps] i {
-  height: 3px;
+  height: 4px;
   border-radius: 4px;
   background: var(--dock-line);
 }
@@ -110,7 +131,52 @@ div[data-live-action] {
   background: color-mix(in srgb, var(--dock-good) 55%, var(--card));
 }
 [data-live-controls] {
-  gap: 0.29rem;
+  flex: 0 1 auto;
+  gap: 0.36rem;
+  /* Very large counts can scroll without pushing Stop out of reach. */
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 2px;
+  margin: -2px;
+  font: 540 0.79rem/1.15 var(--font-mono);
+  color: var(--dock-muted);
+}
+[data-live-controls] [data-live-dock-toggle] {
+  flex: none;
+  justify-content: center;
+  min-inline-size: max(24px, 1.8rem);
+  min-block-size: max(24px, 1.72rem);
+  padding: 0.14rem 0.43rem;
+  gap: 0.21rem;
+  border: 1px solid var(--dock-line);
+  border-radius: 0.43rem;
+  background: color-mix(in srgb, var(--dock-tile) 60%, transparent);
+}
+[data-live-controls] [data-live-dock-toggle="checks"]:not([data-failed]) {
+  color: var(--dock-good);
+  border-color: color-mix(in srgb, var(--dock-good) 36%, var(--dock-line));
+}
+[data-live-controls] [data-failed] {
+  border-color: color-mix(in srgb, var(--dock-bad) 38%, var(--dock-line));
+  background: color-mix(in srgb, var(--dock-bad) 10%, transparent);
+}
+[data-live-controls] [aria-pressed="true"] {
+  color: var(--dock-ink);
+  background: var(--dock-tile);
+  box-shadow: 0 0 0 1px currentColor;
+}
+[data-live-controls] svg {
+  inline-size: 0.93rem;
+  block-size: 0.93rem;
+}
+[data-live-dock-stop] {
+  display: flex;
+  flex: none;
+}
+[data-live-dock-stop] [data-dock-stop][data-stop] {
+  gap: 0.36rem;
+  padding-inline: 0.64rem;
+  font-size: 0.81rem;
 }
 [data-live-dock-stop]:empty,
 [data-live-links]:empty,
@@ -131,10 +197,6 @@ div[data-live-action] {
 [data-live-dock-toggle] b {
   font-weight: 650;
   font-variant-numeric: tabular-nums;
-}
-[data-live-dock-toggle][aria-pressed="true"] {
-  background: var(--dock-tile);
-  box-shadow: 0 0 0 1px var(--dock-line);
 }
 [data-live-dock-toggle][data-failed] {
   color: var(--dock-bad);
@@ -191,6 +253,7 @@ div[data-live-action] {
 }
 [data-live-row-stop] {
   min-block-size: 2.14rem;
+  min-block-size: round(2.14rem, 1px);
 }
 [data-live-row] ~ [data-live-row] {
   border-block-start: 1px solid var(--border);
@@ -215,7 +278,9 @@ div[data-live-action] {
 div[data-live-action] {
   gap: 0.5rem;
   padding: 0.36rem 0.5rem;
+  /* The reversed log scrolls in whole pixels when new rows arrive. */
   min-block-size: 2.14rem;
+  min-block-size: round(2.14rem, 1px);
   list-style: none;
   font-size: 0.86rem;
   font-weight: 500;
@@ -293,7 +358,7 @@ div[data-live-action="failed"] > :is([data-action-icon], small) {
   outline-offset: -2px;
 }
 @media (hover: hover) {
-  [data-live-dock-toggle]:hover {
+  [data-live-dock-toggle]:not([aria-pressed="true"]):hover {
     box-shadow: inset 0 0 0 1px var(--dock-line);
   }
   [data-live-action] > summary:hover {
@@ -313,68 +378,107 @@ div[data-live-action="failed"] > :is([data-action-icon], small) {
   }
 }
 @media (pointer: coarse) {
+  [data-live-controls] [data-live-dock-toggle],
   [data-live-dock-toggle],
   [data-live-action] > summary {
-    min-block-size: 40px;
+    min-block-size: 44px;
   }
 }
 @media (forced-colors: active) {
+  [data-live-dock-steps] i {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+  [data-live-dock-steps] i[data-step="done"] {
+    background: CanvasText;
+  }
+  [data-live-dock-steps] i[data-step="now"] {
+    background: Highlight;
+  }
   [data-live-dock-toggle][aria-pressed="true"] {
     outline: 1px solid Highlight;
   }
 }
-@container live-dock (width < 52rem) {
-  [data-live-dock-steps] > span {
-    display: none;
-  }
-  [data-live-dock-toggle] {
-    padding-inline: 0.36rem;
-    gap: 0.29rem;
-  }
-}
-@container live-dock (width < 46rem) {
-  [data-live-dock-steps] {
-    position: absolute;
-    clip-path: inset(50%);
-    inline-size: 1px;
-    overflow: hidden;
-  }
-  [data-live-controls] [data-live-dock-toggle]:not([data-failed]) svg {
-    display: none;
-  }
-}
-@container live-dock (width < 36rem) {
+@container live-dock (width < 38rem) {
   [data-live-dock-head] {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 0.29rem 0.57rem;
-    padding-inline: 0.86rem;
+    gap: 0.36rem;
+    padding-inline: 0.71rem;
   }
   [data-live-controls] {
-    grid-column: 1 / -1;
-    justify-content: space-between;
+    gap: 0.21rem;
   }
-  [data-live-dock-stop] {
-    grid-row: 1;
-    grid-column: 2;
+  [data-live-controls] [data-live-dock-toggle] {
+    padding-inline: 0.29rem;
   }
-  [data-live-controls] [data-live-dock-toggle]:not([data-failed]) svg {
-    display: block;
+  [data-live-task] {
+    min-inline-size: 7rem;
+  }
+  [data-live-stop-step] > button {
+    inline-size: min-content;
+    block-size: auto;
+    min-block-size: 2.14rem;
+    line-height: 1.1;
+    white-space: normal;
+  }
+  [data-live-stop-step] > button > svg {
+    display: none;
   }
   [data-action-output] {
     margin-inline: 0;
   }
 }
-@container live-dock (width < 23rem) {
-  [data-live-controls] [data-live-dock-toggle]:not([data-failed]) svg {
+@container live-dock (width < 33rem) {
+  [data-live-dock-stop] [data-dock-stop][data-stop] {
+    min-inline-size: 2.14rem;
+    padding-inline: 0;
+  }
+  [data-live-dock-stop] [data-dock-stop] > span {
     display: none;
   }
-  [data-live-controls] {
-    flex-wrap: wrap;
-    gap: 0;
+}
+@container live-dock (width < 28rem) {
+  [data-live-dock-head] {
+    gap: 0.25rem;
+    padding-inline: 0.5rem;
   }
-  [data-live-dock-toggle] {
-    padding-inline: 0.29rem;
-    font-size: 0.86rem;
+  [data-live-task] {
+    display: grid;
+    min-inline-size: 4.86rem;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 0.43rem;
+  }
+  [data-live-task]::before {
+    grid-row: 1 / 3;
+  }
+  [data-live-dock-steps] {
+    flex-basis: 2.86rem;
+  }
+  [data-live-dock-steps] [data-step-bars] {
+    gap: 1px;
+  }
+  [data-live-controls] [data-live-dock-toggle] {
+    flex-direction: column;
+    gap: 0.07rem;
+    padding-inline: 0.21rem;
+  }
+}
+@container live-dock (width < 23rem) {
+  [data-live-dock-head] {
+    gap: 0.18rem;
+    padding-inline: 0.36rem;
+  }
+  [data-live-task] {
+    min-inline-size: 3.86rem;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-live-task]::before {
+    display: none;
+  }
+  [data-live-dock-steps] {
+    flex-basis: 2.14rem;
+  }
+  [data-live-stop-step] > button {
+    padding-inline: 0.14rem;
+    font-size: 0.75rem;
   }
 }

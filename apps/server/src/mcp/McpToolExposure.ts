@@ -1,4 +1,8 @@
-import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
+import {
+  DIRECT_KNOWLEDGE_TOOLS,
+  type McpToolExposureMode,
+  TICKET_TOOLS,
+} from "@t3tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
@@ -8,11 +12,13 @@ export const TOOL_CALL = "tool_call";
 /** The tools that find and run the others, which no Tool Guide rule covers. */
 export const isExposureTool = (name: string) => name === TOOL_SEARCH || name === TOOL_CALL;
 
-/** What a deferring client lists before it searches. Pi's extension declares the same three. */
+/** Pi's extension declares the same direct tools and provides its own search. */
 const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "orchestrator_capabilities",
   "delegate_task",
   "task_status",
+  ...DIRECT_KNOWLEDGE_TOOLS,
+  ...TICKET_TOOLS,
   TOOL_SEARCH,
 ]);
 
@@ -101,12 +107,10 @@ export const make = (
         .toLowerCase()
         .split(/[^a-z0-9_]+/u)
         .filter(Boolean);
-      if (
-        options?.mode === "deferred-proxy" &&
-        terms.some((term) => term === "remind" || term === "reminder" || term === "reminders")
-      ) {
+      if (terms.some((term) => term === "remind" || term === "reminder" || term === "reminders")) {
         terms.push("schedule_task");
       }
+      if (terms.includes("swarm")) terms.push("spec_write", "ticket_create", "ticket_dispatch");
       const matches = tools()
         .filter(
           (tool) =>

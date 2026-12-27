@@ -28,6 +28,7 @@ const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
 export type McpServerGroup = (typeof MCP_SERVER_GROUPS)[number];
 
 export type McpServerNoteKind =
+  | "gateway-off"
   | "signed-in-turned-off"
   | "signed-in-local"
   | "signed-in-insecure"
@@ -254,10 +255,7 @@ export function projectCheckouts(
   );
 }
 
-/**
- * The Labs gateway being off is stated once for the section, so rows still group by whether T3
- * holds a sign-in or can sign in once the gateway is on.
- */
+/** An OAuth server still needs sign-in while the Labs gateway is off. */
 export function classifyMcpServerGroup(server: McpGatewayServer): McpServerGroup {
   if (server.signIn === "signed-in") return "signed-in";
   const unavailable = server.unavailable === "labs-off" ? undefined : server.unavailable;
@@ -289,7 +287,9 @@ export function mcpServerNote(
     }
   }
 
-  if (classifyMcpServerGroup(server) === "needs-sign-in") return null;
+  if (classifyMcpServerGroup(server) === "needs-sign-in") {
+    return server.unavailable === "labs-off" ? { kind: "gateway-off", tone: "warning" } : null;
+  }
 
   switch (server.unavailable) {
     case "turned-off":
@@ -573,6 +573,11 @@ export function mcpServerNoteCopy(
   project: boolean,
 ): { readonly label: string | Msg; readonly detail: string | Msg } {
   switch (note.kind) {
+    case "gateway-off":
+      return {
+        label: msg("MCP gateway off"),
+        detail: msg("Turn on the MCP gateway in Labs to sign in."),
+      };
     case "signed-in-turned-off":
       return {
         label: msg({ context: "MCP server status" })`Turned off`,

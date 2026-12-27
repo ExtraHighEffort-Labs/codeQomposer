@@ -521,6 +521,7 @@ const guardedSweep = (input: {
   readonly afterRefresh: (nowMs: number) => unknown;
   readonly guard?: number | null;
   readonly autoResume?: () => boolean;
+  readonly pendingReset?: string;
   /** How long the usage read takes; the test clock moves on by this much during it. */
   readonly refreshTakes?: Duration.Input;
   readonly refreshFails?: boolean;
@@ -534,9 +535,20 @@ const guardedSweep = (input: {
       Layer.mergeAll(
         Scheduler.layer,
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getLimitRecoveryCandidates: () =>
+          getLimitRecoveryCandidates: ({ includePendingResumes }) =>
             Ref.get(resumed).pipe(
-              Effect.map((done) => (done ? [] : [{ ...armedThread, latestRunModel: "gpt-5.6" }])),
+              Effect.map((done) => {
+                if (done || (input.pendingReset && !includePendingResumes)) return [];
+                const resetAt = input.pendingReset ?? armedThread.usageLimitResetAt!;
+                return [
+                  {
+                    ...armedThread,
+                    latestRunModel: "gpt-5.6",
+                    usageLimitResetAt: resetAt,
+                    limitRecovery: { ...armedThread.limitRecovery!, resetAt },
+                  },
+                ];
+              }),
             ),
           getLimitRecoveryWakeAt: () =>
             (input.settled ? Queue.offer(input.settled, "settled") : Effect.void).pipe(
@@ -550,7 +562,14 @@ const guardedSweep = (input: {
               Effect.as({}),
             ) as never,
         }),
-        Layer.mock(Orchestrator.OrchestratorV2)({ streamDomainEvents: Stream.never }),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamReactorEvents: () => Stream.never,
+          cancelAutomaticResume: () =>
+            Ref.set(resumed, true).pipe(
+              Effect.andThen(Queue.offer(input.dispatched, "cancelled")),
+              Effect.asVoid,
+            ),
+        }),
         Layer.mock(ServerSettings.ServerSettingsService)({
           getSettings: Effect.sync(
             () =>
@@ -581,6 +600,28 @@ const guardedSweep = (input: {
     ),
   );
 };
+
+it.effect("disabling auto-resume cancels a future reset without checking quota", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(GUARD_START);
+    const outcomes = yield* Queue.unbounded<string>();
+    const refreshed = yield* Queue.unbounded<number>();
+    const layer = guardedSweep({
+      registry: true,
+      usage: yield* Ref.make<unknown>(undefined),
+      refreshed,
+      dispatched: outcomes,
+      settled: outcomes,
+      afterRefresh: () => undefined,
+      autoResume: () => false,
+      pendingReset: "2026-07-02T10:00:00.000Z",
+    });
+    yield* Effect.gen(function* () {
+      assert.equal(yield* Queue.take(outcomes), "cancelled");
+      assert.isTrue(Option.isNone(yield* Queue.poll(refreshed)));
+    }).pipe(Effect.provide(layer));
+  }),
+);
 
 it.effect(
   "auto-resume reads stale usage again, holds near the guard, and resumes once under it",
@@ -660,7 +701,7 @@ describe("auto-resume after a slow usage read", () => {
       return { refreshed, outcomes, layer };
     });
 
-  it.effect("honors disabling auto-resume during the quota check", () =>
+  it.effect("cancels an existing automatic resume when disabled during the quota check", () =>
     Effect.gen(function* () {
       let enabled = true;
       const { outcomes, layer } = yield* afterSlowRead({
@@ -671,6 +712,9 @@ describe("auto-resume after a slow usage read", () => {
         },
       });
       yield* Effect.gen(function* () {
+        assert.equal(yield* Queue.take(outcomes), "cancelled");
+        enabled = true;
+        yield* TestClock.adjust("5 seconds");
         assert.equal(yield* Queue.take(outcomes), "settled");
       }).pipe(Effect.provide(layer));
     }),

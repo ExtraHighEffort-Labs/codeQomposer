@@ -2,6 +2,7 @@ import { SourceControlSignInError, type SourceControlProviderKind } from "@t3too
 import {
   defineSourceControlDriver,
   withOwnServices,
+  type SourceControlDriverInstance,
   type SourceControlSignIn,
 } from "@t3tools/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
@@ -16,8 +17,10 @@ import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubMediaFetch from "./gitHubMediaFetch.ts";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import * as GitHubPullRequestProvider from "./GitHubPullRequestProvider.ts";
+import { makeGitHubReleases } from "./gitHubReleases.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubHttpClient from "./GitHubHttpClient.ts";
+import * as GitHubIssueReports from "./gitHubIssueReports.ts";
 import * as GitHubIssueTracker from "./GitHubIssueTracker.ts";
 import * as GitHubSourceControlProvider from "./GitHubSourceControlProvider.ts";
 
@@ -99,6 +102,45 @@ export const makeStarRepository = Effect.gen(function* () {
   );
 });
 
+// Keep production reads on this instance's credential selection, quota reserve and rate-limit pause.
+export const makeRepositoryReader = Effect.gen(function* () {
+  const api = yield* GitHubRest.GitHubRest;
+  return Effect.fn("GitHubDriver.readRepository")(function* (input: {
+    readonly host: string;
+    readonly repository: string;
+    readonly path: string;
+    readonly maxResponseBytes: number;
+  }) {
+    const { host, repository, path, maxResponseBytes } = input;
+    return yield* api.withRepositoryAccount(
+      { host, repository },
+      api
+        .rest({
+          host,
+          operation: "projectProduction",
+          path: `repos/${repository}/${path}`,
+          method: "GET",
+          allowReserve: false,
+          maxResponseBytes,
+          timeout: "12 seconds",
+        })
+        .pipe(
+          Effect.map(({ body, truncated, invalidUtf8 }) => ({ body, truncated, invalidUtf8 })),
+          Effect.mapError((error) => ({
+            _tag: error._tag,
+            status: error._tag === "GitHubApiResponseError" ? error.status : undefined,
+          })),
+        ),
+    );
+  });
+});
+
+export type GitHubRepositoryReader = Effect.Success<typeof makeRepositoryReader>;
+
+export { makeGitHubReleases };
+
+export type GitHubReleases = Effect.Success<typeof makeGitHubReleases>;
+
 const makeInstance = Effect.gen(function* () {
   const mediaHttpClient = yield* HttpClient.HttpClient;
   return yield* withOwnServices(
@@ -113,6 +155,9 @@ const makeInstance = Effect.gen(function* () {
       signIn: makeSignIn,
       isRepositoryStarred: makeIsRepositoryStarred,
       starRepository: makeStarRepository,
+      issueReports: GitHubIssueReports.make,
+      readGitHubRepository: makeRepositoryReader,
+      gitHubReleases: makeGitHubReleases,
       agentEnvironment: GitHubAgentEnvironment.make,
     }),
     services,
@@ -124,3 +169,6 @@ export const driver = defineSourceControlDriver({
   definition,
   make: makeInstance,
 });
+
+export type GitHubDriverInstance = SourceControlDriverInstance &
+  Partial<Pick<Effect.Success<typeof makeInstance>, "readGitHubRepository" | "gitHubReleases">>;

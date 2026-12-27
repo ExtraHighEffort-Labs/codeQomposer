@@ -24,7 +24,7 @@ Adapters exist for Codex, Claude Code, DeepSeek Harness, ZCode, Grok Build, Anti
 
 ## Status
 
-**Public beta 0.0.034c, Windows x64 only.** Expect bugs, and [report them](https://github.com/ExtraHighEffort-Labs/codeQomposer/issues/new/choose).
+**Windows x64 public beta.** Expect bugs, and [report them](https://github.com/ExtraHighEffort-Labs/codeQomposer/issues/new/choose).
 
 The beta does not include:
 
@@ -36,12 +36,12 @@ The beta does not include:
 
 ## Install
 
-1. Open [Releases](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases) and choose **0.0.034c**.
-2. Download `codeQomposer-Setup-0.0.34-myharness-c-x64.exe` and `SHA256SUMS.txt` into the same folder.
+1. Open [Releases](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases) and choose the release you want. These examples use **0.1.0**.
+2. Download `codeQomposer-Setup-0.1.0-x64.exe` and `SHA256SUMS.txt` into the same folder.
 3. Check that the installer matches the checksum file before you run it. The two hashes must be the same.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.0.34-myharness-c-x64.exe
+   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.1.0-x64.exe
    Get-Content .\SHA256SUMS.txt
    ```
 
@@ -50,9 +50,7 @@ The beta does not include:
 
 **The installer is not code-signed.** Windows SmartScreen may warn about an unknown publisher or an unrecognized app, and an organization's policy may block it. A matching checksum shows that your download is the file listed in the release. It does not prove who published it.
 
-**The app does not update itself.** To update, download and run a newer installer. See [Updating codeQomposer](./docs/user/updating.md).
-
-The installed program is still named **myHarness Preview**, the former name of codeQomposer. You will see that name in Task Manager, in firewall prompts and in the install folder.
+**Updating from an earlier beta?** Quit the old app and run the Windows installer once. On first launch, codeQomposer copies the previous default profile into its new folders. Keep the old folders as a backup. From 0.1.0, eligible installed copies can [download signed updates](./docs/user/updating.md).
 
 ## Privacy
 
@@ -75,18 +73,18 @@ You need Windows x64, [Vite+](https://viteplus.dev/guide/), and the [Windows ins
 git clone https://github.com/ExtraHighEffort-Labs/codeQomposer.git
 cd codeQomposer
 vp i
-vp run dist:desktop:myharness-preview
+vp run dist:desktop:codeqomposer
 ```
 
 `vp i` needs a network connection. It downloads Cursor's official SDK package from npm, checks it against a pinned hash and rebuilds a local patch from it (`scripts/cursor-sdk-patch.cjs`). Git ignores that patch, because the SDK is not open source.
 
-The installer is written to `release/`. [Windows build and release notes](./docs/operations/myharness-windows-preview.md) have the details.
+The installer is written to `release/`. [Windows build and release notes](./docs/operations/codeqomposer-windows.md) have the details.
 
 ## Documentation
 
 - [Tester guide: a five-minute exercise](./TESTING.md)
 - [Install codeQomposer](./docs/user/install.md)
-- [Start a conversation](./docs/user/myharness-getting-started.md)
+- [Start a conversation](./docs/user/getting-started.md)
 - [FAQ](./docs/user/faq.md)
 - [All docs](./docs/README.md)
 - [Contributing](./CONTRIBUTING.md) and [security](./SECURITY.md)

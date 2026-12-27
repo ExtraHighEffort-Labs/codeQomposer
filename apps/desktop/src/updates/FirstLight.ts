@@ -6,7 +6,12 @@ import * as NodePath from "node:path";
 import { app, dialog } from "electron";
 import type { Clock } from "effect/Clock";
 import type { DesktopFirstLightInfo, DesktopFirstLightReview } from "@t3tools/contracts";
-import { myHarnessPreview, myHarnessReleaseName } from "@t3tools/shared/releaseResource";
+import {
+  codeQomposer,
+  isCodeQomposerBuild,
+  isCodeQomposerRelease,
+} from "@t3tools/shared/releaseResource";
+import { desktopInstallerFileName } from "@t3tools/shared/updateManifest";
 import { buildDirection, matchesReview } from "./firstLightPolicy.ts";
 import {
   findRetainedPackage,
@@ -35,13 +40,16 @@ export async function takeFirstLightWelcome(): Promise<boolean> {
 
 export async function getFirstLightInfo(): Promise<DesktopFirstLightInfo | null> {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Check the native host before offering the Windows installer.
-  if (NodeOS.platform() !== "win32" || !app.isPackaged) return null;
-  const current = myHarnessReleaseName(app.getVersion());
-  if (!current || NodePath.basename(app.getPath("exe")) !== myHarnessPreview.name + ".exe")
+  if (!isCodeQomposerBuild || NodeOS.platform() !== "win32" || !app.isPackaged) return null;
+  const current = app.getVersion();
+  if (
+    !isCodeQomposerRelease(current) ||
+    NodePath.basename(app.getPath("exe")) !== codeQomposer.name + ".exe"
+  )
     return null;
   const uninstaller = NodePath.join(
     NodePath.dirname(app.getPath("exe")),
-    "Uninstall " + myHarnessPreview.name + ".exe",
+    "Uninstall " + codeQomposer.name + ".exe",
   );
   if (!(await NodeFSP.lstat(uninstaller).catch(() => null))?.isFile()) return null;
   return { current, user: NodeOS.userInfo().username, machine: NodeOS.hostname() };
@@ -56,8 +64,8 @@ async function selectPackage(mode: Mode, current: string) {
   if (cached) {
     const { response } = await dialog.showMessageBox({
       type: "question",
-      title: "Windows preview",
-      message: "Review the saved installer for " + myHarnessReleaseName(cached.version) + "?",
+      title: "codeQomposer Setup",
+      message: "Review the saved installer for " + cached.version + "?",
       buttons: ["Use saved installer", "Choose another download", "Cancel"],
       defaultId: 0,
       cancelId: 2,
@@ -121,7 +129,7 @@ export async function reviewFirstLightBuild(mode: Mode): Promise<DesktopFirstLig
   const pkg = await selectPackage(mode, current);
   if (!pkg) return null;
   if (buildDirection(current, pkg.version) !== mode)
-    throw new Error("Choose a newer Windows preview.");
+    throw new Error("Choose a newer codeQomposer Setup.");
   const kept = await readRetainedPackage(packageCache(), current);
   const compatible = mode === "update" || (await sameProfile(pkg));
   const notes = mode === "update" ? await releaseNotes(pkg) : [];
@@ -130,7 +138,7 @@ export async function reviewFirstLightBuild(mode: Mode): Promise<DesktopFirstLig
   return {
     id,
     current: info.current,
-    target: myHarnessReleaseName(pkg.version) ?? pkg.version,
+    target: pkg.version,
     date: longDate.format(mode === "update" ? pkg.timestamp : undefined),
     currentDate: kept ? shortDate.format(kept.timestamp) : null,
     targetDate: shortDate.format(pkg.timestamp),
@@ -162,7 +170,7 @@ export async function prepareFirstLightBuild(
     const consent = await dialog.showMessageBox({
       type: "warning",
       title: "codeQomposer Setup",
-      message: "Restart with codeQomposer " + myHarnessReleaseName(pkg.version) + "?",
+      message: "Restart with codeQomposer " + pkg.version + "?",
       detail:
         "Only continue if you trust this download. The checksum checks the file against its companion, not its publisher.\n\n" +
         pkg.path +
@@ -190,6 +198,48 @@ export async function prepareFirstLightBuild(
     return token;
   } finally {
     applying = false;
+  }
+}
+
+/**
+ * An automatic update skips the review above, so it keeps this build's receipt and the new installer
+ * itself. The caller has already checked `path` against the signed release.
+ */
+export async function retainForRollback(path: string, sha256: string): Promise<void> {
+  if (!(await getFirstLightInfo())) return;
+  const cache = packageCache();
+  const current = app.getVersion();
+  const kept = await readRetainedPackage(cache, current);
+  if (kept) await rememberProfile(kept);
+  await NodeFSP.writeFile(
+    NodePath.join(NodePath.dirname(path), "SHA256SUMS.txt"),
+    `${sha256}  ${NodePath.basename(path)}\n`,
+  );
+  await retainPackage(cache, await inspectPackage(path), current);
+}
+
+/** Whether an update could be rolled back to this build. Files here were verified before they were kept. */
+export async function isThisInstallerKept(): Promise<boolean> {
+  if (!(await getFirstLightInfo())) return true;
+  const version = app.getVersion();
+  return NodeFSP.stat(
+    NodePath.join(packageCache(), version, desktopInstallerFileName(version)),
+  ).then(
+    (stat) => stat.isFile(),
+    () => false,
+  );
+}
+
+/**
+ * Removes this build's installer from the updater's cache. The downloaded copy is spent once this
+ * build runs, and Setup's own `installer.exe` copy only serves differential downloads.
+ */
+export async function discardInstalledDownload(cacheDirName: string): Promise<void> {
+  if (!(await getFirstLightInfo()) || NodePath.basename(cacheDirName) !== cacheDirName) return;
+  const cache = NodePath.join(packageCache(), "..", "..", cacheDirName);
+  const downloaded = NodePath.join(cache, "pending", desktopInstallerFileName(app.getVersion()));
+  for (const file of [downloaded, NodePath.join(cache, "installer.exe")]) {
+    await NodeFSP.rm(file, { force: true });
   }
 }
 

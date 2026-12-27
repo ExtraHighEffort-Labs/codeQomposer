@@ -27,6 +27,7 @@ import {
   FolderIcon,
   GaugeIcon,
   GitBranchIcon,
+  HistoryIcon,
   MonitorIcon,
   RefreshCwIcon,
   InboxIcon,
@@ -135,6 +136,7 @@ import {
   type ProjectCheckout,
 } from "./ProjectOverviewPage.logic";
 import { ProjectSite } from "./ProjectSite";
+import { ProjectTools, projectToolSection, type ProjectToolSection } from "./ProjectTools";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -213,6 +215,7 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
   const connected = useConnectedEnvironmentIds();
   const host = (member: SidebarProjectGroupMember) => projectHostName(member, identities);
   const remembered = useLocation({ select: (location) => location.state.projectOverview });
+  const section = useLocation({ select: (location) => projectToolSection(location.hash) });
   const selection = remembered?.projectKey === projectKey ? remembered.checkout : undefined;
   const { choices, selected, memberOf } = projectCheckouts(
     group?.memberProjects ?? [],
@@ -232,10 +235,18 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
   const supportsPreview = usePreviewAvailable(environmentId);
   const cwd = selected?.worktreePath ?? member?.workspaceRoot;
   const status = useEnvironmentQuery(
-    online && canRead && cwd ? vcsEnvironment.status({ environmentId, input: { cwd } }) : null,
+    !section && online && canRead && cwd
+      ? vcsEnvironment.status({ environmentId, input: { cwd } })
+      : null,
   );
   const checkFolder =
-    online && canRead && canReadFiles && !!cwd && cwd.length <= 512 && !isNetworkPath(cwd);
+    !section &&
+    online &&
+    canRead &&
+    canReadFiles &&
+    !!cwd &&
+    cwd.length <= 512 &&
+    !isNetworkPath(cwd);
   const folder = useEnvironmentQuery(
     checkFolder ? projectFolderMetadata({ environmentId, input: { paths: [cwd] } }) : null,
   );
@@ -255,17 +266,27 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
     key: projectKey,
     view: "overview",
   });
-  const view = page.key === projectKey ? page.view : "overview";
-  const setView = (view: typeof page.view) => setPage({ key: projectKey, view });
-  const choose = (choice: ProjectCheckout) => {
-    setView("overview");
+  const view = section ?? (page.key === projectKey ? page.view : "overview");
+  const openView = (hash: ProjectToolSection | undefined, choice?: ProjectCheckout) => {
     void navigate({
       to: "/projects/$projectKey",
       params: { projectKey: projectKeyToPath(projectKey) },
-      replace: true,
+      hash: hash ?? "",
+      replace: !!choice,
       resetScroll: false,
-      state: (old) => ({ ...old, projectOverview: { projectKey, checkout: choice.key } }),
+      state: (old) => {
+        const checkout = choice?.key ?? selection ?? selected?.key;
+        return checkout ? { ...old, projectOverview: { projectKey, checkout } } : old;
+      },
     });
+  };
+  const setView = (view: typeof page.view) => {
+    setPage({ key: projectKey, view });
+    if (section) openView(undefined);
+  };
+  const choose = (choice: ProjectCheckout) => {
+    if (!section) setPage({ key: projectKey, view: "overview" });
+    openView(section, choice);
   };
   const locationOf = (thread: EnvironmentThreadShell) => {
     const owner = memberOf(thread);
@@ -273,17 +294,20 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
     if (choices.length <= 1) return null;
     return [host(owner), thread.worktreePath ?? owner.workspaceRoot].join(" · ");
   };
+  const settingsKey = group
+    ? getSidebarProjectSettingsKey(
+        group,
+        groupingSettings,
+        projects,
+        member && scopeProjectRef(member.environmentId, member.id),
+      )
+    : projectKey;
   const settings = () =>
     group &&
     void navigate({
       to: "/settings/projects",
       search: {
-        project: getSidebarProjectSettingsKey(
-          group,
-          groupingSettings,
-          projects,
-          member && scopeProjectRef(member.environmentId, member.id),
-        ),
+        project: settingsKey,
         machine: member?.environmentId,
         checkout: member?.physicalProjectKey,
       },
@@ -501,6 +525,8 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
                     gt`${{ server: host(member) }} is unavailable.`
                   ) : selection ? (
                     gt`This checkout is no longer available.`
+                  ) : section ? (
+                    gt`Choose a machine and checkout to open this section.`
                   ) : (
                     gt`Choose a checkout to use its tools. Conversations from all machines are shown below.`
                   )}
@@ -509,7 +535,7 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
                   </button>
                 </div>
               )}
-              {member && online && (
+              {!section && member && online && (
                 <div data-workspace-status="">
                   {!canRead ? (
                     <span>{gt`Project status is restricted.`}</span>
@@ -587,7 +613,7 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
                 </div>
               )}
               <div data-project-switcher="" role="group" aria-label={gt`Project views`}>
-                <div>
+                <div className="@max-[42rem]/project:grid! @max-[42rem]/project:w-full @max-[42rem]/project:grid-cols-3 @max-[22rem]/project:grid-cols-2">
                   <button
                     type="button"
                     aria-pressed={view === "overview"}
@@ -612,14 +638,55 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
                   >
                     {gt`Worktrees`} <span>{worktrees.length}</span>
                   </button>
+                  <button
+                    type="button"
+                    aria-pressed={view === "agent-setup"}
+                    onClick={() => openView("agent-setup")}
+                  >
+                    {gt`Agent Setup`}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={view === "production"}
+                    onClick={() => openView("production")}
+                  >
+                    {gt`Production`}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={view === "releases"}
+                    onClick={() => openView("releases")}
+                  >
+                    {gt`Releases`}
+                  </button>
                 </div>
-                <button type="button" onClick={() => conversations("history")}>
-                  {gt`Conversation history`}
-                  <ArrowUpRightIcon aria-hidden />
-                </button>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={<button type="button" />}
+                    onClick={() => conversations("history")}
+                  >
+                    <HistoryIcon aria-hidden />
+                    <span className="@min-[42rem]/project:@max-[54rem]/project:sr-only">
+                      {gt`Conversation history`}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipPopup>{gt`Conversation history`}</TooltipPopup>
+                </Tooltip>
               </div>
               <div className="cq-project-columns" data-split={view === "overview" || undefined}>
-                {view === "threads" ? (
+                {section ? (
+                  member && online ? (
+                    <ProjectTools
+                      key={JSON.stringify([member.physicalProjectKey, member.id])}
+                      section={section}
+                      project={member}
+                      settingsKey={settingsKey}
+                      worktree={!!selected?.worktreePath}
+                      canRead={canRead}
+                      canReadFiles={canReadFiles}
+                    />
+                  ) : null
+                ) : view === "threads" ? (
                   <ConversationList
                     key={projectKey}
                     search={search}

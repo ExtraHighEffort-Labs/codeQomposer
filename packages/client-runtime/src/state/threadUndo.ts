@@ -1,6 +1,8 @@
+import type { ThreadUndoPlacement } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import type { AsyncResult } from "effect/reactivity";
 
+import type { EnvironmentThreadShell } from "./shell.ts";
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 
 // Shared across hook instances so sidebar, header and menu actions invalidate each other.
@@ -74,6 +76,85 @@ export type ThreadUndoStep =
   | { readonly action: "snooze"; readonly snoozedUntil: string };
 
 export type ThreadUndoPlan = readonly [ThreadUndoStep, ...ThreadUndoStep[]];
+
+export type ExpectedPlacement =
+  | { action: "settle"; before: EnvironmentThreadShell | null }
+  | { action: "snooze"; until: string }
+  | { action: "unpin"; before: EnvironmentThreadShell | null };
+
+export type UndoGuard = { readonly expectedPlacement?: ThreadUndoPlacement };
+
+export function guardPlacement(
+  read: () => EnvironmentThreadShell | null | undefined,
+  expected: ExpectedPlacement,
+  pending: () => boolean,
+) {
+  const accepted = read();
+  // Optimistic and queued-offline wall clocks are replaced by the host's clock once it answers.
+  const timestamp = expected.action === "settle" ? accepted?.settledAt : accepted?.snoozedAt;
+  const checkTime = timestamp != null && !pending();
+  const matches = (current: EnvironmentThreadShell, step: ThreadUndoStep) => {
+    if (expected.action === "snooze") {
+      return (
+        current.snoozedUntil != null &&
+        Date.parse(current.snoozedUntil) === Date.parse(expected.until) &&
+        (!checkTime || current.snoozedAt === timestamp)
+      );
+    }
+    if (step.action === "unsettle") {
+      return (
+        current.settledOverride === "settled" &&
+        current.pinnedAt == null &&
+        current.snoozedUntil == null &&
+        (!checkTime || current.settledAt === timestamp)
+      );
+    }
+    if (current.settledOverride === "settled") return false;
+    if (expected.action === "unpin" && step.action === "pin") {
+      return (
+        current.pinnedAt == null &&
+        current.snoozedUntil === expected.before?.snoozedUntil &&
+        current.snoozedAt === expected.before?.snoozedAt &&
+        current.activeOrderKey === expected.before?.activeOrderKey &&
+        current.unsettledAt === expected.before?.unsettledAt
+      );
+    }
+    // Re-read after every await. A later pin or snooze can land during the unsettle.
+    const restoredOrder =
+      step.action === "pin" && expected.action === "settle"
+        ? expected.before?.activeOrderKey
+        : null;
+    return (
+      current.snoozedUntil == null &&
+      (step.action === "snooze" ||
+        (current.pinnedAt == null &&
+          (current.activeOrderKey == null || current.activeOrderKey === restoredOrder)))
+    );
+  };
+  return (step: ThreadUndoStep) => {
+    const current = read();
+    if (!current || current.archivedAt != null || !matches(current, step)) return false;
+    // Send the same row we checked. Only the host can catch changes during dispatch.
+    const optimistic = pending();
+    const expectedPlacement: ThreadUndoPlacement = {
+      settledOverride: current.settledOverride,
+      unsettledAt: current.unsettledAt,
+      snoozedUntil: current.snoozedUntil,
+      pinned: current.pinnedAt != null,
+      pinOrderKey: current.pinOrderKey,
+      activeOrderKey: current.activeOrderKey,
+      ...(optimistic
+        ? {}
+        : {
+            settledAt: current.settledAt,
+            snoozedAt: current.snoozedAt,
+            pinnedAt: current.pinnedAt,
+            activeOrderAt: current.activeOrderAt ?? null,
+          }),
+    };
+    return { expectedPlacement };
+  };
+}
 
 export type ThreadUndoSource = {
   readonly pinnedAt?: string | null;
@@ -192,8 +273,9 @@ export async function executeThreadUndo<Result>(
   for (const step of plan.slice(1)) {
     if (!succeeded(result)) {
       // After a successful unsettle, the snooze is independent of pin or active placement.
-      if (step.action === "snooze" && recoverPlacement) {
-        return recoverPlacement(result, () => execute(step));
+      const snooze = plan.at(-1);
+      if (snooze?.action === "snooze" && recoverPlacement) {
+        return recoverPlacement(result, () => execute(snooze));
       }
       return result;
     }

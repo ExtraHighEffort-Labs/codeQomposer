@@ -109,6 +109,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
       ? more.find(
           (one) =>
             one.decision === confirmation.option.decision &&
+            one.scope === confirmation.option.scope &&
             one.label === confirmation.option.label &&
             one.warning === confirmation.option.warning,
         )
@@ -212,9 +213,11 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           <AlertDialogHeader>
             <AlertDialogTitle>
               <span className="cq-rq-confirm-title">
-                {selected?.decision === "acceptForSession"
-                  ? gt`Allow for this session?`
-                  : gt`Always allow this request?`}
+                {selected?.scope === "thread"
+                  ? gt`Allow this server for this thread?`
+                  : selected?.decision === "acceptForSession"
+                    ? gt`Allow for this session?`
+                    : gt`Always allow this request?`}
               </span>
             </AlertDialogTitle>
             <AlertDialogDescription>

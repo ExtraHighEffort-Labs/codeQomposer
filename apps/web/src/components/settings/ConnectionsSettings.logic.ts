@@ -27,6 +27,7 @@ import {
   type ServerAuthPolicy,
   type ServerDirectEndpoint,
 } from "@t3tools/contracts";
+import { displayedVersion } from "@t3tools/shared/releaseResource";
 import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,
@@ -110,7 +111,7 @@ export function resolveLocalVersionStatusLabel(
   if (!state) return resolve(msg("Up to date"));
   if (state.status === "downloading") {
     return state.availableVersion
-      ? resolve(msg`Downloading update ${{ version: state.availableVersion }}`)
+      ? resolve(msg`Downloading update ${{ version: displayedVersion(state.availableVersion) }}`)
       : resolve(msg("Downloading update"));
   }
   const action = resolveDesktopUpdateButtonAction(state);
@@ -121,12 +122,12 @@ export function resolveLocalVersionStatusLabel(
   ) {
     const version = getDesktopUpdateDownloadedVersion(state);
     return version
-      ? resolve(msg`Update ${{ version }} downloaded`)
+      ? resolve(msg`Update ${{ version: displayedVersion(version) }} downloaded`)
       : resolve(msg("Update downloaded"));
   }
   if (action === "download" || state.status === "manual") {
     return state.availableVersion
-      ? resolve(msg`Update ${{ version: state.availableVersion }} available`)
+      ? resolve(msg`Update ${{ version: displayedVersion(state.availableVersion) }} available`)
       : resolve(msg("Update available"));
   }
   if (state.status === "error") {

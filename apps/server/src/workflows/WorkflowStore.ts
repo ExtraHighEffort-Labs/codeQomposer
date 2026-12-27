@@ -205,6 +205,21 @@ const stepResultCut = (text: string) => `${graphemePrefix(text, STEP_RESULT_KEPT
 export const WAITING_LISTED = 500;
 const DETAIL_KEPT = 2_000;
 export const detailCut = (text: string) => graphemePrefix(text, DETAIL_KEPT);
+
+// Keep a long reason from turning the whole answer (including its choice) into a text preview.
+export function answerPreview(value: Schema.Json): Schema.Json {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    !("reason" in value) ||
+    typeof value.reason !== "string" ||
+    jsonText(value).length <= STEP_RESULT_KEPT
+  ) {
+    return value;
+  }
+  const preview = { ...value, reason: `${detailCut(value.reason)}…` };
+  return jsonText(preview).length <= STEP_RESULT_KEPT ? preview : { ...value, reason: "…" };
+}
 const SIGNAL_IDS_KEPT = Duration.days(7);
 const REFERENCE_TITLE_KEPT = 300;
 const SUBJECT_TITLE_KEPT = 200;
@@ -255,6 +270,9 @@ export class WorkflowStore extends Context.Service<
       readonly engineTag: string;
       readonly idempotencyKey: string;
       readonly input: Schema.Json;
+      readonly initial?:
+        | { readonly title: string; readonly tags: ReadonlyArray<string> }
+        | undefined;
       readonly parent?: RunParent | undefined;
     }) => Effect.Effect<void>;
     readonly runStatus: (
@@ -430,6 +448,7 @@ export class WorkflowStore extends Context.Service<
     /** The threads of agent steps still running in this run, with each step's own turn. */
     readonly runningThreads: (runId: string) => Effect.Effect<ReadonlyArray<RunningThread>>;
     readonly waitAt: (address: SignalAddress) => Effect.Effect<WaitRow | undefined>;
+    readonly questionChoice: (runId: string, name: string) => Effect.Effect<string | null>;
     /** Every open wait on `key`, in one workflow or in all of them. */
     readonly waitsOn: (
       key: string,
@@ -914,11 +933,12 @@ export const make = Effect.gen(function* () {
       // A start under a key that already has its run changes nothing, and tells nobody.
       const inserted = yield* sql`
           INSERT INTO workflow_runs (
-            run_id, workflow, version, engine_tag, idempotency_key, title, status, input_json,
+            run_id, workflow, version, engine_tag, idempotency_key, title, tags_json, status, input_json,
             parent_run_id, parent_wait, started_at, updated_at
           ) VALUES (
             ${run.runId}, ${run.workflow}, ${run.version}, ${run.engineTag},
-            ${run.idempotencyKey}, ${`${run.workflow} ${run.idempotencyKey}`}, 'running',
+            ${run.idempotencyKey}, ${run.initial?.title ?? `${run.workflow} ${run.idempotencyKey}`},
+            ${jsonText([...(run.initial?.tags ?? [])])}, 'running',
             ${jsonText(run.input)}, ${run.parent?.runId ?? null}, ${run.parent?.wait ?? null},
             ${at}, ${at}
           )
@@ -1245,6 +1265,18 @@ export const make = Effect.gen(function* () {
           Effect.tap((taken) => (taken ? PubSub.publish(changes, runId) : Effect.void)),
         ),
     ),
+    questionChoice: Effect.fn("WorkflowStore.questionChoice")(function* (runId, name) {
+      // While the run resumes (or stays paused), the claim holds the answer. Then the step does.
+      const [row] = yield* sql<{ choice: unknown }>`
+        SELECT json_extract(woke_json, '$.value.choice') AS choice
+        FROM workflow_waits WHERE run_id = ${runId} AND name = ${name} AND request_json IS NOT NULL
+        UNION ALL
+        SELECT json_extract(result_json, '$.choice') AS choice
+        FROM workflow_steps WHERE run_id = ${runId} AND name = ${name} AND kind = 'ask'
+        LIMIT 1
+      `.pipe(Effect.orDie);
+      return typeof row?.choice === "string" ? row.choice : null;
+    }),
     waitsToWake: Effect.gen(function* () {
       const before = DateTime.formatIso(
         DateTime.subtractDuration(yield* DateTime.now, WAKE_REDONE_AFTER),

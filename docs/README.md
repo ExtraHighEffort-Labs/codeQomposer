@@ -3,9 +3,9 @@
 codeQomposer is a public beta for Windows x64, and an unofficial fork of T3 Code. Start here:
 
 - [Install, upgrade and roll back](./user/install.md)
-- [Start a conversation](./user/myharness-getting-started.md)
+- [Start a conversation](./user/getting-started.md)
 - [Updating codeQomposer](./user/updating.md)
-- [Windows builds and building from source](./operations/myharness-windows-preview.md)
+- [Windows builds and building from source](./operations/codeqomposer-windows.md)
 
 ## Reference inherited from T3 Code
 
@@ -13,12 +13,12 @@ codeQomposer is a fork of T3 Code, and these pages describe the shared workspace
 Git, terminals, providers and settings. Where one names T3 Code, it means T3 Code itself, such as
 its hosted services and phone apps. The Windows beta does **not** include T3 Connect and its relay,
 hosted sign-in, the hosted web app, guest links, phone apps and widgets, mobile notifications, the
-background service, command-line installs, SSH or WSL remote runtimes, or automatic updates. Pages
+background service, command-line installs, or SSH or WSL remote runtimes. Pages
 about those features are kept for reference only.
 
 Names that existing files and tools rely on stay the same, such as `T3CODE_` variables, `t3.json` and
 `t3_` tools. Where a page gives a path under `~/.t3`, the installed app uses
-`%USERPROFILE%\.myharness-preview`. Commands that start with `t3` belong to a command-line tool
+`%USERPROFILE%\.codeqomposer`. Commands that start with `t3` belong to a command-line tool
 that [codeQomposer does not install](./user/install.md#command-line).
 
 The **[User guide and index](./user/README.md)** explains how codeQomposer works and links every guide.
@@ -31,7 +31,7 @@ The **[User guide and index](./user/README.md)** explains how codeQomposer works
 
 ### Workspace tools & automation
 
-- [Preview browser](./user/browser.md) ([import sessions](./user/browser-import.md)) · [Devices](./user/devices.md) (the Device panel only; its settings page is not in codeQomposer)
+- [Design a page](./user/design.md) · [Preview browser](./user/browser.md) ([import sessions](./user/browser-import.md)) · [Devices](./user/devices.md) (the Device panel only; its settings page is not in codeQomposer)
 - [Terminal](./user/terminal.md) · [Visual replies & MCP apps](./user/html-renders.md) · [SnapShots](./user/snap-shot.md) · [Voice input](./user/voice-input.md)
 - [Workflows](./user/workflows.md) · [Text generation models](./user/text-generation.md) · [Prompt links](./user/prompt-links.md) · [MCP servers and skills](./user/tools.md)
 - [Activity log](./user/activity-log.md) · [Appearance and themes](./user/appearance.md) · [Keyboard shortcuts](./user/keybindings.md) · [Keyboard focus](./user/keyboard-focus.md)
@@ -85,4 +85,4 @@ anything.
 
 - [00 · Development and local builds](./operations/00_development.md)
 - [04 · Observability](./operations/04_observability.md)
-- [Windows builds and releases](./operations/myharness-windows-preview.md)
+- [Windows builds and releases](./operations/codeqomposer-windows.md)

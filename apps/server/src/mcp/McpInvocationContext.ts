@@ -31,6 +31,10 @@ const ALL_MCP_CAPABILITIES = [
   "pull-requests",
   "issues",
   "background-wait",
+  "design",
+  "knowledge",
+  "tickets",
+  "ticket-child",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
@@ -189,6 +193,8 @@ export interface McpInvocationScope {
   readonly origin?: string | undefined;
   /** False when the calling thread's project is on no forge T3 reads; `/mcp` reads it per request. */
   readonly forge?: boolean;
+  readonly knowledgeWrite?: "capture" | "all" | undefined;
+  readonly ticketDesignChild?: boolean;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -252,6 +258,59 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return (
     scope === undefined || (scope.thread !== undefined && scope.capabilities.has("background-wait"))
+  );
+};
+
+export const hiddenWithoutKnowledge = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread !== undefined && scope.capabilities.has("knowledge");
+};
+
+export const canCaptureKnowledge = (scope: McpInvocationScope | undefined): boolean =>
+  scope?.thread !== undefined &&
+  scope.capabilities.has("knowledge") &&
+  !scope.thread.subagent &&
+  scope.knowledgeWrite !== undefined;
+
+export const hiddenWithoutKnowledgeCapture = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return canCaptureKnowledge(scope);
+};
+
+export const hiddenWithoutKnowledgeWrite = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.knowledgeWrite === "all" && canCaptureKnowledge(scope);
+};
+
+export const hiddenWithoutTickets = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread !== undefined && !scope.thread.subagent && scope.capabilities.has("tickets");
+};
+
+export const hiddenWithoutTicketChild = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread?.subagent === true && scope.capabilities.has("ticket-child");
+};
+
+export const isDesignTicketChild = (scope: McpInvocationScope) =>
+  scope.thread?.subagent === true &&
+  scope.ticketDesignChild === true &&
+  scope.capabilities.has("ticket-child") &&
+  scope.capabilities.has("design");
+
+export const hiddenWithoutDesign = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    scope === undefined ||
+    (scope.thread !== undefined &&
+      (scope.thread.subagent !== true || isDesignTicketChild(scope)) &&
+      scope.capabilities.has("design"))
   );
 };
 

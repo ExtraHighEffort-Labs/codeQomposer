@@ -4,8 +4,13 @@ import type {
   ResponseContextRecord,
   ThreadContextRecord,
 } from "@t3tools/contracts";
-import { trimMessageText } from "@t3tools/shared/model";
-import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
+import { SLASH_COMMAND_PATTERN, trimMessageText } from "@t3tools/shared/model";
+import type {
+  ComposerFileAttachment,
+  ComposerImageAttachment,
+  ComposerKnowledge,
+  ComposerTickets,
+} from "../../composerDraftStore";
 import { terminalContextReference } from "../../lib/composerContextRecords";
 import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
@@ -22,6 +27,8 @@ export interface ComposerSendContents {
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly knowledge?: ComposerKnowledge | undefined;
+  readonly tickets?: ComposerTickets | undefined;
   /** The response the message replies to. `prompt` already leads with its reference. */
   readonly replyTo: ResponseContextRecord | null;
 }
@@ -53,6 +60,10 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     reviewComments: [...contents.reviewComments],
     threadContexts: [...contents.threadContexts],
     environmentContexts: [...contents.environmentContexts],
+    knowledge: contents.knowledge,
+    ...(contents.tickets && !SLASH_COMMAND_PATTERN.test(messageText.trimStart())
+      ? { tickets: contents.tickets }
+      : {}),
     replyTo: contents.replyTo,
     messageText,
     /** What a failed send puts back in the composer: the reply returns above it, not in the text. */

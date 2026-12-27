@@ -17,6 +17,7 @@
     "./server/sessionConfig": "./src/server/sessionConfig.ts",
     "./server/stderr": "./src/server/stderr.ts",
     "./server/subagentSessions": "./src/server/subagentSessions.ts",
+    "./server/t3McpRequest": "./src/server/t3McpRequest.ts",
     "./testing": "./src/testing.ts"
   },
   "scripts": {

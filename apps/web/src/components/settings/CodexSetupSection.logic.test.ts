@@ -94,7 +94,7 @@ describe("settleAuthorizationPage", () => {
 });
 
 it("builds path-based callback addresses from the desktop hash router", () => {
-  const base = "myharness-preview://app/";
+  const base = "codeqomposer://app/";
   expect(
     codexSetupReturnUrl(
       base + "#/welcome",
@@ -158,7 +158,7 @@ describe("provider sign-in returns", () => {
   it("keeps a cancelled Welcome return from consuming another account on the same machine", () => {
     const welcome = (instanceId: string) =>
       codexSetupReturnUrl(
-        "myharness-preview://app/#/welcome",
+        "codeqomposer://app/#/welcome",
         { pathname: "/welcome", searchStr: "", hash: "" },
         "laptop",
         instanceId,
@@ -172,7 +172,7 @@ describe("provider sign-in returns", () => {
     cancelled.abort();
 
     const take = (href: string) =>
-      takeProviderAuthReturn(desktopProviderAuthReturnUrl(href, "myharness-preview:")!.href);
+      takeProviderAuthReturn(desktopProviderAuthReturnUrl(href, "codeqomposer:")!.href);
     expect([take(work), take(personal), take(personal)]).toEqual([false, true, false]);
     active.abort();
   });

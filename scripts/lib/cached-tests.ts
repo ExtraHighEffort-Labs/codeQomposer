@@ -34,6 +34,7 @@ const windowsGitInputs = [
   "*.cjs",
   ".npmrc",
   "patches/**",
+  "third_party/**",
   "node_modules/.modules.yaml",
   "!**/*.tsbuildinfo",
   "!scripts/node_modules/**",

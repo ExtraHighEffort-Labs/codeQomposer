@@ -339,7 +339,8 @@ export function InboxApproval({
   }
 
   async function send(decision: ProviderApprovalDecision, feedback?: string) {
-    if (disabled || !options.some((one) => one.decision === decision) || !record("sending")) return;
+    const option = options.find((one) => one.decision === decision);
+    if (disabled || !option || !record("sending")) return;
     setConfirm(null);
     // The pressed button is disabled from here, and a disabled control drops keyboard focus.
     title.current?.focus({ preventScroll: true });
@@ -354,7 +355,7 @@ export function InboxApproval({
     }).catch(() => null);
     if (result?._tag === "Success") {
       if (feedback !== undefined) setNote("");
-      record("sent", outcomes[decision]);
+      record("sent", option.scope === "thread" ? "thread" : outcomes[decision]);
       return;
     }
     const message =
@@ -626,9 +627,11 @@ export function InboxApproval({
         <AlertDialogPopup finalFocus={returnFocus}>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {confirm === "acceptForSession"
-                ? gt`Allow for this session?`
-                : gt`Always allow this request?`}
+              {selected?.scope === "thread"
+                ? gt`Allow this server for this thread?`
+                : confirm === "acceptForSession"
+                  ? gt`Allow for this session?`
+                  : gt`Always allow this request?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {selected && (selected.warning ?? approval.reason ?? label(selected))}

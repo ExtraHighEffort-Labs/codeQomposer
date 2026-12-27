@@ -147,6 +147,7 @@ describe("compact shell wire codec", () => {
       modelSelection: { instanceId: codexInstance, model: "gpt-5.4-codex" },
       runtimeMode: "approval-required",
       interactionMode: "plan",
+      design: { mode: "design" },
       branch: "feature/compact-shell",
       worktreePath: "/Users/dev/worktrees/compact-shell",
       pullRequests: [

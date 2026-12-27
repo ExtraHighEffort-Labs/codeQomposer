@@ -1,9 +1,16 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
-import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import {
+  AuthOrchestrationReadScope,
+  AuthSettingsWriteScope,
+  EnvironmentId,
+  PROJECT_RELEASE_WORKFLOW,
+  sessionGrantsScope,
+  type WorkflowRunSubject,
+} from "@t3tools/contracts";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { FileCode2Icon } from "lucide-react";
+import { WorkflowIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
@@ -14,6 +21,8 @@ import { readLocalApi } from "../../localApi";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope, useEnvironmentSessionState } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   useConnectedEnvironmentIds,
   useEnvironments,
@@ -24,7 +33,8 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { NewWorkflowRun } from "./WorkflowProjects";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -57,6 +67,47 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   readonly detail?: "run";
 }
 
+function WorkflowsOff({ environmentId, label }: { environmentId: EnvironmentId; label: string }) {
+  const gt = useGT();
+  const canEnable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const update = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "enable workflows",
+    reportFailure: false,
+  });
+  const [status, setStatus] = useState<"idle" | "saving" | "failed">("idle");
+  const saving = status === "saving";
+  const enable = async () => {
+    if (!canEnable || saving) return;
+    setStatus("saving");
+    const result = await update({ environmentId, input: { patch: { workflowsEnabled: true } } });
+    setStatus(result._tag === "Success" && result.value.workflowsEnabled ? "idle" : "failed");
+  };
+  return (
+    <WorkflowsEmpty
+      title={gt`Workflows are off on ${{ machine: label }}`}
+      description={
+        canEnable
+          ? gt`Enabling Workflows loads this machine’s workflow files and resumes waiting runs. You can turn it off in Settings → Labs.`
+          : gt`You need permission to change settings on this machine to enable Workflows.`
+      }
+      action={
+        canEnable && (
+          <>
+            <Button disabled={saving} onClick={() => void enable()}>
+              {saving ? gt`Enabling…` : gt`Enable Workflows`}
+            </Button>
+            {status === "failed" && (
+              <p role="alert" className="text-sm text-destructive">
+                <T>Could not enable Workflows. Try again.</T>
+              </p>
+            )}
+          </>
+        )
+      }
+    />
+  );
+}
+
 export function WorkflowsPage() {
   const search = useSearch({ from: "/_chat/workflows" });
   const navigate = useNavigate();
@@ -66,28 +117,24 @@ export function WorkflowsPage() {
   const connectedIds = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
   const workflowIds = useWorkflowEnvironmentIds();
-  // Only servers with workflows on in Labs can be picked; a connected one with them off says so.
-  const connected = environments.filter((environment) =>
-    workflowIds.includes(environment.environmentId),
+  const available = environments.filter(
+    (environment) => connectedIds.includes(environment.environmentId) && environment.serverConfig,
   );
+  const connected = available.filter(({ environmentId }) => workflowIds.includes(environmentId));
   const allServers = search.definitions === "all" && search.file === undefined;
   const asked = allServers || search.env === undefined ? null : EnvironmentId.make(search.env);
   const starting = useWorkflowsStarting(asked);
-  const turnedOff =
-    !starting &&
-    (asked === null
-      ? workflowIds.length === 0 && connectedIds.length > 0
-      : connectedIds.includes(asked) && !workflowIds.includes(asked));
   // An environment the address names is kept while it is away: its run and file mean nothing on
   // another server.
-  const environmentId =
+  const choices = connected.length > 0 ? connected : available;
+  const selected =
     asked !== null
-      ? (connected.find((environment) => environment.environmentId === asked)?.environmentId ??
-        null)
-      : (connected.find((environment) => environment.environmentId === primaryEnvironmentId)
-          ?.environmentId ??
-        connected[0]?.environmentId ??
-        null);
+      ? available.find((environment) => environment.environmentId === asked)
+      : (choices.find((environment) => environment.environmentId === primaryEnvironmentId) ??
+        choices[0]);
+  const turnedOff = selected?.serverConfig?.settings.workflowsEnabled === false;
+  const environmentId = turnedOff ? null : (selected?.environmentId ?? null);
+  const session = useEnvironmentSessionState(environmentId);
   const select = (next: WorkflowsSearch) =>
     void navigate({ to: "/workflows", search: next, replace: true });
   // A level of the page, which the browser's Back should step out of again.
@@ -108,8 +155,12 @@ export function WorkflowsPage() {
   const stay = { ...scopeView, ...(runOpen ? { detail: "run" as const } : {}) };
   // The two views are one list in two scopes; the list keeps its own pick across the switch.
   const switchView = (next: "all" | "queue") => {
-    if ((next === "queue") === queue) return;
-    go({ ...env, ...(next === "queue" ? { view: "queue" as const } : {}) });
+    if (!editing && (next === "queue") === queue) return;
+    go({
+      ...env,
+      ...(editing && next === "all" ? run : {}),
+      ...(next === "queue" ? { view: "queue" as const } : {}),
+    });
   };
   // A run opened in place of its question is a step Browser Back undoes; closing it does the same.
   const router = useRouter();
@@ -195,12 +246,7 @@ export function WorkflowsPage() {
       go({ ...env, ...run, definitions: true, ...(file === null ? {} : { file }) });
     }
   };
-  const serverLabel = allServers
-    ? gt`All servers`
-    : (away ??
-      environments.find((environment) => environment.environmentId === (environmentId ?? asked))
-        ?.label ??
-      environmentId);
+  const serverLabel = allServers ? gt`All servers` : (away ?? selected?.label ?? asked);
   // The linked item open in place of the detail, which belongs to the run: picking another closes it.
   const pane: WorkflowPaneState =
     environmentId === null || editing || search.pane === undefined
@@ -225,6 +271,70 @@ export function WorkflowsPage() {
     );
   };
 
+  const wide = useMediaQuery("md");
+  const canBrowse =
+    environmentId !== null &&
+    search.file === undefined &&
+    !allServers &&
+    !!session.data &&
+    sessionGrantsScope(session.data, AuthOrchestrationReadScope);
+  const { data: snapshot } = useEnvironmentQuery(
+    canBrowse ? serverEnvironment.workflowsLive({ environmentId, input: {} }) : null,
+  );
+  const release = snapshot?.workflows.some((item) => item.name === PROJECT_RELEASE_WORKFLOW);
+  const listed = new Set(snapshot?.runs.map((item) => item.runId));
+  const views = [
+    { key: "queue", name: gt`Needs you`, count: snapshot?.questions.length },
+    {
+      key: "all",
+      name: gt`All runs`,
+      count: snapshot?.runs.filter(
+        (item) => item.parentRunId === null || !listed.has(item.parentRunId),
+      ).length,
+    },
+    { key: "definitions", name: gt`Definitions`, count: snapshot?.workflows.length },
+  ] as const;
+  const current = editing ? "definitions" : queue ? "queue" : "all";
+  const navigation = canBrowse && (
+    <nav
+      aria-label={gt`How to show workflows`}
+      className="flex shrink-0 items-center gap-1 max-md:overflow-x-auto max-md:border-b max-md:px-2 max-md:py-2 md:ms-1 md:border-s md:ps-4"
+    >
+      {views.map(({ key, name, count }) => (
+        <button
+          type="button"
+          key={key}
+          aria-current={key === current ? "page" : undefined}
+          onClick={() => {
+            if (current === key) return;
+            if (key === "definitions") openDefinitions(null);
+            else switchView(key);
+          }}
+          className={cn(
+            "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium whitespace-nowrap focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden max-md:grow max-sm:px-1.5 max-sm:text-xs",
+            key === current
+              ? "bg-accent text-foreground"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground",
+          )}
+        >
+          {name}
+          {count !== undefined && (
+            <span
+              className={cn(
+                "rounded-md px-1.5 text-xs leading-5 tabular-nums",
+                key === "queue" && count > 0
+                  ? "bg-warning/15 text-warning-foreground"
+                  : "bg-foreground/6",
+              )}
+            >
+              {count}
+            </span>
+          )}
+        </button>
+      ))}
+    </nav>
+  );
+
   return (
     <SidebarInset
       {...workspaceAreaProps("workflows", 1)}
@@ -232,10 +342,13 @@ export function WorkflowsPage() {
     >
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <WorkspacePageHeader electron={isElectron} className="border-b">
-            <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
-              <WorkspaceBreadcrumbItem current={!editing}>
-                {editing ? (
+          <WorkspacePageHeader electron={isElectron} className="border-b max-sm:gap-1">
+            <WorkspaceBreadcrumb
+              ariaLabel={gt`Workflows breadcrumb`}
+              className={canBrowse && wide ? "shrink-0" : "flex-1"}
+            >
+              <WorkspaceBreadcrumbItem current={!editing || search.file === undefined}>
+                {editing && !canBrowse ? (
                   <button
                     type="button"
                     onClick={() => go({ ...env, ...run })}
@@ -246,12 +359,13 @@ export function WorkflowsPage() {
                     </WorkspaceBreadcrumbText>
                   </button>
                 ) : (
-                  <h1 className="truncate">
+                  <h1 className="flex items-center gap-2 truncate text-base font-semibold">
+                    <WorkflowIcon aria-hidden className="size-4 shrink-0 text-primary" />
                     <T>Workflows</T>
                   </h1>
                 )}
               </WorkspaceBreadcrumbItem>
-              {editing ? (
+              {editing && !canBrowse ? (
                 <>
                   <WorkspaceBreadcrumbSeparator>
                     <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
@@ -290,11 +404,17 @@ export function WorkflowsPage() {
                 </>
               )}
             </WorkspaceBreadcrumb>
-            {(allServers && connected.length > 0) ||
-            (connected.length > 1 && environmentId !== null) ||
-            ((away !== null || turnedOff) && connected.length > 0) ? (
+            {wide && canBrowse && (
+              <>
+                {navigation}
+                <div className="min-w-0 flex-1" />
+              </>
+            )}
+            {(allServers && available.length > 0) ||
+            available.length > 1 ||
+            (away !== null && available.length > 0) ? (
               <Select
-                value={allServers ? "" : (environmentId ?? asked)}
+                value={allServers ? "" : (selected?.environmentId ?? asked)}
                 itemToStringValue={(value) => value || "all"}
                 onValueChange={(value) => {
                   if (value === null) return;
@@ -304,18 +424,20 @@ export function WorkflowsPage() {
               >
                 <SelectTrigger
                   size="sm"
-                  className="w-auto max-w-72"
+                  className="w-auto min-w-0 max-w-72 max-sm:max-w-[22vw]"
                   aria-label={gt({ context: "a codeQomposer server to pick" })`Environment`}
                 >
                   <SelectValue>{serverLabel}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  {editing && (allServers || connected.length > 1) ? (
+                  {editing && (allServers || available.length > 1) ? (
                     <SelectItem value="">{gt`All servers`}</SelectItem>
                   ) : null}
-                  {connected.map((environment) => (
+                  {available.map((environment) => (
                     <SelectItem key={environment.environmentId} value={environment.environmentId}>
-                      {environment.label}
+                      {workflowIds.includes(environment.environmentId)
+                        ? environment.label
+                        : gt`${{ machine: environment.label }} · Off`}
                     </SelectItem>
                   ))}
                 </SelectPopup>
@@ -324,39 +446,13 @@ export function WorkflowsPage() {
             {search.file === undefined ? null : (
               <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
             )}
-            {environmentId === null || editing ? null : (
-              <ToggleGroup
-                aria-label={gt`How to show workflows`}
-                size="sm"
-                value={[queue ? "queue" : "all"]}
-                onValueChange={(next) => {
-                  if (next[0] === "queue" || next[0] === "all") switchView(next[0]);
-                }}
-              >
-                <Toggle value="queue">
-                  <T context="workflow runs that wait on the user, worked through one by one">
-                    Needs you
-                  </T>
-                </Toggle>
-                <Toggle value="all">
-                  <T context="every workflow run">All runs</T>
-                </Toggle>
-              </ToggleGroup>
-            )}
-            {environmentId === null || editing ? null : (
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={gt({ context: "workflow definition files" })`Definitions`}
-                onClick={() => openDefinitions(null)}
-              >
-                <FileCode2Icon />
-                <span className="hidden sm:inline">
-                  <T context="workflow definition files">Definitions</T>
-                </span>
-              </Button>
+            {canBrowse && release && (
+              <div className="shrink-0">
+                <NewWorkflowRun key={environmentId} environmentId={environmentId} />
+              </div>
             )}
           </WorkspacePageHeader>
+          {!wide && navigation}
           {editing && fileEnvironmentId !== null ? (
             <Suspense
               fallback={
@@ -391,13 +487,14 @@ export function WorkflowsPage() {
                         onOpen={(file) => openDefinitions(file, owner)}
                         actions={fileActions}
                         grouped={allServers}
+                        hasProjectRelease={!!release}
                       />
                     </section>
                   ),
                 )}
               </div>
             </Suspense>
-          ) : starting ? (
+          ) : starting || (environmentId !== null && !session.data && !session.hasError) ? (
             <p className="p-6 text-sm text-muted-foreground" role="status">
               {editing ? <T>Loading the workflow files…</T> : <T>Loading workflow runs…</T>}
             </p>
@@ -406,23 +503,26 @@ export function WorkflowsPage() {
               title={gt`${{ name: away }} is not connected`}
               description={gt`Its workflows show again when it reconnects. Pick another environment to see its runs.`}
             />
-          ) : turnedOff ? (
-            <WorkflowsEmpty
-              title={gt`Workflows are off`}
-              description={
-                <T>
-                  Turn them on for this server in{" "}
-                  <Link to="/settings/labs" className="underline underline-offset-2">
-                    Settings → Labs
-                  </Link>
-                  .
-                </T>
-              }
+          ) : turnedOff && selected ? (
+            <WorkflowsOff
+              key={selected.environmentId}
+              environmentId={selected.environmentId}
+              label={selected.label}
             />
           ) : environmentId === null ? (
             <WorkflowsEmpty
               title={gt`No environment connected`}
               description={gt`Connect an environment to see its workflow runs.`}
+            />
+          ) : session.hasError || !session.data ? (
+            <WorkflowsEmpty
+              title={gt`Workflow runs are unavailable`}
+              description={gt`Could not check your access. Reconnect to this machine and try again.`}
+            />
+          ) : !sessionGrantsScope(session.data, AuthOrchestrationReadScope) ? (
+            <WorkflowsEmpty
+              title={gt`Workflow runs are unavailable`}
+              description={gt`You need permission to read runs on this machine.`}
             />
           ) : (
             <WorkflowInbox

@@ -186,7 +186,15 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     elsewhere.pathname = "/elsewhere";
     const misrouted = yield* Effect.flip(oauth.complete(server, elsewhere.toString()));
     assert.include(misrouted.detail, "isn't from this sign-in");
-    yield* oauth.complete(server, callback.toString());
+    let changed = false;
+    yield* oauth.complete(
+      server,
+      callback.toString(),
+      Effect.sync(() => {
+        changed = true;
+      }),
+    );
+    assert.isTrue(changed);
     assert.strictEqual(yield* oauth.status(server), "signedIn");
 
     // The first token is inside the refresh margin, so reading it refreshes it once.

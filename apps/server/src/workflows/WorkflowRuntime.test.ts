@@ -141,6 +141,19 @@ const setup = Effect.fn("setup")(function* (
   return { fileSystem, at, directory, made, runtime: Layer.effectContext(made) };
 });
 
+it.effect("a new workflow cannot overwrite an existing definition during setup", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, runtime } = yield* setup();
+    yield* Effect.gen(function* () {
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const duplicate = yield* definitions.save("hold.ts", greet("overwrite"), true);
+      assert.isFalse(duplicate.changed);
+      assert.equal(yield* fileSystem.readFileString(at("hold.ts")), hold);
+      assert.isTrue((yield* definitions.save("greet.ts", greet("hello"), true)).changed);
+    }).pipe(Effect.provide(runtime), Effect.scoped);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "every file in the folder defines workflows, and a saved file is verified before it runs",
   () =>

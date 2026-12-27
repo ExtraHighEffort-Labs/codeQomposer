@@ -105,6 +105,21 @@ describe("composerContextRecords", () => {
       ),
     ).toMatchObject({ attachmentId: "persisted-file", contextId: "file_local-file" });
   });
+  it("retains explicit dispatch and knowledge choices without inline context or attachments", () => {
+    const knowledge = { include: [], exclude: ["vault/rules.md"] };
+    const empty = { terminalContexts: [], reviewComments: [], previewAnnotations: [] };
+    const base = { version: 1, records: [] };
+    expect(buildMessageContext(empty)).toBeUndefined();
+    expect(buildMessageContext({ ...empty, knowledge })).toEqual({ ...base, knowledge });
+    const tickets = { autoDispatch: false };
+    expect(buildMessageContext({ ...empty, tickets })).toEqual({ ...base, tickets });
+    expect(buildMessageContext({ ...empty, knowledge, tickets: { autoDispatch: true } })).toEqual({
+      ...base,
+      knowledge,
+      tickets: { autoDispatch: true },
+    });
+  });
+
   it("scopes colliding producer ids and links the annotation to its screenshot record", () => {
     const id = "same.id:1";
     const context = buildMessageContext({
@@ -180,6 +195,7 @@ describe("composerContextRecords", () => {
       const reviewed = decodeAnnotation({
         ...annotation,
         sourceVersionId: "version-3",
+        design: { number: null },
         styleChanges: [],
         regions,
         elements,
@@ -193,9 +209,18 @@ describe("composerContextRecords", () => {
       const record = decodeMessageContext(context).records[0]!;
       if (record.kind !== "preview-annotation" || "payload" in record)
         throw new Error("missing review");
-      expect(record).toMatchObject({ regions, regionCount: 3, sourceVersionId: "version-3" });
+      expect(record).toMatchObject({
+        regions,
+        regionCount: 3,
+        sourceVersionId: "version-3",
+        design: { number: null },
+      });
       const restored = previewAnnotationFromRecord(record);
-      expect(restored).toMatchObject({ regions, sourceVersionId: "version-3" });
+      expect(restored).toMatchObject({
+        regions,
+        sourceVersionId: "version-3",
+        design: { number: null },
+      });
       expect(restored.elements.map(({ id, rect }) => ({ id, rect }))).toEqual(
         elements.map(({ id, rect }) => ({ id, rect })),
       );

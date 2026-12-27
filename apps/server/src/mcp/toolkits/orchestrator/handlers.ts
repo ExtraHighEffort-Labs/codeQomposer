@@ -37,6 +37,12 @@ const handlers = {
   delegate_task: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.capabilities.has("tickets") || scope.capabilities.has("ticket-child")) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Use the ticket board for this run. Only the lead can dispatch tickets.",
+        });
+      }
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.delegateTask(scope, input);
     }),

@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DesktopUpdateStateSchema } from "@t3tools/contracts";
+import { DESKTOP_UPDATE_FEED_URL } from "@t3tools/shared/cliRelease";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -61,19 +62,68 @@ describe("DesktopUpdates", () => {
   );
 
   it.effect(
-    "directs the Windows preview to its installer without querying an upstream feed",
+    "directs a codeQomposer build without a feed to its installer, whatever the mock flag says",
     () => {
-      const harness = makeHarness({ platform: "win32", appVersion: "0.1.11-myharness-preview.18" });
+      const harness = makeHarness({
+        platform: "win32",
+        appVersion: "0.1.0",
+        isCodeQomposerBuild: true,
+      });
       return Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
         const state = yield* updates.getState;
         assert.equal(state.status, "disabled");
         assert.include(state.message ?? "", "Windows setup");
+        assert.isTrue(state.installedByHand);
+        assert.deepEqual(harness.feedUrls(), []);
         assert.equal(harness.checkCount(), 0);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     },
   );
+
+  const releaseFeed = {
+    "app-update.yml": `provider: generic\nurl: ${DESKTOP_UPDATE_FEED_URL}\nchannel: latest\n`,
+  };
+
+  it.effect("keeps a codeQomposer release on its own feed and track", () => {
+    const harness = makeHarness({
+      platform: "win32",
+      appVersion: "0.1.0",
+      isCodeQomposerBuild: true,
+      savedChannel: "nightly",
+      packagedFiles: releaseFeed,
+    });
+    return Effect.gen(function* () {
+      const updates = yield* DesktopUpdates.DesktopUpdates;
+      yield* updates.configure;
+      const state = yield* updates.getState;
+      assert.equal(state.status, "idle");
+      assert.equal(state.channel, "latest");
+      assert.deepEqual(harness.feedUrls(), []);
+      const refused = yield* updates.setChannel("nightly").pipe(Effect.flip);
+      assert.equal(refused._tag, "DesktopUpdateChannelManagedError");
+    }).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)), Effect.scoped);
+  });
+
+  it.effect("never reads the codeQomposer feed from another build of the same version", () => {
+    const harness = makeHarness({
+      platform: "win32",
+      appVersion: "0.1.0",
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      packagedFiles: releaseFeed,
+    });
+    return Effect.gen(function* () {
+      const updates = yield* DesktopUpdates.DesktopUpdates;
+      yield* updates.configure;
+      const state = yield* updates.getState;
+      assert.equal(state.status, "disabled");
+      assert.include(state.message ?? "", "no update feed is configured");
+      assert.isFalse((yield* updates.check("menu")).checked);
+      assert.equal(harness.checkCount(), 0);
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
   it.effect("keeps the disabled reason available after configuration and channel changes", () => {
     const harness = makeHarness({ env: { T3CODE_DISABLE_AUTO_UPDATE: "true" } });
     const reason = "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";

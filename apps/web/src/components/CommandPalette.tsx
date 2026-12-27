@@ -86,6 +86,8 @@ import {
   MessageSquareIcon,
   InboxIcon,
   PaletteIcon,
+  PenToolIcon,
+  OrbitIcon,
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
@@ -100,6 +102,9 @@ import {
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
+import { useTicketsMode } from "./chat/useTicketsMode";
+import { openTickets } from "./tickets/openTickets";
+import { useMainDesignStudio } from "./design/designStudio";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -308,6 +313,7 @@ import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
+import { openIssueReport } from "./issueReport/issueReportState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -688,6 +694,7 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadHasSubagents = useThreadHasSubagents(
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
+  const design = useMainDesignStudio((state) => state.studio);
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
@@ -996,6 +1003,7 @@ function OpenCommandPaletteDialog(props: {
     : activeDraftThread
       ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
       : null;
+  const swarmAvailable = useTicketsMode(previewPanelThreadRef);
   const activeThreadPreviewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
   );
@@ -1670,6 +1678,15 @@ function OpenCommandPaletteDialog(props: {
     run: () => navigate({ to: "/settings/about", hash: "help" }),
   });
 
+  actionItems.push({
+    kind: "action",
+    value: "action:report-issue",
+    searchTerms: ["report", "issue", "bug", "problem", "feedback", "github", "support"],
+    title: gt`Report an issue`,
+    icon: <BugIcon className={ITEM_ICON_CLASS} />,
+    run: async () => openIssueReport(),
+  });
+
   if (triageEnvironmentId !== null && canTriage) {
     actionItems.push({
       kind: "action",
@@ -1881,6 +1898,41 @@ function OpenCommandPaletteDialog(props: {
         useRightPanelStore.getState().open(threadRef, "subagents");
       },
     });
+  }
+
+  if (previewPanelThreadRef && swarmAvailable) {
+    actionItems.push({
+      kind: "action",
+      value: "action:open-swarm",
+      searchTerms: ["swarm", "tasks", "subagents", "spec", "tickets"],
+      title: gt`Open Swarm`,
+      icon: <OrbitIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openTickets(previewPanelThreadRef, "tickets"),
+    });
+  }
+  if (design !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:open-design",
+      searchTerms: ["design", "prototype", "mockup", "sketch", "canvas", "panel"],
+      title: gt`Open Design`,
+      icon: <PenToolIcon className={ITEM_ICON_CLASS} />,
+      run: async () => design.open(),
+    });
+    if (design.viewOnly === null) {
+      const next = design.mode === "design" ? "code" : "design";
+      const reason = design.locked ?? (next === "design" ? design.blocked : null);
+      actionItems.push({
+        kind: "action",
+        value: "action:switch-design-mode",
+        searchTerms: ["design", "code", "mode", "switch", "read-only"],
+        title: next === "design" ? gt`Switch to Design` : gt`Switch to Code`,
+        ...(reason === null ? {} : { description: reason, disabled: true }),
+        icon: <PenToolIcon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: "design.toggle",
+        run: async () => (next === "design" ? design.backToDesign() : design.setMode("code")),
+      });
+    }
   }
 
   if (activeThread !== null && canShareActiveThreadWithGuest) {

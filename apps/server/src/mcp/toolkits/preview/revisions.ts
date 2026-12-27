@@ -16,7 +16,10 @@ import { pinReplies, previewFeedbackPins } from "@t3tools/shared/previewFeedback
 import * as Effect from "effect/Effect";
 import { PreviewVersions } from "../../../preview/PreviewVersions.ts";
 import { redactMcpSecrets } from "../../GuideProviders.ts";
-import { requireThreadMcpCapability } from "../../McpInvocationContext.ts";
+import {
+  type McpThreadInvocationScope,
+  requireThreadMcpCapability,
+} from "../../McpInvocationContext.ts";
 import { PreviewAutomationBroker } from "../../PreviewAutomationBroker.ts";
 import { assertLiveCaller, loadCaller, readCaller, unavailable } from "../../threadAccess.ts";
 
@@ -26,6 +29,13 @@ const storeError = (error: PreviewVersionError) => problem(error.detail);
 
 const active = Effect.fn("PreviewToolkit.active")(function* (feedback = false) {
   const scope = yield* requireThreadMcpCapability("preview");
+  return yield* running(scope, feedback);
+});
+
+const running = Effect.fn("PreviewToolkit.running")(function* (
+  scope: McpThreadInvocationScope,
+  feedback: boolean,
+) {
   const caller = yield* feedback ? readCaller() : loadCaller();
   yield* assertLiveCaller(caller);
   const shell = caller.caller;
@@ -195,7 +205,14 @@ const sent = Effect.fn("PreviewToolkit.sent")(function* (
   input: typeof PreviewAutomationFeedbackInput.Type,
   withResponse = false,
 ) {
-  const caller = yield* active(true);
+  return yield* sentTo(yield* active(true), input, withResponse);
+});
+
+const sentTo = Effect.fn("PreviewToolkit.sentTo")(function* (
+  caller: Effect.Success<ReturnType<typeof running>>,
+  input: typeof PreviewAutomationFeedbackInput.Type,
+  withResponse: boolean,
+) {
   const { threadId, threads } = caller;
   const runId = input.runId ?? caller.runId;
   const { thread, runs, messages, turnItems } = yield* threads
@@ -221,7 +238,7 @@ const sent = Effect.fn("PreviewToolkit.sent")(function* (
   ) {
     return yield* problem("No submitted run was found in this conversation.");
   }
-  const notes = messages.flatMap((message) => {
+  const annotations = messages.flatMap((message) => {
     if (
       message.runId !== runId ||
       message.threadId !== threadId ||
@@ -265,18 +282,21 @@ const sent = Effect.fn("PreviewToolkit.sent")(function* (
         (sourceVersionId === null || redactMcpSecrets(sourceVersionId) === sourceVersionId);
       return [
         {
-          annotationId: record.annotationId,
-          messageId: message.id,
-          runId,
-          comment: redactMcpSecrets(
-            record.comment.replace(/(?:https?:\/\/|\/api\/assets\/)\S+/gi, "[link]"),
-          ),
-          tags:
-            record.elements
-              ?.map((element) => element.tagName)
-              .filter((tag) => /^[a-z][a-z0-9-]{0,31}$/i.test(tag)) ?? [],
-          screenshotAttachmentId: screenshot?.id ?? null,
-          ...(sharePins ? { sourceVersionId, pins } : {}),
+          record,
+          note: {
+            annotationId: record.annotationId,
+            messageId: message.id,
+            runId,
+            comment: redactMcpSecrets(
+              record.comment.replace(/(?:https?:\/\/|\/api\/assets\/)\S+/gi, "[link]"),
+            ),
+            tags:
+              record.elements
+                ?.map((element) => element.tagName)
+                .filter((tag) => /^[a-z][a-z0-9-]{0,31}$/i.test(tag)) ?? [],
+            screenshotAttachmentId: screenshot?.id ?? null,
+            ...(sharePins ? { sourceVersionId, pins } : {}),
+          },
         },
       ];
     });
@@ -296,8 +316,10 @@ const sent = Effect.fn("PreviewToolkit.sent")(function* (
             message.createdBy === "agent",
         )?.text;
   return {
-    notes: notes.filter((note) => !input.annotationId || note.annotationId === input.annotationId),
-    numbered: notes.length === 1,
+    annotations: annotations.filter(
+      ({ note }) => !input.annotationId || note.annotationId === input.annotationId,
+    ),
+    numbered: annotations.length === 1,
     response: response ?? "",
     run,
     threadId,
@@ -307,18 +329,30 @@ const sent = Effect.fn("PreviewToolkit.sent")(function* (
 export const feedback = Effect.fn("PreviewToolkit.feedback")(function* (
   input: typeof PreviewAutomationFeedbackInput.Type,
 ) {
-  return { feedback: (yield* sent(input)).notes };
+  return { feedback: (yield* sent(input)).annotations.map(({ note }) => note) };
+});
+
+/** The sent notes that were made on a design, which need no browser access to read. */
+export const designNotes = Effect.fn("PreviewToolkit.designNotes")(function* (
+  scope: McpThreadInvocationScope,
+  input: typeof PreviewAutomationFeedbackInput.Type,
+) {
+  const { annotations } = yield* sentTo(yield* running(scope, true), input, false);
+  return annotations.flatMap(({ record, note }) =>
+    record.design === undefined ? [] : [{ record, note, design: record.design }],
+  );
 });
 
 export const feedbackStatus = Effect.fn("PreviewToolkit.feedbackStatus")(function* (
   input: typeof PreviewAutomationFeedbackInput.Type,
 ) {
-  const { notes, run, threadId, response, numbered } = yield* sent(input, true);
+  const { annotations, run, threadId, response, numbered } = yield* sent(input, true);
   const store = yield* PreviewVersions;
   const { versions } = yield* store.list({ threadId }).pipe(Effect.mapError(storeError));
   const result = versions.find((v) => v.threadId === threadId && v.runId === run.id);
   return {
-    feedback: notes.map(({ annotationId, messageId, runId, sourceVersionId, pins }) => {
+    feedback: annotations.map(({ note }) => {
+      const { annotationId, messageId, runId, sourceVersionId, pins } = note;
       const summary = {
         annotationId,
         messageId,

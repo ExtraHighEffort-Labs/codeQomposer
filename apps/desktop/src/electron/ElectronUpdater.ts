@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
@@ -193,6 +194,13 @@ export class ElectronUpdater extends Context.Service<
     readonly setAllowDowngrade: (value: boolean) => Effect.Effect<void>;
     readonly setFullChangelog: (value: boolean) => Effect.Effect<void>;
     readonly setDisableDifferentialDownload: (value: boolean) => Effect.Effect<void>;
+    /**
+     * Judges every manifest a check fetches. A failure ends the check, and `false` means no update.
+     * electron-updater downloads only a manifest that passed here.
+     */
+    readonly setUpdateVerifier: (
+      verify: (manifest: unknown) => Result.Result<boolean, Error>,
+    ) => Effect.Effect<void>;
     readonly checkForUpdates: (
       manualInstall: boolean,
     ) => Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
@@ -326,6 +334,11 @@ export const make = ElectronUpdater.of({
       });
     },
   ),
+  setUpdateVerifier: Effect.fn("ElectronUpdater.setUpdateVerifier")(function (verify) {
+    return Effect.sync(() => {
+      autoUpdater.isUpdateSupported = (manifest) => Result.getOrThrow(verify(manifest));
+    });
+  }),
   checkForUpdates: Effect.fn("ElectronUpdater.checkForUpdates")(function (manualInstall) {
     const channel = autoUpdater.channel;
     return Effect.tryPromise({

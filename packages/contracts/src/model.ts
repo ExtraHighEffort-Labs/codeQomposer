@@ -19,6 +19,8 @@ const ProviderOptionDescriptorBase = {
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   description: Schema.optional(TrimmedNonEmptyString),
+  /** A heading the provider files this option under. Pickers list options without one first. */
+  group: Schema.optional(TrimmedNonEmptyString),
 } as const;
 
 export const SelectProviderOptionDescriptor = Schema.Struct({

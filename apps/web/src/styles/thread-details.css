@@ -2,7 +2,7 @@
 .mh-details-card {
   /* The hover surface of a row reaches this far past its text. */
   --td-inset: 0.625rem;
-  --td-column-pad: 0.5rem;
+  --td-column-pad: 0.75rem;
   --td-rule: color-mix(in srgb, var(--contrast-border) 89%, var(--contrast-foreground));
   font-variant-numeric: tabular-nums;
 }
@@ -11,6 +11,61 @@
 [data-thread-details-moved] .mh-details-card {
   background: var(--popover);
   box-shadow: var(--shadow-pop);
+}
+[data-thread-details-moved]:has(.td-columns[data-single-section]) {
+  --td-auto-width: var(--thread-details-panel-width);
+}
+
+.td-resize {
+  position: absolute;
+  z-index: 20;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  width: 1rem;
+  height: 1rem;
+}
+.td-resize:is([data-thread-details-resize="n"], [data-thread-details-resize="s"]) {
+  inset-inline: 1rem;
+  width: auto;
+  height: 0.3125rem;
+}
+.td-resize:is([data-thread-details-resize="e"], [data-thread-details-resize="w"]) {
+  inset-block: 1rem;
+  width: 0.3125rem;
+  height: auto;
+}
+[data-thread-details-resize^="n"] {
+  top: 0;
+}
+[data-thread-details-resize^="s"] {
+  bottom: 0;
+}
+[data-thread-details-resize$="e"] {
+  right: 0;
+}
+[data-thread-details-resize$="w"] {
+  left: 0;
+}
+[data-thread-details-resize="se"]::after {
+  content: "";
+  position: absolute;
+  right: 0.375rem;
+  bottom: 0.375rem;
+  width: 0.625rem;
+  height: 0.625rem;
+  background: linear-gradient(
+    135deg,
+    transparent 42%,
+    currentColor 42% 51%,
+    transparent 51% 66%,
+    currentColor 66% 75%,
+    transparent 75%
+  );
+  color: var(--contrast-muted-foreground);
+}
+[data-thread-details-resize="se"]:hover::after {
+  color: var(--contrast-foreground);
 }
 
 .td-title,
@@ -78,8 +133,29 @@
   block-size: 1rem;
   border-inline-start: 1px solid var(--td-rule);
 }
+@container td-header (max-width: 29rem) {
+  .td-header-row:has(.td-setup-label) .td-customize-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 @container td-header (max-width: 22.5rem) {
-  .td-customize-label {
+  .td-customize-label,
+  .td-setup-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@container td-header (max-width: 19rem) {
+  .td-pinned > span {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -92,49 +168,47 @@
 .td-body {
   container: thread-details / inline-size;
 }
-.td-column {
-  min-inline-size: 0;
+.td-columns {
+  --td-limit: 1;
+  column-gap: 0;
+  column-rule: 1px solid var(--td-rule);
 }
-.td-column-body {
-  padding-inline: var(--td-column-pad);
+@container thread-details (min-width: 39rem) {
+  .td-columns {
+    --td-limit: 2;
+  }
 }
-.td-column:has([data-thread-details-block] > *) > .td-column-body {
-  padding-block: 0.625rem;
+@container thread-details (min-width: 58.5rem) {
+  .td-columns {
+    --td-limit: 3;
+  }
 }
-
-/* Rules between sections, inset to the text edges. */
-.td-unit:has([data-thread-details-block] > *) ~ .td-unit::before,
+@container thread-details (min-width: 78rem) {
+  .td-columns {
+    --td-limit: 4;
+  }
+}
+.td-unit {
+  position: relative;
+  padding: 0.625rem var(--td-column-pad);
+  break-inside: avoid;
+}
+.td-unit[data-column-start] {
+  break-before: column;
+}
+.td-unit:has([data-thread-details-block] > *) ~ .td-unit:not([data-column-start])::before {
+  content: "";
+  position: absolute;
+  inset-inline: calc(var(--td-inset) + var(--td-column-pad));
+  inset-block-start: 0;
+  border-block-start: 1px solid var(--td-rule);
+}
 .td-section:not(:has(> div:last-child:empty)) ~ .td-section::before {
   content: "";
   display: block;
   margin-block: 0.625rem;
   margin-inline: var(--td-inset);
   border-block-start: 1px solid var(--td-rule);
-}
-/* The context window reads as part of the usage limits above or below it. */
-.td-unit[data-thread-details-unit="usage"]:has([data-thread-details-block] > *)
-  + .td-unit[data-thread-details-unit="context"]::before,
-.td-unit[data-thread-details-unit="context"]:has([data-thread-details-block] > *)
-  + .td-unit[data-thread-details-unit="usage"]::before {
-  margin-block: 0.125rem 0;
-  border: 0;
-}
-@container thread-details (min-width: 39rem) {
-  /* Read by ThreadDetailsBlocks, which only then puts blocks in the second column. */
-  .td-columns {
-    --td-split: 1;
-  }
-  .td-columns:has([data-thread-details-column="start"] [data-thread-details-block] > *):has(
-      [data-thread-details-column="end"] [data-thread-details-block] > *
-    ) {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding-block: 0.25rem;
-
-    > .td-column + .td-column {
-      border-inline-start: 1px solid var(--td-rule);
-    }
-  }
 }
 
 /* Rows of the workspace and git sections. */
@@ -225,10 +299,12 @@
 }
 .td-meter-value {
   display: inline-flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   margin-inline-start: auto;
   align-items: center;
   gap: 0.35rem;
-  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 0.775rem;
   font-weight: 500;

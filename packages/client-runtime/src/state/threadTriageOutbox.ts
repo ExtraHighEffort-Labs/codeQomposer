@@ -302,8 +302,28 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     const stored = yield* update((current) => {
       const sameThread = (entry: PendingThreadTriage) =>
         entry.environmentId === environmentId && entry.threadId === thread.id;
+      const prior = current.find(sameThread);
+      let queuedAction = action;
+      // Undo can replace a snooze that never left this device. Compare its underlying host row.
+      if (
+        action.type === "snooze" &&
+        action.expectedPlacement &&
+        prior?.action.type === "snooze" &&
+        prior.attempted === false &&
+        prior.action.snoozedUntil === action.expectedPlacement.snoozedUntil &&
+        prior.seen === seenState(thread)
+      ) {
+        queuedAction = {
+          ...action,
+          expectedPlacement: {
+            ...action.expectedPlacement,
+            snoozedUntil: thread.snoozedUntil ? DateTime.formatIso(thread.snoozedUntil) : null,
+            snoozedAt: thread.snoozedAt ? DateTime.formatIso(thread.snoozedAt) : null,
+          },
+        };
+      }
       // One change per thread. A snooze cannot replace a settle, which online it keeps.
-      return action.type === "snooze" && current.find(sameThread)?.action.type === "settle"
+      return action.type === "snooze" && prior?.action.type === "settle"
         ? current
         : [
             ...current.filter((entry) => !sameThread(entry)),
@@ -311,7 +331,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
               environmentId,
               threadId: thread.id,
               commandId,
-              action,
+              action: queuedAction,
               queuedAt,
               seen: seenState(thread),
               attempted: current.some(

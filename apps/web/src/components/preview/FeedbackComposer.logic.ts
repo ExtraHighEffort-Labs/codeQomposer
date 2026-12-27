@@ -15,12 +15,12 @@ const clamp = (value: number, low: number, high: number) => Math.min(high, Math.
 /** A crop of the frozen frame around a pin, as fractions of the frame, in the thumbnail's shape. */
 export function thumbCrop(
   frame: { readonly width: number; readonly height: number },
-  pin: Pick<FeedbackPin, "x" | "y" | "element">,
+  pin: Pick<FeedbackPin, "x" | "y" | "element" | "area">,
   aspect = THUMB_ASPECT,
 ): FeedbackRect {
   const { width: fw, height: fh } = frame;
   if (fw <= 0 || fh <= 0) return { x: 0, y: 0, width: 1, height: 1 };
-  const rect = pin.element?.rect;
+  const rect = pin.area ?? pin.element?.rect;
   const cx = (rect ? rect.x + rect.width / 2 : pin.x) * fw;
   const cy = (rect ? rect.y + rect.height / 2 : pin.y) * fh;
   let w = rect
@@ -40,9 +40,20 @@ export function thumbCrop(
   return { x: x / fw, y: y / fh, width: w / fw, height: h / fh };
 }
 
-/** Places the whole frame inside a thumbnail showing `crop`, plus the pin's spot there, in %. */
-export function thumbLayout(crop: FeedbackRect, pin: Pick<FeedbackPin, "x" | "y">) {
+/** Places the frame, the pin's spot and any area inside a thumbnail showing `crop`, in %. */
+export function thumbLayout(crop: FeedbackRect, pin: Pick<FeedbackPin, "x" | "y" | "area">) {
+  const { area } = pin;
   return {
+    ...(area
+      ? {
+          area: {
+            left: `${((area.x - crop.x) / crop.width) * 100}%`,
+            top: `${((area.y - crop.y) / crop.height) * 100}%`,
+            width: `${(area.width / crop.width) * 100}%`,
+            height: `${(area.height / crop.height) * 100}%`,
+          },
+        }
+      : {}),
     image: {
       width: `${100 / crop.width}%`,
       height: `${100 / crop.height}%`,

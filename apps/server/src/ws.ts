@@ -48,6 +48,8 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
@@ -179,6 +181,13 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import {
+  projectReleaseActions,
+  startProjectRelease,
+  workflowActionScopes,
+} from "./workflows/ProjectRelease.ts";
+import * as ProjectAgentSetup from "./project/ProjectAgentSetup.ts";
+import * as ProjectProduction from "./project/ProjectProductionService.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -270,6 +279,12 @@ import * as MachineHandoff from "./environment/MachineHandoff.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PreviewVersions from "./preview/PreviewVersions.ts";
+import * as DesignPictures from "./design/DesignPictures.ts";
+import * as DesignSandbox from "./design/DesignSandbox.ts";
+import { makeKnowledgeRpc } from "./knowledge/KnowledgeRpc.ts";
+import * as KnowledgeVaultService from "./knowledge/KnowledgeVaultService.ts";
+import { makeTicketControl } from "./tickets/TicketControl.ts";
+import { TicketStore } from "./workflows/TicketStore.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
 import {
   attachmentRelativePath,
@@ -2280,7 +2295,14 @@ export const layerServerConfigWsRpc = (options: {
 }) =>
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
-      const { currentSession, settingsClient, directFileAttachments } = options;
+      const { currentSession, directFileAttachments } = options;
+      const settingsClient = {
+        ...options.settingsClient,
+        knowledgeSettings: currentSession.scopes.includes(AuthSettingsWriteScope),
+        knowledgeRead:
+          currentSession.scopes.includes(AuthOrchestrationReadScope) &&
+          currentSession.scopes.includes(AuthFilesystemReadScope),
+      };
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
       const keybindings = yield* Keybindings.Keybindings;
@@ -3461,6 +3483,16 @@ const layerWsRpc = (
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const workflows = yield* Workflows.Workflows;
+        const releaseActions = yield* projectReleaseActions;
+        const setup = yield* ProjectAgentSetup.ProjectAgentSetup;
+        const production = yield* ProjectProduction.ProjectProductionService;
+        const authorizeWorkflowAction = Effect.fn("ws.authorizeWorkflowAction")(function* (
+          runId: string,
+        ) {
+          const scopes = yield* workflowActionScopes(sql, runId);
+          const missing = scopes.find((scope) => !currentSession.scopes.includes(scope));
+          if (missing) return yield* rpcAuthorizationError(missing);
+        });
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
         // The service's messages are built from its own attributes, so they are safe to send.
         const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
@@ -3508,6 +3540,14 @@ const layerWsRpc = (
         const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
         const previewManager = yield* PreviewManager.PreviewManager;
         const previewVersions = yield* PreviewVersions.PreviewVersions;
+        const designSandbox = yield* DesignSandbox.DesignSandbox;
+        const designPictures = yield* DesignPictures.DesignPictures;
+        const tickets = yield* makeTicketControl;
+        const knowledge = makeKnowledgeRpc(
+          yield* KnowledgeVaultService.KnowledgeVaultService,
+          projectStore.get,
+          threadManagement.getThreadShell,
+        );
         const portDiscovery = yield* PortScanner.PortDiscovery;
         const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
         const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -3904,6 +3944,7 @@ const layerWsRpc = (
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
+                        ...(input.design === undefined ? {} : { design: input.design }),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {
@@ -4039,6 +4080,30 @@ const layerWsRpc = (
                 .view(PromptSuggestionFallback.promptSuggestionListenerKey(input.threadId))
                 .pipe(Effect.as(providerSessionManager.subscribePromptSuggestion(input.threadId))),
             ),
+          [WS_METHODS.projectAgentSetup]: (input) =>
+            setup.get(
+              input,
+              currentSession.scopes.includes(AuthProvidersManageScope)
+                ? agentMcpServers.withoutIcons
+                : undefined,
+            ),
+          [WS_METHODS.projectProductionFeed]: (input) => production.feed(input),
+          [WS_METHODS.projectProductionInvestigate]: (input) => production.investigate(input),
+          [WS_METHODS.projectAlertHook]: ({ projectId }) =>
+            workflows.hooks.pipe(
+              Effect.map((hooks) => ({
+                path:
+                  hooks.find(
+                    (hook) =>
+                      hook.workflow === `production-alerts-${projectId}` && hook.name === "alert",
+                  )?.path ?? null,
+              })),
+              Effect.mapError(toWorkflowRequestError),
+            ),
+          [WS_METHODS.projectReleaseStart]: (input) =>
+            startProjectRelease(workflows, input, releaseActions, sql).pipe(
+              Effect.mapError(toWorkflowRequestError),
+            ),
           [WS_METHODS.workflowsSubscribe]: (input) =>
             input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
           [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
@@ -4047,37 +4112,45 @@ const layerWsRpc = (
           [WS_METHODS.workflowsAbout]: (input) =>
             workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsAnswer]: (input) =>
-            serverAuth.listClientSessions(currentSessionId).pipe(
-              Effect.map((sessions) =>
-                EnvironmentAuth.clientSessionLabel(
-                  sessions.find((session) => session.current)?.client,
+            authorizeWorkflowAction(input.runId).pipe(
+              Effect.andThen(
+                serverAuth.listClientSessions(currentSessionId).pipe(
+                  Effect.map((sessions) =>
+                    EnvironmentAuth.clientSessionLabel(
+                      sessions.find((session) => session.current)?.client,
+                    ),
+                  ),
+                  Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
+                  // The label names it to others; the session tells its own client the answer is its own.
+                  Effect.map((label) => ({ label, sessionId: currentSessionId })),
+                  Effect.flatMap((answeredBy) =>
+                    workflows.answer(
+                      input.runId,
+                      input.name,
+                      {
+                        choice: input.choice,
+                        ...(input.reason === undefined ? {} : { reason: input.reason }),
+                      },
+                      answeredBy,
+                    ),
+                  ),
+                  Effect.mapError(toWorkflowRequestError),
                 ),
               ),
-              Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
-              // The label names it to others; the session tells its own client the answer is its own.
-              Effect.map((label) => ({ label, sessionId: currentSessionId })),
-              Effect.flatMap((answeredBy) =>
-                workflows.answer(
-                  input.runId,
-                  input.name,
-                  {
-                    choice: input.choice,
-                    ...(input.reason === undefined ? {} : { reason: input.reason }),
-                  },
-                  answeredBy,
-                ),
-              ),
-              Effect.mapError(toWorkflowRequestError),
             ),
           [WS_METHODS.workflowsResume]: (input) =>
-            workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+            authorizeWorkflowAction(input.runId).pipe(
+              Effect.andThen(
+                workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+              ),
+            ),
           [WS_METHODS.workflowsCancel]: (input) =>
             workflows
               .cancel(input.runId, input.reason)
               .pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsGetDefinition]: (_input) => workflowDefinitions.read,
           [WS_METHODS.workflowsSaveDefinition]: (input) =>
-            workflowDefinitions.save(input.name, input.source),
+            workflowDefinitions.save(input.name, input.source, input.createOnly),
           [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
           [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
             scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
@@ -4667,6 +4740,8 @@ const layerWsRpc = (
           [WS_METHODS.sourceControlAppAccess]: (input) => sourceControlSignIn.access(input),
           [WS_METHODS.sourceControlStarred]: (input) => sourceControlSignIn.starred(input),
           [WS_METHODS.sourceControlStar]: (input) => sourceControlSignIn.star(input),
+          [WS_METHODS.sourceControlReportAccount]: () => sourceControlSignIn.reportAccount,
+          [WS_METHODS.sourceControlReportIssue]: (input) => sourceControlSignIn.reportIssue(input),
           [WS_METHODS.projectCloneStart]: (input) =>
             projectCloneTracker.start(input, {
               createProject: (project) =>
@@ -4866,6 +4941,7 @@ const layerWsRpc = (
                 input.resource._tag === "native-app-icon" ||
                 input.resource._tag === "environment-theme-background" ||
                 input.resource._tag === "tool-output-image" ||
+                input.resource._tag === "design-document" ||
                 input.resource._tag === SOURCE_CONTROL_MEDIA_ASSET ||
                 // A network path is served only from the thread's project, looked up below.
                 (input.resource._tag === "media-file" &&
@@ -5132,6 +5208,27 @@ const layerWsRpc = (
               previewVersions.hold(input).pipe(Effect.andThen(Queue.offer(queue, undefined))),
             ),
           [WS_METHODS.previewFeedbackHints]: (input) => serverBrowser.readFeedbackHints(input),
+          [WS_METHODS.designSubscribe]: (input) => designSandbox.changes(input.threadId),
+          [WS_METHODS.designReadFile]: (input) => designSandbox.read(input),
+          [WS_METHODS.designEdit]: (input) => designPictures.edit(input),
+          [WS_METHODS.designSnapshot]: (input) =>
+            designPictures.snapshot({ ...input, createdBy: "user", runId: null }),
+          [WS_METHODS.designCaptureSnapshot]: (input) => designPictures.captureSnapshot(input),
+          [WS_METHODS.designCaptureFrame]: (input) => designPictures.captureFrame(input),
+          [WS_METHODS.designSaveToRepo]: (input) => designSandbox.saveToRepo(input),
+          [WS_METHODS.knowledgeSubscribe]: (input) => knowledge.changes(input),
+          [WS_METHODS.knowledgeBrowse]: (input) => knowledge.browse(input),
+          [WS_METHODS.knowledgeImport]: (input) => knowledge.importVault(input),
+          [WS_METHODS.knowledgeLookup]: (input) => knowledge.lookup(input),
+          [WS_METHODS.knowledgeRead]: (input) => knowledge.read(input),
+          [WS_METHODS.knowledgeReceipt]: (input) => knowledge.receipt(input),
+          [WS_METHODS.knowledgeWrite]: (input) => knowledge.write(input),
+          [WS_METHODS.knowledgeDecide]: (input) => knowledge.decide(input),
+          [WS_METHODS.ticketSubscribe]: (input) => tickets.changes(input),
+          [WS_METHODS.ticketDiff]: (input) => tickets.diff(input),
+          [WS_METHODS.ticketEdit]: (input) => tickets.edit(input),
+          [WS_METHODS.ticketResume]: (input) => tickets.resume(input),
+          [WS_METHODS.ticketSteer]: (input) => tickets.steer(input),
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),
           [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
@@ -5355,6 +5452,10 @@ export const layer = Layer.unwrap(
     const toolGuide = yield* ToolGuide.ToolGuide;
     const machineHandoff = yield* MachineHandoff.MachineHandoff;
     const previewVersions = yield* PreviewVersions.PreviewVersions;
+    const designSandbox = yield* DesignSandbox.DesignSandbox;
+    const designPictures = yield* DesignPictures.DesignPictures;
+    const knowledgeVault = yield* KnowledgeVaultService.KnowledgeVaultService;
+    const ticketStore = yield* TicketStore;
     const storageCleanup = yield* StorageCleanup.StorageCleanup;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
@@ -5418,8 +5519,12 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(MachineHandoff.MachineHandoff, machineHandoff)),
               // Every connection shares the server-lifetime version store and its cleanup.
               Layer.provide(
-                Layer.merge(
+                Layer.mergeAll(
                   Layer.succeed(PreviewVersions.PreviewVersions, previewVersions),
+                  Layer.succeed(DesignSandbox.DesignSandbox, designSandbox),
+                  Layer.succeed(DesignPictures.DesignPictures, designPictures),
+                  Layer.succeed(KnowledgeVaultService.KnowledgeVaultService, knowledgeVault),
+                  Layer.succeed(TicketStore, ticketStore),
                   Layer.succeed(StorageCleanup.StorageCleanup, storageCleanup),
                 ),
               ),

@@ -1,13 +1,9 @@
-import {
-  myHarnessReleaseName,
-  myHarnessVersionName,
-  reportedVersion,
-} from "@t3tools/shared/releaseResource";
+import { codeQomposerVersionName, reportedVersion } from "@t3tools/shared/releaseResource";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { APP_VERSION, APP_STAGE_LABEL } from "../../branding";
+import { APP_VERSION } from "../../branding";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { HarnessMark } from "../HarnessMark";
 import { Button } from "../ui/button";
@@ -15,16 +11,16 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 
 import "./AboutBuild.css";
 
-const BUILD_COMMIT: string | undefined = import.meta.env.VITE_MYHARNESS_BUILD_COMMIT;
+const BUILD_COMMIT: string | undefined = import.meta.env.VITE_CODEQOMPOSER_BUILD_COMMIT;
 
 /** The product, its release and the exact build, with a way to copy the build. */
 export function AboutVersionTitle() {
   const gt = useGT();
   const messages = useMessages();
-  const release = myHarnessReleaseName(APP_VERSION);
+  const release = codeQomposerVersionName(APP_VERSION);
   // A source build's number is upstream T3 Code's, so it is shown as the base, not as ours.
-  const sourceBuild = myHarnessVersionName(APP_VERSION) === undefined;
-  const heading = release ?? (sourceBuild ? gt`Development build` : APP_STAGE_LABEL);
+  const sourceBuild = release === undefined;
+  const heading = release ?? gt`Development build`;
   const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
     target: {
       target: "version",
@@ -49,7 +45,7 @@ export function AboutVersionTitle() {
         <h2>codeQomposer</h2>
       </div>
       <div data-cq-about-version="">
-        {heading ? <strong>{heading}</strong> : null}
+        <strong>{heading}</strong>
         <p>
           {sourceBuild
             ? BUILD_COMMIT

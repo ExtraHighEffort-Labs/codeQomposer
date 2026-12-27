@@ -29,7 +29,7 @@ function ChatRouteLayout() {
       }
     };
     if (typeof window.requestIdleCallback === "function") {
-      const idle = window.requestIdleCallback(warm);
+      const idle = window.requestIdleCallback(warm, { timeout: 2500 });
       return () => window.cancelIdleCallback(idle);
     }
     const timer = window.setTimeout(warm, 200);

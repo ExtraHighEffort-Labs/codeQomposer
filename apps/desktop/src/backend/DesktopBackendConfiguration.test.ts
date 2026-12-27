@@ -69,6 +69,7 @@ function layerEnvironment(
     readonly platform?: NodeJS.Platform;
     readonly resourcesPath?: string;
     readonly appVersion?: string;
+    readonly isCodeQomposerBuild?: boolean;
     readonly processArch?: NodeJS.Architecture;
     readonly otlpTracesUrl?: string;
     readonly otlpMetricsUrl?: string;
@@ -85,6 +86,7 @@ function layerEnvironment(
     isPackaged: options?.isPackaged ?? true,
     resourcesPath: options?.resourcesPath ?? "/missing/resources",
     runningUnderArm64Translation: false,
+    isCodeQomposerBuild: options?.isCodeQomposerBuild ?? false,
   }).pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -115,7 +117,7 @@ const withHarness = <A, E, R>(
     | DesktopBackendConfiguration.DesktopBackendConfiguration
   >,
   prepared = true,
-  appVersion?: string,
+  environment?: Parameters<typeof layerEnvironment>[1],
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -130,7 +132,7 @@ const withHarness = <A, E, R>(
           Layer.provideMerge(DesktopAppSettings.layerTest()),
           Layer.provideMerge(DesktopWslEnvironment.layerTest()),
           Layer.provideMerge(DesktopWslServerTree.layerTest()),
-          Layer.provideMerge(layerEnvironment(baseDir, appVersion ? { appVersion } : undefined)),
+          Layer.provideMerge(layerEnvironment(baseDir, environment)),
         ),
       ),
     );
@@ -232,15 +234,18 @@ describe("DesktopBackendConfiguration", () => {
   it.effect("codeQomposer clears inherited hosted sign-in, relay and hosted app settings", () =>
     withHarness(
       Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
         const { env } = yield* configuration.resolvePrimary;
+        assert.equal(env.T3CODE_DEV_ALLOWED_ORIGINS, "codeqomposer://app");
+        assert.equal(env.T3CODE_HOME, environment.baseDir);
         assert.equal(env.T3CODE_RELAY_URL, "");
         assert.equal(env.T3CODE_CLERK_PUBLISHABLE_KEY, "");
         assert.equal(env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID, "");
         assert.equal(env.T3CODE_HOSTED_APP_URL, "");
       }),
       true,
-      "0.1.11-myharness-preview.24",
+      { appVersion: "0.1.0", isCodeQomposerBuild: true },
     ),
   );
 

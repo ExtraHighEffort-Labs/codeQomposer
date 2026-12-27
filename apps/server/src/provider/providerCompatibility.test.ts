@@ -6,7 +6,7 @@ import {
   ProviderCompatibilityPolicy,
   resolveProviderCompatibility,
 } from "./providerCompatibility.ts";
-import { myHarnessUpstreamBaseVersion } from "@t3tools/shared/releaseResource";
+import { codeQomposerUpstreamBaseVersion } from "@t3tools/shared/releaseResource";
 import packageJson from "../../package.json" with { type: "json" };
 
 const driver = ProviderDriverKind.make("codex");
@@ -127,13 +127,15 @@ describe("provider compatibility", () => {
 
   it("reads a codeQomposer release as the upstream release it is built on", () => {
     // Source manifests keep the upstream version; builds stamp the codeQomposer one over it.
-    assert.strictEqual(myHarnessUpstreamBaseVersion, packageJson.version);
-    const upstreamPolicy = { ...policy, t3CodeRange: ">=0.0.42" };
-    for (const version of ["0.0.1-myharness-a", "0.1.11-myharness-preview.29"]) {
+    assert.strictEqual(codeQomposerUpstreamBaseVersion, packageJson.version);
+    const upstreamPolicy = { ...policy, t3CodeRange: ">=0.1.17 <0.1.18" };
+    for (const version of ["0.1.0", "0.1.1", "0.2.0"]) {
       assert.strictEqual(
-        resolveProviderCompatibility([upstreamPolicy], driver, "0.9.0", version)?.status,
+        resolveProviderCompatibility([upstreamPolicy], driver, "0.9.0", version, true)?.status,
         "broken",
-        version,
+      );
+      assert.isUndefined(
+        resolveProviderCompatibility([upstreamPolicy], driver, "0.9.0", version, false),
       );
     }
   });

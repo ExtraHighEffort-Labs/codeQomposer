@@ -42,7 +42,7 @@ import {
   type FakeMuse,
 } from "./fakeMuseHost.ts";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
-import { museWorkspaceRoot } from "./sdk.ts";
+import { museServeArgs, museWorkspaceRoot } from "./sdk.ts";
 
 const INSTANCE_ID = ProviderInstanceId.make("muse_work");
 const THREAD_ID = ThreadId.make("thread-muse-test");
@@ -197,6 +197,80 @@ describe("MuseAdapter", () => {
           approvalMode,
         );
       }
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("runs Design on a host without write tools, answers for the user, and comes back", () =>
+    Effect.gen(function* () {
+      const fakes = [yield* makeMuse("code"), yield* makeMuse("design"), yield* makeMuse("back")];
+      const launches: Array<ReadonlyArray<string>> = [];
+      const { harness, thread } = yield* openMuse(fakes[0]!, {
+        adapterOverrides: {
+          createHost: async (hostOptions) => {
+            launches.push(museServeArgs(hostOptions));
+            return fakes[launches.length - 1]!.host;
+          },
+        },
+      });
+      const nativeId = thread.currentProviderThread().nativeThreadRef?.nativeId;
+      const design = {
+        runtimeMode: "approval-required" as const,
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+      };
+
+      const designing = yield* thread.startTurn("Design it", { runtimePolicy: design });
+      const turnId = (yield* fakes[1]!.takeCall("turn/start")).commandId!;
+      assert.strictEqual(fakes[0]!.closeCount(), 1);
+      assert.include(launches[1]!, "--disable-write");
+      assert.include(launches[1]!, "--disable-shell");
+      // Muse connects codeQomposer's tools only in a folder it trusts.
+      assert.include(launches[1]!, "--trust-workspace");
+      assert.strictEqual(
+        fakes[1]!.calls.find(({ method }) => method === "session/resume")?.params.sessionId,
+        nativeId,
+      );
+      const file = (access: string, path: string) => ({ kind: "fileAccess", access, path });
+      for (const [toolName, choiceId, subject] of [
+        ["mcp__t3-code__design_write_artifact", "once", { kind: "tool" }],
+        ["mcp__files__write", "deny", { kind: "tool" }],
+        ["search", "once", file("read", ".*")],
+        ["read", "deny", file("read", "../secrets.txt")],
+        ["read_outside", "deny", file("read", "C:\\Users\\someone\\notes.txt")],
+        ["write", "deny", file("write", "src/app.ts")],
+      ] as const) {
+        yield* fakes[1]!.emit("approval/requested", {
+          ...approval(turnId, toolName),
+          toolName,
+          subject,
+        });
+        const decided = yield* fakes[1]!.takeCall("approval/decide");
+        assert.strictEqual(decided.params.approvalId, toolName);
+        assert.strictEqual(decided.params.choiceId, choiceId);
+      }
+      assert.isEmpty(harness.requests());
+      fakes[1]!.emitTextTurn(turnId, "Done");
+      assert.strictEqual((yield* designing.awaitTerminal()).status, "completed");
+
+      const building = yield* thread.startTurn("Build it");
+      yield* fakes[2]!.takeCall("turn/start");
+      assert.include(launches[2]!, "--disable-sandbox");
+      assert.notInclude(launches[2]!, "--disable-write");
+
+      // Replacing the host would cancel this subagent, and leaving it would let it write.
+      const buildId = fakes[2]!.calls.find(({ method }) => method === "turn/start")!.commandId!;
+      yield* fakes[2]!.emit("item/started", { item: subagentItem(buildId) });
+      fakes[2]!.emitTextTurn(buildId, "Building");
+      yield* building.awaitTerminal();
+      yield* harness.session.resumeThread({
+        providerThread: thread.currentProviderThread(),
+        runtimePolicy: { ...harness.defaultRuntimePolicy, ...design },
+      });
+      const refused = yield* thread
+        .startTurn("Design again", { runtimePolicy: design })
+        .pipe(Effect.flip);
+      assert.include(String(refused.cause), "background work running");
+      assert.strictEqual(launches.length, 3);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 

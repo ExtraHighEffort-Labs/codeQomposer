@@ -1,5 +1,6 @@
 import "./fileWorkspace.css";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { createFileEditReader } from "@t3tools/client-runtime/file-preview";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import {
   DownloadIcon,
@@ -1022,12 +1023,14 @@ function editableFileContents(
   cwd: string,
   relativePath: string,
   contents: string,
-): FileContents {
-  return {
+) {
+  const file: FileContents = {
     name: relativePath,
     contents,
     cacheKey: `editor:${environmentId}:${projectFileCacheKey(cwd, relativePath, contents)}`,
   };
+  const baseline = uniformLineEndings(contents);
+  return { file, baseline, read: createFileEditReader(contents, baseline) };
 }
 
 function WorkspaceSourcePreview({
@@ -1133,12 +1136,13 @@ function EditableFileSurface({
     !editing,
   );
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
-  const [externalFile, setExternalFile] = useState(() =>
+  const [source, setSource] = useState(() =>
     editableFileContents(environmentId, cwd, relativePath, contents),
   );
+  const externalFile = source.file;
   const [editedContents, setEditedContents] = useState<string | null>(null);
   if (contents !== (editedContents ?? externalFile.contents)) {
-    setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
+    setSource(editableFileContents(environmentId, cwd, relativePath, contents));
     setEditedContents(null);
   }
   const { ready: editable, onPostRender: onEditablePostRender } =
@@ -1155,23 +1159,21 @@ function EditableFileSurface({
     },
   };
 
-  const editorBaseline = uniformLineEndings(externalFile.contents);
   const handleEditChange = ({
     file,
     editor,
+    changes,
   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
-    // The editor uses one line ending throughout. Undoing back to the loaded text must
-    // restore the original line endings, including mixed ones.
-    const atBaseline = file.contents === editorBaseline;
-    if (editedContents === null && atBaseline) {
+    const document = editor.getEditState()?.document;
+    if (!document || !editing) return;
+    if (editedContents === null && file.contents === source.baseline) {
       // A reload is an undoable edit that would draft the previous file over it.
-      editor.getEditState()?.document?.clearHistory();
+      document.clearHistory();
       return;
     }
-    const nextContents = atBaseline ? externalFile.contents : file.contents;
-    if (!editing || nextContents === getProjectFileContents(environmentId, cwd, relativePath))
-      return;
     const previous = editedContents ?? externalFile.contents;
+    const nextContents = source.read(previous, file.contents, changes, document);
+    if (nextContents === getProjectFileContents(environmentId, cwd, relativePath)) return;
     setEditedContents(nextContents);
     onChange(previous, nextContents);
   };

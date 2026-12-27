@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  elementAt,
-  elementTitle,
-  keyedBounds,
-  nudge,
-  spotOn,
-  visiblePins,
-} from "./FeedbackCanvas.logic";
+import { elementAt, elementFor } from "./feedbackAreas";
+import { elementTitle, keyedBounds, nudge, spotOn, visiblePins } from "./FeedbackCanvas.logic";
 import type { FeedbackElement, FeedbackPin } from "./feedbackTypes";
 
 const element = (label: string, x: number, y: number, width: number, height: number) =>
@@ -39,6 +33,13 @@ describe("elementAt", () => {
 
   it("returns null over empty space", () => {
     expect(elementAt([bar, guests], { x: 0.05, y: 0.05 })).toBeNull();
+  });
+
+  it.each([
+    ["one it nearly matches", { x: 0.48, y: 0.48, width: 0.25, height: 0.14 }, "Guests field"],
+    ["the closest one around it", { x: 0.11, y: 0.51, width: 0.1, height: 0.05 }, "Booking bar"],
+  ])("ties an area to %s", (_name, area, label) => {
+    expect(elementFor([page, bar, guests, empty], area)?.label).toBe(label);
   });
 
   it("draws each box once and skips empty ones", () => {

@@ -8,6 +8,7 @@ import {
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
+import { getComposerPromptLengthValidationMessage } from "./composerSubmission";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
   mergeDirectPreviewAnnotation,
@@ -120,6 +121,8 @@ import { watchForFinishedSite } from "../preview/finishedSiteTurns";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { requestsDispatchHold, swarmRequest } from "@t3tools/client-runtime/state/tickets";
+import { openTickets } from "../tickets/openTickets";
 import { environmentPresentations } from "../../state/presentation";
 import {
   approvalRedirectNotice,
@@ -146,6 +149,13 @@ import {
   settleReviewedFeedback,
 } from "./reviewedFeedbackSend";
 import { isClosedBySettling } from "./settledComposer.logic";
+import {
+  designRetryMessage,
+  type DesignTurnRequest,
+  implementDesignAttempt,
+  implementDesignBlockMessage,
+  settleImplementDesign,
+} from "./implementDesignSend";
 import { settledThreadRefusal } from "./settledThread";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
@@ -199,6 +209,7 @@ import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
+import { draftSendDesign } from "../../lib/draftThreadDesign";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
@@ -498,6 +509,13 @@ export function useComposerSend(input: ComposerSendInput) {
     composer.resetCursorState({ prompt, ...cursorState });
     return true;
   };
+  const reportDraftChangedBeforeSend = () => {
+    if (currentRouteThreadKeyRef.current !== routeThreadKey || !activeThread) return;
+    setThreadError(
+      activeThread.id,
+      m(msg("Draft changed while preparing this message. Review it and send again.")),
+    );
+  };
   const onSend = async (
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
@@ -560,6 +578,32 @@ export function useComposerSend(input: ComposerSendInput) {
     let sendCtx = detachedOverride
       ? detachedOverride.sendContext
       : composerRef.current?.getSendContext();
+    const ticketMode = sendCtx?.ticketMode;
+    if (
+      ticketMode &&
+      (ticketMode.environmentId !== environmentId ||
+        ticketMode.projectId !== activeProject?.id ||
+        (!detachedOverride &&
+          composerRef.current?.getAttachmentTargetKey() !==
+            composerTargetKey(composerDraftTarget)) ||
+        !Equal.equals(
+          ticketMode,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.tickets,
+        ))
+    ) {
+      reportDraftChangedBeforeSend();
+      return;
+    }
+    if (
+      sendCtx?.knowledge &&
+      (sendCtx.knowledge.environmentId !== environmentId ||
+        sendCtx.knowledge.projectId !== activeProject?.id ||
+        (!detachedOverride &&
+          composerRef.current?.getAttachmentTargetKey() !== composerTargetKey(composerDraftTarget)))
+    ) {
+      reportDraftChangedBeforeSend();
+      return;
+    }
     // `/side` beats an open question and a plan follow-up, which would send the text to main.
     const sideChatCommand =
       sendCtx && !directAnnotation && !queuedRunEdit.isEditing
@@ -814,6 +858,7 @@ export function useComposerSend(input: ComposerSendInput) {
             text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
             context: buildMessageContext({
               ...snapshot,
+              knowledge: snapshot.knowledge?.selection,
               attachments: snapshot.attachments.map((attachment, index) => ({
                 attachment,
                 attachmentId: attachmentIds[index]!,
@@ -916,6 +961,7 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
+      knowledge,
       selectedProvider: ctxSelectedProvider,
       selectedModel: ctxSelectedModel,
       selectedProviderModels: ctxSelectedProviderModels,
@@ -967,6 +1013,7 @@ export function useComposerSend(input: ComposerSendInput) {
           previewAnnotations: composerPreviewAnnotations,
           threadContexts: composerThreadContexts,
           environmentContexts: composerEnvironmentContexts,
+          knowledge: knowledge?.selection,
           replyTo,
         },
         setThreadError,
@@ -1095,6 +1142,25 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const threadIdForSend = activeThread.id;
+    const request =
+      sendCtx.canPromoteSwarm &&
+      !ticketMode &&
+      !detachedOverride &&
+      !directAnnotation &&
+      !approvalFeedbackTarget &&
+      !activePendingUserInput &&
+      !pendingApprovals.length &&
+      multipleModelSelections === null &&
+      composerRef.current?.getAttachmentTargetKey() === composerTargetKey(composerDraftTarget)
+        ? swarmRequest(draftPrompt)
+        : undefined;
+    const promotion = request
+      ? { ...request, environmentId, projectId: activeProject.id }
+      : undefined;
+    const selectedSwarm =
+      ticketMode?.autoDispatch && requestsDispatchHold(draftPrompt)
+        ? { ...ticketMode, autoDispatch: false }
+        : ticketMode;
     const sendSnapshot = snapshotComposerSend({
       prompt: promptForSend,
       images: composerImages,
@@ -1105,6 +1171,11 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
+      knowledge,
+      tickets:
+        !directAnnotation && multipleModelSelections === null && !approvalFeedbackTarget
+          ? (selectedSwarm ?? promotion)
+          : undefined,
       replyTo,
     });
     const {
@@ -1176,7 +1247,12 @@ export function useComposerSend(input: ComposerSendInput) {
       resumeCompactionTokens,
       keepFullHistory,
       phase,
-      dispatchMode,
+      dispatchMode:
+        sendSnapshot.tickets &&
+        (phase === "running" || phase === "connecting") &&
+        dispatchMode !== "restart"
+          ? "queue"
+          : dispatchMode,
       freshContext: freshArm !== undefined,
     });
     if (missingWorktreeBaseBranch) {
@@ -1242,6 +1318,8 @@ export function useComposerSend(input: ComposerSendInput) {
         previewAnnotations: composerPreviewAnnotationsSnapshot,
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
+        knowledge: sendSnapshot.knowledge?.selection,
+        tickets: sendSnapshot.tickets,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
@@ -1685,6 +1763,21 @@ export function useComposerSend(input: ComposerSendInput) {
         : null;
     // Access and the thread can change during the waits above, so each dispatch asks again.
     const dispatchRefusal = () => {
+      if (
+        sendSnapshot.tickets &&
+        !Equal.equals(
+          ticketMode,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.tickets,
+        )
+      ) {
+        return AsyncResult.failure(
+          Cause.fail(
+            new Error(
+              m(msg("Draft changed while preparing this message. Review it and send again.")),
+            ),
+          ),
+        );
+      }
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
         return AsyncResult.failure(
           Cause.fail(
@@ -1731,6 +1824,7 @@ export function useComposerSend(input: ComposerSendInput) {
     let dispatched: { readonly turn: MessageTurn; readonly onArrived: () => void } | null = null;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
       const sendGroup = draftSendGroup(draftThread?.group, environmentId);
+      const sendDesign = draftId === null ? undefined : draftSendDesign(draftId, environmentId);
       const bootstrap =
         isLocalDraftThread || prepareWorktree
           ? {
@@ -1746,6 +1840,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
                       ...(sendGroup ? { group: sendGroup } : {}),
+                      ...(sendDesign ? { design: sendDesign } : {}),
                     },
                   }
                 : {
@@ -1809,6 +1904,15 @@ export function useComposerSend(input: ComposerSendInput) {
         },
       };
       const onArrived = () => {
+        if (sendSnapshot.tickets) {
+          const drafts = useComposerDraftStore.getState();
+          if (promotion && !drafts.getComposerDraft(threadRefForSend)?.tickets) {
+            drafts.setTickets(threadRefForSend, promotion);
+          }
+          if (submissionIntent === "foreground" && isCurrentRouteThread()) {
+            openTickets(threadRefForSend, "tickets");
+          }
+        }
         if (checkoutPullRequestUrl) {
           linkCheckoutPullRequest(threadRefForSend, checkoutPullRequestUrl);
         }
@@ -2018,13 +2122,6 @@ export function useComposerSend(input: ComposerSendInput) {
   };
 
   const onSendLatest = useStableCallback(onSend);
-  const reportDraftChangedBeforeSend = () => {
-    if (currentRouteThreadKeyRef.current !== routeThreadKey || !activeThread) return;
-    setThreadError(
-      activeThread.id,
-      m(msg("Draft changed while preparing this message. Review it and send again.")),
-    );
-  };
   const waitBeforeSend = async <T>(pending: Promise<T>) => {
     const finishWatching = watchComposerSendEdits(composerDraftTarget);
     const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
@@ -2074,14 +2171,9 @@ export function useComposerSend(input: ComposerSendInput) {
   // only time a detached send runs, so the draft keeps the environment it was dictated for.
   const captureDetachedSend = useStableCallback(() => onSend);
 
-  // Sends one reviewed annotation as its own message, beside the composer's draft, which it
-  // never reads or changes. It throws with the reason whenever the review should stay unsent.
-  const sendReviewedFeedback = async ({
-    annotation,
-    attachment,
-  }: CompareFeedback): Promise<RunId | null> => {
+  /** Whether a message can go out beside the composer's draft right now, and how. */
+  const planSeparateTurn = (text: string) => {
     const sendCtx = composerRef.current?.getSendContext();
-    const text = formatInlineContextReference(previewAnnotationContextReference(annotation));
     const turnPlan = planComposerTurn({
       messageText: text,
       sendQueuesBehindSetup,
@@ -2129,6 +2221,17 @@ export function useComposerSend(input: ComposerSendInput) {
         turnPlan.missingWorktreeBaseBranch ||
         turnPlan.baseBranchForWorktree !== null,
     });
+    return { sendCtx, turnPlan, block };
+  };
+
+  // Sends one reviewed annotation as its own message, beside the composer's draft, which it
+  // never reads or changes. It throws with the reason whenever the review should stay unsent.
+  const sendReviewedFeedback = async ({
+    annotation,
+    attachment,
+  }: CompareFeedback): Promise<RunId | null> => {
+    const text = formatInlineContextReference(previewAnnotationContextReference(annotation));
+    const { sendCtx, turnPlan, block } = planSeparateTurn(text);
     if (block !== null || activeThread === undefined || sendCtx === undefined) {
       throw new Error(reviewedFeedbackBlockMessage(block ?? "unavailable", m));
     }
@@ -2296,5 +2399,129 @@ export function useComposerSend(input: ComposerSendInput) {
     return runId;
   };
 
-  return { onSend: onSendWithRouting, captureDetachedSend, sendReviewedFeedback };
+  const designRequestOpen = useStableCallback(
+    () => pendingApprovalsRef.current.length > 0 || activePendingUserInput !== null,
+  );
+  // Both start a regular Code turn beside the draft. Retrying a blocked tool resends only the
+  // user's original request, never the tool call or any text in its result.
+  const implementDesign = async (action: DesignTurnRequest): Promise<string | null> => {
+    if (!activeThread) return implementDesignBlockMessage("unavailable", m);
+    const threadId = activeThread.id;
+    const threadRef = scopeThreadRef(environmentId, threadId);
+    const threadKey = scopedThreadKey(threadRef);
+    const readProjection = () =>
+      appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection;
+    const projection = readProjection();
+    const stale = m(msg("This request is no longer the latest turn in this chat."));
+    const message =
+      action.kind === "retry"
+        ? designRetryMessage(projection, threadId, action.runId)
+        : {
+            text: m(msg`Implement D${{ number: action.snapshot.number }} in this project.`),
+            attachments: [],
+          };
+    if (!message || threadKey !== currentRouteThreadKeyRef.current) return stale;
+    const { sendCtx, turnPlan, block } = planSeparateTurn(message.text);
+    if (block !== null || sendCtx === undefined) {
+      return implementDesignBlockMessage(block ?? "unavailable", m);
+    }
+    const invalid = getComposerPromptLengthValidationMessage(message.text, m);
+    if (invalid !== null) return invalid;
+    const closed = settledThreadRefusal(threadRef, m);
+    if (closed !== null) return closed;
+    const attempt = implementDesignAttempt(
+      threadKey,
+      action.kind === "retry" ? `retry:${action.runId}` : action.snapshot.id,
+      projection?.messages ?? [],
+    );
+    if (attempt === null) return m(msg("A request is already on its way to the agent."));
+    sendInFlightRef.current = true;
+    const createdAt = new Date().toISOString();
+    const settings = await persistThreadSettingsForNextTurn({
+      threadId,
+      createdAt,
+      ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
+      runtimeMode,
+      interactionMode: DEFAULT_INTERACTION_MODE,
+    });
+    const check = () => {
+      if (
+        currentRouteThreadKeyRef.current !== threadKey ||
+        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+        designRequestOpen()
+      )
+        return implementDesignBlockMessage("unavailable", m);
+      if (action.kind === "retry" && !designRetryMessage(readProjection(), threadId, action.runId))
+        return stale;
+      return settledThreadRefusal(threadRef, m);
+    };
+    const refusal =
+      settings._tag === "Failure"
+        ? (thrownErrorMessage(squashAtomCommandFailure(settings), m) ??
+          m(msg("Failed to send message.")))
+        : check();
+    if (refusal !== null) {
+      sendInFlightRef.current = false;
+      return refusal;
+    }
+    if (action.kind === "retry") {
+      const switched = await action.switchToCode();
+      const blocked = check();
+      if (!switched || blocked !== null) {
+        sendInFlightRef.current = false;
+        return blocked;
+      }
+    }
+    beginLocalDispatch({ preparingWorktree: false, submissionIntent: "foreground" });
+    anchorNewTurn(threadKey, attempt.messageId);
+    setOptimisticUserMessages((existing) => [
+      ...existing.filter(({ id }) => id !== attempt.messageId),
+      {
+        id: attempt.messageId,
+        role: "user",
+        ...message,
+        runId: null,
+        createdAt,
+        updatedAt: createdAt,
+        streaming: false,
+      },
+    ]);
+    watchForFinishedSite(threadRef, attempt.messageId, runtimeMode);
+    const started = await startThreadTurn({
+      environmentId,
+      input: {
+        commandId: attempt.commandId,
+        threadId,
+        message: { messageId: attempt.messageId, role: "user", ...message },
+        modelSelection: sendCtx.selectedModelSelection,
+        runtimeMode,
+        interactionMode: DEFAULT_INTERACTION_MODE,
+        dispatchMode: turnPlan.turnDispatchMode,
+        ...(action.kind === "implement" ? { implementDesign: action.snapshot.id } : {}),
+        resendAfterSocketLoss: false,
+        createdAt,
+      },
+    });
+    sendInFlightRef.current = false;
+    if (started._tag === "Success") {
+      settleImplementDesign(threadKey, attempt, "accepted");
+      acknowledgeActiveThreadWoke();
+      return null;
+    }
+    const uncertain = mayHaveArrived(started);
+    settleImplementDesign(threadKey, attempt, uncertain ? "unknown" : "refused");
+    setOptimisticUserMessages((existing) => existing.filter(({ id }) => id !== attempt.messageId));
+    resetLocalDispatch();
+    return uncertain
+      ? m(msg("It may not have been sent. Check the chat. Trying again can't start it twice."))
+      : (thrownErrorMessage(squashAtomCommandFailure(started), m) ??
+          m(msg("Failed to send message.")));
+  };
+
+  return {
+    onSend: onSendWithRouting,
+    captureDetachedSend,
+    sendReviewedFeedback,
+    implementDesign,
+  };
 }

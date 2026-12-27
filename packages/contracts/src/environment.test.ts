@@ -16,6 +16,10 @@ const descriptor = {
 describe("ExecutionEnvironmentDescriptor", () => {
   it("decodes old, recognized and future manual installation descriptors", () => {
     expect(decodeDescriptor(descriptor).capabilities.serverInstallation).toBeUndefined();
+    expect(decodeDescriptor(descriptor).product).toBeUndefined();
+    expect(decodeDescriptor({ ...descriptor, product: "codeqomposer" }).product).toBe(
+      "codeqomposer",
+    );
     for (const installation of [
       { kind: "npx" },
       { kind: "npm-global", prefix: "/opt/node" },

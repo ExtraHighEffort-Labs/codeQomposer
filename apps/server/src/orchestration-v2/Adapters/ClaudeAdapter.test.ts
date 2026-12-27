@@ -96,8 +96,11 @@ import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
 import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { ThreadWorkToolkit } from "../../mcp/toolkits/work/tools.ts";
+import { DesignToolkit } from "../../mcp/toolkits/design/tools.ts";
+import { KnowledgeToolkit } from "../../mcp/toolkits/knowledge/tools.ts";
 import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import { DESIGN_ACCESS } from "../RuntimePolicy.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   type ClaudeModelCatalog,
@@ -956,6 +959,29 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       mcpServers: T3_MCP_SERVERS,
     });
     assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD));
+    const lead = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession: { ...mcpSession, capabilities: new Set(["design", "knowledge"]) },
+      readOnlySandbox: true,
+    });
+    assert.isTrue(lead.allowedTools?.includes("mcp__t3-code__knowledge_capture"));
+    assert.isFalse(lead.allowedTools?.includes("mcp__t3-code__knowledge_propose_edit"));
+    const child = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession: {
+        ...mcpSession,
+        subagent: true,
+        capabilities: new Set(["design", "ticket-child", "knowledge"]),
+      },
+      readOnlySandbox: true,
+    });
+    assert.isFalse(child.allowedTools?.includes("mcp__t3-code__knowledge_capture"));
+    assert.deepEqual(
+      child.allowedTools?.filter((name) => name.includes("__ticket_")),
+      [
+        "mcp__t3-code__ticket_progress",
+        "mcp__t3-code__ticket_message_lead",
+        "mcp__t3-code__ticket_submit_for_review",
+      ],
+    );
 
     const readOnlyToolNames = [
       ...Object.values(OrchestratorToolkit.tools),
@@ -969,6 +995,8 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
       ...Object.values(ThreadWorkToolkit.tools),
+      ...Object.values(DesignToolkit.tools),
+      ...Object.values(KnowledgeToolkit.tools),
     ]
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
       .map((tool) => `mcp__t3-code__${tool.name}`)
@@ -1062,6 +1090,14 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       mcpSession,
       readOnlySandbox: false,
     });
+    // Direct servers run outside the sandbox.
+    assert.deepEqual(
+      Object.keys(
+        ClaudeAdapter.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: true }).mcpServers ??
+          {},
+      ),
+      ["t3-code"],
+    );
     assert.deepEqual<unknown>(overrides, {
       allowedTools: [ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD],
       mcpServers: {
@@ -1094,6 +1130,70 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     );
     assert.notEqual(clearedKey, initialKey);
   });
+
+  it.effect("exposes only filtered MCP routes in Design and restores direct servers in Code", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const session = makeMcpSession(h.threadId);
+      const url = `${session.endpoint}/up/!mobbin`;
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        ...session,
+        tools: {
+          servers: [
+            {
+              name: "mobbin",
+              transport: { type: "http", url: "https://example.com/mcp", headers: [] },
+            },
+            { name: "local", transport: { type: "stdio", command: "local", args: [], env: [] } },
+          ],
+          designServers: [
+            {
+              name: "mobbin",
+              transport: {
+                type: "http",
+                url,
+                headers: [
+                  { name: "Authorization", value: session.authorizationHeader, sensitive: true },
+                ],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "filtered",
+        },
+      });
+      yield* h.startTurn("Find references", { runtimePolicy: DESIGN_ACCESS });
+      const design = h.claude.latestOptions()!;
+      assert.deepEqual(design.mcpServers?.mobbin, {
+        type: "http",
+        url,
+        alwaysLoad: true,
+        headers: { Authorization: session.authorizationHeader },
+      });
+      assert.isUndefined(design.mcpServers?.local);
+      assert.include(design.allowedTools ?? [], "mcp__mobbin__*");
+      assert.notInclude(design.allowedTools ?? [], "mcp__t3-code__*");
+      assert.equal(design.permissionMode, "dontAsk");
+      assert.deepEqual(design.tools, ["Read", "Glob", "Grep"]);
+      assert.isTrue(design.strictMcpConfig);
+      for (const toolName of [
+        "Bash",
+        "Edit",
+        "mcp__t3-code__delegate_task",
+        "mcp__local__search",
+      ]) {
+        const result = yield* h.claude.requestToolPermission({ toolName, toolInput: {} });
+        assert.equal(result?.behavior, "deny");
+      }
+      yield* h.finishTurn();
+      yield* h.startTurn("Build");
+      const code = h.claude.latestOptions()!;
+      assert.deepInclude(code.mcpServers?.mobbin, { url: "https://example.com/mcp" });
+      assert.isDefined(code.mcpServers?.local);
+      assert.notInclude(code.allowedTools ?? [], "mcp__mobbin__*");
+      yield* h.finishTurn();
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
 
   it("redacts MCP credentials and --settings values in logged query options", () => {
     const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
@@ -2373,13 +2473,14 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           readonly environment?: NodeJS.ProcessEnv;
           readonly launchArgs?: string;
           readonly browserAccess?: boolean;
+          readonly design?: boolean;
         }) =>
           Effect.scoped(
             Effect.gen(function* () {
               const h = yield* makeClaudeHarness({
                 environment: opts?.environment ?? sharedEnv,
                 settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: opts?.launchArgs ?? "" },
-                runtimePolicy: { cwd },
+                runtimePolicy: { ...(opts?.design === true ? DESIGN_ACCESS : {}), cwd },
               }).pipe(
                 Effect.provideService(HostProcess.HomeDirectory, home),
                 Effect.provideService(HostProcess.Platform, "linux"),
@@ -2414,6 +2515,12 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           CLAUDE_CODE_ENABLE_CFC: "1",
         });
         assert.deepStrictEqual(sharedEnv, { PATH: "/usr/bin" });
+        // The user's signed-in browser is outside any sandbox.
+        for (const launchArgs of ["", "--chrome"]) {
+          const designing = yield* opened({ design: true, launchArgs });
+          assert.isUndefined(designing.env?.CLAUDE_CODE_ENABLE_CFC);
+          assert.isNull(designing.extraArgs["no-chrome"]);
+        }
 
         const reading = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
@@ -5795,6 +5902,23 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* Effect.flip(
             h.runtime.respondToRuntimeRequest({ requestId: req5.id, decision: "accept" }),
           );
+          yield* h.finishTurn();
+          yield* h.startTurn("Find references", { runtimePolicy: DESIGN_ACCESS });
+          // The Code grant cannot carry into Design, even with the same server and request.
+          const restricted = yield* h.claude
+            .requestElicitation(sessionOffer)
+            .pipe(Effect.forkScoped);
+          const req6 = yield* nextReq();
+          const { turnItem: item } = yield* h.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "approval_request" && e.turnItem.requestId === req6.id,
+          );
+          assert.isTrue(
+            item?.type === "approval_request" &&
+              item.options?.every((option) => option.decision !== "acceptForSession"),
+          );
+          yield* h.runtime.respondToRuntimeRequest({ requestId: req6.id, decision: "decline" });
+          assert.deepEqual(yield* Fiber.join(restricted), { action: "decline" });
         }).pipe(Effect.provide(layerAdapterTest)),
     );
 

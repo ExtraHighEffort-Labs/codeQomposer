@@ -10,7 +10,9 @@ import {
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
+  DEFAULT_PROJECT_RELEASE_STAGES,
   EnvironmentId,
+  ProjectId,
   ScheduledTaskId,
   ThreadId,
   WS_METHODS,
@@ -299,10 +301,28 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
   );
 
   it.effect(
-    "requires every grant for comparisons, staged commits, tool guides and machine handoffs",
+    "requires every grant for multi-scope commands and rechecks publication when stages change",
     () => {
       const target = Commands.host("target", { label: "Target Host" });
+      const release = {
+        projectId: ProjectId.make("project"),
+        requestId: "prepare",
+        stages: DEFAULT_PROJECT_RELEASE_STAGES,
+      };
+      const publish = { ...release, stages: { ...release.stages, publish: true } };
+      const prepareScopes = [
+        AuthOrchestrationOperateScope,
+        AuthOrchestrationReadScope,
+        AuthTerminalOperateScope,
+        AuthFilesystemReadScope,
+        AuthFilesystemWriteScope,
+      ] as const;
       const cases = [
+        { method: WS_METHODS.projectReleaseStart, required: prepareScopes },
+        {
+          method: WS_METHODS.projectAlertHook,
+          required: [AuthTerminalOperateScope, AuthOrchestrationOperateScope],
+        },
         {
           method: WS_METHODS.modelComparisonBase,
           required: [AuthSourceControlWriteScope, AuthOrchestrationReadScope],
@@ -350,6 +370,31 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         },
         { method: WS_METHODS.machineHandoffInbox, required: [AuthOrchestrationReadScope] },
         { method: WS_METHODS.machineHandoffDismiss, required: [AuthOrchestrationReadScope] },
+        ...([WS_METHODS.ticketEdit, WS_METHODS.ticketResume, WS_METHODS.ticketSteer] as const).map(
+          (method) => ({
+            method,
+            required: [AuthOrchestrationOperateScope, AuthOrchestrationReadScope] as const,
+          }),
+        ),
+        {
+          method: WS_METHODS.knowledgeImport,
+          required: [
+            AuthSettingsWriteScope,
+            AuthOrchestrationOperateScope,
+            AuthOrchestrationReadScope,
+            AuthFilesystemWriteScope,
+            AuthFilesystemReadScope,
+          ],
+        },
+        ...([WS_METHODS.knowledgeWrite, WS_METHODS.knowledgeDecide] as const).map((method) => ({
+          method,
+          required: [
+            AuthOrchestrationOperateScope,
+            AuthOrchestrationReadScope,
+            AuthFilesystemWriteScope,
+            AuthFilesystemReadScope,
+          ] as const,
+        })),
       ] as const;
 
       return Story.make({ name: "permissions-own-multi-scope-commands", hosts: [target] })(
@@ -365,6 +410,14 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
           Commands.grant(target, required),
           Commands.expectAllowed(target, method),
         ]),
+        Commands.grant(target, prepareScopes),
+        Commands.expectAllowed(target, WS_METHODS.projectReleaseStart, { input: release }),
+        Commands.expectDenied(target, WS_METHODS.projectReleaseStart, {
+          input: publish,
+          requiredPermission: AuthSourceControlWriteScope,
+        }),
+        Commands.grant(target, [...prepareScopes, AuthSourceControlWriteScope]),
+        Commands.expectAllowed(target, WS_METHODS.projectReleaseStart, { input: publish }),
       );
     },
   );

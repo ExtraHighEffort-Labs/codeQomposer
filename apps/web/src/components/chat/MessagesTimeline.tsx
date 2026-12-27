@@ -31,6 +31,7 @@ import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
 import {
   type AssistantCitation,
+  type DesignSnapshot,
   type EnvironmentId,
   type MessageId,
   type OrchestrationV2TurnItem,
@@ -40,6 +41,12 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { designSnapshotRows } from "../design/Design.logic";
+import { DesignBuiltCard } from "../design/DesignBuilt";
+import { DesignSnapshotCards } from "../design/DesignSnapshotCards";
+import { DesignRetryRunContext, DesignTimelineContext } from "../design/designStudio";
+import { DesignRetry } from "../design/DesignRetry";
+import { designActionBlocked } from "../design/designRecovery.logic";
 import { PreviewTimelineContext, TurnPreviewVersion } from "../preview/PreviewVersions";
 import { previewVersionRows } from "../preview/previewVersionIndex";
 import { toastManager } from "../ui/toast";
@@ -887,6 +894,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? previewScope
       : null;
   const versionRows = previewVersionRows(rows, versions?.byRun);
+  const designScope = use(DesignTimelineContext);
+  const designs =
+    designScope && scopedThreadKey(designScope.threadRef) === listIdentityKey ? designScope : null;
+  const designRows = designSnapshotRows(rows, designs?.byRun);
+  const builtDesignRows = designSnapshotRows(rows, designs?.built ?? undefined);
   const latestReply = rows.findLast(
     (row) =>
       row.kind === "assistant-meta" || (row.kind === "message" && row.message.role === "assistant"),
@@ -2192,6 +2204,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   <TimelineRowCards
                     row={item}
                     version={previewVersion}
+                    designs={designRows?.get(item.id)}
+                    builtDesign={builtDesignRows?.get(item.id)?.[0]}
                     last={footer === null && item === rows.at(-1)}
                   />
                 </LiveLogStart>
@@ -2209,6 +2223,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     sharedState,
     turnHeads,
     versionRows,
+    designRows,
+    builtDesignRows,
     live,
     completedTime,
     gapRowsKey,
@@ -2665,10 +2681,14 @@ const TimelineRowContent = memo(function TimelineRowContent({
 const TimelineRowCards = memo(function TimelineRowCards({
   row,
   version,
+  designs,
+  builtDesign,
   last,
 }: {
   row: TimelineRow;
   version: PreviewVersion | undefined;
+  designs: readonly DesignSnapshot[] | undefined;
+  builtDesign: DesignSnapshot | undefined;
   last: boolean;
 }) {
   const ctx = use(TimelineRowCtx);
@@ -2680,7 +2700,19 @@ const TimelineRowCards = memo(function TimelineRowCards({
         ? row.groupedEntries
         : undefined;
   const changes = row.kind === "message" ? row.assistantTurnDiffSummary : undefined;
-  if (!commands && !changes && !version) return null;
+  const retryRun = use(DesignRetryRunContext);
+  const entries =
+    row.kind === "work" || (row.kind === "work-live" && !row.expanded)
+      ? row.groupedEntries
+      : commands;
+  const blocked =
+    retryRun &&
+    (((row.kind === "work-toggle" || row.kind === "turn-fold") &&
+      !row.expanded &&
+      row.runId === retryRun &&
+      row.designBlocked) ||
+      entries?.some((entry) => entry.runId === retryRun && designActionBlocked(entry)));
+  if (!commands && !changes && !version && !designs && !builtDesign && !blocked) return null;
   return (
     <div data-turn-cards="" data-last={last || undefined}>
       {commands ? (
@@ -2689,6 +2721,7 @@ const TimelineRowCards = memo(function TimelineRowCards({
           cardOnly={row.kind === "work" && row.isExpandedToolGroup}
         />
       ) : null}
+      {blocked && retryRun ? <DesignRetry runId={retryRun} threadKey={ctx.routeThreadKey} /> : null}
       {changes && ctx.onOpenTurnDiff ? (
         <AssistantChangedFilesSection
           turnSummary={changes}
@@ -2697,7 +2730,9 @@ const TimelineRowCards = memo(function TimelineRowCards({
           onOpenTurnDiff={ctx.onOpenTurnDiff}
         />
       ) : null}
+      {designs ? <DesignSnapshotCards snapshots={designs} /> : null}
       {version ? <TurnPreviewVersion version={version} /> : null}
+      {builtDesign ? <DesignBuiltCard snapshot={builtDesign} /> : null}
     </div>
   );
 });

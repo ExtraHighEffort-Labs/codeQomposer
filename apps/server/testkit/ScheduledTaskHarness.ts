@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  ScheduledTaskUpsertInput,
   ThreadId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
@@ -14,9 +15,11 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 
+import { seedProject } from "./projectFixtures.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
@@ -444,6 +447,11 @@ export function makeStubLaunchResult(
   };
   return { threadId, projection, resumed };
 }
+
+const decodeScheduledTaskInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
+
+export const prepareScheduledTaskInput = (input: unknown) =>
+  decodeScheduledTaskInput(input).pipe(Effect.tap(({ projectId }) => seedProject(projectId)));
 
 export function makeScheduledTaskServiceLayer(options: ScheduledTaskDepsOptions = {}) {
   return ScheduledTaskService.layer.pipe(Layer.provideMerge(makeScheduledTaskDepsLayer(options)));

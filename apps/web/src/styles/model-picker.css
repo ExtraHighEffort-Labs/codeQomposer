@@ -282,12 +282,15 @@
   flex-direction: column;
 }
 .s2-b09-body {
-  flex: 1 1 auto;
+  /* One height for every model, so a pick never moves the rows under the pointer. */
+  flex: 0 1 auto;
+  height: 28rem;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 .s2-b09-picker {
-  height: 17rem;
+  /* The list takes the spare room, and gives it up before the options under it start to scroll. */
+  flex: 1 1000 17rem;
   min-height: 10rem;
 }
 .s2-b09-sheet :is(.s2-b09-iconbtn, .s2-b09-plain, .s2-b09-compare, .s2-b09-textbtn, .s2-b09-star) {
@@ -641,15 +644,6 @@ button.s2-b09-identity:hover {
   font-size: 0.72rem;
   text-align: start;
 }
-.s2-b09-tune button[data-effort-row]:not([data-effort-level]) > span:first-child {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-}
-.s2-b09-tune button[data-effort-row]:not([data-effort-level]) > span:first-child > span {
-  margin-inline-start: 0;
-  text-overflow: ellipsis;
-}
 .s2-b09-tune .cq-effort-none {
   height: auto;
   padding: 0.375rem;
@@ -852,6 +846,9 @@ button.s2-b09-identity:hover {
 }
 
 @container s2-b09 (max-width: 30.5rem) {
+  .s2-b09-body {
+    height: 34rem;
+  }
   .s2-b09-sheet .s2-b09-settings {
     width: var(--s2-b09-hit);
     padding-inline: 0;

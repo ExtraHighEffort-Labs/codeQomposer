@@ -17,12 +17,14 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { isCodeQomposerBuild } from "@t3tools/shared/releaseResource";
 import * as HttpClient from "effect/http/HttpClient";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { isCodeQomposerServer } from "../environment/serverProduct.ts";
 import { makeWsRpcProtocolClient, PING_TIMEOUT } from "../rpc/protocol.ts";
 import {
   isLegacyUpdateHandoffLoss,
@@ -108,6 +110,8 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
 
     const capabilities = descriptor.capabilities;
     if (
+      // A packaged build's version number means nothing to another product's updater.
+      (isCodeQomposerBuild && !isCodeQomposerServer(descriptor)) ||
       capabilities.serverSelfUpdate === undefined ||
       (capabilities.serverSelfUpdate === "desktop-managed" &&
         capabilities.desktopAppUpdate !== true)

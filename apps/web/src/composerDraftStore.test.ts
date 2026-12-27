@@ -725,6 +725,153 @@ describe("composerDraftStore context persistence", () => {
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
 
+    it("keeps both unsent edits through a storage event, another collision and a reload", async () => {
+      const seed = "まず第一に";
+      const { uploader, editor } = await openTabs((tab) => tab.setPrompt(threadRef, seed));
+      const sync = () =>
+        window.dispatchEvent(
+          Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
+        );
+      uploader.setPrompt(threadRef, seed + " A1");
+      editor.setPrompt(threadRef, seed + " B1");
+      window.dispatchEvent(new Event("pagehide"));
+      sync();
+      const first = savedDraft();
+      expect([first.prompt, ...(first.recoveredPrompts ?? [])].sort()).toEqual([
+        seed + " A1",
+        seed + " B1",
+      ]);
+
+      editor.setPrompt(threadRef, first.prompt + " B2");
+      await vi.advanceTimersByTimeAsync(1);
+      uploader.setPrompt(threadRef, first.prompt + " A2");
+      await vi.advanceTimersByTimeAsync(299);
+      sync();
+      await vi.advanceTimersByTimeAsync(1);
+      sync();
+      const reloaded = (await openStore()).getState();
+      const draft = reloaded.getComposerDraft(threadRef)!;
+      expect(draft.prompt).toBe(first.prompt + " A2");
+      expect(draft.recoveredPrompts).toEqual([first.prompt + " B2", ...first.recoveredPrompts]);
+      expect(editor.getComposerDraft(threadRef)).toEqual(draft);
+      expect(uploader.getComposerDraft(threadRef)).toEqual(draft);
+      reloaded.resolveRecoveredPrompt(threadRef, first.prompt + " B2", "restore");
+      expect(reloaded.getComposerDraft(threadRef)?.prompt).toBe(first.prompt + " B2");
+      expect(reloaded.getComposerDraft(threadRef)?.recoveredPrompts).toContain(draft.prompt);
+      reloaded.clearComposerContent(threadRef);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft().prompt).toBe("");
+      expect(savedDraft().recoveredPrompts).toContain(draft.prompt);
+      for (const text of savedDraft().recoveredPrompts) {
+        reloaded.resolveRecoveredPrompt(threadRef, text, "discard");
+      }
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()).toBeUndefined();
+    });
+
+    it.each(["edit first", "clear first", "same revision", "same revision clear first"])(
+      "keeps only the concurrent edit recoverable when the other tab erases the prompt (%s)",
+      async (order) => {
+        const { uploader, editor } = await openTabs((tab) => {
+          seedText(tab);
+          if (order === "same revision clear first") seedSettings(tab);
+        });
+        const before = sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+        const sync = () =>
+          window.dispatchEvent(
+            Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
+          );
+        uploader.setPrompt(threadRef, "draft with new notes");
+        await vi.advanceTimersByTimeAsync(1);
+        editor.setPrompt(threadRef, "");
+        if (order.endsWith("clear first")) {
+          const tab = await import("./composerDraftStore");
+          expect(tab.flushComposerDraftPersistence()).toEqual({ ok: true });
+          if (order === "same revision clear first") {
+            vi.spyOn(sharedStorage, "getItem").mockReturnValueOnce(before);
+            await vi.advanceTimersByTimeAsync(299);
+          }
+          sync();
+        } else {
+          await vi.advanceTimersByTimeAsync(299);
+          if (order === "same revision") {
+            vi.spyOn(sharedStorage, "getItem").mockReturnValueOnce(before);
+          }
+          await vi.advanceTimersByTimeAsync(1);
+        }
+        sync();
+        const expected = { prompt: "", recoveredPrompts: ["draft with new notes"] };
+        expect(savedDraft()).toMatchObject(expected);
+        expect(uploader.getComposerDraft(threadRef)).toMatchObject(expected);
+        expect(editor.getComposerDraft(threadRef)).toMatchObject(expected);
+        expect((await openStore()).getState().getComposerDraft(threadRef)).toMatchObject(expected);
+        if (order === "same revision clear first") {
+          expect(savedDraft().runtimeMode).toBe("approval-required");
+        }
+      },
+    );
+
+    it("does not save the erased text when another tab already saw the edit", async () => {
+      const { uploader, editor } = await openTabs(seedText);
+      uploader.setPrompt(threadRef, "seen by both");
+      await vi.advanceTimersByTimeAsync(300);
+      window.dispatchEvent(
+        Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
+      );
+      expect(editor.getComposerDraft(threadRef)?.prompt).toBe("seen by both");
+      editor.setPrompt(threadRef, "");
+      await vi.advanceTimersByTimeAsync(300);
+      window.dispatchEvent(
+        Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
+      );
+      expect(savedDraft()).toBeUndefined();
+      expect(uploader.getComposerDraft(threadRef)).toBeNull();
+      expect(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain("seen by both");
+    });
+
+    it("recovers a write displaced by another tab committing the same revision", async () => {
+      const { uploader, editor } = await openTabs(seedText);
+      const before = sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+      uploader.setPrompt(threadRef, "first");
+      await vi.advanceTimersByTimeAsync(1);
+      editor.setPrompt(threadRef, "second");
+      await vi.advanceTimersByTimeAsync(299);
+      vi.spyOn(sharedStorage, "getItem").mockReturnValueOnce(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(savedDraft().prompt).toBe("second");
+      window.dispatchEvent(
+        Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
+      );
+      expect(savedDraft()).toMatchObject({ prompt: "second", recoveredPrompts: ["first"] });
+      expect(uploader.getComposerDraft(threadRef)).toEqual(editor.getComposerDraft(threadRef));
+    });
+
+    it("saves a dirty first edit before accepting a newer storage event without echoing it", async () => {
+      const first = (await openStore()).getState();
+      vi.resetModules();
+      const second = await import("./composerDraftStore");
+      first.setPrompt(threadRef, "line one\nline two");
+      await vi.advanceTimersByTimeAsync(1);
+      second.useComposerDraftStore.getState().setPrompt(threadRef, "later text");
+      expect(second.flushComposerDraftPersistence()).toEqual({ ok: true });
+      const sync = () =>
+        window.dispatchEvent(
+          Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
+        );
+      sync();
+      expect(first.getComposerDraft(threadRef)).toMatchObject({
+        prompt: "later text",
+        recoveredPrompts: ["line one\nline two"],
+      });
+      const saved = sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+      sync();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBe(saved);
+      expect(second.useComposerDraftStore.getState().getComposerDraft(threadRef)).toEqual(
+        first.getComposerDraft(threadRef),
+      );
+    });
+
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");
@@ -1087,6 +1234,23 @@ describe("composerDraftStore project draft thread mapping", () => {
     upload.resolve();
   });
 
+  // The first message would otherwise get the thread's own write access.
+  it("keeps a draft's Design choice through a machine move and a reload", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.setDraftThreadContext(draftId, { design: { mode: "design" } });
+    store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), remoteProjectRef, draftId, {
+      threadId,
+    });
+
+    const state = useComposerDraftStore.getState();
+    const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+      JSON.parse(JSON.stringify(partializeComposerDraftStoreState(state))),
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(hydrated.draftThreadsByThreadKey[draftId]?.design).toEqual({ mode: "design" });
+  });
+
   it("keeps a group draft apart from the project's ordinary draft, through a reload", () => {
     const store = useComposerDraftStore.getState();
     const group = { id: "group-1", name: "Launch" };
@@ -1213,6 +1377,10 @@ describe("composerDraftStore project draft thread mapping", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
     store.setPrompt(draftId, "unsent message");
+    const knowledge = { ...projectRef, selection: { include: [], exclude: ["vault/rules.md"] } };
+    store.setKnowledge(draftId, knowledge);
+    const tickets = { ...projectRef, autoDispatch: false };
+    store.setTickets(draftId, tickets);
     markPromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
     const upload = Promise.withResolvers<void>();
     store.clearComposerContent(draftId, { keepSavedUntil: upload.promise });
@@ -1227,12 +1395,22 @@ describe("composerDraftStore project draft thread mapping", () => {
     const duringUpload = reload();
     expect(duringUpload.draftThreadsByThreadKey[draftId]?.promotedTo).toBeNull();
     expect(duringUpload.draftsByThreadKey[draftId]?.prompt).toBe("unsent message");
+    expect(duringUpload.draftsByThreadKey[draftId]?.knowledge).toEqual(knowledge);
+    expect(duringUpload.draftsByThreadKey[draftId]?.tickets).toEqual(tickets);
+    expect(store.getComposerDraft(draftId)?.knowledge).toBeUndefined();
 
     upload.resolve();
     await upload.promise;
     expect(reload().draftThreadsByThreadKey[draftId]?.promotedTo).toEqual(
       scopeThreadRef(TEST_ENVIRONMENT_ID, threadId),
     );
+    expect(reload().draftsByThreadKey[draftId]?.knowledge).toBeUndefined();
+    expect(reload().draftsByThreadKey[draftId]?.tickets).toEqual(tickets);
+    const ref = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+    store.finalizePromotedDraftThread(draftId);
+    expect(store.getComposerDraft(ref)?.tickets).toEqual(tickets);
+    store.setTickets(ref, undefined);
+    expect(store.getComposerDraft(ref)?.tickets).toBeUndefined();
   });
 
   it("clears branch and worktree but keeps env mode when remapping a draft to another environment", () => {
@@ -1244,10 +1422,17 @@ describe("composerDraftStore project draft thread mapping", () => {
       envMode: "worktree",
       startFromOrigin: true,
     });
+    store.setKnowledge(draftId, {
+      ...projectRef,
+      selection: { include: ["vault/rules.md"], exclude: [] },
+    });
+    store.setTickets(draftId, { ...projectRef, autoDispatch: true });
 
     store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), remoteProjectRef, draftId, {
       threadId,
     });
+    expect(store.getComposerDraft(draftId)?.knowledge).toBeUndefined();
+    expect(store.getComposerDraft(draftId)?.tickets).toBeUndefined();
 
     expect(useComposerDraftStore.getState().getDraftThread(draftId)).toMatchObject({
       environmentId: OTHER_TEST_ENVIRONMENT_ID,
@@ -2779,7 +2964,12 @@ describe("composerDraftStore 5.2e persistence reliability", () => {
         ).toBe("newer edit wins");
       }
       expect(store.get(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain("stale resurrection");
-      expect(store.get(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain("stale older edit");
+      expect(
+        staleTab.useComposerDraftStore.getState().getComposerDraft(otherThreadRef),
+      ).toMatchObject({
+        prompt: "newer edit wins",
+        recoveredPrompts: ["stale older edit"],
+      });
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

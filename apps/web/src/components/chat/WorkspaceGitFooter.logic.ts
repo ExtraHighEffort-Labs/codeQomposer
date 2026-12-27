@@ -8,6 +8,7 @@ const REVIEW_POLL_MS = 150;
 
 type ShownDiff<Answer> = {
   readonly comparison: string;
+  readonly shownHash: (path: string) => string | undefined;
   readonly reviewFor: (path: string) => Answer | null | undefined;
 };
 
@@ -19,6 +20,8 @@ export async function awaitReview<Answer>(
   const asked = shown();
   if (asked === "left") return asked;
   const deadline = Date.now() + REVIEW_WAIT_MS;
+  // A refresh can leave the previous patch visible while the next one loads.
+  const shownHash = asked?.shownHash(path);
   let answer = asked?.reviewFor(path);
   while (answer === null && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, REVIEW_POLL_MS));
@@ -27,6 +30,7 @@ export async function awaitReview<Answer>(
     // An owed review is never waived, nor taken from a comparison other than the clicked one.
     const next = now?.comparison === asked?.comparison ? now?.reviewFor(path) : undefined;
     if (next === undefined) return null;
+    if (next !== null && shownHash !== undefined && now?.shownHash(path) !== shownHash) return null;
     answer = next;
   }
   return answer;

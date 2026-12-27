@@ -953,6 +953,15 @@ export class ClaudeBackgroundWorkBlocksQueryReplacementError extends Schema.Tagg
   }
 }
 
+class ClaudeReadOnlyLaunchArgumentsError extends Schema.TaggedError<ClaudeReadOnlyLaunchArgumentsError>()(
+  "ClaudeReadOnlyLaunchArgumentsError",
+  {},
+) {
+  override get message(): string {
+    return "This Claude agent's launch arguments set its tools or MCP servers, so Design can't keep the project read-only. Remove them in the provider's settings, or use another agent.";
+  }
+}
+
 export class ClaudeAppendSystemPromptFileError extends Schema.TaggedError<ClaudeAppendSystemPromptFileError>()(
   "ClaudeAppendSystemPromptFileError",
   {
@@ -2968,10 +2977,14 @@ export function makeClaudeQueryOptions(input: {
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly homeWidgetsAvailable?: boolean;
+  /** The thread's T3 MCP session holds the `design` capability. */
+  readonly designToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
   readonly disableExternalConnectors?: boolean;
+  /** Nothing in the launch arguments, the user's MCP configuration or Chrome can widen the session. */
+  readonly readOnlySandbox?: boolean;
   readonly permissionMode?: PermissionMode;
   readonly canUseTool?: CanUseTool;
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
@@ -3031,6 +3044,19 @@ export function makeClaudeQueryOptions(input: {
     )
       throw new PlannedConnectorPolicyError({ reason: "claude_config" });
   }
+  if (
+    input.readOnlySandbox &&
+    ["mcp-config", "allowedTools", "allowed-tools", "tools", "agents"].some(
+      (key) => key in extraArgs,
+    )
+  ) {
+    throw new ClaudeReadOnlyLaunchArgumentsError();
+  }
+  if (input.readOnlySandbox) {
+    // The flag also wins over a Chrome choice in the environment or the user's settings.
+    delete extraArgs.chrome;
+    extraArgs["no-chrome"] = null;
+  }
   const requestThinkingSummaries =
     compiledSelection.settings.alwaysThinkingEnabled !== false &&
     extraArgs["thinking-display"] !== "omitted";
@@ -3075,9 +3101,10 @@ export function makeClaudeQueryOptions(input: {
           [`ANTHROPIC_DEFAULT_${compiledSelection.pinnedAlias.toUpperCase()}_MODEL`]:
             compiledSelection.pinnedAlias,
         };
+  const withoutUserMcp = input.disableExternalConnectors === true || input.readOnlySandbox === true;
   // A settings file path cannot take extra keys, so it goes through unchanged.
   const effectiveQuerySettings =
-    (!input.disableExternalConnectors &&
+    (!withoutUserMcp &&
       input.toolSearchOverride === undefined &&
       aliasOverrideEnv === undefined &&
       autoCompactWindow === undefined) ||
@@ -3088,7 +3115,7 @@ export function makeClaudeQueryOptions(input: {
           env: {
             ...compactQuerySettings?.env,
             ...aliasOverrideEnv,
-            ...(input.disableExternalConnectors ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}),
+            ...(withoutUserMcp ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}),
             // Claude Code ranks this env var above the autoCompactWindow setting.
             ...(autoCompactWindow === undefined
               ? {}
@@ -3111,11 +3138,12 @@ export function makeClaudeQueryOptions(input: {
     // T3 names threads; a supplied title skips Claude's redundant naming request.
     ...(input.title === undefined ? {} : { title: input.title }),
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
-    permissionMode:
-      (launchArgPermissionMode as PermissionMode | null | undefined) ??
-      (launchArgSkipPermissions === null || launchArgSkipPermissions === "true"
-        ? "bypassPermissions"
-        : (input.permissionMode ?? "default")),
+    permissionMode: input.readOnlySandbox
+      ? (input.permissionMode ?? "default")
+      : ((launchArgPermissionMode as PermissionMode | null | undefined) ??
+        (launchArgSkipPermissions === null || launchArgSkipPermissions === "true"
+          ? "bypassPermissions"
+          : (input.permissionMode ?? "default"))),
     includePartialMessages: true,
     promptSuggestions: input.promptSuggestions === true,
     ...(compiledSelection.effort === undefined
@@ -3128,9 +3156,12 @@ export function makeClaudeQueryOptions(input: {
     ...(input.allowedTools === undefined ? {} : { allowedTools: [...input.allowedTools] }),
     ...(input.disableExternalConnectors
       ? { strictMcpConfig: true, disallowedTools: [...(input.disallowedTools ?? []), "mcp__*"] }
-      : input.disallowedTools === undefined
-        ? {}
-        : { disallowedTools: [...input.disallowedTools] }),
+      : {
+          ...(input.readOnlySandbox ? { strictMcpConfig: true } : {}),
+          ...(input.disallowedTools === undefined
+            ? {}
+            : { disallowedTools: [...input.disallowedTools] }),
+        }),
     ...(input.canUseTool === undefined ? {} : { canUseTool: input.canUseTool }),
     ...(input.allowDangerouslySkipPermissions === true
       ? { allowDangerouslySkipPermissions: true }
@@ -3174,6 +3205,7 @@ export function makeClaudeQueryOptions(input: {
             ? ""
             : t3CodeOrchestrationInstructions({
                 widgetRouting: input.homeWidgetsAvailable === true,
+                designRouting: input.designToolsAvailable === true,
               }) +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
@@ -3267,7 +3299,7 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
 
 export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
 
-// Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapter.test.ts checks this.
+// Keep in sync with the toolkits' Tool.Readonly annotations; ClaudeAdapter.test.ts checks this.
 export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__orchestrator_capabilities",
   "mcp__t3-code__list_scheduled_tasks",
@@ -3296,6 +3328,16 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__update_progress",
   "mcp__t3-code__report_blocker",
   "mcp__t3-code__t3_submit_output",
+  "mcp__t3-code__design_open",
+  "mcp__t3-code__design_inspect",
+  "mcp__t3-code__design_read",
+  "mcp__t3-code__design_write_artifact",
+  "mcp__t3-code__design_update",
+  "mcp__t3-code__design_snapshot",
+  "mcp__t3-code__design_read_pins",
+  "mcp__t3-code__knowledge_search",
+  "mcp__t3-code__knowledge_read",
+  "mcp__t3-code__knowledge_list",
 ];
 
 // The name this adapter registers T3's MCP server under, and so the one Claude gives for it.
@@ -3304,9 +3346,7 @@ const CLAUDE_T3_MCP_SERVER = "t3-code";
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
 export const CLAUDE_T3_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
 
-// allowedTools pre-approves calls; tools controls availability. Pre-approve T3 tools for headless modes,
-// limited to annotated read-only tools in read-only sandboxes.
-
+// In dontAsk, only the gateway's filtered endpoint may be pre-approved for a user's server.
 export function claudeMcpQueryOverrides(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly readOnlySandbox: boolean;
@@ -3321,15 +3361,28 @@ export function claudeMcpQueryOverrides(input: {
     return input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools };
   }
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
+  // Claude splits mcp__server__tool at the first "__". An ambiguous alias can match T3 itself.
+  const servers = input.readOnlySandbox
+    ? McpProviderSession.designMcpServers(session).filter(
+        ({ name }) => !name.includes("__") && !name.endsWith("_"),
+      )
+    : tools.servers;
   const mcpAllowedTools = input.readOnlySandbox
-    ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
+    ? [
+        ...CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
+        ...(!session.subagent && session.capabilities?.has("knowledge")
+          ? ["mcp__t3-code__knowledge_capture"]
+          : []),
+        ...(session.subagent && session.capabilities?.has("ticket-child")
+          ? McpProviderSession.TICKET_CHILD_TOOLS.map((name) => `mcp__t3-code__${name}`)
+          : []),
+        ...servers.map(({ name }) => `${claudeMcpToolPrefix(name)}*`),
+      ]
     : [CLAUDE_T3_MCP_TOOL_WILDCARD];
-  // The user's servers are not pre-approved: full access already skips the
-  // prompt, so an allow rule would only bypass the modes that ask to approve.
   return {
     allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
     mcpServers: {
-      ...claudeUserMcpServers(tools.servers),
+      ...claudeUserMcpServers(servers, input.readOnlySandbox),
       [CLAUDE_T3_MCP_SERVER]: {
         type: "http",
         url: session.endpoint,
@@ -3369,6 +3422,7 @@ function claudeToolSwitchSettings(tools: McpProviderSession.McpProviderSessionTo
 
 function claudeUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
+  readOnlySandbox: boolean,
 ): NonNullable<ClaudeQueryOptions["mcpServers"]> {
   return Object.fromEntries(
     servers.map((server) => [
@@ -3380,7 +3434,11 @@ function claudeUserMcpServers(
             args: [...server.transport.args],
             env: mcpServerVariableRecord(server.transport.env),
           }
-        : claudeHttpMcpServer(server.transport),
+        : {
+            ...claudeHttpMcpServer(server.transport),
+            // Design removes ToolSearch from the built-ins, so offer filtered tools directly.
+            ...(readOnlySandbox ? { alwaysLoad: true } : {}),
+          },
     ]),
   );
 }
@@ -15427,6 +15485,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               toolUseID: callbackOptions.toolUseID,
             } satisfies PermissionResult;
           }
+          // Design's reads are already covered by Claude's allow list. Never elevate a callback.
+          if (
+            sandboxPolicyKindForClaudeRuntimePolicy(context.input.runtimePolicy) === "readOnly" &&
+            context.input.runtimePolicy.approvalPolicy === "never"
+          ) {
+            return {
+              behavior: "deny",
+              message: "This tool requires approval outside the read-only sandbox.",
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
+          }
           const nativeRequestId = callbackOptions.toolUseID;
           const nativeToolInput = claudeNativeToolInputFromRecord(toolInput);
           // The subagent's own frames show its tool calls, and it holds up no turn's prompt.
@@ -15724,6 +15793,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const grantKey = `${request.serverName}\u0000${request.message}`;
           const sessionGrantOffered =
             ownRequest === undefined &&
+            sandboxPolicyKindForClaudeRuntimePolicy(context.input.runtimePolicy) !== "readOnly" &&
             mcpElicitationOffersSessionApproval({
               mode: request.mode ?? "form",
               requestedSchema: request.requestedSchema,
@@ -16200,10 +16270,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }),
             );
           const restricted = turnInput.runtimePolicy.allowExternalConnectors === false;
+          const readOnlySandbox =
+            sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly";
           const mcpOverrides = claudeMcpQueryOverrides({
             mcpSession: restricted ? undefined : mcpSession,
-            readOnlySandbox:
-              sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
+            readOnlySandbox,
             ...(queryPolicy.allowedTools === undefined
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
@@ -16231,6 +16302,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
             existing.queryPolicyKey.startsWith("no-connectors:") === restricted &&
+            (sandboxPolicyKindForClaudeRuntimePolicy(existing.runtimePolicy) === "readOnly") ===
+              readOnlySandbox &&
             isClaudeProviderContinuationTurn(turnInput)
           ) {
             const continuationSelection = compileClaudeModelSelection(
@@ -16435,7 +16508,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 }),
                 resolveStartupSettings(turnInput.runtimePolicy.cwd, launchArgSettings),
                 resolveClaudeInChrome(
-                  !restricted && mcpSession?.capabilities?.has("preview") === true,
+                  !restricted &&
+                    !readOnlySandbox &&
+                    mcpSession?.capabilities?.has("preview") === true,
                   turnInput.runtimePolicy.cwd,
                 ),
               ],
@@ -16454,6 +16529,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             return yield* checkedClaudeQueryOptions({
               disableExternalConnectors: restricted,
+              readOnlySandbox,
               agentFeedback: turnInput.agentFeedback ?? "off",
               modelSelection: turnInput.modelSelection,
               modelCatalog: catalog,
@@ -16489,6 +16565,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 : { mcpServers: mcpOverrides.mcpServers }),
               browserToolsAvailable: mcpSession?.capabilities?.has("preview") === true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
+              designToolsAvailable: mcpSession?.capabilities?.has("design") === true,
               homeWidgetsAvailable: Option.exists(
                 yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
                 (flags) => flags.homeWidgets,

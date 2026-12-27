@@ -4,8 +4,9 @@ import {
   Image as ImageIcon,
   MessageSquarePlus,
   MousePointerClick,
-  Move,
+  PencilRuler,
   Snowflake,
+  SquareDashedMousePointer,
   X,
 } from "lucide-react";
 import {
@@ -22,7 +23,6 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { formatShortTimestamp } from "~/timestampFormat";
 import {
   canvasHint,
-  elementAt,
   elementTitle,
   keyedBounds,
   nudge,
@@ -30,12 +30,25 @@ import {
   visiblePins,
   type CanvasSpot,
 } from "./FeedbackCanvas.logic";
+import { designName } from "./designName";
+import {
+  areaAround,
+  elementAt,
+  holds,
+  moveArea,
+  nudgeArea,
+  rectBetween,
+  sameRect,
+} from "./feedbackAreas";
+import { FEEDBACK_LIMITS } from "./feedbackStorage.logic";
 import {
   sharedPins,
   type FeedbackDraft,
   type FeedbackElement,
+  type FeedbackPin,
   type FeedbackRect,
 } from "./feedbackTypes";
+import { pinStyle } from "./pinColors";
 import "./FeedbackCanvas.css";
 
 interface Drag {
@@ -48,6 +61,37 @@ interface Drag {
   spot: CanvasSpot | null;
   cancelled: boolean;
 }
+
+/** A box being drawn, or the area of one pin being moved or resized. */
+interface AreaDrag {
+  readonly pointerId: number;
+  readonly target: HTMLElement;
+  readonly box: DOMRect;
+  readonly id: string | null;
+  readonly x: number;
+  readonly y: number;
+  readonly from: { readonly corner: CanvasSpot } | { readonly area: FeedbackRect };
+  moved: boolean;
+}
+
+function draggedArea(drag: AreaDrag, clientX: number, clientY: number): FeedbackRect | null {
+  const { box, from } = drag;
+  if ("area" in from)
+    return moveArea(
+      from.area,
+      from.area.x + (clientX - drag.x) / box.width,
+      from.area.y + (clientY - drag.y) / box.height,
+    );
+  const spot = spotOn(box, clientX, clientY);
+  return spot && rectBetween(from.corner, spot);
+}
+
+/** The corners that resize an area, each with the corner that stays put. The number has the other. */
+const GRIPS = [
+  { corner: "tr", keeps: ({ x, y, height }: FeedbackRect) => ({ x, y: y + height }) },
+  { corner: "bl", keeps: ({ x, y, width }: FeedbackRect) => ({ x: x + width, y }) },
+  { corner: "br", keeps: ({ x, y }: FeedbackRect) => ({ x, y }) },
+] as const;
 
 const spotStyle = (spot: CanvasSpot) => ({ "--fbc-x": spot.x, "--fbc-y": spot.y }) as CSSProperties;
 const rectStyle = (rect: FeedbackRect) =>
@@ -80,7 +124,7 @@ function Bound({
 }
 
 /**
- * The frozen Preview picture where feedback pins are placed, moved and reviewed. It fills its
+ * The frozen Preview picture where feedback pins and areas are placed, moved and reviewed. It fills its
  * nearest positioned ancestor and owns no draft state: every change goes back through callbacks,
  * and a drag reports its spot only on release. Review shows the burned picture alone.
  */
@@ -91,7 +135,10 @@ export function FeedbackCanvas({
   review,
   reviewSrc,
   onPlace,
+  onPlaceArea,
   onMove,
+  onArea,
+  onUndo,
   onSelect,
   onRemove,
   onClose,
@@ -103,7 +150,10 @@ export function FeedbackCanvas({
   review: boolean;
   reviewSrc: string | null;
   onPlace: (x: number, y: number) => void;
+  onPlaceArea: (area: FeedbackRect) => void;
   onMove: (id: string, x: number, y: number) => void;
+  onArea: (id: string, area: FeedbackRect) => void;
+  onUndo: () => void;
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
   onClose: () => void;
@@ -117,6 +167,9 @@ export function FeedbackCanvas({
   const drag = useRef<Drag | null>(null);
   const dragged = useRef(false);
   const [dragSpot, setDragSpot] = useState<{ id: string; spot: CanvasSpot } | null>(null);
+  const areaDrag = useRef<AreaDrag | null>(null);
+  const drew = useRef(false);
+  const [sketch, setSketch] = useState<{ id: string | null; area: FeedbackRect } | null>(null);
   const [hover, setHover] = useState<CanvasSpot | null>(null);
   const [cursor, setCursor] = useState<CanvasSpot | null>(null);
   const [tipsHidden, setTipsHidden] = useState(false);
@@ -126,7 +179,12 @@ export function FeedbackCanvas({
   const { frame, hints, pins } = draft;
   const ratio = frame.width > 0 && frame.height > 0 ? frame.width / frame.height : 1.6;
   const time = formatShortTimestamp(draft.capturedAt, timestampFormat);
-  const version = draft.versionNumber === null ? null : `V${draft.versionNumber}`;
+  const { design } = draft;
+  const version = design
+    ? designName(gt, design)
+    : draft.versionNumber === null
+      ? null
+      : `V${draft.versionNumber}`;
   const shown = visiblePins(pins, showPins, selected);
   const hiddenCount = pins.length - visiblePins(pins, showPins, null).length;
   const hint = canvasHint(pins.length, hiddenCount);
@@ -134,7 +192,7 @@ export function FeedbackCanvas({
   const selectedPin = pins.find((pin) => pin.id === selected) ?? null;
   const bounds = review ? [] : keyedBounds(hints.elements);
   const probe = dragSpot?.spot ?? hover ?? cursor;
-  const target = review ? null : probe ? elementAt(hints.elements, probe) : null;
+  const target = review || sketch ? null : probe ? elementAt(hints.elements, probe) : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening the canvas moves keyboard focus onto the picture once, so Enter adds a pin
   useEffect(() => {
@@ -149,6 +207,74 @@ export function FeedbackCanvas({
   function focusPlane() {
     // Runs after the parent commits the change that removes the focused pin.
     queueMicrotask(() => plane.current?.focus({ preventScroll: true }));
+  }
+
+  function startArea(
+    event: PointerEvent<HTMLElement>,
+    id: string | null,
+    from: AreaDrag["from"] | null,
+  ) {
+    drew.current = false;
+    if (areaDrag.current || !event.isPrimary || event.button !== 0 || !from) return;
+    const box = plane.current?.getBoundingClientRect();
+    if (!box?.width || !box.height) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    areaDrag.current = {
+      pointerId: event.pointerId,
+      target: event.currentTarget,
+      box,
+      id,
+      x: event.clientX,
+      y: event.clientY,
+      from,
+      moved: false,
+    };
+  }
+
+  function onAreaMove(event: PointerEvent<HTMLElement>) {
+    const current = areaDrag.current;
+    if (current?.pointerId !== event.pointerId) return false;
+    if (!current.moved && Math.hypot(event.clientX - current.x, event.clientY - current.y) < 4)
+      return true;
+    current.moved = true;
+    setHover(null);
+    const area = draggedArea(current, event.clientX, event.clientY);
+    setSketch(area && { id: current.id, area });
+    return true;
+  }
+
+  function onAreaUp(event: PointerEvent<HTMLElement>) {
+    const current = areaDrag.current;
+    if (current?.pointerId !== event.pointerId) return;
+    areaDrag.current = null;
+    setSketch(null);
+    const area = current.moved ? draggedArea(current, event.clientX, event.clientY) : null;
+    if (!area) return;
+    // The click that follows a drag must not add a pin as well.
+    drew.current = true;
+    if (current.id === null) {
+      onPlaceArea(area);
+      setAnnouncement(gt`Area ${{ number: String(pins.length + 1) }} added`);
+    } else if (!("area" in current.from) || !sameRect(area, current.from.area)) {
+      onArea(current.id, area);
+    }
+  }
+
+  function onAreaLost(event: PointerEvent<HTMLElement>) {
+    if (areaDrag.current?.pointerId !== event.pointerId) return;
+    areaDrag.current = null;
+    setSketch(null);
+  }
+
+  function cancelArea() {
+    const current = areaDrag.current;
+    if (!current) return false;
+    areaDrag.current = null;
+    drew.current = true;
+    setSketch(null);
+    if (current.target.hasPointerCapture(current.pointerId))
+      current.target.releasePointerCapture(current.pointerId);
+    return true;
   }
 
   function cancelDrag() {
@@ -166,10 +292,22 @@ export function FeedbackCanvas({
   }
 
   function onRootKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (
+      !review &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "z"
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      onUndo();
+      return;
+    }
     if (event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!cancelDrag()) onClose();
+    if (!cancelArea() && !cancelDrag()) onClose();
   }
 
   function onPlaneKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
@@ -228,13 +366,24 @@ export function FeedbackCanvas({
     );
   }
 
-  function onPinKeyDown(
-    event: KeyboardEvent<HTMLButtonElement>,
-    id: string,
-    from: CanvasSpot,
-    number: number,
-  ) {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
+  function onPinKeyDown(event: KeyboardEvent<HTMLButtonElement>, pin: FeedbackPin, number: number) {
+    if (event.ctrlKey || event.metaKey) return;
+    const { id } = pin;
+    if (event.altKey) {
+      if (!event.key.startsWith("Arrow")) return;
+      event.preventDefault();
+      const area = pin.area
+        ? nudgeArea(pin.area, event.key, { coarse: event.shiftKey, resize: true })
+        : areaAround(pin);
+      if (!area) return;
+      onArea(id, area);
+      setAnnouncement(
+        pin.area
+          ? gt`Area ${{ number: String(number) }} resized`
+          : gt`Area ${{ number: String(number) }} added`,
+      );
+      return;
+    }
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
       onRemove(id);
@@ -242,27 +391,48 @@ export function FeedbackCanvas({
       focusPlane();
       return;
     }
-    const spot = nudge(from, event.key, event.shiftKey);
+    const spot = nudge(pin, event.key, event.shiftKey);
     if (!spot) return;
     event.preventDefault();
     onMove(id, spot.x, spot.y);
     setAnnouncement(gt`Pin ${{ number: String(number) }} moved to ${{ where: where(spot) }}`);
   }
 
-  const address = frame.url && frame.url !== "about:blank" ? frame.url : gt`Preview`;
-  const draggingPin = dragSpot ? pins.find((pin) => pin.id === dragSpot.id) : undefined;
+  const address = design
+    ? gt({ context: "source of the frozen picture, beside its name such as D2" })`Design`
+    : frame.url && frame.url !== "about:blank"
+      ? frame.url
+      : gt`Preview`;
+  const backLabel = design ? gt`Back to design` : gt`Back to live`;
+  const draggingPin = dragSpot
+    ? pins.find((pin) => pin.id === dragSpot.id && !pin.area)
+    : undefined;
+  const drawing = sketch?.id === null ? sketch.area : null;
+  const heldArea = selectedPin?.area ?? null;
+  const areaOf = (pin: FeedbackPin) => {
+    if (sketch?.id === pin.id) return sketch.area;
+    return pin.area && dragSpot?.id === pin.id
+      ? moveArea(pin.area, dragSpot.spot.x, dragSpot.spot.y)
+      : (pin.area ?? null);
+  };
 
   return (
     <section
       ref={root}
       data-fbc=""
       data-review={review ? "" : undefined}
-      aria-label={review ? gt`Feedback picture` : gt`Frozen preview for feedback`}
+      aria-label={
+        review
+          ? gt`Feedback picture`
+          : design
+            ? gt`Frozen design for feedback`
+            : gt`Frozen preview for feedback`
+      }
       onKeyDown={onRootKeyDown}
     >
       <div data-fbc-bar="">
         <span data-fbc-address="">
-          <Globe aria-hidden="true" />
+          {design ? <PencilRuler aria-hidden="true" /> : <Globe aria-hidden="true" />}
           <span>{address}</span>
           {version ? <em>{version}</em> : null}
         </span>
@@ -282,7 +452,7 @@ export function FeedbackCanvas({
           <em aria-hidden="true">{count}</em>
         </button>
         <button type="button" data-fbc-button="live" onClick={onClose}>
-          <span>{gt`Back to live`}</span>
+          <span>{backLabel}</span>
           <kbd aria-hidden="true">Esc</kbd>
         </button>
       </div>
@@ -308,7 +478,11 @@ export function FeedbackCanvas({
               <img
                 data-fbc-image=""
                 src={frame.src}
-                alt={gt`Frozen preview of ${{ address }}`}
+                alt={
+                  design
+                    ? gt`Frozen picture of the design, ${{ name: version ?? "" }}`
+                    : gt`Frozen preview of ${{ address }}`
+                }
                 draggable={false}
                 decoding="async"
               />
@@ -316,9 +490,32 @@ export function FeedbackCanvas({
                 ref={plane}
                 type="button"
                 data-fbc-plane=""
-                aria-label={gt`Add a pin to the frozen preview`}
+                data-over-area={
+                  !drawing && heldArea && hover && holds(heldArea, hover) ? "" : undefined
+                }
+                aria-label={
+                  design ? gt`Add a pin to the frozen design` : gt`Add a pin to the frozen preview`
+                }
                 aria-describedby={helpId}
+                onPointerDown={(event) => {
+                  const spot = spotOn(
+                    event.currentTarget.getBoundingClientRect(),
+                    event.clientX,
+                    event.clientY,
+                  );
+                  if (selectedPin?.area && spot && holds(selectedPin.area, spot))
+                    startArea(event, selectedPin.id, { area: selectedPin.area });
+                  else
+                    startArea(
+                      event,
+                      null,
+                      spot && pins.length < FEEDBACK_LIMITS.pins ? { corner: spot } : null,
+                    );
+                }}
+                onPointerUp={onAreaUp}
+                onLostPointerCapture={onAreaLost}
                 onPointerMove={(event) => {
+                  if (onAreaMove(event)) return;
                   if (event.pointerType === "mouse" || event.pointerType === "pen")
                     setHover(
                       spotOn(
@@ -332,6 +529,10 @@ export function FeedbackCanvas({
                 onBlur={() => setCursor(null)}
                 onKeyDown={onPlaneKeyDown}
                 onClick={(event) => {
+                  if (drew.current && event.detail !== 0) {
+                    drew.current = false;
+                    return;
+                  }
                   const spot =
                     event.detail === 0
                       ? (cursor ?? { x: 0.5, y: 0.5 })
@@ -346,7 +547,7 @@ export function FeedbackCanvas({
               {bounds.map(({ key, element }) =>
                 element === target ? null : <Bound key={key} element={element} tone="soft" />,
               )}
-              {selectedPin?.element && selectedPin.element !== target ? (
+              {selectedPin?.element && !selectedPin.area && selectedPin.element !== target ? (
                 <Bound
                   element={selectedPin.element}
                   tone="on"
@@ -359,6 +560,36 @@ export function FeedbackCanvas({
                   tone={dragSpot ? "snap" : "on"}
                   label={elementTitle(target)}
                 />
+              ) : null}
+              {shown.map(({ pin, number }) => {
+                const area = areaOf(pin);
+                return area ? (
+                  <i
+                    key={pin.id}
+                    data-fbc-area=""
+                    data-selected={pin.id === selected ? "" : undefined}
+                    data-hidden={pin.hidden || !showPins ? "" : undefined}
+                    aria-hidden="true"
+                    style={{ ...rectStyle(area), ...pinStyle(number) }}
+                  />
+                ) : null;
+              })}
+              {drawing ? (
+                <>
+                  <i
+                    data-fbc-area=""
+                    data-selected=""
+                    aria-hidden="true"
+                    style={{ ...rectStyle(drawing), ...pinStyle(pins.length + 1) }}
+                  />
+                  <i
+                    data-fbc-next=""
+                    aria-hidden="true"
+                    style={{ ...spotStyle(drawing), ...pinStyle(pins.length + 1) }}
+                  >
+                    {pins.length + 1}
+                  </i>
+                </>
               ) : null}
               {cursor ? (
                 <i data-fbc-cursor="" aria-hidden="true" style={spotStyle(cursor)} />
@@ -385,7 +616,8 @@ export function FeedbackCanvas({
                 </>
               ) : null}
               {shown.map(({ pin, number }) => {
-                const spot = dragSpot?.id === pin.id ? dragSpot.spot : pin;
+                const area = areaOf(pin);
+                const spot = area ?? (dragSpot?.id === pin.id ? dragSpot.spot : pin);
                 const note = pin.note.trim();
                 return (
                   <button
@@ -394,18 +626,23 @@ export function FeedbackCanvas({
                     data-feedback-pin={pin.id}
                     data-selected={pin.id === selected ? "" : undefined}
                     data-hidden={pin.hidden || !showPins ? "" : undefined}
+                    data-on-area={area ? "" : undefined}
                     data-dragging={dragSpot?.id === pin.id ? "" : undefined}
                     aria-label={
-                      note
-                        ? gt`Pin ${{ number: String(number) }}: ${{ note }}`
-                        : gt`Pin ${{ number: String(number) }}, no comment yet`
+                      area
+                        ? note
+                          ? gt`Pin ${{ number: String(number) }}, with an area: ${{ note }}`
+                          : gt`Pin ${{ number: String(number) }}, with an area, no comment yet`
+                        : note
+                          ? gt`Pin ${{ number: String(number) }}: ${{ note }}`
+                          : gt`Pin ${{ number: String(number) }}, no comment yet`
                     }
                     aria-describedby={pinHelpId}
-                    style={spotStyle(spot)}
+                    style={{ ...spotStyle(spot), ...pinStyle(number) }}
                     onPointerDown={(event) => onPinPointerDown(event, pin.id, pin)}
                     onPointerMove={onPinPointerMove}
                     onLostPointerCapture={(event) => onPinLostCapture(event, number)}
-                    onKeyDown={(event) => onPinKeyDown(event, pin.id, pin, number)}
+                    onKeyDown={(event) => onPinKeyDown(event, pin, number)}
                     onClick={() => {
                       if (dragged.current) dragged.current = false;
                       else onSelect(pin.id);
@@ -415,6 +652,31 @@ export function FeedbackCanvas({
                   </button>
                 );
               })}
+              {selectedPin?.area && !drawing && !dragSpot
+                ? GRIPS.map(({ corner, keeps }) => {
+                    const area = areaOf(selectedPin) ?? selectedPin.area!;
+                    return (
+                      <i
+                        key={corner}
+                        data-fbc-grip={corner}
+                        aria-hidden="true"
+                        style={{
+                          ...spotStyle({
+                            x: corner === "bl" ? area.x : area.x + area.width,
+                            y: corner === "tr" ? area.y : area.y + area.height,
+                          }),
+                          ...pinStyle(pins.indexOf(selectedPin) + 1),
+                        }}
+                        onPointerDown={(event) =>
+                          startArea(event, selectedPin.id, { corner: keeps(selectedPin.area!) })
+                        }
+                        onPointerMove={onAreaMove}
+                        onPointerUp={onAreaUp}
+                        onLostPointerCapture={onAreaLost}
+                      />
+                    );
+                  })
+                : null}
             </>
           )}
           {review ? (
@@ -438,32 +700,34 @@ export function FeedbackCanvas({
         {review ? null : (
           <>
             <span hidden id={helpId}>
-              {gt`Arrow keys choose a spot, with Shift for bigger steps. Enter adds a pin there. Escape goes back to live.`}
+              {design
+                ? gt`Arrow keys choose a spot, with Shift for bigger steps. Enter adds a pin there. Escape goes back to the design.`
+                : gt`Arrow keys choose a spot, with Shift for bigger steps. Enter adds a pin there. Escape goes back to live.`}
             </span>
             <span hidden id={pinHelpId}>
-              {gt`Enter opens its comment. Arrow keys move it, with Shift for bigger steps. Delete removes it.`}
+              {gt`Enter opens its comment. Arrow keys move it, with Shift for bigger steps. Alt with arrow keys marks an area or resizes it. Delete removes it.`}
             </span>
             {tipsHidden ? null : (
               <div data-fbc-hint="">
                 {hint === "place" ? (
                   <>
-                    <MousePointerClick aria-hidden="true" />
-                    <span>{gt`Click anywhere to pin a comment`}</span>
+                    <SquareDashedMousePointer aria-hidden="true" />
+                    <span>{gt`Drag to mark an area, or click to pin a spot`}</span>
                   </>
                 ) : hint === "hidden" ? (
                   <>
                     <MousePointerClick aria-hidden="true" />
-                    <span>{gt`Markers are hidden · click to add another`}</span>
+                    <span>{gt`Markers are hidden · drag or click to add another`}</span>
                   </>
                 ) : (
                   <>
-                    <Move aria-hidden="true" />
-                    <span>{gt`Drag a pin to move its comment`}</span>
+                    <SquareDashedMousePointer aria-hidden="true" />
+                    <span>{gt`Drag to mark another area, or click to pin a spot`}</span>
                   </>
                 )}
                 <i data-fbc-dot="" aria-hidden="true" />
                 <kbd aria-hidden="true">Esc</kbd>
-                <span>{gt`Back to live`}</span>
+                <span>{backLabel}</span>
                 <button
                   type="button"
                   data-fbc-hint-close=""

@@ -8,7 +8,10 @@ import {
   type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
-import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import type {
+  McpProviderSessionConfig,
+  McpProviderSessionTools,
+} from "@t3tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -16,7 +19,10 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import type * as ServerSettingsService from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
+import { inspectGatewayTool } from "./McpGatewayCatalog.ts";
+import type * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
@@ -39,6 +45,7 @@ interface ThreadBinding {
   readonly candidates: ReadonlyMap<string, McpGatewayUpstream>;
   /** The subset the session was pointed at the gateway for. */
   readonly routed: ReadonlySet<string>;
+  readonly routeIds: Map<string, string>;
   /** Upstream MCP session ids each routed server issued to this credential. */
   readonly sessions: Map<string, Set<string>>;
   /** Routed servers T3 holds no usable grant for, as the relay last found. */
@@ -60,6 +67,8 @@ export interface McpGatewayRouteInput {
 
 export interface McpGatewayRoute {
   readonly upstream: McpGatewayUpstream;
+  /** With no saved grant a filtered registration can only use its configured HTTP headers. */
+  readonly usesOAuth: boolean;
   /** Completes when the route stops being authorized: revoked, replaced, or settings changed. */
   readonly ended: Effect.Effect<void>;
   /** False once `ended` has completed. */
@@ -94,11 +103,28 @@ export class McpGateway extends Context.Service<
     readonly upstream: (
       scope: McpThreadInvocationScope,
       name: string,
+      design?: boolean,
     ) => Effect.Effect<McpGatewayRoute | undefined>;
     /** Whether the thread's routed server waits on a T3 sign-in. */
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     /** Whether the thread's current route sends this server through the gateway. */
     readonly routes: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
+    readonly designMcpRouteId: (
+      threadId: ThreadId,
+      credentialId: string,
+      name: string,
+    ) => string | undefined;
+    readonly designMcpReadOnly: (
+      session: McpProviderSessionConfig,
+      name: string,
+      tool: string,
+    ) => Effect.Effect<
+      boolean,
+      never,
+      | ServerSettingsService.ServerSettingsService
+      | ProjectionStore.ProjectionStoreV2
+      | McpSessionRegistry.McpSessionRegistry
+    >;
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly revokeCredential: (credentialId: string) => Effect.Effect<void>;
     /** Ends open HTTP relays and stops commands the thread can no longer use. */
@@ -107,6 +133,8 @@ export class McpGateway extends Context.Service<
     ) => Effect.Effect<void, never, ProjectionStore.ProjectionStoreV2>;
     /** Ends open relays to one server, such as after T3 signs out of it; others keep running. */
     readonly serverChanged: (name: string) => Effect.Effect<void>;
+    /** A completed sign-in can replace an account without changing its configured route. */
+    readonly grantChanged: (server: ResolvedMcpServer) => Effect.Effect<void>;
     /** Threads whose current route offers this server, routed through T3 or not yet. */
     readonly threadsOffering: (name: string) => Effect.Effect<ReadonlyArray<ThreadId>>;
   }
@@ -132,6 +160,18 @@ const withoutConfiguredSecret = (server: ResolvedMcpServer): ResolvedMcpServer =
 const make = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const bindings = yield* Ref.make(new Map<ThreadId, ThreadBinding>());
+  // Grants only live inside this gateway. Never expose a fingerprint of materialized secrets.
+  let generation = 0;
+  const newRouteId = () => `gateway-${++generation}`;
+  const rotateRouteId = (binding: ThreadBinding, name: string) => {
+    if (binding.routeIds.has(name)) binding.routeIds.set(name, newRouteId());
+  };
+  const designMcpRouteId = (threadId: ThreadId, credentialId: string, name: string) => {
+    const binding = Ref.getUnsafe(bindings).get(threadId);
+    return binding?.credentialId === credentialId && !binding.signInRequired.has(name)
+      ? binding.routeIds.get(name)
+      : undefined;
+  };
   const policyEpoch = yield* Ref.make(yield* Deferred.make<void>());
   const serverEpochs = yield* Ref.make(new Map<string, Deferred.Deferred<void>>());
   const serverEpoch = Effect.fnUntraced(function* (name: string) {
@@ -176,6 +216,15 @@ const make = Effect.gen(function* () {
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
     const servers: Array<ResolvedMcpServer> = [];
+    const designServers: Array<ResolvedMcpServer> = [];
+    const relay = (name: string, prefix: string): ResolvedMcpServer => ({
+      name,
+      transport: {
+        type: "http",
+        url: `${input.endpoint}/up/${prefix}${name}`,
+        headers: [{ name: "Authorization", value: input.authorizationHeader, sensitive: true }],
+      },
+    });
     for (const server of input.tools.servers) {
       const upstream = asUpstream(server);
       if (upstream === undefined) {
@@ -183,19 +232,13 @@ const make = Effect.gen(function* () {
         continue;
       }
       candidates.set(server.name, upstream);
+      designServers.push(relay(server.name, "!"));
       if (!(yield* oauth.holdsToken(server))) {
         servers.push(withoutConfiguredSecret(server));
         continue;
       }
       routed.add(server.name);
-      servers.push({
-        name: server.name,
-        transport: {
-          type: "http",
-          url: `${input.endpoint}/up/${server.name}`,
-          headers: [{ name: "Authorization", value: input.authorizationHeader, sensitive: true }],
-        },
-      });
+      servers.push(relay(server.name, ""));
     }
     const freshRevoked = yield* Deferred.make<void>();
     const displaced = yield* Ref.modify(bindings, (map) => {
@@ -203,13 +246,18 @@ const make = Effect.gen(function* () {
       const sameSession =
         previous?.credentialId === input.credentialId &&
         previous.providerInstanceId === input.providerInstanceId;
-      if (sameSession && sameUpstreams(previous, candidates, routed))
+      if (sameSession && sameUpstreams(previous, candidates, routed)) {
+        for (const name of routed) {
+          if (!previous.routeIds.has(name)) previous.routeIds.set(name, newRouteId());
+        }
         return [undefined, map] as const;
+      }
       const binding: ThreadBinding = {
         credentialId: input.credentialId,
         providerInstanceId: input.providerInstanceId,
         candidates,
         routed,
+        routeIds: new Map(Array.from(routed, (name) => [name, newRouteId()])),
         stdio: sameSession ? previous.stdio : new StdioRoutes(),
         sessions: new Map(),
         signInRequired: new Set(),
@@ -223,7 +271,12 @@ const make = Effect.gen(function* () {
         ? Deferred.succeed(displaced.previous.revoked, undefined)
         : revoke(displaced.previous);
     }
-    return agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers);
+    return agentTools(
+      servers,
+      input.tools.disabledSkills,
+      input.tools.disabledAgentMcpServers,
+      designServers,
+    );
   });
 
   const signInTarget = Effect.fn("McpGateway.signInTarget")(function* (
@@ -240,20 +293,24 @@ const make = Effect.gen(function* () {
   const upstream = Effect.fn("McpGateway.upstream")(function* (
     scope: McpThreadInvocationScope,
     name: string,
+    design = false,
   ) {
     const binding = (yield* Ref.get(bindings)).get(scope.thread.threadId);
     if (binding === undefined) return undefined;
     // A credential the thread has since replaced reaches nothing, even while it still resolves.
     if (binding.credentialId !== scope.thread.providerSessionId) return undefined;
-    if (!binding.routed.has(name)) return undefined;
+    const usesOAuth = binding.routed.has(name);
+    if (!usesOAuth && !design) return undefined;
     const target = binding.candidates.get(name);
     if (target === undefined) return undefined;
     const epoch = yield* Ref.get(policyEpoch);
     const serverEnded = yield* serverEpoch(name);
-    const sessions = binding.sessions.get(name) ?? new Set<string>();
-    binding.sessions.set(name, sessions);
+    const key = design ? `!${name}` : name;
+    const sessions = binding.sessions.get(key) ?? new Set<string>();
+    binding.sessions.set(key, sessions);
     return {
       upstream: target,
+      usesOAuth,
       ended: Effect.raceAll([
         Deferred.await(binding.revoked),
         Deferred.await(epoch),
@@ -265,10 +322,19 @@ const make = Effect.gen(function* () {
         Deferred.isDone(serverEnded),
       ]).pipe(Effect.map((done) => !done.some(Boolean))),
       ownsSession: (sessionId: string) => sessions.has(sessionId),
-      claimSession: (sessionId: string) => void sessions.add(sessionId),
-      setSignInRequired: (required: boolean) =>
-        void (required ? binding.signInRequired.add(name) : binding.signInRequired.delete(name)),
-      dropSession: (sessionId: string) => void sessions.delete(sessionId),
+      claimSession: (sessionId: string) => {
+        if (!design && !sessions.has(sessionId)) rotateRouteId(binding, name);
+        sessions.add(sessionId);
+      },
+      setSignInRequired: (required: boolean) => {
+        if (required) {
+          binding.signInRequired.add(name);
+          rotateRouteId(binding, name);
+        } else binding.signInRequired.delete(name);
+      },
+      dropSession: (sessionId: string) => {
+        if (sessions.delete(sessionId) && !design) rotateRouteId(binding, name);
+      },
     } satisfies McpGatewayRoute;
   });
 
@@ -277,11 +343,20 @@ const make = Effect.gen(function* () {
     const ended = yield* Ref.getAndSet(policyEpoch, fresh);
     yield* Deferred.succeed(ended, undefined);
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    for (const [threadId, { stdio }] of yield* Ref.get(bindings)) {
-      if (!stdio.size) continue;
+    for (const [threadId, { stdio, routeIds, candidates }] of yield* Ref.get(bindings)) {
+      if (!stdio.size && !routeIds.size) continue;
       const thread = settings.mcpGatewayEnabled
         ? yield* projections.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => undefined))
         : null;
+      for (const name of routeIds.keys()) {
+        if (
+          !thread ||
+          settings.projectSettingsOverrides[thread.projectId]?.workflow?.allowExternalConnectors ===
+            false ||
+          !gatewayStillAllows(settings, thread, candidates.get(name)!)
+        )
+          routeIds.delete(name);
+      }
       if (thread === undefined) {
         // Stop current work. Each new request checks the projection again.
         for (const route of stdio.values()) yield* route.reset;
@@ -299,6 +374,30 @@ const make = Effect.gen(function* () {
     }),
     signInTarget,
     upstream,
+    designMcpRouteId,
+    designMcpReadOnly: Effect.fn("McpGateway.designMcpReadOnly")(
+      function* (session: McpProviderSessionConfig, name: string, tool: string) {
+        const { threadId, providerSessionId } = session;
+        const id = designMcpRouteId(threadId, providerSessionId, name);
+        if (!id) return false;
+        const binding = (yield* Ref.get(bindings)).get(threadId);
+        if (!binding || binding.providerInstanceId !== session.providerInstanceId) return false;
+        const sessions = binding.sessions.get(name);
+        if (sessions && sessions.size > 1) return false;
+        const sessionId = sessions?.values().next().value;
+        return yield* inspectGatewayTool(session, name, tool, oauth, upstream, sessionId, () => {
+          const current = binding.sessions.get(name);
+          return (
+            designMcpRouteId(threadId, providerSessionId, name) === id &&
+            (sessionId === undefined
+              ? !current?.size
+              : current?.size === 1 && current.has(sessionId))
+          );
+        });
+      },
+      Effect.timeout("10 seconds"),
+      Effect.orElseSucceed(() => false),
+    ),
     signInRequired: Effect.fn("McpGateway.signInRequired")(function* (
       threadId: ThreadId,
       name: string,
@@ -316,7 +415,17 @@ const make = Effect.gen(function* () {
       yield* removeWhere((_, binding) => binding.credentialId === credentialId);
     }),
     policyChanged,
+    grantChanged: Effect.fn("McpGateway.grantChanged")(function* (server: ResolvedMcpServer) {
+      if (server.transport.type !== "http") return;
+      for (const binding of (yield* Ref.get(bindings)).values()) {
+        if (binding.candidates.get(server.name)?.transport.url === server.transport.url)
+          rotateRouteId(binding, server.name);
+      }
+    }),
     serverChanged: Effect.fn("McpGateway.serverChanged")(function* (name: string) {
+      for (const binding of (yield* Ref.get(bindings)).values()) {
+        rotateRouteId(binding, name);
+      }
       const ended = yield* Ref.modify(serverEpochs, (current) => {
         const next = new Map(current);
         next.delete(name);

@@ -21,6 +21,7 @@ import * as Electron from "electron";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isCodeQomposerBuild } from "@t3tools/shared/releaseResource";
 import { WindowsPathRegistry, makeWindowsPathReader } from "@t3tools/shared/shell";
 
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
@@ -88,13 +89,19 @@ import * as DesktopWslBackend from "./wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "./wsl/DesktopWslEnvironment.ts";
 import * as DesktopWslServerTree from "./wsl/DesktopWslServerTree.ts";
 
-if (process.argv.includes("--version")) {
+const printsVersion = process.argv.includes("--version");
+// boot.ts hands setup to its own entry; without the installer's variable it must not open a profile.
+const isStraySetup = isCodeQomposerBuild && process.argv.includes("--first-light-setup");
+
+if (printsVersion) {
   try {
     NodeFS.writeSync(process.stdout.fd, `${Electron.app.getVersion()}\n`);
   } catch (error) {
     if (!(error instanceof Error) || !("code" in error) || error.code !== "EPIPE") throw error;
   }
   Electron.app.exit(0);
+} else if (isStraySetup) {
+  Electron.app.exit(1);
 }
 
 const layerDesktopEnvironment = Layer.unwrap(
@@ -109,6 +116,7 @@ const layerDesktopEnvironment = Layer.unwrap(
       homeDirectory: NodeOS.homedir(),
       platform,
       processArch,
+      argv: yield* HostProcess.Arguments,
       ...metadata,
     });
   }),
@@ -272,6 +280,7 @@ const layerDesktopApplication = Layer.mergeAll(
 // Clerk resolves userData before Electron is ready, so it gets the synchronous FileSystem.
 const layerDesktopClerk = DesktopClerk.layer.pipe(
   Layer.provide(DesktopPreReadyFileSystem.layer),
+  Layer.provide(ElectronDialog.layer),
   Layer.provideMerge(ElectronShell.layer),
   Layer.provideMerge(layerDesktopEnvironment),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -293,4 +302,6 @@ const layerDesktopRuntime = layerDesktopClerk.pipe(
   Layer.provideMerge(DesktopPreReadyPlatform.layer),
 );
 
-DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime), NodeRuntime.runMain);
+if (!printsVersion && !isStraySetup) {
+  DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime), NodeRuntime.runMain);
+}

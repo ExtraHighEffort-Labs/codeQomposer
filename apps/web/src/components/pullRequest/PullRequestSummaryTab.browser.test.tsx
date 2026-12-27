@@ -3,7 +3,7 @@ import {
   SourceControlProviderKind,
   type ClientSettings,
 } from "@t3tools/contracts";
-import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, type PullRequestDetailView } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -59,7 +59,9 @@ function setup() {
 
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
+import { ReviewFixContext } from "./ReviewFixButton";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
+import { WorkspaceReview } from "./WorkspaceReview";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -223,23 +225,81 @@ it("fixes an overview thread as its opening remark, since it has no line to atta
   // The summary stacks its columns by the width of the detail around it.
   await using screen = await renderUi(
     <div className="cq-pr-detail">
-      <PullRequestSummaryTab
-        scrollerRef={() => {}}
-        environmentId={EnvironmentId.make("environment")}
-        threadRef={null}
-        reference={value}
-        detail={value}
-        observedAt={value.observedAt}
-        activityPending={false}
-        activityError={null}
-        onRefresh={() => {}}
-        onFixFinding={onFixFinding}
-      />
+      <ReviewFixContext value={{ fix: onFixFinding, pending: false }}>
+        <PullRequestSummaryTab
+          scrollerRef={() => {}}
+          environmentId={EnvironmentId.make("environment")}
+          threadRef={null}
+          reference={value}
+          detail={value}
+          observedAt={value.observedAt}
+          activityPending={false}
+          activityError={null}
+          onRefresh={() => {}}
+        />
+      </ReviewFixContext>
     </div>,
   );
 
-  await userEvent.click(screen.getByRole("button", { name: "Fix in a thread" }));
-  expect(onFixFinding).toHaveBeenCalledWith({ kind: "comment", comment: remark });
+  await userEvent.click(screen.getByRole("button", { name: "Fix with agent" }));
+  expect(onFixFinding).toHaveBeenCalledWith(remark, undefined);
+});
+
+it("preserves indented Markdown when replying from the Summary review", async () => {
+  setup();
+  const environmentId = EnvironmentId.make("environment");
+  const review: PullRequestDetailView = {
+    ...detail,
+    capabilities: {
+      ...detail.capabilities,
+      review: { ...detail.capabilities.review, reply: true },
+    },
+    reviewThreads: [
+      {
+        id: "review-1",
+        path: "index.ts",
+        line: 1,
+        side: "right",
+        isResolved: false,
+        isOutdated: false,
+        comments: [
+          {
+            id: "1",
+            author: detail.author,
+            createdAt: detail.createdAt,
+            body: "Example?",
+            url: null,
+          },
+        ],
+      },
+    ],
+  };
+  await using screen = await renderUi(
+    <WorkspaceReview
+      threadRef={{ environmentId, threadId: ThreadId.make("thread") }}
+      detail={review}
+      reference={review}
+      active
+      canWrite
+      checksStale={false}
+      checksSummary={null}
+      activityReady
+      onRefresh={() => {}}
+      onSelect={() => {}}
+    />,
+  );
+  await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  const input = screen.getByRole("textbox", { name: "Review reply" });
+  const post = screen.getByRole("button", { name: "Post reply" });
+  await input.fill("   \n  ");
+  await expect.element(post).toBeDisabled();
+  const body = "    const tag = 'Δ'\n    return tag";
+  await input.fill("\n" + body + "\n");
+  await post.click();
+  expect(state.update).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: expect.objectContaining({ threadId: "review-1", body }),
+  });
 });
 
 it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {

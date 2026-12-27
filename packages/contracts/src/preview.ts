@@ -556,6 +556,14 @@ export const PreviewVersion = Schema.Struct({
   createdAt: IsoDateTime,
   /** Someone's comparison reference; the server never removes it to make room. */
   kept: Schema.optionalKey(Schema.Boolean),
+  /** Absent for a page of the running site. */
+  source: Schema.optionalKey(
+    Schema.Struct({
+      kind: Schema.Literal("design"),
+      snapshotId: PreviewVersionId,
+      number: PositiveInt,
+    }),
+  ),
   /** At most one per device and region; versions saved before extra captures have none. */
   captures: Schema.optionalKey(
     Schema.Array(PreviewVersionVariant).check(
@@ -569,6 +577,8 @@ export type PreviewVersion = typeof PreviewVersion.Type;
 
 export const PreviewVersionListInput = Schema.Struct({
   threadId: ThreadId,
+  /** Lists saved designs too. Without it they are left out: older clients read every version as a site. */
+  includeDesign: Schema.optionalKey(Schema.Boolean),
 });
 export type PreviewVersionListInput = typeof PreviewVersionListInput.Type;
 

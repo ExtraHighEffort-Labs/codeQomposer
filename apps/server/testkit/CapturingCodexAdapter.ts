@@ -25,6 +25,7 @@ export interface CapturedTurn {
   readonly threadId: ThreadId;
   readonly providerThreadId: ProviderThreadId;
   readonly text: string;
+  readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
 }
 
 const driver = ProviderDriverKind.make("codex");
@@ -146,6 +147,38 @@ export const makeCapturingCodexAdapter = (
               },
             ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>);
           });
+        const startTurn = (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
+          Effect.gen(function* () {
+            yield* Ref.update(capturedTurns, (turns) => [
+              ...turns,
+              {
+                threadId: turnInput.threadId,
+                providerThreadId: turnInput.providerThread.id,
+                text: turnInput.message.text,
+                runtimePolicy: turnInput.runtimePolicy,
+              },
+            ]);
+            if (options.holdTurn !== undefined) {
+              // Ends the turn later, as a live provider does; startTurn returns now.
+              // Until then the turn is running, so Stop and steering can target it.
+              yield* PubSub.publish(
+                events,
+                providerTurnUpdate(turnInput, "running", yield* DateTime.now, null),
+              );
+              const providerTurnId = ProviderTurnId.make(
+                `provider-turn:${turnInput.threadId}:${turnInput.runOrdinal}`,
+              );
+              const fiber = yield* Effect.forkDetach(
+                options.holdTurn.pipe(
+                  Effect.andThen(finishTurn(turnInput)),
+                  Effect.ensuring(Effect.sync(() => heldTurns.delete(providerTurnId))),
+                ),
+              );
+              heldTurns.set(providerTurnId, { fiber, turnInput });
+              return;
+            }
+            yield* finishTurn(turnInput);
+          });
         return {
           instanceId,
           driver,
@@ -179,37 +212,9 @@ export const makeCapturingCodexAdapter = (
               } satisfies OrchestrationV2ProviderThread;
             }),
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-          startTurn: (turnInput) =>
-            Effect.gen(function* () {
-              yield* Ref.update(capturedTurns, (turns) => [
-                ...turns,
-                {
-                  threadId: turnInput.threadId,
-                  providerThreadId: turnInput.providerThread.id,
-                  text: turnInput.message.text,
-                },
-              ]);
-              if (options.holdTurn !== undefined) {
-                // Ends the turn later, as a live provider does; startTurn returns now.
-                // Until then the turn is running, so Stop and steering can target it.
-                yield* PubSub.publish(
-                  events,
-                  providerTurnUpdate(turnInput, "running", yield* DateTime.now, null),
-                );
-                const providerTurnId = ProviderTurnId.make(
-                  `provider-turn:${turnInput.threadId}:${turnInput.runOrdinal}`,
-                );
-                const fiber = yield* Effect.forkDetach(
-                  options.holdTurn.pipe(
-                    Effect.andThen(finishTurn(turnInput)),
-                    Effect.ensuring(Effect.sync(() => heldTurns.delete(providerTurnId))),
-                  ),
-                );
-                heldTurns.set(providerTurnId, { fiber, turnInput });
-                return;
-              }
-              yield* finishTurn(turnInput);
-            }),
+          startTurn,
+          // A native resume carries no text.
+          resumeTurn: (turnInput) => startTurn(ProviderAdapter.resumeTurnInput(turnInput)),
           steerTurn: () => Effect.void,
           // A held turn ends as interrupted, as a live provider reports after Stop.
           interruptTurn: ({ providerTurnId }) =>

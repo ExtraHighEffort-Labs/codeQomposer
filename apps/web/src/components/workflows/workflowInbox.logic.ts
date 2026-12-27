@@ -85,12 +85,17 @@ const firstQuestion = (node: WorkflowRunNode): WorkflowQuestion | undefined => {
   return undefined;
 };
 
-/** All runs as rows: one per piece of work, with the first question open in it, if any. */
+/** All runs as rows, keeping the question chosen on the timeline while it is open. */
 export function workflowInboxRunRows(
   nodes: ReadonlyArray<WorkflowRunNode>,
+  selectedQuestion?: string,
 ): ReadonlyArray<WorkflowInboxRow> {
   return nodes.map((node) => {
-    const question = firstQuestion(node);
+    const question =
+      (selectedQuestion === undefined
+        ? undefined
+        : node.questions.find((item) => workflowQuestionKey(item) === selectedQuestion)) ??
+      firstQuestion(node);
     return {
       key: `run:${node.run.runId}`,
       runId: node.run.runId,

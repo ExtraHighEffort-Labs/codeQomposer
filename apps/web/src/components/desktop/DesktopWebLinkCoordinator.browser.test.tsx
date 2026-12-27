@@ -260,12 +260,12 @@ it("starts a webpage's browser thread on the backend of the thread on screen", a
   expect(state.openScratchProject).toHaveBeenCalledExactlyOnceWith("vps", expect.any(String));
 });
 
-it("says an incomplete myharness link cannot open, and never browses to it", async () => {
+it("says an incomplete codeqomposer link cannot open, and never browses to it", async () => {
   setup();
   appAtomRegistry.set(discoverySettled, true);
   const toasts = vi.spyOn(toastManager, "add");
   // Neither a conversation, with or without its server, nor a new thread.
-  await using _coordinator = await mount("myharness://threads/a/b/c");
+  await using _coordinator = await mount("codeqomposer://threads/a/b/c");
   await vi.waitFor(() =>
     expect(toasts).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -288,7 +288,7 @@ it("never resolves a link without its server part before discovery, even on one 
   setup();
   // Delivered at launch: this PC has listed the conversation, a second server has not answered.
   state.shells = [{ id: "thread-7", environmentId: "local" }];
-  await using _coordinator = await mount("myharness://threads/thread-7?prompt=Ship%20it");
+  await using _coordinator = await mount("codeqomposer://threads/thread-7?prompt=Ship%20it");
   // Its page waits for discovery and keeps the prompt; nothing opens the early match.
   await vi.waitFor(() =>
     expect(state.navigate).toHaveBeenCalledExactlyOnceWith({
@@ -306,7 +306,7 @@ it("hands a link two servers match to its page instead of calling it incomplete"
     { id: "thread-7", environmentId: "studio" },
   ];
   const toasts = vi.spyOn(toastManager, "add");
-  await using _coordinator = await mount("myharness://threads/thread-7?prompt=Ship%20it");
+  await using _coordinator = await mount("codeqomposer://threads/thread-7?prompt=Ship%20it");
   await vi.waitFor(() =>
     expect(state.navigate).toHaveBeenCalledExactlyOnceWith({
       href: "/link/thread-7?prompt=Ship%20it",
@@ -316,14 +316,14 @@ it("hands a link two servers match to its page instead of calling it incomplete"
   toasts.mockRestore();
 });
 
-it("explains a myharness link too broken to read instead of dropping it", async () => {
+it("explains a codeqomposer link too broken to read instead of dropping it", async () => {
   setup();
   appAtomRegistry.set(discoverySettled, true);
   const toasts = vi.spyOn(toastManager, "add");
   // A host the URL parser rejects, then a thread id that cannot be decoded.
   await using _coordinator = await mount(
-    "myharness://threads with space/thread-7",
-    "myharness://threads/%E0%A4",
+    "codeqomposer://threads with space/thread-7",
+    "codeqomposer://threads/%E0%A4",
   );
   await vi.waitFor(() =>
     expect(
@@ -341,7 +341,7 @@ it("opens a conversation link while this machine's server is offline, holding we
   state.primaryPhase = "reconnecting";
   await using _coordinator = await mount(
     "https://example.com/docs",
-    "myharness://threads/environment-elsewhere/thread-9",
+    "codeqomposer://threads/environment-elsewhere/thread-9",
   );
   // The conversation link resolves against its own server; the route explains if it is away.
   await vi.waitFor(() =>

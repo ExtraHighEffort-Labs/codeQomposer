@@ -33,6 +33,10 @@ const LABELS = {
   image: msg({ context: "Kind of element on a web page" })`Image`,
 } satisfies Record<PreviewFeedbackHints["elements"][number]["kind"], unknown>;
 
+export function feedbackKindLabel(kind: keyof typeof LABELS, m: MessageResolver): string {
+  return m(LABELS[kind]);
+}
+
 // Failures are expected (closed tab, no grant) and only mean no hints; nothing is logged.
 const SILENT = { warn: () => undefined, error: () => undefined };
 
@@ -48,7 +52,12 @@ function toFeedbackHints(hints: PreviewFeedbackHints, m: MessageResolver): Feedb
       const styles: Record<string, string> = {};
       for (const [key, value] of Object.entries(element.styles))
         if (typeof value === "string") styles[key] = value;
-      return { tag: element.tag, label: m(LABELS[element.kind]), rect: element.rect, styles };
+      return {
+        tag: element.tag,
+        label: feedbackKindLabel(element.kind, m),
+        rect: element.rect,
+        styles,
+      };
     }),
     fields: hints.fields,
   };

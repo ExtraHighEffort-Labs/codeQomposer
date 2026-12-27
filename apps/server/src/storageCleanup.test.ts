@@ -23,6 +23,7 @@ import * as Sqlite from "./persistence/Sqlite.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
+  type GitCommandError,
   type WorktreeKeepWhen,
   type StorageCleanupSettings,
   type TerminalSummary,
@@ -40,6 +41,7 @@ import * as Settings from "./serverSettings.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
+import * as DesignFixtures from "../testkit/DesignFixtures.ts";
 import * as PreviewVersions from "./preview/PreviewVersions.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -580,6 +582,7 @@ const cleanupFixture = (
       Effect.provideService(TerminalManager.TerminalManager, {
         listMetadata: Effect.sync(() => terminals),
       } as unknown as TerminalManager.TerminalManager["Service"]),
+      Effect.provide(DesignFixtures.layerUnused),
       Effect.provideService(PreviewVersions.PreviewVersions, {
         sweep: Effect.succeed(PREVIEW_VERSION_USAGE),
       } as unknown as PreviewVersions.PreviewVersions["Service"]),
@@ -1637,9 +1640,53 @@ it.live.each([
   ),
 );
 
+const COMMIT_ON_NO_BRANCH = [
+  ["checkout", "--detach"],
+  ["commit", "--allow-empty", "-m", "late"],
+];
+const COMMIT_AND_RETURN = [...COMMIT_ON_NO_BRANCH, ["checkout", "-"]];
+
+/** `at` runs `late` before the removal's first Git read of that name, after every inspection. */
+const lateGitFixture = Effect.fnUntraced(function* (where: "worktree" | "nested submodule") {
+  const driver = yield* GitVcsDriver.GitVcsDriver;
+  let removing = false;
+  let late: { operation: string; run: () => Effect.Effect<unknown, GitCommandError> } | null = null;
+  const inject = Effect.provideService(GitVcsDriver.GitVcsDriver, {
+    ...driver,
+    execute: (input) =>
+      Effect.suspend(() => {
+        if (input.operation === "StorageCleanup.cleanupGit") removing = true;
+        if (!removing || late?.operation !== input.operation) return driver.execute(input);
+        const { run } = late;
+        late = null;
+        return Effect.andThen(run(), driver.execute(input));
+      }),
+  });
+  const at = (operation: string, run: () => Effect.Effect<unknown, GitCommandError>) => {
+    late = { operation, run };
+  };
+  if (where === "worktree") {
+    const fixture = yield* cleanupFixture().pipe(inject);
+    return { fixture, target: fixture.worktree, at };
+  }
+  const fixture = yield* submoduleCleanupFixture().pipe(inject);
+  return { fixture, target: fixture.child, at };
+});
+
+const disableHeadLog = Effect.fnUntraced(function* ({
+  fs,
+  repo,
+  worktree,
+  command,
+}: Effect.Success<ReturnType<typeof cleanupFixture>>) {
+  yield* command(repo, ["config", "core.logAllRefUpdates", "false"]);
+  const log = yield* command(worktree, ["rev-parse", "--git-path", "logs/HEAD"]);
+  yield* fs.remove(log.stdout.trim());
+});
+
 const mergedTaskFolderWithNestedCheckout = (
   unregisteredGitlinkFiles: boolean,
-  withTeardown?: "gitlink" | "ignored checkout",
+  withTeardown?: "gitlink" | "ignored checkout" | "late commit",
   deleteWhileEdited = false,
 ) =>
   runCleanupTest(
@@ -1693,7 +1740,7 @@ const { statSync, unlinkSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { T3_WORKTREE_PROJECT_PATH: project, T3_WORKTREE_BRANCH: branch } = process.env;
 const nested = join(project, "nested");
-const [operation, requiredFile] = process.argv.slice(2);
+const [operation, requiredFile, force] = process.argv.slice(2);
 if (operation === "create") {
   execFileSync("git", ["worktree", "add", "-b", branch, project, "main"]);
   execFileSync("git", ["-C", "nested", "worktree", "add", "-b", branch, nested, "main"]);
@@ -1701,6 +1748,7 @@ if (operation === "create") {
 } else {
   statSync(join(nested, requiredFile));
   unlinkSync("task-cache");
+  if (force) execFileSync("git", ["-C", "nested", "worktree", "remove", force, nested]);
 }`,
         );
         yield* fs.writeFileString(
@@ -1708,7 +1756,7 @@ if (operation === "create") {
           JSON.stringify({
             worktreeLayout: {
               create: "node layout.cjs create",
-              remove: `node layout.cjs remove ${ignoredNestedCheckout ? "task-cache" : "tracked.txt"}`,
+              remove: `node layout.cjs remove ${ignoredNestedCheckout ? "task-cache" : "tracked.txt"}${withTeardown === "late commit" ? " --force" : ""}`,
             },
           }),
         );
@@ -1787,6 +1835,40 @@ if (operation === "create") {
         }),
       ]);
 
+      if (withTeardown === "late commit") {
+        const nested = taskFolder.repositories[0]!.worktreePath;
+        let inspections = 0;
+        setTaskFolders({
+          ...taskFolders,
+          remove: (input) =>
+            taskFolders.remove({
+              ...input,
+              inspect: (checkout, phase) =>
+                input.inspect!(checkout, phase).pipe(
+                  // Every checkout is inspected before the wait for the command and after it, this one last.
+                  Effect.tap(() =>
+                    phase === "teardown" &&
+                    checkout.worktreePath === projectCheckout &&
+                    ++inspections === 2
+                      ? Effect.forEach(COMMIT_AND_RETURN, (args) => command(nested, args)).pipe(
+                          Effect.orDie,
+                        )
+                      : Effect.void,
+                  ),
+                ),
+            }),
+        });
+        const { entries } = yield* service.runNow;
+        expect(inspections).toBe(2);
+        expect(Object.fromEntries(entries.map(({ path, reason }) => [path, reason]))).toEqual({
+          [nested]: "HEAD moved and came back since check",
+          [projectCheckout]: "Another checkout in this folder changed since check",
+        });
+        expect((yield* command(nested, ["log", "-g", "--format=%s"])).stdout).toContain("late");
+        expect(yield* fs.exists(`${repo}/task-cache`)).toBe(true);
+        return;
+      }
+
       const report = yield* service.runNow;
 
       if (withTeardown) expect(yield* fs.exists(`${repo}/task-cache`)).toBe(false);
@@ -1817,6 +1899,10 @@ it.live(
 it.live.each(["gitlink", "ignored checkout"] as const)(
   "runs the approved layout teardown before removing a merged nested checkout (%s)",
   (layout) => mergedTaskFolderWithNestedCheckout(false, layout),
+);
+
+it.live("keeps every checkout when one changes right before the layout teardown", () =>
+  mergedTaskFolderWithNestedCheckout(false, "late commit"),
 );
 
 it.live("finishes deleting a task folder after edits in the outer checkout are reverted", () =>
@@ -1983,6 +2069,183 @@ it.live("keeps nested submodule files protected by the current keep rule", () =>
           ? yield* fs.readFileString(`${child}/notes.txt`)
           : null,
       }).toEqual({ outcome: "kept", contents: "notes after deinit\n" });
+    }),
+  ),
+);
+
+it.live.each([
+  {
+    change: "a commit",
+    where: "worktree",
+    git: COMMIT_ON_NO_BRANCH,
+    reason: "Commit changed since check",
+  },
+  {
+    change: "a commit on no branch, then back",
+    where: "worktree",
+    git: COMMIT_AND_RETURN,
+    reason: "HEAD moved and came back since check",
+  },
+  {
+    change: "a commit Git did not log, then back",
+    where: "worktree",
+    git: [...COMMIT_ON_NO_BRANCH, ["checkout", "feature"]],
+    reason: "HEAD moved and came back since check",
+    logged: false,
+  },
+  {
+    change: "a new branch",
+    where: "worktree",
+    git: [["switch", "-c", "late"]],
+    reason: "Branch changed since check",
+  },
+  {
+    change: "a worktree lock",
+    where: "worktree",
+    git: [["worktree", "lock", "."]],
+    reason: "Worktree is locked",
+  },
+  {
+    change: "a commit on no branch, then back",
+    where: "nested submodule",
+    git: COMMIT_AND_RETURN,
+    reason: "Submodule has commits not on a remote-tracking ref",
+  },
+  {
+    change: "a new branch",
+    where: "nested submodule",
+    git: [["switch", "-c", "late"]],
+    reason: "Submodule changed since check",
+  },
+] as const)("keeps a $where after $change right before removal", ({ where, git, reason, ...row }) =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { fixture, target, at } = yield* lateGitFixture(where);
+      const { service, worktree, command } = fixture;
+      if ("logged" in row) yield* disableHeadLog(fixture);
+      at("StorageCleanup.worktreeAdminDir", () =>
+        Effect.forEach(git, (args) => command(target, [...args])),
+      );
+
+      const report = yield* service.runNow;
+
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "kept",
+        reason,
+      });
+      // Git works in the kept checkout again.
+      yield* command(target, ["commit", "--allow-empty", "-m", "after"]);
+    }),
+  ),
+);
+
+it.live.each(["worktree", "nested submodule"] as const)(
+  "stops Git from writing in the %s once its last check has started",
+  (where) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { fixture, target, at } = yield* lateGitFixture(where);
+        const { service, worktree, command } = fixture;
+        yield* disableHeadLog(fixture);
+        yield* command(target, ["branch", "late"]);
+        let written: ReadonlyArray<boolean> = [];
+        at("StorageCleanup.localChanges", () =>
+          Effect.forEach(
+            [
+              ["commit", "--allow-empty", "-m", "late"],
+              ["symbolic-ref", "HEAD", "refs/heads/late"],
+            ],
+            (args) => Effect.isSuccess(command(target, args)),
+          ).pipe(Effect.tap((results) => Effect.sync(() => (written = results)))),
+        );
+
+        const report = yield* service.runNow;
+
+        expect(written).toEqual([false, false]);
+        expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+          outcome: "removed",
+        });
+      }),
+    ),
+);
+
+it.live("leaves no Git lock behind and clears only those of a stopped server", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const disk = yield* FileSystem.FileSystem;
+      let fullDiskLock: string | null = null;
+      const { service, fs, path, worktree, child, command } = yield* submoduleCleanupFixture().pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...disk,
+          writeFileString: (file, data, options) =>
+            file === fullDiskLock && data !== ""
+              ? Effect.andThen(
+                  disk.writeFileString(file, "", options),
+                  Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "Unknown",
+                      module: "FileSystem",
+                      method: "writeFileString",
+                      description: "ENOSPC",
+                      pathOrDescriptor: file,
+                    }),
+                  ),
+                )
+              : disk.writeFileString(file, data, options),
+        }),
+      );
+      const owner = `codeqomposer-cleanup ${yield* HostProcess.Platform} ${yield* HostProcess.Hostname}`;
+      const locks = yield* Effect.forEach([worktree, child], (cwd) =>
+        command(cwd, ["rev-parse", "--absolute-git-dir"]).pipe(
+          Effect.map(({ stdout }) =>
+            ["index.lock", "HEAD.lock"].map((name) => path.join(stdout.trim(), name)),
+          ),
+        ),
+      ).pipe(Effect.map((entries) => entries.flat()));
+      const stopped = `${owner} 999999999\n`;
+      for (const lock of locks) yield* fs.writeFileString(lock, stopped);
+      const others = [
+        "",
+        `${owner} ${process.pid}\n`,
+        `${owner} 999999999`,
+        `codeqomposer-cleanup elsewhere 999999999\n`,
+      ];
+      for (const [index, lock] of locks.entries()) {
+        yield* fs.writeFileString(lock, others[index]!);
+        const entry = (yield* service.runNow).entries.find(({ path }) => path === worktree);
+        expect(entry?.outcome).not.toBe("removed");
+        expect(entry?.reason).toContain(lock);
+        expect(yield* fs.readFileString(lock)).toBe(others[index]);
+        yield* fs.writeFileString(lock, stopped);
+      }
+
+      // A worktree in use again never reaches the last check, and Git must work in it.
+      for (const lock of locks) yield* fs.writeFileString(lock, stopped);
+      yield* fs.writeFileString(`${worktree}/tracked.txt`, "resumed\n");
+      const resumed = (yield* service.runNow).entries.find(({ path }) => path === worktree);
+      expect(resumed).toMatchObject({
+        outcome: "kept",
+        reason: "Has uncommitted changes (1 file)",
+      });
+      yield* command(worktree, ["commit", "-am", "resumed"]);
+
+      for (const lock of locks) {
+        fullDiskLock = lock;
+        const entry = (yield* service.runNow).entries.find(({ path }) => path === worktree);
+        expect(entry).toMatchObject({
+          outcome: "kept",
+          reason: expect.stringContaining("ENOSPC"),
+        });
+        expect(yield* fs.exists(lock)).toBe(false);
+      }
+      fullDiskLock = null;
+
+      for (const lock of locks) yield* fs.writeFileString(lock, stopped);
+      const report = yield* service.runNow;
+
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
     }),
   ),
 );
@@ -4326,6 +4589,7 @@ describe("worktree limit", () => {
           const raced = yield* result("raced", 7.5);
           yield* command(raced.web, ["checkout", "--detach"]);
           racing = raced.web;
+          const late = yield* result("late", 7.25);
           const unpushed = yield* result("unpushed", 7);
           yield* command(unpushed.web, ["commit", "--allow-empty", "-m", "result"]);
           const noted = yield* result("noted", 6);
@@ -4348,9 +4612,26 @@ describe("worktree limit", () => {
                   () => plainFolders.find(target),
                 ),
               ),
+            // An outside Git client commits after the last inspection, right before the removal.
+            remove: (input) =>
+              taskFolders.remove({
+                ...input,
+                inspect: (checkout, phase) =>
+                  input.inspect!(checkout, phase).pipe(
+                    Effect.tap(() =>
+                      checkout.worktreePath === late.web
+                        ? command(late.web, ["commit", "--allow-empty", "-m", "late"]).pipe(
+                            Effect.orDie,
+                          )
+                        : Effect.void,
+                    ),
+                  ),
+              }),
           });
           fixture.setThreads(
-            [plain, untracked, edited, raced, unpushed, noted, newest].map((entry) => entry.thread),
+            [plain, untracked, edited, raced, late, unpushed, noted, newest].map(
+              (entry) => entry.thread,
+            ),
           );
 
           const report = yield* fixture.service.runNow;
@@ -4369,6 +4650,7 @@ describe("worktree limit", () => {
               ? "Not merged"
               : "Not counted toward the worktree limit",
             [raced.web]: "Commit changed since check",
+            [late.web]: "Commit changed since check",
             [unpushed.web]: "Has commits that are not on another branch or remote",
             [noted.root]: "Has files that exist only in this folder",
             [newest.project]: worktreeOnMerge

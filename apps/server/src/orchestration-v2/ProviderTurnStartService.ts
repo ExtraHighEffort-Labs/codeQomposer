@@ -9,6 +9,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
+  hasKnowledgeMapping,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
@@ -117,6 +118,11 @@ import {
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
+import * as DesignPromptComposer from "../design/DesignPromptComposer.ts";
+import { knowledgeTurnContext } from "../knowledge/KnowledgePrompt.ts";
+import { KnowledgeVaultService } from "../knowledge/KnowledgeVaultService.ts";
+import { prepareTicketPrompt } from "../tickets/TicketPrompt.ts";
+import { TicketStore } from "../workflows/TicketStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
@@ -321,6 +327,7 @@ const isProviderAdapterOpenSessionError = Schema.is(
 const PROMPT_REFUSAL_TAGS = [
   "ClaudeBackgroundWorkBlocksQueryReplacementError",
   "ClaudeAppendSystemPromptFileError",
+  "ClaudeReadOnlyLaunchArgumentsError",
   "ClaudeAppendSystemPromptMissingValueError",
   "ClaudeSettingsLaunchArgError",
   "ClaudeMcpRegistrationTimeoutError",
@@ -477,6 +484,7 @@ export const layer: Layer.Layer<
   | Path.Path
   | ServerConfig.ServerConfig
   | ServerSettings.ServerSettingsService
+  | DesignPromptComposer.DesignPromptComposer
   | GitWorkflowService.GitWorkflowService
   | ProjectService.ProjectService
   | ProjectStore.ProjectStoreV2
@@ -502,6 +510,9 @@ export const layer: Layer.Layer<
     const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const path = yield* Path.Path;
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const designPrompt = yield* DesignPromptComposer.DesignPromptComposer;
+    const knowledge = yield* Effect.serviceOption(KnowledgeVaultService);
+    const ticketStore = yield* Effect.serviceOption(TicketStore);
     const illustrations = yield* Effect.serviceOption(ProjectIllustrations.ProjectIllustrations);
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     // Optional so the orchestration core keeps running without the provider registry in tests.
@@ -1028,7 +1039,11 @@ export const layer: Layer.Layer<
         return;
       }
       const resolvePolicy = runtimePolicy
-        .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
+        .resolve({
+          thread: projection.thread,
+          modelSelection: run.modelSelection,
+          design: run.design,
+        })
         .pipe(Effect.result);
       // A project can gain folders while queued. Check the actual grants before any startup
       // writes and use that same policy so a removed folder stays revoked.
@@ -1566,10 +1581,14 @@ export const layer: Layer.Layer<
       const resolvedPolicy = sharedPolicy ?? (yield* resolvePolicy);
       if (resolvedPolicy._tag === "Failure") {
         const error = resolvedPolicy.failure;
-        if (error._tag !== "RuntimePolicyAboveCeilingError") return yield* error;
+        if (error._tag === "RuntimePolicyResolveError") return yield* error;
         yield* settleStartFailure({
-          signal: "runtime-mode-above-ceiling",
-          title: "Thread mode is above the policy limit",
+          ...(error._tag === "RuntimePolicyAboveCeilingError"
+            ? {
+                signal: "runtime-mode-above-ceiling",
+                title: "Thread mode is above the policy limit",
+              }
+            : { signal: "design-unsupported", title: "Design isn't available here" }),
           error,
           message: error.message,
         });
@@ -1668,9 +1687,33 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      let ticketContext = "";
+      if (
+        Option.isSome(ticketStore) &&
+        !isSlashCommandMessage(providerMessage) &&
+        !slashCommandMessageIds.has(run.userMessageId)
+      ) {
+        const result = yield* prepareTicketPrompt(ticketStore.value, {
+          thread: projection.thread,
+          run,
+          message: providerMessage,
+        }).pipe(Effect.result);
+        if (result._tag === "Failure") {
+          yield* settleStartFailure({
+            signal: "ticket-start-failure",
+            title: "Couldn't prepare Swarm",
+            error: result.failure,
+            message: result.failure.message,
+          });
+          return;
+        }
+        ticketContext = result.success;
+      }
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
+          ticketLead:
+            ticketContext !== "" && projection.thread.lineage.relationshipToParent !== "subagent",
           initialTurnAllowsPromptSuggestions: canSuggestPrompt({
             appThread: projection.thread,
             message,
@@ -2073,7 +2116,92 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
-      const turnContext = [
+      const designContext = yield* (
+        run.design === undefined || compactionMessageIds().has(run.userMessageId)
+          ? Effect.succeed("")
+          : designPrompt.forRun({ threadId: projection.thread.id, design: run.design })
+      ).pipe(Effect.result);
+      if (designContext._tag === "Failure") {
+        yield* settleStartFailure({
+          signal: "design-context-failure",
+          title: "Couldn't prepare the design",
+          error: designContext.failure,
+          message: designContext.failure.message,
+        });
+        return;
+      }
+      const previousRun = projection.runs.findLast(
+        ({ ordinal, startedAt }) => ordinal < run.ordinal && startedAt !== null,
+      );
+      const selection = providerMessage.context?.knowledge;
+      const firstInSession =
+        opensThread ||
+        run.freshContext === true ||
+        firstDestination == null ||
+        firstDestination === run.ordinal;
+      let knowledgeContext = "";
+      if (
+        Option.isSome(knowledge) &&
+        (firstInSession ||
+          selection ||
+          providerMessage.context?.tickets ||
+          (run.design?.mode === "design" && previousRun?.design?.mode !== "design")) &&
+        !providerMessage.context?.guest &&
+        !slashCommand &&
+        !goalCommand &&
+        !compactionMessageIds().has(run.userMessageId)
+      ) {
+        const { projectId } = projection.thread;
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (settings && hasKnowledgeMapping(settings, projectId)) {
+          const lookup = yield* knowledge.value
+            .lookup({
+              projectId,
+              query: providerMessage.text.slice(0, 4096),
+              ...(selection ? { selection } : {}),
+            })
+            .pipe(Effect.result);
+          if (lookup._tag === "Failure") {
+            yield* settleStartFailure({
+              signal: "knowledge-context-failure",
+              title: "Couldn't load the project's Knowledge Vault",
+              error: lookup.failure,
+              message: lookup.failure.message,
+            });
+            return;
+          }
+          knowledgeContext = knowledgeTurnContext(lookup.success, selection);
+        }
+      }
+      const designEnded =
+        run.design === undefined &&
+        previousRun?.design?.mode === "design" &&
+        !compactionMessageIds().has(run.userMessageId);
+      // A continuation resumes a conversation that may already hold the design. A fresh native
+      // session does not, so it gets the design again.
+      const nativeThreadsWithDesign = new Set<string>();
+      for (
+        let source: OrchestrationV2Run | undefined = run.design === undefined ? undefined : run;
+        source !== undefined;
+      ) {
+        const { id, ordinal, userMessageId } = source;
+        if (!compactionMessageIds().has(userMessageId)) {
+          for (const { id: attemptId, runId, nativeThreadId } of projection.attempts) {
+            if (runId === id && nativeThreadId !== undefined && deliveredAttemptIds.has(attemptId))
+              nativeThreadsWithDesign.add(nativeThreadId);
+          }
+        }
+        const continuedId: RunId | undefined =
+          source.manualContinuationOfRunId ??
+          source.restartContinuationOfRunId ??
+          source.usageLimitContinuationOfRunId;
+        source = projection.runs.find(
+          (candidate) => candidate.id === continuedId && candidate.ordinal < ordinal,
+        );
+      }
+      const baseTurnContext = [
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE
@@ -2086,9 +2214,19 @@ export const layer: Layer.Layer<
           ? ""
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
         scheduledContext,
-      ]
-        .filter((part) => part !== "")
-        .join("\n\n");
+        knowledgeContext,
+        ticketContext,
+        designEnded ? DesignPromptComposer.DESIGN_ENDED_TEXT : "",
+      ];
+      const turnContextFor = ({ nativeThreadRef }: OrchestrationV2ProviderThread) =>
+        [
+          ...baseTurnContext,
+          nativeThreadRef?.nativeId != null && nativeThreadsWithDesign.has(nativeThreadRef.nativeId)
+            ? ""
+            : designContext.success,
+        ]
+          .filter((part) => part !== "")
+          .join("\n\n");
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );
@@ -2230,6 +2368,7 @@ export const layer: Layer.Layer<
           ...loadedProviderThread,
           contextUsage: handoffUsage,
         };
+        const turnContext = turnContextFor(loadedProviderThread);
         const missedRuns = projection.runs.filter(
           (source) =>
             source.ordinal < run.ordinal &&
@@ -3119,7 +3258,7 @@ export const layer: Layer.Layer<
         retryHandoff.handoffs.length > 0 ||
         pendingAttachments(retryHandoff).length > 0 ||
         sideChatHandoffForThread(loadedProviderThread) !== undefined ||
-        turnContext !== "" ||
+        turnContextFor(loadedProviderThread) !== "" ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
@@ -3171,10 +3310,13 @@ export const layer: Layer.Layer<
           : { nativeThreadId: runningProviderThread.nativeThreadRef.nativeId }),
         status: "running",
         startedAt: now,
-        startedModes: {
-          runtimeMode: projection.thread.runtimeMode,
-          interactionMode: projection.thread.interactionMode,
-        },
+        startedModes:
+          run.design?.mode === "design"
+            ? { runtimeMode: "approval-required", interactionMode: "default" }
+            : {
+                runtimeMode: projection.thread.runtimeMode,
+                interactionMode: projection.thread.interactionMode,
+              },
       };
       const runningRootNode: OrchestrationV2ExecutionNode = {
         ...rootNode,
@@ -3369,6 +3511,7 @@ export const layer: Layer.Layer<
         !projection.thread.linkOrigin &&
         !projection.thread.lineage.sideChat &&
         projection.thread.interactionMode === "default" &&
+        run.design?.mode !== "design" &&
         message !== undefined &&
         ClientModeChanges.isPersonsOwnTurn({ run, attempt, message }) &&
         Option.isSome(illustrations)
@@ -3441,7 +3584,12 @@ export const layer: Layer.Layer<
             ),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, turnContext, illustrationNote]
+          const context = [
+            delivery.context,
+            sideChatContext,
+            turnContextFor(targetThread),
+            illustrationNote,
+          ]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

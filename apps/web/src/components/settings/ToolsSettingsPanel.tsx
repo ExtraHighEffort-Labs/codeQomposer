@@ -21,7 +21,7 @@ import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { readThreadShell } from "../../state/entities";
@@ -814,8 +814,12 @@ function McpGatewayServerRow({
   }, [signInNext, offersSignIn, canManage, begin, onSignInNextHandled]);
 
   const note = mcpServerNote(server, config);
+  const signInHintId = useId();
+  const gatewayOff = note?.kind === "gateway-off";
   const noteBadge =
-    note === null ? null : <McpServerNoteBadge note={note} project={projectId !== undefined} />;
+    note === null || gatewayOff ? null : (
+      <McpServerNoteBadge note={note} project={projectId !== undefined} />
+    );
   const turnedOff = server.unavailable === "turned-off";
 
   const signInControl =
@@ -835,6 +839,7 @@ function McpGatewayServerRow({
         variant={offersSignIn ? "default" : "outline"}
         size="sm"
         disabled={!offersSignIn}
+        aria-describedby={gatewayOff ? signInHintId : undefined}
         aria-label={gt`Sign in to ${{ server: server.name }}`}
         onClick={() => void begin()}
       >
@@ -946,7 +951,7 @@ function McpGatewayServerRow({
         <div
           className={cn(
             "col-start-1 row-start-2 min-w-0 @min-[42rem]/tools-table:col-start-2 @min-[42rem]/tools-table:row-start-1",
-            note === null && "@min-[42rem]/tools-table:col-span-2",
+            noteBadge === null && "@min-[42rem]/tools-table:col-span-2",
           )}
         >
           <ServerAddressText summary={server.summary} />
@@ -968,6 +973,25 @@ function McpGatewayServerRow({
           <div className="col-start-2 row-span-2 row-start-1 flex items-center justify-end @min-[42rem]/tools-table:col-start-4 @min-[42rem]/tools-table:row-span-1">
             {actions}
           </div>
+        ) : null}
+        {gatewayOff && canManage ? (
+          <p
+            id={signInHintId}
+            className="col-span-full min-w-0 text-xs leading-5 text-muted-foreground"
+          >
+            <T>
+              To sign in, turn on the MCP gateway in{" "}
+              <Link
+                to="/settings/labs"
+                search={{ machine: environmentId }}
+                hash="mcp-gateway-beta"
+                className="text-foreground underline underline-offset-2"
+              >
+                Settings → Advanced → Labs
+              </Link>
+              .
+            </T>
+          </p>
         ) : null}
       </div>
       {dialog}

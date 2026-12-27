@@ -1,6 +1,14 @@
 import type { RightPanelSurface } from "../../rightPanelStore";
 
-export type WorkspaceTool = "preview" | "files" | "terminal" | "diff";
+export type WorkspaceTool =
+  | "design"
+  | "knowledge"
+  | "tickets"
+  | "spec"
+  | "preview"
+  | "files"
+  | "terminal"
+  | "diff";
 
 export function toolFor(surface: RightPanelSurface | undefined): WorkspaceTool | null {
   switch (surface?.kind) {
@@ -10,6 +18,10 @@ export function toolFor(surface: RightPanelSurface | undefined): WorkspaceTool |
     case "snapshot":
     case "preview":
       return "preview";
+    case "design":
+    case "knowledge":
+    case "tickets":
+    case "spec":
     case "terminal":
     case "diff":
       return surface.kind;

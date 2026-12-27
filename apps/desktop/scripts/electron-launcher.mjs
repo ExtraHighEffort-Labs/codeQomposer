@@ -24,8 +24,8 @@ const LAUNCHER_VERSION = 23;
 const macIconPngPath = NodePath.join(
   repoRoot,
   "assets",
-  "myharness",
-  "myharness-universal-1024.png",
+  "codeqomposer",
+  "codeqomposer-universal-1024.png",
 );
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher script has no Effect runtime.
 const hostPlatform = NodeOS.platform();

@@ -28,10 +28,10 @@ it("clones the server's release tag, peeling annotated tags to their commit", ()
     pickSourceRef(`${PROD}\n1111111\trefs/tags/v0.1.1\n2222222\trefs/tags/v0.1.1^{}\n`, "0.1.1"),
     { ref: "v0.1.1", commit: "2222222" },
   );
-  assert.deepEqual(
-    pickSourceRef(`${PROD}\n3333333\trefs/tags/v0.0.1-myharness-a\n`, "0.0.1-myharness-a"),
-    { ref: "v0.0.1-myharness-a", commit: "3333333" },
-  );
+  assert.deepEqual(pickSourceRef(`${PROD}\n3333333\trefs/tags/v0.1.0\n`, "0.1.0"), {
+    ref: "v0.1.0",
+    commit: "3333333",
+  });
 });
 
 it("falls back to prod when the server's version has no tag", () => {

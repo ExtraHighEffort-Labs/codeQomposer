@@ -26,6 +26,7 @@ export interface EditorDescriptor {
   readonly choices: ReadonlyArray<EditorChoice>;
   readonly currentBooleanValue?: boolean | undefined;
   readonly description?: string | undefined;
+  readonly group?: string | undefined;
 }
 
 export interface CustomModelDraft {
@@ -196,6 +197,7 @@ function descriptorToEditor(descriptor: ProviderOptionDescriptor): EditorDescrip
     id: descriptor.id,
     label: descriptor.label,
     ...(descriptor.description !== undefined ? { description: descriptor.description } : {}),
+    ...(descriptor.group !== undefined ? { group: descriptor.group } : {}),
     ...(descriptor.type === "boolean" && descriptor.currentValue !== undefined
       ? { currentBooleanValue: descriptor.currentValue }
       : {}),
@@ -373,6 +375,7 @@ export function definitionFromDraft(draft: CustomModelDraft): CustomModelDefinit
         label,
         type: "boolean",
         ...(descriptor.description !== undefined ? { description: descriptor.description } : {}),
+        ...(descriptor.group !== undefined ? { group: descriptor.group } : {}),
         ...(descriptor.currentBooleanValue !== undefined
           ? { currentValue: descriptor.currentBooleanValue }
           : {}),
@@ -390,6 +393,7 @@ export function definitionFromDraft(draft: CustomModelDraft): CustomModelDefinit
       label,
       type: "select",
       ...(descriptor.description !== undefined ? { description: descriptor.description } : {}),
+      ...(descriptor.group !== undefined ? { group: descriptor.group } : {}),
       options,
       ...(currentValue ? { currentValue } : {}),
     };

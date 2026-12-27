@@ -5,12 +5,9 @@ import type {
   ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import { isMyHarnessVersion } from "@t3tools/shared/releaseResource";
-import {
-  compareSemverVersions,
-  myHarnessOrderingVersion,
-  parseSemver,
-} from "@t3tools/shared/semver";
+import { isCodeQomposerServer } from "@t3tools/client-runtime/environment";
+import { isCodeQomposerBuild, upstreamComparableVersion } from "@t3tools/shared/releaseResource";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-react";
 
@@ -55,6 +52,10 @@ export function resolveVersionMismatch(
   serverVersion: string | null | undefined,
   clientVersion: string = APP_VERSION,
   resolve: MessageResolver = mSource,
+  {
+    serverBranded = false,
+    clientBranded = isCodeQomposerBuild,
+  }: { readonly serverBranded?: boolean; readonly clientBranded?: boolean } = {},
 ): VersionMismatch | null {
   const normalizedClientVersion = normalizeVersion(clientVersion);
   const normalizedServerVersion = normalizeVersion(serverVersion);
@@ -62,14 +63,22 @@ export function resolveVersionMismatch(
     return null;
   }
 
-  // A codeQomposer release keeps the preview line's 0.1.11 core here, and up to 26 releases share one
-  // core, so two codeQomposer builds compare in full, as two nightlies do.
-  const clientCore = versionCore(myHarnessOrderingVersion(normalizedClientVersion));
-  const serverCore = versionCore(myHarnessOrderingVersion(normalizedServerVersion));
+  // codeQomposer numbers its releases apart from T3 Code, so across the two only the codebase compares.
+  const sameProduct = serverBranded === clientBranded;
+  const clientCore = versionCore(
+    sameProduct
+      ? normalizedClientVersion
+      : upstreamComparableVersion(normalizedClientVersion, clientBranded),
+  );
+  const serverCore = versionCore(
+    sameProduct
+      ? normalizedServerVersion
+      : upstreamComparableVersion(normalizedServerVersion, serverBranded),
+  );
   const compareFullVersions =
-    (isMyHarnessVersion(normalizedClientVersion) && isMyHarnessVersion(normalizedServerVersion)) ||
-    (parseSemver(normalizedClientVersion)?.prerelease[0] === "nightly" &&
-      parseSemver(normalizedServerVersion)?.prerelease[0] === "nightly");
+    sameProduct &&
+    parseSemver(normalizedClientVersion)?.prerelease[0] === "nightly" &&
+    parseSemver(normalizedServerVersion)?.prerelease[0] === "nightly";
   const serverIsBehind =
     parseSemver(clientCore) && parseSemver(serverCore)
       ? compareSemverVersions(
@@ -94,7 +103,21 @@ export function resolveServerConfigVersionMismatch(
   serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
   resolve: MessageResolver = mSource,
 ): VersionMismatch | null {
-  return resolveVersionMismatch(serverConfig?.environment.serverVersion, APP_VERSION, resolve);
+  return resolveVersionMismatch(serverConfig?.environment.serverVersion, APP_VERSION, resolve, {
+    serverBranded: isCodeQomposerServer(serverConfig?.environment),
+  });
+}
+
+/** Whether a server already runs `targetVersion`, one of this build's releases. */
+export function runsAtLeast(
+  environment: ServerConfig["environment"],
+  targetVersion: string,
+): boolean {
+  return (
+    resolveVersionMismatch(environment.serverVersion, targetVersion, mSource, {
+      serverBranded: isCodeQomposerServer(environment),
+    }) === null
+  );
 }
 
 export function resolveServerSelfUpdateCapability(

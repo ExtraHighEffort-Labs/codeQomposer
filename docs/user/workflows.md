@@ -6,7 +6,28 @@ Use a **scheduled task** for a single prompt on a timer or webhook; use a **work
 
 ## Enable workflows
 
-Turn on **Settings → Advanced → Labs → Workflows** on the server that will run them (or set `"workflowsEnabled": true` in `~/.t3/userdata/settings.json` on headless servers). Existing runs pause while disabled and resume when re-enabled.
+Open **Workflows** in the sidebar and choose **Enable Workflows** on the machine that will run them. You can also use **Settings → Advanced → Labs → Workflows**. Existing runs pause while disabled and resume when re-enabled. The sidebar badge counts runs awaiting a decision, paused runs and failed runs.
+
+## Prepare a project release
+
+In **Project overview → Releases**, choose the stages for this checkout. Git checks cover whitespace, conflict markers and the selected tree. They do not run your project's build or test scripts. Run any additional checks your project requires before starting.
+
+Choose **Prepare a release**. GitHub actions first check your selected GitHub CLI account and its write access to the repository. Select the account in **Settings → Source Control** and remove token overrides, or leave external actions off to rehearse locally.
+
+In **Needs you**, review the proposed version, commit and changelog. Choose **Approve build** to prepare local artifacts. You can leave the page and return to the same review after a restart. Use **Cancel release** on the current release to stop a paused or active run and prepare a new one. Cancellation leaves any completed GitHub actions in place.
+
+- The installer stage verifies a prebuilt installer in `dist` against `dist/release.json` with `file`, `version`, full commit `head` and lowercase `sha256`. It retains a checked copy for review. It does not verify code signatures or run project scripts.
+- To build an unsigned Debian data package, commit `packaging/deb/DEBIAN/control` and non-executable files in `packaging/deb/usr/share/<package>/` (up to 256 files and 8 MiB total). Use single-line ASCII fields with LF line endings for Package, Version, Architecture, Maintainer and Description. Set architecture to `all` and match the release version without the leading `v`. Without a prebuilt installer or Debian layout, a matching npm project can build a local source archive.
+- Expand the announcement during review to create, preview and download a silent video using the top three changes. For a feature walkthrough, record in **Preview**. The plan also lists clips already tracked in `release-media/`. Clips and copy stay local.
+
+**Approve local draft** finishes without writing to GitHub. To send anything, choose the external actions for this run before preparing it. Review the repository, signed-in account, commit and files in both approvals. The choices reset for your next run.
+
+- **Publish to GitHub for this run** creates the tag and release. To include the package, also select **Attach package to this release**. It is checked on a draft before publication.
+- **Open a website PR for this run** creates a draft pull request in the same repository for `website/releases/<version>.md`. The default branch must still point at the reviewed commit. This step runs after any release publication. It does not merge or deploy the page.
+
+If GitHub stops confirming an operation, inspect existing releases, drafts and branches before resuming. An earlier step may already have succeeded.
+
+**Advanced** gives you a starting point for a custom workflow. The built-in approvals apply to the release steps. Review any additional code separately.
 
 ## Create a workflow
 

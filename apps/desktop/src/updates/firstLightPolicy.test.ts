@@ -6,14 +6,14 @@ import {
   serializeChoice,
 } from "./firstLightPolicy.ts";
 
-describe("Windows preview setup", () => {
+describe("Windows setup", () => {
   it("returns the exact picked or existing install folder to NSIS", () => {
     const directory = installFolderFor("D:\\Mes programmes\\Édition");
     const choice = { directory, desktop: false, startMenu: true };
     expect(serializeChoice(directory, choice)).toBe(
       "\ufeff[install]\r\ndirectory=D:\\Mes programmes\\Édition\\codeQomposer\r\nstartMenu=1\r\ndesktop=0\r\n",
     );
-    const existing = "C:\\Users\\x\\AppData\\Local\\Programs\\myharness-preview";
+    const existing = "C:\\Users\\x\\AppData\\Local\\Programs\\Existing";
     expect(serializeChoice(existing, { ...choice, directory: existing })).toContain(
       "directory=" + existing + "\r\n",
     );
@@ -31,12 +31,20 @@ describe("Windows preview setup", () => {
     }
   });
 
-  it("refuses unrelated releases, a replay and a changed package at confirmation", () => {
-    const version = "0.0.31-myharness-a";
-    expect(buildDirection(version, "0.0.31-myharness-b")).toBe("update");
-    expect(buildDirection(version, "0.0.30-myharness-z")).toBe("rollback");
+  it("refuses older identities, a replay and a changed package at confirmation", () => {
+    const version = "0.1.1";
+    expect(buildDirection(version, "0.10.0")).toBe("update");
+    expect(buildDirection(version, "0.1.0")).toBe("rollback");
     expect(buildDirection(version, version)).toBeNull();
-    expect(buildDirection(version, "2.0.0")).toBeNull();
+    for (const legacy of [
+      "0.0.34-myharness-d",
+      "0.1.11-myharness-preview.29",
+      "0.0.99",
+      "0.2.0-beta.1",
+    ]) {
+      expect(buildDirection("0.1.0", legacy), legacy).toBeNull();
+      expect(buildDirection(legacy, "0.1.0"), legacy).toBeNull();
+    }
     const first = { version, sha256: "a".repeat(64), verified: true };
     expect(matchesReview(first, first)).toBe(true);
     expect(matchesReview(first, { ...first, sha256: "b".repeat(64) })).toBe(false);

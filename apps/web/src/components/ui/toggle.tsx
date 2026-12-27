@@ -18,6 +18,8 @@ const toggleVariants = cva(
         lg: "h-10 min-w-10 px-[calc(--spacing(2.5)-1px)] sm:h-9 sm:min-w-9",
         segmented:
           "h-6 min-w-0 rounded-md px-2.5 text-xs before:rounded-[calc(var(--radius-md)-1px)]",
+        "segmented-sm":
+          "h-5 min-w-0 rounded-md px-2 text-xs before:rounded-[calc(var(--radius-md)-1px)] sm:text-xs",
         "segmented-multiline":
           "min-h-6 min-w-0 shrink rounded-md px-2 py-0.5 text-xs whitespace-normal wrap-anywhere before:rounded-[calc(var(--radius-md)-1px)]",
         sm: "h-8 min-w-8 px-[calc(--spacing(1.5)-1px)] sm:h-7 sm:min-w-7",

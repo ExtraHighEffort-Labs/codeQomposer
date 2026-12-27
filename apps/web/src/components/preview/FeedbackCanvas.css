@@ -183,7 +183,55 @@
   border-radius: inherit;
   background: transparent;
   cursor: crosshair;
-  touch-action: manipulation;
+  /* The picture always fits its pane, so a finger draws here and two fingers still zoom. */
+  touch-action: pinch-zoom;
+}
+[data-fbc-stage] > [data-fbc-plane][data-over-area] {
+  cursor: move;
+}
+
+/* the area a note is about, in the color of its number */
+[data-fbc-stage] > [data-fbc-area] {
+  position: absolute;
+  left: calc(var(--fbc-x) * 100%);
+  top: calc(var(--fbc-y) * 100%);
+  z-index: 2;
+  width: calc(var(--fbc-w) * 100%);
+  height: calc(var(--fbc-h) * 100%);
+  border: 2px solid var(--pin-fill);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--pin-fill) 15%, transparent);
+  box-shadow:
+    0 0 0 1px #00000073,
+    inset 0 0 0 1px #00000073;
+  pointer-events: none;
+}
+[data-fbc-stage] > [data-fbc-area][data-hidden] {
+  border-style: dashed;
+  opacity: 0.7;
+}
+[data-fbc-stage] > [data-fbc-grip] {
+  position: absolute;
+  left: calc(var(--fbc-x) * 100%);
+  top: calc(var(--fbc-y) * 100%);
+  z-index: 5;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border: 2px solid var(--fbc-paper);
+  border-radius: 3px;
+  background: var(--pin-fill);
+  box-shadow: 0 0 0 1px #00000073;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+[data-fbc-stage] > [data-fbc-grip]:is([data-fbc-grip="tr"], [data-fbc-grip="bl"]) {
+  cursor: nesw-resize;
+}
+[data-fbc-grip]::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
 }
 
 /* element bounds from the page, as fractions of the picture */
@@ -287,7 +335,7 @@
 }
 
 /* pins */
-[data-fbc-stage] > [data-feedback-pin] {
+[data-fbc-stage] > :is([data-feedback-pin], [data-fbc-next]) {
   position: absolute;
   left: calc(var(--fbc-x) * 100%);
   top: calc(var(--fbc-y) * 100%);
@@ -300,11 +348,12 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--fbc-apricot);
+  background: var(--pin-fill);
   box-shadow:
     0 0 0 2px var(--fbc-paper),
+    0 0 0 3px #00000073,
     0 6px 14px -4px #000000b0;
-  color: var(--fbc-apricot-ink);
+  color: var(--pin-ink);
   font: inherit;
   font-size: 12px;
   font-weight: 780;
@@ -313,11 +362,20 @@
   -webkit-user-select: none;
   user-select: none;
 }
+[data-fbc-stage] > [data-fbc-next] {
+  font-style: normal;
+  pointer-events: none;
+}
+/* An area's number sits just off its corner, whole even at the picture's edge. */
+[data-fbc-stage] > :is([data-feedback-pin][data-on-area], [data-fbc-next]) {
+  left: clamp(14px, calc(var(--fbc-x) * 100% - 7px), calc(100% - 14px));
+  top: clamp(14px, calc(var(--fbc-y) * 100% - 7px), calc(100% - 14px));
+}
 [data-fbc-stage] > [data-feedback-pin][data-selected] {
   z-index: 5;
   box-shadow:
     0 0 0 2px var(--fbc-paper),
-    0 0 0 7px #f2a26b47,
+    0 0 0 7px color-mix(in srgb, var(--pin-fill) 40%, transparent),
     0 6px 14px -4px #000000b0;
 }
 [data-fbc-stage] > [data-feedback-pin][data-hidden] {
@@ -488,6 +546,9 @@
     position: absolute;
     inset: -10px;
   }
+  [data-fbc-grip]::after {
+    inset: -16px;
+  }
   [data-fbc-button],
   [data-fbc-hint] > [data-fbc-hint-close] {
     min-height: 44px;
@@ -514,6 +575,9 @@
   [data-fbc-stage] > [data-feedback-pin][data-selected] {
     background: Highlight;
     color: HighlightText;
+  }
+  [data-fbc-stage] > [data-fbc-grip] {
+    background: CanvasText;
   }
   [data-fbc-stage] > [data-fbc-bound] {
     outline: 2px solid Highlight;

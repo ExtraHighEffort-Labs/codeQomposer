@@ -17,6 +17,9 @@ import {
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
+  DESIGN_COMMAND_METHOD,
+  DESIGN_EVENT_METHOD,
+  DESIGN_NONCE_FRAGMENT_KEY,
 } from "./htmlRender/protocol.ts";
 import {
   base as baseCss,
@@ -25,6 +28,13 @@ import {
   nativeOpenImage,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
+export { designBridge } from "./htmlRender/assets.generated.ts";
+export {
+  canMoveDesignElement,
+  closesUp,
+  isControlTag,
+  isPressedTag,
+} from "./htmlRender/designMove.ts";
 import { graphemeCutIndex } from "./String.ts";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
@@ -611,4 +621,166 @@ export function filePreviewRestoreScrollMessage(scroll: FilePreviewScroll) {
     method: FILE_PREVIEW_RESTORE_SCROLL_METHOD,
     params: { x: scroll.x, y: scroll.y },
   } as const;
+}
+
+/** What a click in select mode found. `text` is null when the text can't be edited in place. */
+export interface DesignSelection {
+  readonly designId: string;
+  readonly tag: string;
+  readonly text: string | null;
+  /** Null unless the element is a link. */
+  readonly href: string | null;
+  /** CSS pixels in the frame's viewport. */
+  readonly rect: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  /** Why its text can't be typed over, or that it only holds other elements; null when it can. */
+  readonly blocked: DesignTextBlock | null;
+  /** The element around it, or null at the top of the page. */
+  readonly outer: string | null;
+  /** It, or the link, list item or row it is in, has a place earlier or later to move to. */
+  readonly earlier: boolean;
+  readonly later: boolean;
+}
+
+const DESIGN_TEXT_BLOCKS = ["container", "drawing", "field", "mixed", "picture", "styled"] as const;
+export type DesignTextBlock = (typeof DESIGN_TEXT_BLOCKS)[number];
+
+const DESIGN_MOVE_PLACES = ["before", "after", "inside"] as const;
+
+export interface DesignMove {
+  readonly designId: string;
+  readonly place: (typeof DESIGN_MOVE_PLACES)[number];
+  readonly targetId: string;
+  /** Its new place among its siblings, from 1. */
+  readonly position: number;
+  readonly count: number;
+}
+
+export type DesignFrameEvent =
+  | { readonly type: "ready" }
+  | { readonly type: "scroll"; readonly x: number; readonly y: number }
+  | {
+      readonly type: "element";
+      readonly element: DesignSelection | null;
+      /** The user asked to type in it. */
+      readonly edit: boolean;
+      /** The same choice again, after a move or a new page. */
+      readonly restored: boolean;
+    }
+  /** The page already shows the move; the app saves it. */
+  | ({ readonly type: "move" } & DesignMove)
+  /** There was no place left to move to. */
+  | { readonly type: "move-end"; readonly later: boolean }
+  | { readonly type: "dragging"; readonly active: boolean };
+
+export type DesignFrameCommand =
+  /** While on, clicks select elements instead of using the page. */
+  | {
+      readonly type: "select-mode";
+      readonly enabled: boolean;
+      readonly movable: boolean;
+      /** App pixels per page pixel. */
+      readonly scale: number;
+    }
+  /** Chooses an element as a click would, and scrolls to it unless it is only chosen `again`. */
+  | { readonly type: "select"; readonly designId: string | null; readonly again: boolean }
+  /** Moves the chosen element one place. */
+  | { readonly type: "step"; readonly later: boolean }
+  /** One sentence beside the chosen element. */
+  | { readonly type: "note"; readonly text: string | null }
+  | { readonly type: "scroll-to"; readonly x: number; readonly y: number }
+  /** Shows token values without saving them; null goes back to the saved one. */
+  | { readonly type: "preview-tokens"; readonly tokens: Readonly<Record<string, string | null>> };
+
+/** Goes on the design document's URL. Make a new nonce for each frame. */
+export const designFrameFragment = (nonce: string) => `#${DESIGN_NONCE_FRAGMENT_KEY}=${nonce}`;
+
+export const designFrameCommandMessage = (nonce: string, params: DesignFrameCommand) =>
+  ({ jsonrpc: "2.0", method: DESIGN_COMMAND_METHOD, nonce, params }) as const;
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+const isDesignId = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+
+const isCount = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) > 0;
+
+const oneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
+  values.some((candidate) => candidate === value);
+
+function readDesignMove(params: Record<string, unknown>): DesignFrameEvent | undefined {
+  const { designId, place, targetId, position, count } = params;
+  return isDesignId(designId) &&
+    isDesignId(targetId) &&
+    oneOf(DESIGN_MOVE_PLACES, place) &&
+    isCount(position) &&
+    isCount(count)
+    ? { type: "move", designId, place, targetId, position, count }
+    : undefined;
+}
+
+/** Check that `event.source` is the frame's window too: the nonce alone does not say who sent it. */
+export function readDesignFrameEvent(data: unknown, nonce: string): DesignFrameEvent | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const message = data as Record<string, unknown>;
+  if (message.method !== DESIGN_EVENT_METHOD || message.nonce !== nonce) return undefined;
+  if (typeof message.params !== "object" || message.params === null) return undefined;
+  const params = message.params as Record<string, unknown>;
+  const { type, x, y, element } = params;
+  if (type === "ready") return { type };
+  if (type === "scroll") {
+    return isFiniteNumber(x) && isFiniteNumber(y) ? { type, x, y } : undefined;
+  }
+  if (type === "move") return readDesignMove(params);
+  if (type === "move-end") return { type, later: params.later === true };
+  if (type === "dragging") return { type, active: params.active === true };
+  if (type !== "element") return undefined;
+  const edit = params.edit === true;
+  const restored = params.restored === true;
+  if (element === null) return { type, element, edit, restored };
+  if (typeof element !== "object") return undefined;
+  const { designId, tag, text, href, rect, blocked, outer, earlier, later } = element as Record<
+    string,
+    unknown
+  >;
+  if (
+    !isDesignId(designId) ||
+    !(blocked === null || oneOf(DESIGN_TEXT_BLOCKS, blocked)) ||
+    !(outer === null || isDesignId(outer)) ||
+    typeof tag !== "string" ||
+    !(text === null || typeof text === "string") ||
+    !(href === null || typeof href === "string") ||
+    typeof rect !== "object" ||
+    rect === null
+  ) {
+    return undefined;
+  }
+  const { x: left, y: top, width, height } = rect as Record<string, unknown>;
+  return isFiniteNumber(left) &&
+    isFiniteNumber(top) &&
+    isFiniteNumber(width) &&
+    isFiniteNumber(height)
+    ? {
+        type,
+        element: {
+          designId,
+          tag,
+          text,
+          href,
+          rect: { x: left, y: top, width, height },
+          blocked,
+          outer,
+          earlier: earlier === true,
+          later: later === true,
+        },
+        edit,
+        restored,
+      }
+    : undefined;
 }

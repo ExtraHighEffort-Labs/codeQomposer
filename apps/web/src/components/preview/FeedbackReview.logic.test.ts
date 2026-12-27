@@ -4,14 +4,13 @@ import {
   addMask,
   dropIndex,
   movePinTo,
-  nudgeMask,
-  rectBetween,
   removeMask,
   replaceMask,
   restoreOrder,
   shareSummary,
   undoMask,
 } from "./FeedbackReview.logic";
+import { nudgeArea, rectBetween } from "./feedbackAreas";
 import type { FeedbackDraft, FeedbackPin, FeedbackRect } from "./feedbackTypes";
 
 const element = {
@@ -148,7 +147,7 @@ describe("feedback review covered areas", () => {
     ["ArrowLeft", true, true, { ...box, width: 0.15 }],
     ["Enter", false, false, null],
   ])("%s (coarse %s, resize %s) changes the box", (key, coarse, resize, rect) => {
-    expect(nudgeMask(box, key, { coarse, resize })).toEqual(rect);
+    expect(nudgeArea(box, key, { coarse, resize })).toEqual(rect);
   });
 
   it.each([
@@ -171,7 +170,7 @@ describe("feedback review covered areas", () => {
       { x: 0.8, y: 0, width: 0.2, height: 0.1 },
     ],
   ])("keeps %o whole and on the picture after %s", (rect, key, resize, next) => {
-    expect(nudgeMask(rect, key, { coarse: true, resize })).toEqual(next);
+    expect(nudgeArea(rect, key, { coarse: true, resize })).toEqual(next);
   });
 });
 

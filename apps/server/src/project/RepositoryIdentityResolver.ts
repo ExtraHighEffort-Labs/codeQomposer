@@ -64,7 +64,7 @@ export class RepositoryIdentityResolver extends Context.Service<
   {
     readonly resolve: (
       cwd: string,
-      options?: { readonly refresh?: boolean },
+      options?: { readonly refresh?: boolean; readonly originOnly?: boolean },
     ) => Effect.Effect<RepositoryIdentity | null, RepositoryIdentityUnavailableError>;
   }
 >()("t3/project/RepositoryIdentityResolver") {}
@@ -294,6 +294,7 @@ function buildRepositoryIdentity(input: {
 class RepositoryIdentityCacheKey extends Data.Class<{
   readonly rootPath: string;
   readonly isBare: boolean;
+  readonly originOnly?: boolean;
 }> {}
 
 const gitEnv = (platform: NodeJS.Platform): NodeJS.ProcessEnv => ({
@@ -442,7 +443,10 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     remoteResult.stdout,
     parseConfiguredRemoteUrls(resolved, emptyClears),
   );
-  const remote = pickPrimaryRemote(remotes, resolved);
+  const originUrl = remotes.get("origin");
+  const remote = cacheKey.originOnly
+    ? originUrl && { remoteName: "origin", remoteUrl: originUrl }
+    : pickPrimaryRemote(remotes, resolved);
   if (!remote) {
     // The stamp cannot see a file that an include pulls in, so a config with one keeps retrying.
     const stampCoversConfig =
@@ -451,7 +455,6 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
       !resolved.split("\n").some((line) => INCLUDE_CONFIG_LINE.test(line));
     return new Unresolved({ stamp: stampCoversConfig ? configStamp : undefined });
   }
-  const originUrl = remotes.get("origin");
   const keyUrl = yield* sshResolvedRemoteUrl(remote.remoteUrl);
   const originKeyUrl =
     originUrl === undefined || originUrl === remote.remoteUrl
@@ -563,8 +566,11 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   const resolve: RepositoryIdentityResolver["Service"]["resolve"] = Effect.fnUntraced(
     function* (cwd, options) {
       if (options?.refresh) yield* Cache.invalidate(repositoryRootCache, cwd);
-      const cacheKey = yield* Cache.get(repositoryRootCache, cwd);
-      if (cacheKey === null) return null;
+      const root = yield* Cache.get(repositoryRootCache, cwd);
+      if (root === null) return null;
+      const cacheKey = options?.originOnly
+        ? new RepositoryIdentityCacheKey({ ...root, originOnly: true })
+        : root;
       if (options?.refresh) yield* Cache.invalidate(repositoryIdentityCache, cacheKey);
       const cached = Option.getOrUndefined(
         yield* Cache.getOption(repositoryIdentityCache, cacheKey),

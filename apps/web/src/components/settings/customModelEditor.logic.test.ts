@@ -28,6 +28,7 @@ describe("customModelEditor.logic", () => {
             type: "select",
             id: "reasoningEffort",
             label: "Reasoning",
+            group: "Thinking",
             choices: [
               { key: "a1", id: "low", label: "Low", isDefault: false },
               { key: "a2", id: "high", label: "", isDefault: true },
@@ -47,6 +48,7 @@ describe("customModelEditor.logic", () => {
             id: "reasoningEffort",
             label: "Reasoning",
             type: "select",
+            group: "Thinking",
             options: [
               { id: "low", label: "Low" },
               { id: "high", label: "high", isDefault: true },
@@ -60,6 +62,7 @@ describe("customModelEditor.logic", () => {
 
     const reopened = draftFromDefinition(definition);
     expect(reopened.name).toBe("My Model");
+    expect(reopened.descriptors[0]!.group).toBe("Thinking");
     expect(reopened.descriptors.map((descriptor) => descriptor.id)).toEqual([
       "reasoningEffort",
       "fastMode",

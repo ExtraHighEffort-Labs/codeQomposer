@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   respond: vi.fn(),
   approvalsAtom: null as unknown,
   canOperate: true,
+  connected: true,
   inputs: [] as {
     id: ThreadId;
     environmentId: EnvironmentId;
@@ -18,6 +19,12 @@ const state = vi.hoisted(() => ({
   }[],
 }));
 
+vi.mock("../../state/presentation", async (original) => ({
+  ...(await original<typeof import("../../state/presentation")>()),
+  useEnvironmentConnection: (id: EnvironmentId) => ({
+    connection: { phase: id !== "child-env" || state.connected ? "connected" : "reconnecting" },
+  }),
+}));
 vi.mock("../../state/session", async (original) => ({
   ...(await original<typeof import("../../state/session")>()),
   useEnvironmentScope: () => true,
@@ -36,6 +43,7 @@ import { ChildThreadApprovals } from "./ChildThreadApprovals";
 
 function setup() {
   state.canOperate = true;
+  state.connected = true;
   state.inputs = [];
   state.respond.mockReset();
   state.respond
@@ -65,6 +73,17 @@ const parent = {
   environmentId: EnvironmentId.make("parent-env"),
   threadId: ThreadId.make("parent"),
 };
+
+it("disables a live approval when the child disconnects with a cached grant", async () => {
+  setup();
+  state.connected = false;
+  await using screen = await render(
+    <ChildThreadApprovals threadRef={parent} onOpenThread={vi.fn()} />,
+  );
+  await expect.element(screen.getByText("Reconnect to respond to this request.")).toBeVisible();
+  const allow = screen.getByRole("button", { name: "Allow once", exact: true });
+  await expect.element(allow).toBeDisabled();
+});
 
 it("checks the child grant at submit and clears a failed decision when the user retries", async () => {
   const thread = setup();

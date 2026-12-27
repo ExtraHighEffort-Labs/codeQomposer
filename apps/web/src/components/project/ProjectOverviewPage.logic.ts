@@ -11,7 +11,10 @@ import {
 import { INCOGNITO_BROWSER_PROFILE_ID, type EnvironmentId } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import type { ThreadPreviewState } from "../../previewStateStore";
-import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
+import type {
+  SidebarProjectGroupMember,
+  SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
 import type { Project } from "../../types";
 
 export function projectHostName(
@@ -34,6 +37,29 @@ export interface ProjectCheckout {
   readonly threads: EnvironmentThreadShell[];
 }
 
+function checkoutKey(physicalProjectKey: string, worktreePath: string | null) {
+  return JSON.stringify([
+    physicalProjectKey,
+    worktreePath === null ? null : normalizeProjectPathForComparison(worktreePath),
+  ]);
+}
+
+export function projectToolTarget(
+  groups: readonly Pick<SidebarProjectSnapshot, "projectKey" | "memberProjects">[],
+  project: Project,
+) {
+  const key = derivePhysicalProjectKey(project);
+  const group = groups.find(({ memberProjects }) =>
+    memberProjects.some(
+      (member) =>
+        member.environmentId === project.environmentId &&
+        member.physicalProjectKey === key &&
+        isPickableProjectMember(member),
+    ),
+  );
+  if (group) return { projectKey: group.projectKey, checkout: checkoutKey(key, null) };
+}
+
 export function projectCheckouts(
   members: readonly SidebarProjectGroupMember[],
   projects: readonly Project[],
@@ -50,10 +76,7 @@ export function projectCheckouts(
     ]),
   );
   const checkout = (member: SidebarProjectGroupMember, worktreePath: string | null) => {
-    const key = JSON.stringify([
-      member.physicalProjectKey,
-      worktreePath === null ? null : normalizeProjectPathForComparison(worktreePath),
-    ]);
+    const key = checkoutKey(member.physicalProjectKey, worktreePath);
     // Older history entries remember the exact spelling on the thread.
     if (
       selection !== undefined &&

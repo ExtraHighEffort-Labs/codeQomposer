@@ -26,7 +26,7 @@ import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../../state/s
 import { allEnvironmentShellsBootstrappedAtom, environmentShell } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import { Button } from "../ui/button";
-import { myHarnessVersionName } from "@t3tools/shared/releaseResource";
+import { codeQomposerVersionName } from "@t3tools/shared/releaseResource";
 import { APP_BASE_NAME, APP_VERSION } from "../../branding";
 import type { WelcomeArt as WelcomeArtComponent } from "./WelcomeArt";
 
@@ -287,7 +287,7 @@ function FirstRunRecovery({
         </Button>
         {/* Read from the bundle, so support details stay available while the server is unreachable. */}
         <p className="mt-4 font-mono text-xs text-muted-foreground select-text">
-          {APP_BASE_NAME} {myHarnessVersionName(APP_VERSION) ?? gt`development build`}
+          {APP_BASE_NAME} {codeQomposerVersionName(APP_VERSION) ?? gt`development build`}
         </p>
       </div>
     </main>

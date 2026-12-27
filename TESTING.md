@@ -8,7 +8,7 @@ Can you get from a question to a reviewed fix without hunting for a chat? Try it
 
 Use a test Windows account or a spare machine if possible. You’ll need Git, an installed and signed-in coding agent such as Codex or Claude Code, and Node.js 22 or newer for this exercise. Your provider’s charges and usage limits apply. Use a fresh folder with no credentials, personal data or customer code.
 
-**Already used a preview?** Stop active work, quit the app and back up your projects and profile first. Older builds can share the same settings and data, including folders named `myharness-preview`. Read the exact version’s upgrade and rollback notes before replacing it. If your version isn’t covered, use a separate Windows account.
+**Already used a preview?** Finish active work, quit the old app and back up your data first. Test migration with a disposable copy. Confirm that the new version opens the copied conversations and connections, that the original files stay unchanged and that a second launch preserves new edits.
 
 1. Follow the [Labs Windows beta link](https://extrahigheffort-labs.github.io/codeqomposer/#beta) to the tagged prerelease. Download the x64 Setup file and `SHA256SUMS.txt` from that release into a new folder.
 2. Open PowerShell in the download folder. Check that the filename and all 64 characters of its SHA-256 match both the corresponding line in the checksum file and the value on Labs.

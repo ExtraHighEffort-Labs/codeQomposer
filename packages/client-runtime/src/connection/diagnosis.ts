@@ -47,6 +47,8 @@ export interface ConnectionDiagnosisInput {
   > | null;
   readonly clientVersion?: string | undefined;
   readonly serverVersion?: string | null | undefined;
+  /** Whether the server named itself codeQomposer; its version does not say. */
+  readonly serverBranded?: boolean | undefined;
 }
 
 interface Located {
@@ -493,7 +495,10 @@ export function presentConnectionDiagnosis(
     relayPath ? resolve(HOSTED_RELAY_NAME) : resolve(msg({ context: "connection route" })`Direct`),
   );
   add(resolve(msg("App version")), input.clientVersion && reportedVersion(input.clientVersion));
-  add(resolve(msg("Host version")), input.serverVersion && reportedVersion(input.serverVersion));
+  add(
+    resolve(msg("Host version")),
+    input.serverVersion && reportedVersion(input.serverVersion, input.serverBranded ?? false),
+  );
   add(resolve(msg({ context: "diagnostics field label" })`Error`), failure?.detail);
   add(resolve(msg("Trace ID")), failure?.traceId);
 

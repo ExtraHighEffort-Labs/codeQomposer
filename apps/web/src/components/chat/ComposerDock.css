@@ -60,6 +60,11 @@
   margin-block-start: -16px;
 }
 
+/* The ticket row has its own border and sits between the live dock and composer. */
+[data-composer-dock]:has(+ [data-ticket-dock]) {
+  margin-block-end: 0;
+}
+
 @media (width >= 48rem) and (height <= 56.25rem) {
   [data-chat-page] {
     --chat-stack-gap: var(--mh-space-sm);

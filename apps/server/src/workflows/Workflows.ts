@@ -1,4 +1,5 @@
 import {
+  type WorkflowAnswerResult,
   type WorkflowCounts,
   type WorkflowHook,
   WorkflowQuestion,
@@ -118,7 +119,7 @@ export class Workflows extends Context.Service<
       value: Schema.Json,
       /** Who answered, as the server knows them; kept with the answer. */
       answeredBy?: { readonly label: string; readonly sessionId?: string | undefined },
-    ) => Effect.Effect<void, WorkflowInputError>;
+    ) => Effect.Effect<WorkflowAnswerResult, WorkflowInputError>;
     /** Run a paused run's failed step again. */
     readonly resume: (runId: string) => Effect.Effect<void, WorkflowError>;
     readonly cancel: (runId: string, reason?: string) => Effect.Effect<void, WorkflowError>;

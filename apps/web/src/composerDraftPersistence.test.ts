@@ -689,13 +689,10 @@ describe("composerDraftPersistence", () => {
     };
     expect(saved.version).toBe(9);
     expect(saved.state.draftsByThreadKey).toEqual({
-      "env1:d1": { prompt: "newer-from-B" },
+      "env1:d1": { prompt: "newer-from-B", recoveredPrompts: ["older-from-A"] },
       "env1:d2": { prompt: "edited-by-B" },
     });
-    expect(tabA.getState().draftsByThreadKey).toEqual({
-      "env1:d1": { prompt: "newer-from-B" },
-      "env1:d2": { prompt: "edited-by-B" },
-    });
+    expect(tabA.getState().draftsByThreadKey).toEqual(saved.state.draftsByThreadKey);
 
     tabA.controller.dispose();
     tabB.controller.dispose();

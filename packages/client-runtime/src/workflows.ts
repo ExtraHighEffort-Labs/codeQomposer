@@ -1,8 +1,10 @@
 import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
+  type EnvironmentId,
   type IssueRef,
   type PullRequestRef,
+  type WorkflowAnswerResult,
   WorkflowIssueAddress,
   WorkflowPullRequestAddress,
   WorkflowReferenceKind,
@@ -22,6 +24,32 @@ import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { isWebUrl, parseUrl } from "@t3tools/shared/url";
+
+/** A run can ask several questions and pause at the same time. IDs are local to a server. */
+export function workflowAttention(
+  sources: ReadonlyArray<{ environmentId: EnvironmentId; snapshot: WorkflowRunsSnapshot }>,
+) {
+  let count = 0;
+  let gate: EnvironmentId | null = null;
+  let paused: EnvironmentId | null = null;
+  for (const { environmentId, snapshot } of sources) {
+    const runs = new Set(snapshot.questions.map((question) => question.runId));
+    if (runs.size > 0) gate ??= environmentId;
+    for (const run of snapshot.runs) {
+      // Failures pause a run. A failure the workflow already handled can remain in its history.
+      if (
+        run.status === "paused" ||
+        (run.endedAt === null && run.progress?.step?.status === "failed")
+      ) {
+        runs.add(run.runId);
+      }
+    }
+    const waiting = runs.size + (snapshot.unlisted?.runs ?? 0);
+    if (waiting > 0) paused ??= environmentId;
+    count += waiting;
+  }
+  return { count, environmentId: gate ?? paused, queue: gate !== null };
+}
 
 export interface WorkflowQuestionChoice {
   readonly value: string;
@@ -598,6 +626,7 @@ export interface WorkflowTimeline {
  * is. An invoked run takes the place of the two steps that started and awaited it.
  */
 export function buildWorkflowTimeline(input: {
+  readonly expandQuickSteps?: boolean;
   readonly run: Pick<WorkflowRun, "runId" | "startedAt" | "endedAt">;
   readonly steps: ReadonlyArray<WorkflowStep>;
   readonly children: ReadonlyArray<WorkflowRun>;
@@ -639,6 +668,7 @@ export function buildWorkflowTimeline(input: {
     const childRun = step.kind === "wait" ? (childByStep.get(step.name) ?? null) : null;
     // A place given at once is bookkeeping too; a wait for one is a beat.
     const isBeat =
+      input.expandQuickSteps === true ||
       (step.kind !== "step" && step.kind !== "queue") ||
       step.status !== "completed" ||
       step.attempts > 1 ||
@@ -686,6 +716,28 @@ export function buildWorkflowTimeline(input: {
 /** When a beat stops overlapping what starts after it: one still under way never does. */
 const openEnd = (beat: WorkflowBeat) =>
   beat.status === "running" ? Number.POSITIVE_INFINITY : beat.endMs;
+
+/** Two views can share one in-flight command. Older servers confirmed no particular choice. */
+export function workflowAnswerReceipt(
+  result: WorkflowAnswerResult | undefined,
+  submitted: string,
+  resolve: M = mSource,
+) {
+  const choice = result?.choice ?? null;
+  const accepted = result?.accepted === true && choice === submitted;
+  const notice = accepted
+    ? null
+    : choice === null
+      ? {
+          title: resolve(msg("No answer confirmed")),
+          description: resolve(msg("Check the run history for the outcome.")),
+        }
+      : {
+          title: resolve(msg`Already answered · ${{ choice }}`),
+          description: resolve(msg("Your reply arrived too late.")),
+        };
+  return { accepted, choice, notice };
+}
 
 /** What a person answered a question with, when a step's result is such an answer. */
 export function workflowAnswer(result: WorkflowStep["result"]): {

@@ -363,7 +363,7 @@ export function resolveQuickAction(
       disabled: true,
       kind: "show_hint",
       hint: resolve(
-        msg`Create and checkout a ref before pushing or opening a ${select(
+        msg`Create and check out a branch before pushing or opening a ${select(
           { term: changeRequestTermKind(terminology) },
           {
             mr: "merge request",
@@ -559,17 +559,17 @@ export function resolveDefaultBranchActionDialogCopy(
   if (input.action === "push" || input.action === "commit_push") {
     if (input.includesCommit) {
       return {
-        title: resolve(msg("Commit & push to default ref?")),
+        title: resolve(msg("Commit & push to default branch?")),
         description: resolve(
-          msg`This action will commit and push changes on "${{ branch }}". You can continue on this ref or create a feature ref and run the same action there.`,
+          msg`This action will commit and push changes on "${{ branch }}". You can continue on this branch or create a feature branch and run the same action there.`,
         ),
         continueLabel: resolve(msg`Commit & push to ${{ branch }}`),
       };
     }
     return {
-      title: resolve(msg("Push to default ref?")),
+      title: resolve(msg("Push to default branch?")),
       description: resolve(
-        msg`This action will push local commits on "${{ branch }}". You can continue on this ref or create a feature ref and run the same action there.`,
+        msg`This action will push local commits on "${{ branch }}". You can continue on this branch or create a feature branch and run the same action there.`,
       ),
       continueLabel: resolve(msg`Push to ${{ branch }}`),
     };
@@ -578,7 +578,7 @@ export function resolveDefaultBranchActionDialogCopy(
   if (input.includesCommit) {
     return {
       title: resolve(
-        msg`Commit, push & create ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} from default ref?`,
+        msg`Commit, push & create ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} from default branch?`,
       ),
       description: resolve(
         msg`This action will commit, push, and create a ${select(
@@ -588,7 +588,7 @@ export function resolveDefaultBranchActionDialogCopy(
             cr: "change request",
             other: "pull request",
           },
-        )} on "${{ branch }}". You can continue on this ref or create a feature ref and run the same action there.`,
+        )} on "${{ branch }}". You can continue on this branch or create a feature branch and run the same action there.`,
       ),
       continueLabel: resolve(
         msg`Commit, push & create ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`,
@@ -597,7 +597,7 @@ export function resolveDefaultBranchActionDialogCopy(
   }
   return {
     title: resolve(
-      msg`Push & create ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} from default ref?`,
+      msg`Push & create ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} from default branch?`,
     ),
     description: resolve(
       msg`This action will push local commits and create a ${select(
@@ -607,7 +607,7 @@ export function resolveDefaultBranchActionDialogCopy(
           cr: "change request",
           other: "pull request",
         },
-      )} on "${{ branch }}". You can continue on this ref or create a feature ref and run the same action there.`,
+      )} on "${{ branch }}". You can continue on this branch or create a feature branch and run the same action there.`,
     ),
     continueLabel: resolve(
       msg`Push & create ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`,

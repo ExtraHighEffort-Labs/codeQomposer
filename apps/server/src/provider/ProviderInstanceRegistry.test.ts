@@ -24,6 +24,11 @@ import {
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import { DeepSeekHarnessInstallation } from "@t3tools/provider-deepseek/server";
+import { ZCodeInstallation } from "@t3tools/provider-zcode/server";
+import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
+import * as OpenCodeServerLedger from "@t3tools/provider-opencode/server/OpenCodeServerLedger";
 import { OpenCodeSettings } from "@t3tools/provider-opencode/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
@@ -40,6 +45,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
@@ -50,7 +56,9 @@ import * as ModelManifest from "./ModelManifest.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
+import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import { ProviderDriverError } from "./Errors.ts";
+import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "./builtInDrivers.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
@@ -296,6 +304,62 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         );
         expect(closes).toBe(creates);
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("publishes how every provider keeps the project unchanged in Design", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-design-support-" });
+      const { registry } = yield* makeProviderInstanceRegistry<BuiltInDriversEnv>({
+        drivers: BUILT_IN_DRIVERS,
+        configMap: Object.fromEntries(
+          BUILT_IN_DRIVERS.map(({ driverKind }) => [
+            ProviderInstanceId.make(driverKind),
+            { driver: driverKind, enabled: false, config: {} },
+          ]),
+        ),
+      }).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.die("A disabled provider started a process.")),
+        ),
+      );
+      const published = new Map<string, unknown>();
+      for (const { driverKind } of BUILT_IN_DRIVERS) {
+        const instance = yield* registry.getInstance(ProviderInstanceId.make(driverKind));
+        const { design } = yield* instance!.snapshot.getSnapshot;
+        published.set(driverKind, design?.available === true ? design.protection : undefined);
+      }
+      // "enforced" needs proof that the agent cannot write, however it is asked to.
+      expect(Object.fromEntries(published)).toEqual({
+        // Known only after its check. See CodexProvider.test.ts.
+        codex: undefined,
+        claudeAgent: "enforced",
+        deepseekHarness: "checked",
+        zcode: "checked",
+        cursor: "enforced",
+        fx: "checked",
+        opencode: "enforced",
+        antigravity: "checked",
+        kiro: "checked",
+        pi: "enforced",
+        muse: "checked",
+        acpRegistry: "checked",
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          AcpRegistrySupport.layerFromHost,
+          AntigravityInstallation.AntigravityInstallation.layer,
+          DeepSeekHarnessInstallation.layerFromHost,
+          OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),
+          ZCodeInstallation.layerFromHost,
+        ).pipe(Layer.provideMerge(layerTest)),
+      ),
+    ),
   );
 
   it.effect("keeps the live instance when only displayName changes", () =>

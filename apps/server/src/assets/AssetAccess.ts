@@ -13,6 +13,7 @@ import {
   AssetWorkspacePathValidationError,
   AssetWorkspaceResolutionError,
   AssetWorkspaceRootNormalizationError,
+  DesignSnapshotId,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   NativeAppIconReference,
@@ -49,6 +50,7 @@ import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import { readDesignPage } from "../design/DesignSandbox.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -201,6 +203,13 @@ const AssetClaimsSchema = Schema.Union([
   }),
   Schema.Struct({
     version: Schema.Literal(1),
+    kind: Schema.Literal("design-document"),
+    threadId: ThreadId,
+    snapshotId: Schema.optionalKey(DesignSnapshotId),
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
     kind: Schema.Literal(SOURCE_CONTROL_MEDIA_ASSET),
     /** A host's `fetchUrl`, narrowed at mint time; the signature is what keeps it there. */
     url: Schema.String,
@@ -230,6 +239,12 @@ export type ResolvedAsset =
       readonly kind: "bytes";
       readonly bytes: Uint8Array;
       readonly mimeType: string;
+    }
+  // Its own kind, because the others' policies allow a page the network or none at all.
+  | {
+      readonly kind: "design-document";
+      readonly html: string;
+      readonly tokensCss: string;
     }
   | {
       readonly kind: "source-control-media";
@@ -924,6 +939,23 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       imageDimensions = readImageDimensions(image.bytes);
       break;
     }
+    case "design-document": {
+      const { threadId, snapshotId } = input.resource;
+      const design = { threadId, ...(snapshotId === undefined ? {} : { snapshotId }) };
+      const page = yield* readDesignPage(design).pipe(
+        Effect.mapError((cause) =>
+          cause.reason === "not-found"
+            ? new AssetWorkspaceAssetNotFoundError({ resource: input.resource })
+            : new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
+        ),
+      );
+      if (page.html === "") {
+        return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });
+      }
+      claims = { version: 1, kind: "design-document", ...design, expiresAt };
+      fileName = "design.html";
+      break;
+    }
     case "environment-theme-background": {
       // Published themes go to every client, so any client may read their backgrounds.
       claims = {
@@ -1101,6 +1133,24 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => null),
     );
     return image ? ({ kind: "bytes", ...image } satisfies ResolvedAsset) : null;
+  }
+
+  if (claims.kind === "design-document") {
+    const page = yield* readDesignPage(claims).pipe(
+      Effect.tapError((cause) =>
+        cause.reason === "not-found"
+          ? Effect.void
+          : Effect.logError("Failed to read a design.", { threadId: claims.threadId, cause }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    return page === null || page.html === ""
+      ? null
+      : ({
+          kind: "design-document",
+          html: page.html,
+          tokensCss: page.tokensCss,
+        } satisfies ResolvedAsset);
   }
 
   if (claims.kind === "environment-theme-background") {

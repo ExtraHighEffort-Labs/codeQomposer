@@ -5,12 +5,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import {
-  compareSemverVersions,
-  myHarnessOrderingVersion,
-  parseMyHarnessRelease,
-  parseSemver,
-} from "@t3tools/shared/semver";
+import { isCodeQomposerRelease } from "@t3tools/shared/releaseResource";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 
 export type FirstLightPackage = {
   path: string;
@@ -24,19 +20,15 @@ export type FirstLightPackage = {
 const INSTALLER_PREFIX = "codeQomposer-Setup-";
 const INSTALLER_SUFFIX = "-x64.exe";
 const SHA256SUMS_FILENAME = "SHA256SUMS.txt";
-const CANONICAL_BUILD_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-myharness-[a-z]$/;
-const CANONICAL_PREVIEW_VERSION =
-  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-myharness-preview\.(?:0|[1-9]\d*)$/;
-const SAFE_SEMVER_INPUT =
-  /^v?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-const INSTALLER_BASENAME =
-  /^codeQomposer-Setup-((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-myharness-[a-z])-x64\.exe$/;
+const INSTALLER_BASENAME = /^codeQomposer-Setup-(.+)-x64\.exe$/;
 const CHECKSUM_LINE = /^([0-9a-fA-F]{64}) (?: |\*)([^\r\n\0]+)$/;
 const SHA256_HEX = /^[0-9a-fA-F]{64}$/;
 const URL_SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]+:\/\//;
 const UNC_OR_DEVICE_PREFIX = /^[\\/]{2}/;
 const DRIVE_RELATIVE_PREFIX = /^[A-Za-z]:(?![\\/])/;
 const DRIVE_ROOT_PREFIX = /^[A-Za-z]:[\\/]/;
+const STAGING_DIR = /^\.staging-(.+)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const BLANK_LINE = /^[ \t]*$/;
 const MAX_CHECKSUMS_BYTES = 1024 * 1024;
 const STREAM_CHUNK_BYTES = 1024 * 1024;
@@ -90,50 +82,10 @@ function assertSafeLocalPath(
   return resolved;
 }
 
-function parsePackageVersion(version: string): string | null {
-  if (typeof version !== "string" || !CANONICAL_BUILD_VERSION.test(version)) {
-    return null;
-  }
-  const parsed = parseMyHarnessRelease(version);
-  if (parsed === undefined) {
-    return null;
-  }
-  if (
-    !Number.isSafeInteger(Number(parsed.major)) ||
-    !Number.isSafeInteger(Number(parsed.minor)) ||
-    !Number.isSafeInteger(Number(parsed.patch))
-  ) {
-    return null;
-  }
-  return version;
-}
-
+// The installer cache is shared with the app before 0.1.0, whose packages must not be used or removed.
 function assertValidPackageVersion(version: string): string {
-  const valid = parsePackageVersion(version);
-  if (valid === null) {
+  if (!isCodeQomposerRelease(version)) {
     throw new Error(`Invalid package version "${version}".`);
-  }
-  return valid;
-}
-
-function assertValidKeepVersion(version: string): string {
-  if (parsePackageVersion(version) !== null) {
-    return version;
-  }
-  if (typeof version === "string" && CANONICAL_PREVIEW_VERSION.test(version)) {
-    return version;
-  }
-  throw new Error(`Invalid keepVersion "${version}".`);
-}
-
-function assertValidCurrentVersion(version: string): string {
-  if (
-    typeof version !== "string" ||
-    version !== version.trim() ||
-    !SAFE_SEMVER_INPUT.test(version) ||
-    parseSemver(myHarnessOrderingVersion(version)) === null
-  ) {
-    throw new Error(`Invalid current version "${version}".`);
   }
   return version;
 }
@@ -147,7 +99,7 @@ function parseInstallerVersionFromPath(rawPath: string): { resolved: string; ver
   const baseName = NodePath.basename(rawPath);
   const match = INSTALLER_BASENAME.exec(baseName);
   const version = match?.[1];
-  if (version === undefined || parsePackageVersion(version) === null) {
+  if (version === undefined || !isCodeQomposerRelease(version)) {
     throw new Error(
       `Unsupported installer filename "${baseName}". Expected ${INSTALLER_PREFIX}<version>${INSTALLER_SUFFIX}.`,
     );
@@ -528,7 +480,9 @@ async function pruneOwnedCacheEntries(
     if (entry.name === keepIncoming || entry.name === keepVersion) {
       continue;
     }
-    if (parsePackageVersion(entry.name) === null) {
+    const staged = STAGING_DIR.exec(entry.name)?.[1];
+    const version = staged ?? entry.name;
+    if (!isCodeQomposerRelease(version)) {
       continue;
     }
     const versionDir = NodePath.join(resolvedCache, entry.name);
@@ -539,7 +493,12 @@ async function pruneOwnedCacheEntries(
     if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) {
       continue;
     }
-    const ownedFiles = new Set([packageFileNameForVersion(entry.name), SHA256SUMS_FILENAME]);
+    // Another copy may still be writing a recent one. An older one was cut off by a quit.
+    // oxlint-disable-next-line effecttsgo/global-date -- Setup also prunes, before any Effect runtime exists.
+    if (staged !== undefined && Date.now() - Number(stat.mtimeMs) < STAGING_MAX_AGE_MS) {
+      continue;
+    }
+    const ownedFiles = new Set([packageFileNameForVersion(version), SHA256SUMS_FILENAME]);
     const children = await NodeFSP.readdir(versionDir, { withFileTypes: true });
     // Avoid recursive deletion so unexpected user files inside a version dir survive pruning.
     for (const child of children) {
@@ -613,7 +572,7 @@ export async function retainPackage(
     throw new Error("Only verified packages can be retained.");
   }
   const version = assertValidPackageVersion(pkg.version);
-  const validKeepVersion = assertValidKeepVersion(keepVersion);
+  const validKeepVersion = assertValidPackageVersion(keepVersion);
   if (typeof pkg.sha256 !== "string" || !SHA256_HEX.test(pkg.sha256)) {
     throw new Error(`Invalid package sha256 "${pkg.sha256}".`);
   }
@@ -760,7 +719,7 @@ export async function findRetainedPackage(
   mode: "update" | "rollback",
 ): Promise<FirstLightPackage | null> {
   const resolvedCache = assertSafeLocalPath(cache, { allowTrailingSeparator: true });
-  const validCurrent = assertValidCurrentVersion(current);
+  const validCurrent = assertValidPackageVersion(current);
   if (mode !== "update" && mode !== "rollback") {
     throw new Error(`Invalid package lookup mode "${String(mode)}".`);
   }
@@ -777,7 +736,7 @@ export async function findRetainedPackage(
   const entries = await NodeFSP.readdir(resolvedCache, { withFileTypes: true });
   const candidates = entries
     .filter((entry) => {
-      if (entry.isSymbolicLink() || parsePackageVersion(entry.name) === null) {
+      if (entry.isSymbolicLink() || !isCodeQomposerRelease(entry.name)) {
         return false;
       }
       const comparison = compareSemverVersions(entry.name, validCurrent);

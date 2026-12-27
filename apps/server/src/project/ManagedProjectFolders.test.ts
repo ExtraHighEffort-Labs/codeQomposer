@@ -222,6 +222,39 @@ it.effect("creates one Scratch project, even for concurrent first requests", () 
   ),
 );
 
+it.effect("reuses the migrated No project id while new folders stay in the new home", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "cq-upgrade-" });
+    const home = path.join(root, ".codeqomposer");
+    const previous = path.join(root, ".myharness-preview", "scratch");
+    yield* fs.makeDirectory(home);
+    yield* fs.makeDirectory(previous, { recursive: true });
+    yield* fs.writeFileString(path.join(home, "migrated-scratch"), "");
+    yield* Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const projectId = ProjectId.make("project:original");
+      yield* projects.create({
+        commandId: CommandId.make("command:original"),
+        projectId,
+        title: "No project",
+        workspaceRoot: previous,
+      });
+      assert.equal((yield* folders.ensureScratchProject).projectId, projectId);
+      const folder = yield* folders.folderForThread({
+        projectId,
+        threadId: ThreadId.make("thread:later"),
+        text: "New work",
+      });
+      assert.equal(path.dirname(Option.getOrThrow(folder)), path.join(home, "scratch"));
+      assert.deepEqual(yield* fs.readDirectory(previous), []);
+      assert.lengthOf((yield* projects.snapshot).projects, 1);
+    }).pipe(Effect.provide(layer(home)));
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("gives each Scratch thread its own folder, named from its message", () =>
   withScratch(() =>
     Effect.gen(function* () {

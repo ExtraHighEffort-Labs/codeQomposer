@@ -135,6 +135,14 @@ import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as PreviewVersions from "./preview/PreviewVersions.ts";
+import * as DesignPictures from "./design/DesignPictures.ts";
+import * as DesignPromptComposer from "./design/DesignPromptComposer.ts";
+import * as DesignSandbox from "./design/DesignSandbox.ts";
+import * as KnowledgeIndex from "./knowledge/KnowledgeIndex.ts";
+import * as ProjectAgentSetup from "./project/ProjectAgentSetup.ts";
+import * as ProjectProduction from "./project/ProjectProductionService.ts";
+import * as KnowledgeVaultService from "./knowledge/KnowledgeVaultService.ts";
+import * as TicketStore from "./workflows/TicketStore.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
@@ -852,7 +860,17 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
-  Layer.provideMerge(MilestoneHub.layer),
+  // Turns, WebSocket clients and /mcp share the same project state and vault watchers.
+  Layer.provideMerge(
+    Layer.mergeAll(
+      MilestoneHub.layer,
+      DesignPromptComposer.layer.pipe(Layer.provideMerge(DesignSandbox.layer)),
+      KnowledgeVaultService.layer.pipe(Layer.provide(KnowledgeIndex.layer)),
+      ProjectAgentSetup.layer.pipe(Layer.provide(KnowledgeIndex.layer)),
+      ProjectProduction.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
+      TicketStore.layer,
+    ),
+  ),
   Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
@@ -1033,6 +1051,8 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   McpHttpServer.layer.pipe(
+    Layer.provide(GitVcsDriver.layer),
+    Layer.provide(RuntimeLayer.layerProjectService),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
@@ -1076,7 +1096,7 @@ const layerMakeRoutes = Layer.mergeAll(
   // Shared by every client; above the browser layer, so captures use that same browser. Storage
   // cleanup sweeps this same version store, under its lock.
   Layer.provide(
-    StorageCleanup.layer.pipe(
+    Layer.merge(StorageCleanup.layer, DesignPictures.layer).pipe(
       Layer.provideMerge(Layer.merge(PreviewVersions.PreviewVersionsLive, MachineHandoff.layer)),
       Layer.provide(Layer.merge(ProjectionStoreV2.layer, ThreadCommandExecutor.layer)),
     ),

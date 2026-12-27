@@ -177,5 +177,13 @@ describe("comparing sizes", () => {
       issue: null,
       matchable: false,
     });
+
+    // D5 is only a picture of the design, so the app's first version is still the one to capture.
+    const design: PreviewVersion = {
+      ...version(5, {}, [capture("d-phone", "phone", "top", PHONE)]),
+      source: { kind: "design", snapshotId: "snapshot", number: 5 },
+    };
+    expect(sizeColumn(design, version(1), "phone", "top").matchable).toBe(true);
+    expect(sizeColumn(version(1), design, "phone", "top").matchable).toBe(true);
   });
 });

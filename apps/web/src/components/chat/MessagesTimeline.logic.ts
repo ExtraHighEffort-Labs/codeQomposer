@@ -1,4 +1,5 @@
 import * as DateTime from "effect/DateTime";
+import { designActionBlocked } from "../design/designRecovery.logic";
 import { mSource, msg, plural, part } from "gt-react";
 import {
   selectRetainedTurnFoldAssistantIds,
@@ -72,7 +73,6 @@ import {
   isOrchestrationV2WorkActive,
   type MessageId,
   type OrchestrationV2IdleCompaction,
-  type OrchestrationV2Run,
   type OrchestrationV2ThreadReference,
   type WorktreeSetupSnapshot,
   type OrchestrationV2ProjectedTurnItem,
@@ -524,20 +524,10 @@ export type TimelineLatestRun = Pick<
   "runId" | "status" | "startedAt" | "completedAt" | "turnEnded"
 >;
 
-export type TimelineRunTiming = Pick<OrchestrationV2Run, "id" | "startedAt" | "completedAt">;
-
-// Visible entries can end before their run settles. Ignore unrelated run changes during streaming.
-export function timelineRunDurations(runs: ReadonlyArray<TimelineRunTiming>) {
-  const elapsedByRun = new Map<RunId, number>();
-  for (const run of runs) {
-    if (run.startedAt && run.completedAt) {
-      const elapsed =
-        DateTime.toEpochMillis(run.completedAt) - DateTime.toEpochMillis(run.startedAt);
-      elapsedByRun.set(run.id, Math.max(0, elapsed));
-    }
-  }
-  return elapsedByRun;
-}
+export {
+  timelineRunDurations,
+  type TimelineRunTiming,
+} from "@t3tools/client-runtime/work-log/presentation";
 
 const INLINE_AGENT_LIMIT = 3;
 
@@ -630,6 +620,7 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "work-toggle";
+      designBlocked?: true;
       id: string;
       createdAt: string;
       runId?: RunId | null;
@@ -654,6 +645,7 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "turn-fold";
+      designBlocked?: true;
       agents?: TurnAgents | undefined;
       deferredWorkItemIds?: ReadonlyArray<string>;
       id: string;
@@ -2372,14 +2364,27 @@ export function deriveMessagesTimelineRows(
     if (turnFold) {
       const expanded = input.expandedRunIds?.has(turnFold.runId) ?? false;
       const deferredWorkItemIds: string[] = [];
+      const inspectDenials = !expanded && turnFold.runId === input.latestRun?.runId;
+      let designBlocked = false;
+      let hasRetryReceipt = false;
       for (const entryId of turnFold.entryIds) {
         const entry = timelineEntryById.get(entryId);
+        if (inspectDenials) {
+          if (
+            entry?.kind === "work" &&
+            entry.attempt?.status !== "superseded" &&
+            turnFold.hiddenEntryIds.has(entryId)
+          )
+            designBlocked ||= designActionBlocked(entry.entry);
+          hasRetryReceipt ||= commandReceipts.get(entryId)?.some(designActionBlocked) === true;
+        }
         if (entry?.kind !== "work" || !entry.entry.projectedItem?.item.deferredWork) continue;
         const id = String(entry.entry.projectedItem.sourceItemId);
         if (!supersededWorkItemIds.has(id)) deferredWorkItemIds.push(id);
       }
       nextRows.push({
         kind: "turn-fold",
+        ...(designBlocked && !hasRetryReceipt ? { designBlocked: true as const } : {}),
         id: `turn-fold:${turnFold.runId}`,
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
         createdAt: turnFold.createdAt,
@@ -2624,6 +2629,11 @@ export function deriveMessagesTimelineRows(
             groupId,
             hiddenCount: visibleGroupedEntries.length,
             ...(showsCommandCard ? { groupedEntries: visibleGroupedEntries } : {}),
+            ...(!showsCommandCard &&
+            timelineEntry.entry.runId === input.latestRun?.runId &&
+            visibleGroupedEntries.some(designActionBlocked)
+              ? { designBlocked: true as const }
+              : {}),
             expanded,
             summary:
               singleEntry !== null && !workLogEntryIsToolLike(singleEntry)
@@ -3323,7 +3333,10 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bf.createdAt &&
         a.label === bf.label &&
         a.expanded === bf.expanded &&
-        (a.kind !== "turn-fold" || (bf.kind === "turn-fold" && shallow(a.agents, bf.agents))) &&
+        (a.kind !== "turn-fold" ||
+          (bf.kind === "turn-fold" &&
+            a.designBlocked === bf.designBlocked &&
+            shallow(a.agents, bf.agents))) &&
         anchors.length === nextAnchors.length &&
         anchors.every((id, index) => id === nextAnchors[index])
       );
@@ -3427,7 +3440,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.summaryKind === bw.summaryKind &&
         a.toolSurface === bw.toolSurface &&
         Equal.equals(a.toolIcon, bw.toolIcon) &&
-        a.hasFailure === bw.hasFailure
+        a.hasFailure === bw.hasFailure &&
+        a.designBlocked === bw.designBlocked
       );
     }
 

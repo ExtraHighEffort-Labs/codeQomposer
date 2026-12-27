@@ -54,6 +54,7 @@ import {
   type PullRequestConversationThread,
   type PullRequestReviewThread,
   type PullRequestState,
+  type PullRequestThreadComment,
   type PullRequestUpdateMethod,
   SourceControlProviderKind,
   type ThreadLinkedPullRequest,
@@ -1276,6 +1277,37 @@ export function pullRequestFindingKey(finding: PullRequestFinding): string {
   }
 }
 
+const fixReviewPrompt = "Fix the review finding attached to this message.";
+
+export function buildReviewCommentFix(
+  pullRequest: PullRequestContextMetadata,
+  comment: PullRequestThreadComment & { readonly path?: string | null },
+  thread?: PullRequestReviewThread,
+): FixFindingsHandoff | null {
+  const subject = buildPullRequestCommentContext(
+    { ...pullRequest, reviewThreads: [] },
+    thread
+      ? { kind: "thread", thread: { ...thread, comments: [comment] } }
+      : {
+          kind: "comment",
+          comment: {
+            ...comment,
+            kind: "review-comment",
+            path: comment.path ?? null,
+            reviewState: null,
+          },
+        },
+  );
+  if (!subject) return null;
+  return {
+    prompt: fixReviewPrompt,
+    reviewComments: [
+      buildPullRequestContext(pullRequest),
+      { ...subject, id: `pr-fix:${pullRequest.url}:${comment.id}` },
+    ],
+  };
+}
+
 export function buildFixFindingHandoff(input: {
   readonly number: number;
   readonly title: string;
@@ -1291,7 +1323,7 @@ export function buildFixFindingHandoff(input: {
   if (input.finding.kind === "thread") {
     return {
       prompt: [
-        "Fix the review finding attached to this message. It is attached on the line it was written against.",
+        `${fixReviewPrompt} It is attached on the line it was written against.`,
         ...preamble,
       ].join("\n"),
       reviewComments: [
@@ -1410,7 +1442,7 @@ export function buildPullRequestContext(input: PullRequestContextMetadata): Revi
 export type PullRequestChatSubject = Extract<PullRequestFinding, { kind: "thread" | "comment" }>;
 
 /**
- * A remark or conversation brought into the chat to talk about, not to fix. Its id carries the
+ * A remark or conversation brought into the chat with its full visible text. Its id carries the
  * URL because host ids are only unique within a repository. Null when there are no words in it.
  */
 export function buildPullRequestCommentContext(

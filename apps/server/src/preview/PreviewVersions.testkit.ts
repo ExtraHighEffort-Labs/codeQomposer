@@ -14,6 +14,8 @@ const empty: PreviewVersions.PreviewVersions["Service"] = {
   list: () => Effect.succeed({ versions: [] }),
   read: () => missing,
   save: () => missing,
+  saveDesign: () => missing,
+  removeDesign: () => Effect.void,
   keep: () => missing,
   hold: () => Effect.void,
   sweep: Effect.succeed({ bytes: 0, maxBytes: 0, maxPerThread: 1 }),

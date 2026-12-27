@@ -5,7 +5,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
+import type * as Stream from "effect/Stream";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  type HttpClientResponse,
+} from "effect/http";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
@@ -34,6 +40,10 @@ export interface GitHubRestInput {
   /** Relative to the API root, including query string. */
   readonly path: string;
   readonly body?: unknown;
+  readonly releaseAsset?: {
+    readonly stream: Stream.Stream<Uint8Array, unknown>;
+    readonly size: number;
+  };
   /** Defaults to `application/vnd.github+json`. */
   readonly accept?: string;
   /** Revalidate cached answers; 304 returns successfully without spending quota. */
@@ -190,8 +200,23 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const rest: GitHubRest["Service"]["rest"] = (input) => {
-    const url = `${gitHubApiUrls(input.host).rest}/${input.path.replace(/^\/+/, "")}`;
+  // The send span already covers each REST request.
+  const rest: GitHubRest["Service"]["rest"] = Effect.fnUntraced(function* (input) {
+    const asset = input.releaseAsset;
+    if (
+      asset &&
+      (input.host !== "github.com" ||
+        input.method !== "POST" ||
+        input.operation !== "projectRelease" ||
+        !(yield* GitHubRequestPolicy.PinnedGitHubCredential))
+    ) {
+      return yield* new GitHubRequestPolicy.GitHubApiAuthenticationError({
+        host: input.host,
+        operation: input.operation,
+      });
+    }
+    const origin = asset ? "https://uploads.github.com" : gitHubApiUrls(input.host).rest;
+    const url = `${origin}/${input.path.replace(/^\/+/, "")}`;
     const base = HttpClientRequest.make(input.method ?? "GET")(url).pipe(
       HttpClientRequest.setHeader("accept", input.accept ?? "application/vnd.github+json"),
     );
@@ -199,11 +224,15 @@ export const make = Effect.gen(function* () {
       input.ifNoneMatch === undefined
         ? base
         : base.pipe(HttpClientRequest.setHeader("if-none-match", input.ifNoneMatch));
-    const request =
-      input.body === undefined
+    const request = asset
+      ? HttpClientRequest.bodyStream(withEtag, asset.stream, {
+          contentType: "application/octet-stream",
+          contentLength: asset.size,
+        })
+      : input.body === undefined
         ? withEtag
         : withEtag.pipe(HttpClientRequest.bodyJsonUnsafe(input.body));
-    return SourceControlRateLimit.Interactive.pipe(
+    const result = SourceControlRateLimit.Interactive.pipe(
       Effect.flatMap((interactive) =>
         send({
           host: input.host,
@@ -217,7 +246,16 @@ export const make = Effect.gen(function* () {
         }),
       ),
     );
-  };
+    if (!asset) return yield* result;
+    // FetchHttpClient strips Content-Length. GitHub requires it even for a streamed installer.
+    return yield* result.pipe(
+      Effect.updateService(FetchHttpClient.Fetch, (send) => (target, init) => {
+        const headers = new Headers(init?.headers);
+        headers.set("content-length", String(asset.size));
+        return send(target, { ...init, headers, redirect: "error" });
+      }),
+    );
+  });
 
   return GitHubRest.of({
     rest,

@@ -44,6 +44,16 @@ const OPENCODE_PRESENTATION = {
   showInteractionModeToggle: false,
 } as const;
 
+/** A server the user runs gets no codeQomposer tools, and Design draws with those. */
+const openCodeDesign = (settings: Pick<OpenCodeSettings, "serverUrl">) =>
+  settings.serverUrl.trim().length > 0
+    ? {
+        available: false,
+        detail:
+          "Design needs codeQomposer's own tools, which an OpenCode server you run yourself doesn't get. Clear the Server URL in OpenCode's settings, or choose another agent.",
+      }
+    : { available: true, protection: "enforced" as const };
+
 class OpenCodeProbeError extends Schema.TaggedError<OpenCodeProbeError>()("OpenCodeProbeError", {
   cause: Schema.optional(Schema.Defect()),
   detail: Schema.String,
@@ -492,7 +502,7 @@ export const makePendingOpenCodeProvider = Effect.fn(
 
   if (!openCodeSettings.enabled) {
     return buildServerProvider({
-      presentation: OPENCODE_PRESENTATION,
+      presentation: { ...OPENCODE_PRESENTATION, design: openCodeDesign(openCodeSettings) },
       enabled: false,
       checkedAt,
       models,
@@ -510,7 +520,7 @@ export const makePendingOpenCodeProvider = Effect.fn(
   }
 
   return buildServerProvider({
-    presentation: OPENCODE_PRESENTATION,
+    presentation: { ...OPENCODE_PRESENTATION, design: openCodeDesign(openCodeSettings) },
     enabled: true,
     checkedAt,
     models,
@@ -958,7 +968,7 @@ const checkOpenCode2 = Effect.fn("checkOpenCode2")(function* (
       cause: result.cause,
     });
     return buildServerProvider({
-      presentation: OPENCODE_2_PRESENTATION,
+      presentation: { ...OPENCODE_2_PRESENTATION, design: openCodeDesign(settings) },
       enabled: true,
       checkedAt,
       models: providerModelsFromSettings(
@@ -990,7 +1000,7 @@ const checkOpenCode2 = Effect.fn("checkOpenCode2")(function* (
   );
   return {
     ...buildServerProvider({
-      presentation: OPENCODE_2_PRESENTATION,
+      presentation: { ...OPENCODE_2_PRESENTATION, design: openCodeDesign(settings) },
       enabled: true,
       checkedAt,
       models,
@@ -1080,7 +1090,7 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
       serverUrl: openCodeSettings.serverUrl,
     });
     return buildServerProvider({
-      presentation: OPENCODE_PRESENTATION,
+      presentation: { ...OPENCODE_PRESENTATION, design: openCodeDesign(openCodeSettings) },
       enabled: openCodeSettings.enabled,
       checkedAt,
       models: providerModelsFromSettings([], customModels, DEFAULT_OPENCODE_MODEL_CAPABILITIES),
@@ -1096,7 +1106,7 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
 
   if (!openCodeSettings.enabled) {
     return buildServerProvider({
-      presentation: OPENCODE_PRESENTATION,
+      presentation: { ...OPENCODE_PRESENTATION, design: openCodeDesign(openCodeSettings) },
       enabled: false,
       checkedAt,
       models: providerModelsFromSettings([], customModels, DEFAULT_OPENCODE_MODEL_CAPABILITIES),
@@ -1140,7 +1150,7 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
     return broken === undefined
       ? undefined
       : buildServerProvider({
-          presentation: OPENCODE_PRESENTATION,
+          presentation: { ...OPENCODE_PRESENTATION, design: openCodeDesign(openCodeSettings) },
           enabled: openCodeSettings.enabled,
           checkedAt,
           models: providerModelsFromSettings([], customModels, DEFAULT_OPENCODE_MODEL_CAPABILITIES),
@@ -1224,7 +1234,7 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
   }
   return {
     ...buildServerProvider({
-      presentation: OPENCODE_PRESENTATION,
+      presentation: { ...OPENCODE_PRESENTATION, design: openCodeDesign(openCodeSettings) },
       enabled: true,
       checkedAt,
       models,

@@ -574,7 +574,7 @@ export function createTurnAttemptResolver(input: Pick<TimelineEntriesInput, "att
   );
   const nodeById = new Map((input.nodes ?? []).map((node) => [node.id, node] as const));
 
-  return (item: OrchestrationV2TurnItem): TimelineAttempt | undefined => {
+  return (item: Pick<OrchestrationV2TurnItem, "nodeId" | "runId">): TimelineAttempt | undefined => {
     if (item.nodeId === null || item.runId === null) return undefined;
     let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
     const visited = new Set<OrchestrationV2ExecutionNode["id"]>();

@@ -18,7 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { ChildProcessSpawner } from "effect/process";
 import { VcsProcessTimeoutError } from "@t3tools/contracts";
-import { HttpClient, HttpClientResponse, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientResponse, HttpClientRequest } from "effect/http";
 import { GraphQLClient } from "effect/graphql";
 
 import * as GitHubRest from "./GitHubRest.ts";
@@ -114,14 +114,16 @@ describe("environmentToken", () => {
 });
 
 describe("GitHubRest", () => {
-  it.live("routes REST and GraphQL through gh's plain HTTP Unix socket", () =>
+  it.live("routes REST and GraphQL through gh's local HTTP socket", () =>
     Effect.gen(function* () {
       const directory = yield* Effect.acquireRelease(
         Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "gh-"))),
         (directory) =>
           Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
       );
-      const socketPath = NodePath.join(directory, "api.sock");
+      const socketPath = (yield* HostProcess.isWindows)
+        ? "\\\\.\\pipe\\" + NodePath.basename(directory)
+        : NodePath.join(directory, "api.sock");
       const requests: Array<{
         method: string | undefined;
         path: string | undefined;
@@ -197,6 +199,13 @@ describe("GitHubRest", () => {
           ),
         );
       });
+      const close = Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            if (!server.listening) return resolve();
+            server.close((error) => (error ? reject(error) : resolve()));
+          }),
+      );
       yield* Effect.acquireRelease(
         Effect.promise(
           () =>
@@ -205,13 +214,7 @@ describe("GitHubRest", () => {
               server.listen(socketPath, resolve);
             }),
         ),
-        () =>
-          Effect.promise(
-            () =>
-              new Promise<void>((resolve, reject) =>
-                server.close((error) => (error ? reject(error) : resolve())),
-              ),
-          ),
+        () => close,
       );
       const directRequests: Array<string> = [];
       const fallback = Layer.succeed(
@@ -308,6 +311,17 @@ describe("GitHubRest", () => {
         expect(loopError._tag).toBe("GitHubApiResponseError");
         expect(requests.filter((request) => request.path === "/loop")).toHaveLength(11);
         const http = yield* HttpClient.HttpClient;
+        const before = requests.length;
+        const blocked = yield* http
+          .execute(
+            HttpClientRequest.post("https://api.github.com/post-307").pipe(
+              HttpClientRequest.bodyJsonUnsafe({ draft: true }),
+            ),
+          )
+          .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }));
+        yield* blocked.text;
+        expect(blocked.status).toBe(307);
+        expect(requests.slice(before)).toHaveLength(1);
         for (const status of [303, 307]) {
           const response = yield* http.execute(
             HttpClientRequest.post(`https://api.github.com/post-${status}`).pipe(
@@ -354,7 +368,7 @@ describe("GitHubRest", () => {
         expect(requests.at(-1)?.body).toContain("query PullRequestByNumber");
         expect(yield* instance.isRepositoryStarred!("github.com", "acme/web")).toBe(true);
         expect(requests.at(-1)?.path).toBe("/user/starred/acme/web");
-        yield* Effect.promise(() => NodeFSP.unlink(socketPath));
+        yield* close;
         const error = yield* Effect.flip(
           rest.rest({ host: "github.com", operation: "user", path: "user" }),
         );

@@ -26,7 +26,8 @@ export class DesktopAppIdentity extends Context.Service<
   {
     readonly resolveUserDataPath: Effect.Effect<
       string,
-      DesktopUserData.DesktopUserDataInitializationError
+      | DesktopUserData.DesktopUserDataInitializationError
+      | DesktopUserData.DesktopProfileRefusedError
     >;
     readonly configure: Effect.Effect<void>;
   }
@@ -94,11 +95,13 @@ export const make = Effect.gen(function* () {
     const commitHash = yield* resolveAboutCommitHash;
     // Electron strips spaces but keeps parentheses in its User-Agent token, breaking Turnstile in preview sessions.
     yield* electronApp.setName(
-      `${environment.branding.baseName} ${environment.branding.stageLabel}`,
+      environment.isCodeQomposerBuild
+        ? environment.displayName
+        : `${environment.branding.baseName} ${environment.branding.stageLabel}`,
     );
     yield* electronApp.setAboutPanelOptions({
       applicationName: environment.displayName,
-      applicationVersion: reportedVersion(environment.appVersion),
+      applicationVersion: reportedVersion(environment.appVersion, environment.isCodeQomposerBuild),
       version: Option.getOrElse(commitHash, () => "unknown"),
     });
 

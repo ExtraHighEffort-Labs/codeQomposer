@@ -6,6 +6,7 @@ import {
 import { useGT, useMessages } from "gt-react";
 
 import { cn } from "../../lib/utils";
+import { projectReleaseStepLabel } from "../project/ProjectReleases.logic";
 
 const SLOTS = 8;
 // Past this long without a change, a run that says it is working is worth a second look.
@@ -87,7 +88,9 @@ export function useWorkflowRunPhase(
     step === null ? 0 : Date.parse(step.startedAt),
   );
   const stalled = !ended && state.tone === "working" && nowMs - changedMs > QUIET_MS;
-  const text = onStep ? step.name.replaceAll(/[-_]/g, " ") : state.word;
+  const text = onStep
+    ? projectReleaseStepLabel(run.workflow, step.name, m).replaceAll(/[-_]/g, " ")
+    : state.word;
   return {
     text: stalled ? `${text} · ${gt`may be stalled`}` : text,
     tone: stalled ? "input" : state.tone,

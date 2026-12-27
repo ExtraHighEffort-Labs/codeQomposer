@@ -424,6 +424,60 @@ import {
   PreviewFeedbackHintsInput,
 } from "./preview.ts";
 import {
+  DesignCaptureFrameInput,
+  DesignCaptureSnapshotInput,
+  DesignEditInput,
+  DesignError,
+  DesignFrame,
+  DesignReadFileInput,
+  DesignReadFileResult,
+  DesignSaveToRepoInput,
+  DesignSaveToRepoResult,
+  DesignSnapshot,
+  DesignSnapshotInput,
+  DesignState,
+  DesignSubscribeInput,
+} from "./design.ts";
+import {
+  ProjectAgentSetupError,
+  ProjectAgentSetupInput,
+  ProjectAgentSetupSnapshot,
+} from "./projectAgentSetup.ts";
+import {
+  ProjectProductionFeed,
+  ProjectProductionFeedInput,
+  ProjectProductionInvestigateInput,
+  ProjectProductionInvestigation,
+} from "./projectProduction.ts";
+import { ProjectReleaseStartInput, ProjectReleaseStartResult } from "./projectReleases.ts";
+import {
+  KnowledgeBrowseInput,
+  KnowledgeBrowseResult,
+  KnowledgeDecisionInput,
+  KnowledgeDocument,
+  KnowledgeError,
+  KnowledgeImportInput,
+  KnowledgeImportResult,
+  KnowledgeLookup,
+  KnowledgeLookupInput,
+  KnowledgeReadInput,
+  KnowledgeReceipt,
+  KnowledgeReceiptInput,
+  KnowledgeState,
+  KnowledgeSubscribeInput,
+  KnowledgeWriteInput,
+} from "./knowledge.ts";
+import {
+  TicketDiff,
+  TicketDiffInput,
+  TicketEditInput,
+  TicketError,
+  TicketResumeInput,
+  TicketState,
+  TicketSteerInput,
+  TicketSubscribeInput,
+} from "./tickets.ts";
+import {
   DeviceActionInput,
   DeviceCloseInput,
   DeviceConfigureInput,
@@ -508,6 +562,7 @@ import {
 } from "./settings.ts";
 import {
   WorkflowAnswerInput,
+  WorkflowAnswerResult,
   WorkflowRequestError,
   WorkflowDefinitionChangeResult,
   WorkflowDefinitionDeleteInput,
@@ -591,6 +646,12 @@ import {
   SourceControlSignInPrompt,
   SourceControlSignInResult,
 } from "./sourceControl.ts";
+import {
+  IssueReportAccount,
+  IssueReportError,
+  IssueReportInput,
+  IssueReportResult,
+} from "./issueReport.ts";
 import { VcsError } from "./vcs.ts";
 import {
   WebPushEndpointInput,
@@ -715,6 +776,32 @@ export const WS_METHODS = {
   previewVersionKeep: "preview.version.keep",
   previewVersionHold: "preview.version.hold",
   previewFeedbackHints: "preview.feedbackHints",
+
+  designSubscribe: "design.subscribe",
+  designReadFile: "design.readFile",
+  designEdit: "design.edit",
+  designSnapshot: "design.snapshot",
+  designCaptureSnapshot: "design.captureSnapshot",
+  designCaptureFrame: "design.captureFrame",
+  designSaveToRepo: "design.saveToRepo",
+  projectAgentSetup: "project.agentSetup",
+  projectProductionFeed: "project.productionFeed",
+  projectProductionInvestigate: "project.productionInvestigate",
+  projectAlertHook: "project.alertHook",
+  projectReleaseStart: "project.releaseStart",
+  knowledgeSubscribe: "knowledge.subscribe",
+  knowledgeBrowse: "knowledge.browse",
+  knowledgeImport: "knowledge.import",
+  knowledgeLookup: "knowledge.lookup",
+  knowledgeRead: "knowledge.read",
+  knowledgeReceipt: "knowledge.receipt",
+  knowledgeWrite: "knowledge.write",
+  knowledgeDecide: "knowledge.decide",
+  ticketSubscribe: "ticket.subscribe",
+  ticketDiff: "ticket.diff",
+  ticketEdit: "ticket.edit",
+  ticketResume: "ticket.resume",
+  ticketSteer: "ticket.steer",
 
   deviceConfigure: "device.configure",
   deviceList: "device.list",
@@ -887,6 +974,8 @@ export const WS_METHODS = {
   sourceControlAppAccess: "sourceControl.appAccess",
   sourceControlStarred: "sourceControl.starred",
   sourceControlStar: "sourceControl.star",
+  sourceControlReportAccount: "sourceControl.reportAccount",
+  sourceControlReportIssue: "sourceControl.reportIssue",
   projectCloneStart: "projectClone.start",
   projectCloneCancel: "projectClone.cancel",
   projectCloneRetry: "projectClone.retry",
@@ -1887,6 +1976,20 @@ const WsSourceControlStarRpc = Rpc.make(WS_METHODS.sourceControlStar, {
   error: EnvironmentAuthorizationError,
 });
 
+// The GitHub login an in-app report would be posted as.
+const WsSourceControlReportAccountRpc = Rpc.make(WS_METHODS.sourceControlReportAccount, {
+  payload: Schema.Struct({}),
+  success: IssueReportAccount,
+  error: Schema.Union([IssueReportError, EnvironmentAuthorizationError]),
+});
+
+// Opens one public issue in codeQomposer's own repository as the server's GitHub account.
+const WsSourceControlReportIssueRpc = Rpc.make(WS_METHODS.sourceControlReportIssue, {
+  payload: IssueReportInput,
+  success: IssueReportResult,
+  error: Schema.Union([IssueReportError, EnvironmentAuthorizationError]),
+});
+
 // Returns when the project exists and cloning starts; progress uses the subscription.
 const WsProjectCloneStartRpc = Rpc.make(WS_METHODS.projectCloneStart, {
   payload: ProjectCloneStartInput,
@@ -2521,6 +2624,164 @@ const WsPreviewFeedbackHintsRpc = Rpc.make(WS_METHODS.previewFeedbackHints, {
   error: EnvironmentAuthorizationError,
 });
 
+const WsProjectAgentSetupRpc = Rpc.make(WS_METHODS.projectAgentSetup, {
+  payload: ProjectAgentSetupInput,
+  success: ProjectAgentSetupSnapshot,
+  error: Schema.Union([ProjectAgentSetupError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectProductionFeedRpc = Rpc.make(WS_METHODS.projectProductionFeed, {
+  payload: ProjectProductionFeedInput,
+  success: ProjectProductionFeed,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsProjectProductionInvestigateRpc = Rpc.make(WS_METHODS.projectProductionInvestigate, {
+  payload: ProjectProductionInvestigateInput,
+  success: ProjectProductionInvestigation,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsProjectAlertHookRpc = Rpc.make(WS_METHODS.projectAlertHook, {
+  payload: Schema.Struct({ projectId: ProjectId }),
+  success: Schema.Struct({ path: Schema.NullOr(Schema.String) }),
+  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectReleaseStartRpc = Rpc.make(WS_METHODS.projectReleaseStart, {
+  payload: ProjectReleaseStartInput,
+  success: ProjectReleaseStartResult,
+  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
+});
+
+const TicketRpcError = Schema.Union([TicketError, EnvironmentAuthorizationError]);
+
+const WsTicketSubscribeRpc = Rpc.make(WS_METHODS.ticketSubscribe, {
+  payload: TicketSubscribeInput,
+  success: Schema.NullOr(TicketState),
+  error: TicketRpcError,
+  stream: true,
+});
+
+const WsTicketDiffRpc = Rpc.make(WS_METHODS.ticketDiff, {
+  payload: TicketDiffInput,
+  success: TicketDiff,
+  error: TicketRpcError,
+});
+
+const WsTicketEditRpc = Rpc.make(WS_METHODS.ticketEdit, {
+  payload: TicketEditInput,
+  success: TicketState,
+  error: TicketRpcError,
+});
+
+const WsTicketResumeRpc = Rpc.make(WS_METHODS.ticketResume, {
+  payload: TicketResumeInput,
+  success: TicketState,
+  error: TicketRpcError,
+});
+
+const WsTicketSteerRpc = Rpc.make(WS_METHODS.ticketSteer, {
+  payload: TicketSteerInput,
+  success: TicketState,
+  error: TicketRpcError,
+});
+
+const KnowledgeRpcError = Schema.Union([KnowledgeError, EnvironmentAuthorizationError]);
+
+const WsKnowledgeSubscribeRpc = Rpc.make(WS_METHODS.knowledgeSubscribe, {
+  payload: KnowledgeSubscribeInput,
+  success: KnowledgeState,
+  error: KnowledgeRpcError,
+  stream: true,
+});
+
+const WsKnowledgeBrowseRpc = Rpc.make(WS_METHODS.knowledgeBrowse, {
+  payload: KnowledgeBrowseInput,
+  success: KnowledgeBrowseResult,
+  error: KnowledgeRpcError,
+});
+
+const WsKnowledgeImportRpc = Rpc.make(WS_METHODS.knowledgeImport, {
+  payload: KnowledgeImportInput,
+  success: KnowledgeImportResult,
+  error: KnowledgeRpcError,
+});
+
+const WsKnowledgeLookupRpc = Rpc.make(WS_METHODS.knowledgeLookup, {
+  payload: KnowledgeLookupInput,
+  success: KnowledgeLookup,
+  error: KnowledgeRpcError,
+});
+
+const WsKnowledgeReadRpc = Rpc.make(WS_METHODS.knowledgeRead, {
+  payload: KnowledgeReadInput,
+  success: KnowledgeDocument,
+  error: KnowledgeRpcError,
+});
+
+const WsKnowledgeReceiptRpc = Rpc.make(WS_METHODS.knowledgeReceipt, {
+  payload: KnowledgeReceiptInput,
+  success: KnowledgeReceipt,
+  error: KnowledgeRpcError,
+});
+
+const WsKnowledgeWriteRpc = Rpc.make(WS_METHODS.knowledgeWrite, {
+  payload: KnowledgeWriteInput,
+  success: KnowledgeReceipt,
+  error: KnowledgeRpcError,
+});
+
+const WsKnowledgeDecideRpc = Rpc.make(WS_METHODS.knowledgeDecide, {
+  payload: KnowledgeDecisionInput,
+  success: KnowledgeReceipt,
+  error: KnowledgeRpcError,
+});
+
+const WsDesignSubscribeRpc = Rpc.make(WS_METHODS.designSubscribe, {
+  payload: DesignSubscribeInput,
+  success: DesignState,
+  error: Schema.Union([DesignError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsDesignReadFileRpc = Rpc.make(WS_METHODS.designReadFile, {
+  payload: DesignReadFileInput,
+  success: DesignReadFileResult,
+  error: Schema.Union([DesignError, EnvironmentAuthorizationError]),
+});
+
+const WsDesignEditRpc = Rpc.make(WS_METHODS.designEdit, {
+  payload: DesignEditInput,
+  success: DesignState,
+  error: Schema.Union([DesignError, EnvironmentAuthorizationError]),
+});
+
+const WsDesignSnapshotRpc = Rpc.make(WS_METHODS.designSnapshot, {
+  payload: DesignSnapshotInput,
+  success: DesignSnapshot,
+  error: Schema.Union([DesignError, EnvironmentAuthorizationError]),
+});
+
+/** Draws a snapshot whose pictures failed. Answers as is when they exist. */
+const WsDesignCaptureSnapshotRpc = Rpc.make(WS_METHODS.designCaptureSnapshot, {
+  payload: DesignCaptureSnapshotInput,
+  success: DesignSnapshot,
+  error: Schema.Union([DesignError, EnvironmentAuthorizationError]),
+});
+
+const WsDesignCaptureFrameRpc = Rpc.make(WS_METHODS.designCaptureFrame, {
+  payload: DesignCaptureFrameInput,
+  success: DesignFrame,
+  error: Schema.Union([DesignError, EnvironmentAuthorizationError]),
+});
+
+const WsDesignSaveToRepoRpc = Rpc.make(WS_METHODS.designSaveToRepo, {
+  payload: DesignSaveToRepoInput,
+  success: DesignSaveToRepoResult,
+  error: Schema.Union([DesignError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeDiscoveredLocalServersRpc = Rpc.make(WS_METHODS.subscribeDiscoveredLocalServers, {
   payload: Schema.Struct({
     configuredUrls: Schema.optional(ConfiguredLocalServerUrls),
@@ -2881,6 +3142,7 @@ const WsWorkflowsAboutRpc = Rpc.make(WS_METHODS.workflowsAbout, {
 
 const WsWorkflowsAnswerRpc = Rpc.make(WS_METHODS.workflowsAnswer, {
   payload: WorkflowAnswerInput,
+  success: Schema.UndefinedOr(WorkflowAnswerResult),
   error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
 });
 
@@ -3248,6 +3510,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsSourceControlAppAccessRpc,
   WsSourceControlStarredRpc,
   WsSourceControlStarRpc,
+  WsSourceControlReportAccountRpc,
+  WsSourceControlReportIssueRpc,
   WsProjectCloneStartRpc,
   WsProjectCloneCancelRpc,
   WsProjectCloneRetryRpc,
@@ -3348,6 +3612,31 @@ export const WsRpcGroup = RpcGroup.make(
   WsPreviewVersionKeepRpc,
   WsPreviewVersionHoldRpc,
   WsPreviewFeedbackHintsRpc,
+  WsDesignSubscribeRpc,
+  WsDesignReadFileRpc,
+  WsDesignEditRpc,
+  WsDesignSnapshotRpc,
+  WsDesignCaptureSnapshotRpc,
+  WsDesignCaptureFrameRpc,
+  WsDesignSaveToRepoRpc,
+  WsProjectAgentSetupRpc,
+  WsProjectProductionFeedRpc,
+  WsProjectProductionInvestigateRpc,
+  WsProjectAlertHookRpc,
+  WsProjectReleaseStartRpc,
+  WsKnowledgeSubscribeRpc,
+  WsKnowledgeBrowseRpc,
+  WsKnowledgeImportRpc,
+  WsKnowledgeLookupRpc,
+  WsKnowledgeReadRpc,
+  WsKnowledgeReceiptRpc,
+  WsKnowledgeWriteRpc,
+  WsKnowledgeDecideRpc,
+  WsTicketSubscribeRpc,
+  WsTicketDiffRpc,
+  WsTicketEditRpc,
+  WsTicketResumeRpc,
+  WsTicketSteerRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,

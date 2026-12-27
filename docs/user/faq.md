@@ -1,6 +1,6 @@
 # FAQ
 
-codeQomposer is a public beta for Windows x64, and an unofficial fork of T3 Code. T3 Tools Inc. does not support it, so report problems in [codeQomposer's issues](https://github.com/ExtraHighEffort-Labs/codeQomposer/issues).
+codeQomposer is a public beta for Windows x64, and an unofficial fork of T3 Code. T3 Tools Inc. does not support it, so report problems with [**Report an issue**](./triage.md#report-it-yourself) or in [codeQomposer's issues](https://github.com/ExtraHighEffort-Labs/codeQomposer/issues).
 
 ## Is codeQomposer a harness?
 

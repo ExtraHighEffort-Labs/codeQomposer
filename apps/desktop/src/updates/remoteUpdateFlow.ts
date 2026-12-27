@@ -1,4 +1,5 @@
 import type { DesktopUpdateRemoteOutcome, DesktopUpdateState } from "@t3tools/contracts";
+import { displayedVersion } from "@t3tools/shared/releaseResource";
 
 export type RemoteDesktopUpdateStep =
   | { readonly action: "check" }
@@ -61,7 +62,7 @@ export function nextRemoteDesktopUpdateStep(
     return {
       action: "done",
       outcome: "failed",
-      reason: `Update ${state.notAppliedVersion} did not apply on this machine. Retry it from the desktop app there.`,
+      reason: `Update ${displayedVersion(state.notAppliedVersion ?? "")} did not apply on this machine. Retry it from the desktop app there.`,
     };
   }
   // Match install admission, including retained downloads after unrelated background or earlier install errors.

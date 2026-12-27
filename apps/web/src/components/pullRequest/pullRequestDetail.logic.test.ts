@@ -25,6 +25,7 @@ import {
   resolveThreadPanelPullRequestAction,
   buildPullRequestCommentContext,
   buildFixFindingHandoff,
+  buildReviewCommentFix,
   buildFixFindingsHandoff,
   groupPullRequestTimelineConversations,
   filterPullRequestConversationItems,
@@ -499,6 +500,34 @@ describe("one finding handed over on its own", () => {
       },
     ],
   };
+
+  it("keeps a selected reply separate from its parent and from other pull requests", () => {
+    const root = reviewThread.comments[0]!;
+    const reply = {
+      ...root,
+      id: "reply",
+      author: { ...root.author!, login: "other" },
+      body: "Keep the full example\n" + "a".repeat(1_200),
+    };
+    const thread = { ...reviewThread, side: "left" as const, comments: [root, reply] };
+    const task = buildReviewCommentFix(base, reply, thread)!;
+    const parent = buildReviewCommentFix(base, root, thread)!;
+    const other = buildReviewCommentFix(
+      { ...base, url: base.url + "1", number: 421 },
+      reply,
+      thread,
+    )!;
+    const draft = appendHandoff(appendHandoff(parent, task), other);
+    expect(draft.reviewComments).toHaveLength(5);
+    expect(draft.prompt).toBe(task.prompt);
+    expect(task.reviewComments[1]).toMatchObject({
+      filePath: thread.path,
+      rangeLabel: "L12 (before)",
+      text: `other: ${reply.body}`,
+    });
+    expect(task.reviewComments[0]?.pullRequest).toEqual(base);
+    expect(task.prompt).not.toContain("switching");
+  });
 
   it("marks the pull request's own words as untrusted whatever the finding is", () => {
     for (const handoff of [

@@ -27,6 +27,7 @@ export function useInboxHistory(
     allowed: gt`Allowed once`,
     declined: gt`Declined`,
     session: gt`Allowed for session`,
+    thread: gt`Allowed for this thread`,
     always: gt`Always allowed`,
     cancelled: gt`Cancelled`,
   };

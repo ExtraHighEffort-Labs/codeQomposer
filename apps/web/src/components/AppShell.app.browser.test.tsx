@@ -464,8 +464,8 @@ it("compares saved site versions after closing the live tab and returns to the r
   await expect.element(note).toHaveValue("Make the headline shorter");
   await page.getByRole("button", { name: "Review 1 comment" }).click();
   await expect.element(page.getByRole("button", { name: "Back to your notes" })).toHaveFocus();
-  await page.getByRole("button", { name: "Cover an area" }).click();
-  const cover = page.getByRole("button", { name: "Covered area 1" });
+  await page.getByRole("button", { name: "Redact private info" }).click();
+  const cover = page.getByRole("button", { name: "Redacted area 1" });
   await expect.element(cover).toHaveFocus();
   await userEvent.keyboard("{ArrowLeft}{ArrowUp}");
   await expect.element(cover).toHaveFocus();
@@ -567,8 +567,10 @@ it("keeps the workspace rail in view while searching and opens the project from 
     "Library",
     "Automations",
     "Source Control",
+    "Workflows",
     "Projects",
     "Appearance",
+    "Report an issue",
     "Settings",
   ]);
   const launch = list().getByRole("button", { name: "Search workspace", exact: true });

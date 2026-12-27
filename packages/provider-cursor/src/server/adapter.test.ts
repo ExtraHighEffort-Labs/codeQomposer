@@ -18,6 +18,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -1755,7 +1756,7 @@ describe("CursorAdapter", () => {
         },
         "linux",
         false,
-        true,
+        false,
       ],
       [
         {
@@ -1856,6 +1857,99 @@ describe("CursorAdapter", () => {
       assert.notInclude(options.local?.settingSources ?? [], "project");
     }
   });
+
+  it.effect("reopens the agent without write tools for a Design turn, and with them after", () =>
+    Effect.gen(function* () {
+      const opened: Array<Parameters<CursorAgentSdk.CursorAgentSdkRunner["Service"]["open"]>[0]> =
+        [];
+      const servers: Array<ReadonlyArray<string>> = [];
+      let reportShell:
+        | ((event: CursorAgentSdk.CursorBackgroundShellEvent) => Effect.Effect<void>)
+        | undefined;
+      const { harness, thread, threadId, instanceId, workspace } = yield* openCursorHarness({
+        open: (input) => {
+          opened.push(input);
+          const runId = `design-run-${opened.length}-${servers.length}`;
+          return Effect.succeed({
+            agentId: "native-cursor-design",
+            listMessages: Effect.succeed([]),
+            close: Effect.void,
+            send: (sent) => {
+              servers.push(Object.keys(sent.options?.mcpServers ?? {}).toSorted());
+              reportShell = sent.onBackgroundShell;
+              return Effect.succeed({
+                agentId: "native-cursor-design",
+                runId: `${runId}-${servers.length}`,
+                wait: Effect.succeed(cursorRunResult("finished", { result: "ok" })),
+                cancel: Effect.void,
+              });
+            },
+          });
+        },
+      });
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment-cursor-design"),
+        threadId,
+        providerSessionId: "mcp-session-cursor-design",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer design",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            { name: "files", transport: { type: "stdio", command: "files", args: [], env: [] } },
+          ],
+          disabledSkills: [],
+          fingerprint: "files",
+        },
+      });
+      yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+      const code = {
+        runtimeMode: "approval-required" as const,
+        interactionMode: "default" as const,
+        cwd: workspace,
+      };
+      const design = {
+        ...code,
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+      };
+      for (const runtimePolicy of [code, design, design, code]) {
+        const { terminal } = yield* thread.turn("hi", { runtimePolicy });
+        assert.equal(terminal.status, "completed");
+      }
+      assert.deepEqual(servers, [
+        ["files", "t3-code"],
+        ["t3-code"],
+        ["t3-code"],
+        ["files", "t3-code"],
+      ]);
+      const turns = opened.slice(-3);
+      assert.isTrue(turns.slice(1).every(({ operation }) => operation === "resume"));
+      const [, designing, building] = turns.map(({ options }) => options);
+      assert.isTrue(
+        ["shell", "edit", "delete", "task"].every((tool) => !designing!.tools!.includes(tool)),
+      );
+      assert.includeMembers(designing!.tools!, ["read", "mcp"]);
+      // Its sandbox and Auto-review refuse every MCP call.
+      assert.isFalse(designing!.local!.autoReview);
+      assert.isFalse(designing!.local!.sandboxOptions!.enabled);
+      assert.deepEqual(designing!.local!.settingSources, ["team", "mdm"]);
+      assert.isUndefined(building!.tools);
+
+      yield* reportShell!({
+        type: "started",
+        id: "shell-1",
+        pid: 1,
+        command: "npm run dev",
+        stop: () => {},
+      });
+      const refused = yield* thread.turn("hi", { runtimePolicy: design }).pipe(Effect.flip);
+      assert.include(knownProviderFailureMessage(refused) ?? "", "Stop it, then send");
+      assert.equal(harness.terminals().length, 4);
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
 
   it.effect.skipIf(!symlinksSupported)(
     "starts mcp.json servers that use Cursor's workspace variables",

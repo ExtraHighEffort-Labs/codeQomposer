@@ -97,7 +97,7 @@ const fraction = (value: unknown): number | null =>
     ? round(Math.min(1, Math.max(0, value)))
     : null;
 
-function sanitizeRect(raw: unknown): PreviewFeedbackRect | null {
+export function sanitizeRect(raw: unknown): PreviewFeedbackRect | null {
   if (!Array.isArray(raw) || raw.length !== 4) return null;
   const [x, y, width, height] = raw.map(fraction);
   if (x == null || y == null || width == null || height == null) return null;
@@ -110,7 +110,7 @@ function sanitizeRect(raw: unknown): PreviewFeedbackRect | null {
   return rect.width > 0 && rect.height > 0 ? rect : null;
 }
 
-function sanitizeStyles(raw: unknown): PreviewFeedbackElement["styles"] {
+export function sanitizeStyles(raw: unknown): PreviewFeedbackElement["styles"] {
   if (typeof raw !== "object" || raw === null) return {};
   const styles: Record<string, string> = {};
   for (const key of PREVIEW_FEEDBACK_HINT_STYLE_KEYS) {

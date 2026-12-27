@@ -14,10 +14,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { codexDesignLock } from "./CodexDesignLock.ts";
 import {
   applyPreferredCodexDefaultModel,
   checkCodexProviderStatus,
   codexCustomEndpoint,
+  codexDesignSupport,
   codexRoutesSpendNativeQuota,
   codexSupportedRuntimeModes,
   makeCodexSkillsProbe,
@@ -182,6 +184,49 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
     assert.strictEqual(helpers[3]!.closed, true);
   }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
 );
+
+it("offers Design only with a ready sandbox, and calls it locked only when saved rules can't lift it", () => {
+  const lock = (
+    version: string,
+    isWindows: boolean,
+    config: Parameters<typeof codexDesignLock>[0]["config"] = {},
+    allowedPermissionProfiles?: Record<string, boolean>,
+  ) =>
+    codexDesignLock({
+      version,
+      isWindows,
+      config,
+      requirements: allowedPermissionProfiles && { requirements: { allowedPermissionProfiles } },
+    });
+  const elevated = { windows: { sandbox: "elevated" } };
+  for (const [isWindows, found, protection] of [
+    [false, lock("0.180.0", false), "enforced"],
+    [true, lock("0.180.0", true, elevated), "enforced"],
+    [true, lock("0.180.0", true, { features: { elevated_windows_sandbox: true } }), "enforced"],
+    [true, lock("0.180.0", true, { windows: { sandbox: "unelevated" } }), "checked"],
+    [true, lock("0.160.0", true, elevated), "checked"],
+    [false, lock("0.180.0", false, {}, { ":read-only": true }), "checked"],
+  ] as const) {
+    const support = codexDesignSupport(
+      isWindows,
+      isWindows ? { status: "ready" } : undefined,
+      found,
+    );
+    assert.equal(support.available, true);
+    assert.equal(support.protection, protection);
+    assert.equal(support.detail === undefined, protection === "enforced");
+  }
+  assert.isFalse(codexDesignSupport(false, undefined, null).available);
+  for (const readiness of [
+    undefined,
+    { status: "notConfigured" },
+    { status: "updateRequired" },
+  ] as const) {
+    const support = codexDesignSupport(true, readiness, lock("0.180.0", true, elevated));
+    assert.isFalse(support.available);
+    assert.isDefined(support.detail);
+  }
+});
 
 it.effect("closing the provider stops a probed Codex during or after the probe", () =>
   Effect.gen(function* () {

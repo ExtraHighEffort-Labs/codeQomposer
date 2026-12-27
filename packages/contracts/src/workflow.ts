@@ -181,6 +181,7 @@ export const WorkflowDefinitionGetInput = Schema.Struct({});
 export const WorkflowDefinitionSaveInput = Schema.Struct({
   name: Schema.String,
   source: Schema.String,
+  createOnly: Schema.optionalKey(Schema.Boolean),
 });
 export const WorkflowDefinitionDeleteInput = Schema.Struct({ name: Schema.String });
 export const WorkflowDefinitionChangeResult = Schema.Struct({
@@ -372,6 +373,13 @@ export const WorkflowAnswerInput = Schema.Struct({
   choice: Schema.String,
   reason: Schema.optional(Schema.String),
 });
+
+/** The recorded choice, if any. Only the request that claimed the question is accepted. */
+export const WorkflowAnswerResult = Schema.Struct({
+  accepted: Schema.Boolean,
+  choice: Schema.NullOr(Schema.String),
+});
+export type WorkflowAnswerResult = typeof WorkflowAnswerResult.Type;
 
 export const WorkflowRunResumeInput = Schema.Struct({ runId: Schema.String });
 

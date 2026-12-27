@@ -196,7 +196,7 @@ export function useReviewFilePatches({
       return [
         file.path,
         {
-          diffHash: patch?._tag === "Success" ? patch.value.source.diffHash : undefined,
+          diffHash: patch && Option.getOrUndefined(AsyncResult.value(patch))?.source.diffHash,
           patchTexts: patch?._tag === "Success" ? patch.value.patchTexts : undefined,
           refreshing: patch?.waiting === true,
           stale:

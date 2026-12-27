@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import { assert, it } from "@effect/vitest";
 import {
   type ManagedPolicyDocument,
+  ProjectId,
   ScheduledTaskUpsertInput,
   SecretRequestError,
   ThreadId,
@@ -19,6 +20,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import { seedProject } from "../../testkit/projectFixtures.ts";
 import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
@@ -151,6 +153,7 @@ const withService = <A, E>(
     return yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const sql = yield* SqlClient.SqlClient;
+      yield* seedProject(ProjectId.make("project-webhook"));
       return yield* body({ service, launches, sql, secretsByRef });
     }).pipe(Effect.provide(Layer.fresh(serviceLayer)));
   });

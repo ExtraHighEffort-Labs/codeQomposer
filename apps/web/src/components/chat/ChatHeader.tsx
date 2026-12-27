@@ -241,6 +241,39 @@ function ProjectCrumb(props: {
   );
 }
 
+/** A conversation with nothing sent yet: its project, then what it is. */
+export function DraftBreadcrumb({
+  project,
+  onNewThread,
+}: {
+  readonly project: EnvironmentProject;
+  readonly onNewThread: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const projects = useProjects();
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  return (
+    <WorkspaceBreadcrumb
+      ariaLabel={gt`Thread breadcrumb`}
+      className="shrink overflow-clip [overflow-clip-margin:2px]"
+    >
+      <WorkspaceBreadcrumbItem className="group/project-crumb shrink">
+        <ProjectCrumb
+          project={project}
+          name={resolveProjectDisplayTitle(project, projects, groupingSettings)}
+          onNewThread={onNewThread}
+        />
+      </WorkspaceBreadcrumbItem>
+      <WorkspaceBreadcrumbSeparator>
+        <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+      </WorkspaceBreadcrumbSeparator>
+      <WorkspaceBreadcrumbItem current className="shrink-0">
+        <WorkspaceBreadcrumbText>{gt`New conversation`}</WorkspaceBreadcrumbText>
+      </WorkspaceBreadcrumbItem>
+    </WorkspaceBreadcrumb>
+  );
+}
+
 function resolveRenameCommit(input: {
   readonly title: string;
   readonly originalTitle: string;
@@ -280,6 +313,8 @@ export function ConversationBar(props: {
   branchControl: ReactNode;
   pullRequest?: BranchPullRequest | null | undefined;
   controls?: ReactNode;
+  /** Stays in the bar at every width, beside an open right panel. */
+  splitControls?: ReactNode;
   threadRef: ScopedThreadRef;
   project: EnvironmentProject | null;
   branch: string | null;
@@ -363,6 +398,7 @@ export function ConversationBar(props: {
             ) : (
               props.controls
             ))}
+          {props.splitControls}
         </div>
       </div>
     </div>

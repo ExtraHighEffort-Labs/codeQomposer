@@ -77,13 +77,9 @@
   border: 1px solid var(--border);
   text-overflow: ellipsis;
 }
-[data-library] :is(button, summary, a):hover,
-[data-library] [data-selected="true"] {
+[data-library] :is(button, summary, a):hover {
   background: var(--accent);
   color: var(--accent-foreground);
-}
-[data-library] [data-selected="true"] {
-  box-shadow: inset 0 -2px var(--primary);
 }
 [data-library] :focus-visible,
 [data-tool-guide] a:focus-visible,
@@ -94,12 +90,31 @@
 [data-library-content] > nav {
   margin-block-start: 20px;
   gap: 4px;
-  padding-block-end: 12px;
+  box-shadow: inset 0 -1px var(--border);
+}
+[data-library-content] > nav a {
+  border-radius: 0;
+  border-block-end: 2px solid transparent;
+  color: var(--muted-foreground);
+}
+[data-library-content] > nav a:hover,
+[data-library-content] > nav a[data-selected="true"] {
+  background: transparent;
+  color: var(--foreground);
+}
+[data-library-content] > nav a[data-selected="true"] {
+  border-block-end-color: currentColor;
+}
+[data-library-content] > nav a:focus-visible {
+  outline-offset: -4px;
 }
 [data-library-source],
 [data-library-content] > footer {
   border-block-start: 1px solid var(--border);
   padding-block: 20px;
+}
+[data-library-content] > nav + [data-library-source] {
+  border-block-start: 0;
 }
 [data-library-source] > header > div {
   flex: 1 1 240px;

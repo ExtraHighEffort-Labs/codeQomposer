@@ -22,7 +22,7 @@ const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set<string>(piMcpConfig.FILE_CHANGE_TOOLS);
 
-type RuntimeMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+type RuntimeMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access" | "read-only";
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
@@ -47,12 +47,14 @@ function env(name: string): string | undefined {
 
 function runtimeMode(): RuntimeMode {
   const value = env(piMcpConfig.RUNTIME_MODE_ENV);
+  if (value === undefined) return "full-access";
+  // A value this copy does not know may be a stricter one, so it gets the least access.
   return value === "approval-required" ||
     value === "auto-accept-edits" ||
     value === "auto" ||
     value === "full-access"
     ? value
-    : "full-access";
+    : "read-only";
 }
 
 function isInside(root: string, target: string): boolean {
@@ -626,6 +628,12 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (toolName === "tool_search" && hasBuiltinToolSearch()) return;
     if (READ_ONLY_TOOLS.has(toolName) && isBuiltinTool(toolName)) return;
     if (isReadOnlyMcpTool(toolName)) return;
+    if (mode === "read-only") {
+      return {
+        block: true,
+        reason: `${toolName} is off while designing, so the project stays unchanged. Use read, grep, find, ls and the codeQomposer design tools.`,
+      };
+    }
     if (
       mode === "auto-accept-edits" &&
       FILE_CHANGE_TOOLS.has(toolName) &&
@@ -658,7 +666,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Tool exposure arrived with registerMcpServer in Pi 0.99. Keep the HTTP
   // bridge as the credential owner: mcp.json overrides native registrations.
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
-  const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
+  const directTools = new Set([
+    "orchestrator_capabilities",
+    "delegate_task",
+    "task_status",
+    ...piMcpConfig.DIRECT_KNOWLEDGE_TOOLS,
+    ...piMcpConfig.TICKET_TOOLS,
+  ]);
   const ALIAS_PREFIX = "mcp__t3_code__";
   let deferOptionalTools = supportsExposure;
   const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
@@ -686,7 +700,14 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       const name = tool.name;
       for (const prefix of prefixes) {
         const toolName = `${prefix}${name}`;
-        if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+        if (
+          tool.annotations?.readOnlyHint === true ||
+          (runtimeMode() === "read-only" &&
+            ((name === "knowledge_capture" && env(piMcpConfig.RUNTIME_MODE_ENV) === "read-only") ||
+              piMcpConfig.TICKET_CHILD_TOOLS.some((childTool) => childTool === name)))
+        ) {
+          readOnlyMcpTools.add(toolName);
+        }
         const isAlias = prefix === ALIAS_PREFIX;
         const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
         pi.registerTool({
@@ -840,9 +861,11 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
-    const orchestration = pi.getActiveTools().includes("subagent")
-      ? piMcpConfig.ORCHESTRATION_INSTRUCTIONS
-      : piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS;
+    const [nativeSubagents, delegateOnly] =
+      env(piMcpConfig.DESIGN_TOOLS_ENV) === "1"
+        ? piMcpConfig.DESIGN_ORCHESTRATION_INSTRUCTIONS
+        : piMcpConfig.ORCHESTRATION_INSTRUCTIONS;
+    const orchestration = pi.getActiveTools().includes("subagent") ? nativeSubagents : delegateOnly;
     const instructions =
       piMcpConfig.RUNTIME_INFO +
       "\n\n" +

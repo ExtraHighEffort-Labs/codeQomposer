@@ -8,7 +8,7 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import { restrictToFirstScrollableAncestor } from "@dnd-kit/modifiers";
 import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { useGT, useMessages } from "gt-react";
 import { GripVerticalIcon } from "lucide-react";
@@ -19,6 +19,7 @@ import { usePortalContainer } from "../ui/portal-container";
 import { updateClientSettings } from "../../hooks/useSettings";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
+import { threadDetailsColumnStarts } from "./threadDetailsCardLayout";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
 import {
@@ -57,28 +58,32 @@ export function ThreadDetailsBlocks(props: {
   const listRef = useRef<HTMLDivElement>(null);
   const [hiddenWhileDragging, setHiddenWhileDragging] = useState<ReadonlySet<string>>(new Set());
   const [dragged, setDragged] = useState<Block | null>(null);
-  const [split, setSplit] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the laid-out DOM knows whether the card is two columns wide and which columns have content
+  const shownIds = props.order.filter((id) => props.blocks[id] !== null);
+  const sectionKey = shownIds.join(",");
+  const runs = groupThreadDetailsBlocks(shownIds);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measure the sections that actually render, including late provider data
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
-    const filled = (column: string) =>
-      list.querySelector(
-        `[data-thread-details-block-column="${column}"] > [data-thread-details-block] > *`,
-      ) !== null;
-    // The stylesheet's container query sets `--td-split` on a card wide enough for two columns.
-    const measure = () =>
-      setSplit(
-        getComputedStyle(list).getPropertyValue("--td-split") !== "" &&
-          filled("start") &&
-          filled("end"),
+    const units = sectionKey ? [...list.querySelectorAll<HTMLElement>(".td-unit")] : [];
+    const measure = () => {
+      const style = list.ownerDocument.defaultView?.getComputedStyle(list);
+      const limit = Number(style?.getPropertyValue("--td-limit")) || 1;
+      const visible = units.filter((unit) => unit.offsetHeight > 0);
+      const count = Math.max(1, Math.min(limit, visible.length));
+      const starts = threadDetailsColumnStarts(
+        visible.map((unit) => unit.offsetHeight),
+        count,
       );
+      list.toggleAttribute("data-single-section", visible.length < 2);
+      if (list.style.columnCount !== String(count)) list.style.columnCount = String(count);
+      visible.forEach((unit, index) =>
+        unit.toggleAttribute("data-column-start", starts.has(index)),
+      );
+    };
     measure();
-    // Beside each other, a column can fill or empty without changing the list's height.
-    return observeResize([list, ...list.querySelectorAll(".td-column-body")], measure);
-  }, []);
-  const shownIds = props.order.filter((id) => props.blocks[id] !== null);
-  const columns = groupThreadDetailsBlocks(shownIds, split);
+    return observeResize([list, ...units], measure);
+  }, [sectionKey]);
   // A block that renders nothing is hidden by CSS. Left in the list, its zero-size box throws
   // its neighbors' drag offsets off the card, so a drag skips it. Content can come and go mid-drag.
   const syncHiddenBlocks = () => {
@@ -136,7 +141,7 @@ export function ThreadDetailsBlocks(props: {
         },
       }}
       collisionDetection={closestCenter}
-      modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+      modifiers={[restrictToFirstScrollableAncestor]}
       onDragStart={(event) => {
         syncHiddenBlocks();
         setDragged(THREAD_DETAILS_BLOCKS.find((block) => block.id === event.active.id) ?? null);
@@ -155,65 +160,53 @@ export function ThreadDetailsBlocks(props: {
         strategy={() => null}
       >
         <div ref={listRef} className="td-columns">
-          {(["start", "end"] as const).map((column, columnIndex) => (
-            <div key={column} className="td-column" data-thread-details-column={column}>
-              <div className="td-column-body">
-                {columns[columnIndex]!.map((run, index, runs) => {
-                  const group = run[0]!.group;
-                  const rows = run.map((block) => (
-                    // Plain DOM around the block: a wrapper component would re-render with every card
-                    // render, since the block's content is a new element each time. Only the grip uses
-                    // the drag state.
-                    <div
-                      key={block.id}
-                      data-thread-details-block-id={block.id}
-                      data-thread-details-block-column={block.column}
-                      className="group/block relative has-[>div:last-child:empty]:hidden has-[>button[data-dragging]]:opacity-40"
-                    >
-                      <BlockGrip
-                        block={block}
-                        disabled={hiddenWhileDragging.has(block.id)}
-                        // Side by side, a block cannot be dropped into the other column.
-                        otherColumn={split && dragged !== null && dragged.column !== block.column}
-                      />
-                      <div data-thread-details-block>{props.blocks[block.id]}</div>
-                    </div>
-                  ));
-                  return (
-                    <div
-                      // Stable while blocks move within a run, so the section keeps its children's state.
-                      key={
-                        group === null
-                          ? run[0]!.id
-                          : `${group}-${runs.slice(0, index).filter((other) => other[0]!.group === group).length}`
-                      }
-                      data-thread-details-unit={group ?? run[0]!.id}
-                      // A unit hides when its blocks render nothing; a divider follows only a unit that
-                      // shows. `:not(:empty)` instead of `>*` makes WebKit restyle the page for each
-                      // added icon.
-                      className="td-unit not-has-[[data-thread-details-block]>*]:hidden"
-                    >
-                      {group === null ? (
-                        rows
-                      ) : (
-                        <ThreadDetailsSection
-                          headingId={`thread-details-${run[0]!.id}-group-heading`}
-                          title={groupTitles[group]}
-                        >
-                          <div className="flex flex-col">{rows}</div>
-                        </ThreadDetailsSection>
-                      )}
-                    </div>
-                  );
-                })}
+          {runs.map((run, index) => {
+            const group = run[0]!.group;
+            const rows = run.map((block) => (
+              // Plain DOM around the block: a wrapper component would re-render with every card
+              // render, since the block's content is a new element each time. Only the grip uses
+              // the drag state.
+              <div
+                key={block.id}
+                data-thread-details-block-id={block.id}
+                className="group/block relative has-[>div:last-child:empty]:hidden has-[>button[data-dragging]]:opacity-40"
+              >
+                <BlockGrip block={block} disabled={hiddenWhileDragging.has(block.id)} />
+                <div data-thread-details-block>{props.blocks[block.id]}</div>
               </div>
-            </div>
-          ))}
+            ));
+            return (
+              <div
+                // Stable while blocks move within a run, so the section keeps its children's state.
+                key={
+                  group === null
+                    ? run[0]!.id
+                    : `${group}-${runs.slice(0, index).filter((other) => other[0]!.group === group).length}`
+                }
+                data-thread-details-unit={group ?? run[0]!.id}
+                // A unit hides when its blocks render nothing; a divider follows only a unit that
+                // shows. `:not(:empty)` instead of `>*` makes WebKit restyle the page for each
+                // added icon.
+                className="td-unit not-has-[[data-thread-details-block]>*]:hidden"
+              >
+                {group === null ? (
+                  rows
+                ) : (
+                  <ThreadDetailsSection
+                    headingId={`thread-details-${run[0]!.id}-group-heading`}
+                    title={groupTitles[group]}
+                  >
+                    <div className="flex flex-col">{rows}</div>
+                  </ThreadDetailsSection>
+                )}
+              </div>
+            );
+          })}
         </div>
       </SortableContext>
       {/* The popover positions with a transform, which would offset a fixed overlay inside it. */}
       {createPortal(
-        <DragOverlay dropAnimation={null} zIndex={100} modifiers={[restrictToVerticalAxis]}>
+        <DragOverlay dropAnimation={null} zIndex={100}>
           {dragged ? (
             <div
               className={cn(
@@ -236,7 +229,6 @@ export function ThreadDetailsBlocks(props: {
 const BlockGrip = memo(function BlockGrip(props: {
   readonly block: Block;
   readonly disabled: boolean;
-  readonly otherColumn: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -251,7 +243,7 @@ const BlockGrip = memo(function BlockGrip(props: {
     activeIndex,
   } = useSortable({
     id: props.block.id,
-    disabled: { draggable: props.disabled, droppable: props.disabled || props.otherColumn },
+    disabled: props.disabled,
   });
   return (
     <>

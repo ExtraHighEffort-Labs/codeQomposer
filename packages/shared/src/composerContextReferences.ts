@@ -443,6 +443,11 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
         `page: ${record.pageTitle?.trim() || record.pageUrl}`,
         `url: ${record.pageUrl}`,
       ];
+      if (record.design) {
+        lines.push(
+          `design: ${record.design.number === null ? "the current draft" : `D${record.design.number}`} (read with design_read_pins and design_read)`,
+        );
+      }
       if (record.comment.trim()) lines.push(`comment: ${record.comment.trim()}`);
       if (record.targetSummary) lines.push(`targets: ${record.targetSummary}`);
       const pins = previewFeedbackPins(record);

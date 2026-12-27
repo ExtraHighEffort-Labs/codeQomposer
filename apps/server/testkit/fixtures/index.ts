@@ -998,7 +998,8 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         driver: ProviderDriverKind.make("cursor"),
         transcriptFile: new URL("./subagent/cursor_transcript.ndjson", import.meta.url),
         modelSelection: CURSOR_MODEL_SELECTION,
-        runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
+        // Cursor's read-only tool list excludes the native task calls in this recording.
+        runtimePolicyOverride: WORKSPACE_NEVER_POLICY,
         assertOutput: assertCursorSubagentOutput,
       },
       {
@@ -1676,7 +1677,8 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         driver: ProviderDriverKind.make("cursor"),
         transcriptFile: new URL("./proposed_plan/cursor_transcript.ndjson", import.meta.url),
         modelSelection: CURSOR_MODEL_SELECTION,
-        runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
+        // The recorded plan uses both task and createPlan.
+        runtimePolicyOverride: WORKSPACE_NEVER_POLICY,
         assertOutput: assertProposedPlanCursorOutput,
       },
     ],

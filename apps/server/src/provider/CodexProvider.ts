@@ -62,6 +62,7 @@ import {
   type CodexResetCreditsSummary,
 } from "./codexUsageLimits.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { type CodexDesignLock, codexDesignLock } from "./CodexDesignLock.ts";
 import packageJson from "../../package.json" with { type: "json" };
 const isCodexAppServerSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnError);
 
@@ -174,6 +175,7 @@ export interface CodexAppServerProviderSnapshot {
   readonly cyberAccessProgramsUnavailable?: boolean | undefined;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
+  readonly design?: ServerProvider["design"];
 }
 
 const CODEX_RUNTIME_MODE_SANDBOX_MODES = {
@@ -193,6 +195,45 @@ export function codexSupportedRuntimeModes(
     allowed.includes(CODEX_RUNTIME_MODE_SANDBOX_MODES[mode]),
   );
   return modes.length === 0 ? undefined : modes;
+}
+
+const CODEX_UNCHECKED_PRESENTATION = {
+  ...CODEX_PRESENTATION,
+  design: {
+    available: false,
+    detail:
+      "Design is off because the last Codex check didn't finish. Check Codex again in Settings.",
+  },
+} as const;
+
+/** On Windows Codex can run without its sandbox, so Design waits until Codex says it is set up. */
+export function codexDesignSupport(
+  isWindows: boolean,
+  readiness: CodexSchema.V2WindowsSandboxReadinessResponse | undefined,
+  /** Null when Codex's config could not be read. */
+  lock: CodexDesignLock | null,
+): NonNullable<ServerProvider["design"]> {
+  if (!isWindows || readiness?.status === "ready") {
+    if (lock === null) {
+      return {
+        available: false,
+        detail:
+          "Design is off because Codex's settings couldn't be read. Check Codex again in Settings.",
+      };
+    }
+    return lock.gap === null
+      ? { available: true, protection: "enforced" }
+      : { available: true, protection: "checked", detail: lock.gap };
+  }
+  return {
+    available: false,
+    detail:
+      readiness === undefined
+        ? "Design is off because Codex didn't say whether its Windows sandbox is ready. Update Codex, then check it again in Settings."
+        : readiness.status === "updateRequired"
+          ? "Design needs Codex's Windows sandbox, and it needs an update. Start Codex in a terminal and update the sandbox there, then check Codex again in Settings."
+          : "Design needs Codex's Windows sandbox, and it isn't set up. Start Codex in a terminal and set up the sandbox there, then check Codex again in Settings.",
+  };
 }
 
 const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
@@ -803,6 +844,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     } satisfies CodexAppServerProviderSnapshot;
   }
 
+  const isWindows = yield* HostProcess.isWindows;
   // Optional discovery must finish before the outer timeout can discard the account result.
   const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
   const discovery = yield* Effect.all(
@@ -850,10 +892,22 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
           Effect.logDebug("Codex config requirements read failed.").pipe(Effect.as(undefined)),
         ),
       ),
+      isWindows
+        ? withCodexDiscoveryDeadline(
+            client.request("windowsSandbox/readiness", undefined),
+            deadlineMs,
+            CODEX_CONFIG_PROBE_TIMEOUT_MS,
+          ).pipe(
+            Effect.catch(() =>
+              Effect.logDebug("Codex Windows sandbox read failed.").pipe(Effect.as(undefined)),
+            ),
+          )
+        : Effect.undefined,
     ],
     { concurrency: "unbounded" },
   );
-  const [skillsResponse, models, { config, nativeUsage, rateLimits }, requirements] = discovery;
+  const [skillsResponse, models, { config, nativeUsage, rateLimits }, requirements, sandbox] =
+    discovery;
 
   const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
   return {
@@ -873,6 +927,11 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
       (config === undefined || cyberAccess?.features?.api_key_cyber_access_programs === false),
     skills: skillsResponse ? parseCodexSkillsListResponse(skillsResponse, input.cwd) : [],
     supportedRuntimeModes: codexSupportedRuntimeModes(requirements),
+    design: codexDesignSupport(
+      isWindows,
+      sandbox,
+      config === undefined ? null : codexDesignLock({ version, isWindows, config, requirements }),
+    ),
   } satisfies CodexAppServerProviderSnapshot;
 });
 
@@ -1163,7 +1222,14 @@ const makePendingCodexProvider = Effect.fn("CodexProvider.makePendingCodexProvid
   }
 
   return buildServerProvider({
-    presentation: CODEX_PRESENTATION,
+    presentation: {
+      ...CODEX_PRESENTATION,
+      design: {
+        available: false,
+        detail:
+          "Codex hasn't confirmed yet that it can keep the project read-only, which Design needs. Try again once its check finishes.",
+      },
+    },
     enabled: true,
     checkedAt,
     models,
@@ -1299,7 +1365,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         })
       : null;
     return buildServerProvider({
-      presentation: CODEX_PRESENTATION,
+      presentation: CODEX_UNCHECKED_PRESENTATION,
       enabled: codexSettings.enabled,
       checkedAt,
       models: emptyModels,
@@ -1326,7 +1392,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
 
   if (Option.isNone(probeResult.success)) {
     return buildServerProvider({
-      presentation: CODEX_PRESENTATION,
+      presentation: CODEX_UNCHECKED_PRESENTATION,
       enabled: codexSettings.enabled,
       checkedAt,
       models: emptyModels,
@@ -1372,9 +1438,13 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           });
 
   return buildServerProvider({
-    presentation: snapshot.supportedRuntimeModes
-      ? { ...CODEX_PRESENTATION, supportedRuntimeModes: snapshot.supportedRuntimeModes }
-      : CODEX_PRESENTATION,
+    presentation: {
+      ...CODEX_PRESENTATION,
+      ...(snapshot.supportedRuntimeModes
+        ? { supportedRuntimeModes: snapshot.supportedRuntimeModes }
+        : {}),
+      ...(snapshot.design ? { design: snapshot.design } : {}),
+    },
     enabled: codexSettings.enabled,
     checkedAt,
     models: pipe(

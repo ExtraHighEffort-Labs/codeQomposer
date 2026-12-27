@@ -10,7 +10,12 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 // AppImage mounts change each run; the launcher must mount the image itself.
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 
-export const MARKER = "Written by myHarness: runs the desktop app's bundled t3 CLI.";
+export const MARKER = "Written by codeQomposer: runs the desktop app's bundled t3 CLI.";
+export const LEGACY_MARKER = "Written by myHarness: runs the desktop app's bundled t3 CLI.";
+
+/** Whether this app, under its current or former name, wrote the launcher and may replace it. */
+export const isAppShim = (content: string) =>
+  content.includes(MARKER) || content.includes(LEGACY_MARKER);
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 
@@ -189,7 +194,7 @@ export const install = Effect.gen(function* () {
 
   return yield* Effect.gen(function* () {
     const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
+    if (Option.isSome(existing) && !isAppShim(existing.value)) {
       yield* logWarning("leaving a t3 launcher the app did not write", { shimPath });
       return Option.none<string>();
     }

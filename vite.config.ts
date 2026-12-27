@@ -272,6 +272,7 @@ export const lintIgnorePatterns = [
   ".repos",
   ".repos/**",
   "infra/task-cache/vendor/**",
+  "third_party/**",
   "dist",
   "dist-electron",
   "node_modules",
@@ -390,6 +391,8 @@ export default defineConfig({
     ignorePatterns: [
       ".repos/**",
       "infra/task-cache/vendor/**",
+      // Formatting would break the hashes in each vendored inventory.
+      "third_party/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
       ".macroscope/ignore.md",
       // Preserve the bytes of the recorded native smoke evidence.

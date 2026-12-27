@@ -33,6 +33,7 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderTurnStartServiceTestkit from "../testkit/ProviderTurnStartFixtures.ts";
+import * as DesignFixtures from "../testkit/DesignFixtures.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
@@ -314,6 +315,7 @@ const layerStartupDependencies = (options: {
           Layer.provide(Layer.merge(layerStubVcsDriverRegistry, layerUnusedVcsProcess)),
         ),
         ProviderTurnStartServiceTestkit.layer,
+        DesignFixtures.layerUnused,
       ),
     ),
     Layer.provideMerge(

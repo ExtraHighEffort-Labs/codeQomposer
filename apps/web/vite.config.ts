@@ -13,7 +13,12 @@ import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 
-import { loadRepoEnv, resolveHostedAppConfig } from "../../scripts/lib/public-config";
+import {
+  distributionDefine,
+  distributionMarker,
+  loadRepoEnv,
+  resolveHostedAppConfig,
+} from "../../scripts/lib/public-config";
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
@@ -47,7 +52,7 @@ const configuredClerkCliOAuthClientId = repoEnv.VITE_CLERK_CLI_OAUTH_CLIENT_ID?.
 const configuredRelayTracingUrl = repoEnv.VITE_RELAY_OTLP_TRACES_URL?.trim() || "";
 const configuredRelayTracingDataset = repoEnv.VITE_RELAY_OTLP_TRACES_DATASET?.trim() || "";
 const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim() || "";
-// Read from repoEnv: a preview build drops inherited hosted values that process.env still holds.
+// Read from repoEnv: a packaged build drops inherited hosted values that process.env still holds.
 const { channel: configuredHostedAppChannel, url: configuredHostedAppUrl } =
   resolveHostedAppConfig(repoEnv);
 const configuredReleaseChannel =
@@ -412,6 +417,7 @@ export default defineConfig(({ command, mode }) => {
     assetsInclude: ["**/*.wasm"],
     plugins: [
       bootstrapTitlePlugin(),
+      distributionMarker,
       // Browser tests load about 1,200 modules per file over localhost, where Brotli only costs CPU.
       process.env.VITEST ? null : devCompressionPlugin(),
       desktopFrontendPlugin(),
@@ -454,6 +460,7 @@ export default defineConfig(({ command, mode }) => {
       ],
     },
     define: {
+      ...distributionDefine,
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
       // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),

@@ -7,6 +7,7 @@ import {
   ChevronsUpIcon,
   GripVerticalIcon,
   ImageOffIcon,
+  PenToolIcon,
   RotateCcwIcon,
 } from "lucide-react";
 import {
@@ -43,6 +44,8 @@ import {
   revealScroll,
   stepHandle,
 } from "./CompareFilmstrip.logic";
+import { ApproveButton } from "../GitApprove";
+import { useVersionNames } from "./versionNames";
 import { usePreviewVersionImage } from "./usePreviewVersions";
 import "./CompareFilmstrip.css";
 
@@ -138,6 +141,8 @@ export function CompareFilmstrip({
   onPair,
   onReset,
   onReference,
+  onBackToDesign,
+  approve,
   aside,
   expanded,
   onExpandedChange,
@@ -151,6 +156,10 @@ export function CompareFilmstrip({
   onPair: (before: PreviewVersion, after: PreviewVersion) => void;
   onReset: () => void;
   onReference: () => void;
+  /** Takes the reference control's place while a design is compared: it can't be a site's reference. */
+  onBackToDesign: () => void;
+  /** Null when no built design can be approved. Starting it leaves the comparison. */
+  approve: { readonly onStart: () => void; readonly onReview: (() => void) | null } | null;
   aside?: ReactNode;
   expanded: boolean;
   onExpandedChange: (open: boolean) => void;
@@ -208,11 +217,14 @@ export function CompareFilmstrip({
     return observeResize(reel ? [scroller, reel] : scroller, () => reveal());
   }, []);
 
+  const names = useVersionNames();
   const time = (version: PreviewVersion) =>
     formatShortTimestamp(version.createdAt, timestampFormat);
   const comparing = (first: PreviewVersion, second: PreviewVersion) =>
     announce(
-      gt`Comparing Version ${{ before: first.version }} with Version ${{ after: second.version }}`,
+      names.special(first) || names.special(second)
+        ? gt`Comparing ${{ before: names.name(first) }} with ${{ after: names.name(second) }}`
+        : gt`Comparing Version ${{ before: first.version }} with Version ${{ after: second.version }}`,
       ANNOUNCE_SOURCE,
     );
 
@@ -371,9 +383,13 @@ export function CompareFilmstrip({
     const kept = film[current.from];
     if (!kept) return;
     announce(
-      current.role === "before"
-        ? gt`Before stays on Version ${{ number: kept.version }}`
-        : gt`After stays on Version ${{ number: kept.version }}`,
+      names.special(kept)
+        ? current.role === "before"
+          ? gt`Before stays on ${{ version: names.name(kept) }}`
+          : gt`After stays on ${{ version: names.name(kept) }}`
+        : current.role === "before"
+          ? gt`Before stays on Version ${{ number: kept.version }}`
+          : gt`After stays on Version ${{ number: kept.version }}`,
       ANNOUNCE_SOURCE,
     );
   };
@@ -429,6 +445,7 @@ export function CompareFilmstrip({
   const low = shown ? Math.min(shown.before, shown.after) : 0;
   const high = shown ? Math.max(shown.before, shown.after) : 0;
   const note = (version: PreviewVersion, slot: number) => {
+    if (version.source) return gt`Saved design`;
     const mark = filmMark(slot, film.length);
     const isLive = version.id === liveId;
     if (mark === "latest") return isLive ? gt`Latest, live in Preview` : gt`Latest version`;
@@ -443,6 +460,12 @@ export function CompareFilmstrip({
       },
     )}`;
   };
+  const sideNote = (version: PreviewVersion, slot: number) => {
+    const design = version.source ? null : names.designOf(version.runId);
+    return design === null
+      ? note(version, slot)
+      : gt`From D${{ number: design }} · ${{ note: note(version, slot) }}`;
+  };
   const side = (role: FilmRole) => {
     const slot = shown?.[role];
     const version = slot === undefined ? undefined : film[slot];
@@ -452,7 +475,7 @@ export function CompareFilmstrip({
         role={role}
         version={version}
         time={time(version)}
-        note={note(version, slot)}
+        note={sideNote(version, slot)}
         reference={version.id === referenceId}
       />
     );
@@ -462,7 +485,14 @@ export function CompareFilmstrip({
   if (expanded) {
     const shownBefore = shown ? film[shown.before] : undefined;
     const shownAfter = shown ? film[shown.after] : undefined;
-    if (drag && shownBefore && shownAfter) {
+    if (
+      drag &&
+      shownBefore &&
+      shownAfter &&
+      (names.special(shownBefore) || names.special(shownAfter))
+    ) {
+      status = gt`Release to compare ${{ before: names.name(shownBefore) }} with ${{ after: names.name(shownAfter) }}`;
+    } else if (drag && shownBefore && shownAfter) {
       status =
         drag.role === "before" ? (
           <T>
@@ -543,19 +573,35 @@ export function CompareFilmstrip({
             <ArrowLeftRightIcon aria-hidden="true" />
             <span>{gt({ context: "exchanges the two compared versions" })`Swap`}</span>
           </FilmTool>
-          <FilmTool
-            label={gt`Choose the reference version`}
-            portal={dialogRef}
-            onClick={() => {
-              setArmed(null);
-              onReference();
-            }}
-          >
-            <BookmarkIcon aria-hidden="true" />
-            <span>
-              {gt({ context: "the saved version new versions are compared with" })`Reference`}
-            </span>
-          </FilmTool>
+          {before.source || after.source ? (
+            <>
+              <FilmTool label={gt`Back to Design`} portal={dialogRef} onClick={onBackToDesign}>
+                <PenToolIcon aria-hidden="true" />
+                <span>{gt`Back to Design`}</span>
+              </FilmTool>
+              {approve ? (
+                <ApproveButton
+                  render={<button type="button" data-film="tool" />}
+                  moreRender={<button type="button" data-film="tool" />}
+                  {...approve}
+                />
+              ) : null}
+            </>
+          ) : (
+            <FilmTool
+              label={gt`Choose the reference version`}
+              portal={dialogRef}
+              onClick={() => {
+                setArmed(null);
+                onReference();
+              }}
+            >
+              <BookmarkIcon aria-hidden="true" />
+              <span>
+                {gt({ context: "the saved version new versions are compared with" })`Reference`}
+              </span>
+            </FilmTool>
+          )}
           <FilmTool
             label={expanded ? gt`Show smaller versions` : gt`Show larger versions`}
             portal={dialogRef}
@@ -608,7 +654,7 @@ export function CompareFilmstrip({
                       shown?.after === slot ||
                       (ghostShown && drag?.from === slot)
                     }
-                    mark={filmMark(slot, film.length)}
+                    mark={version.source ? null : filmMark(slot, film.length)}
                     live={version.id === liveId}
                     reference={version.id === referenceId}
                     focusable={slot === roving}
@@ -629,7 +675,7 @@ export function CompareFilmstrip({
               >
                 <GripVerticalIcon />
                 <RoleName role={drag.role} />
-                <em>{gt`V${{ number: ghostVersion.version }}`}</em>
+                <em>{names.tag(ghostVersion)}</em>
               </span>
             ) : null}
             {pair && shown
@@ -646,7 +692,11 @@ export function CompareFilmstrip({
                       value={pair[role]}
                       count={film.length}
                       version={version}
-                      valueText={gt`Version ${{ number: value.version }}, ${{ time: time(value) }}`}
+                      valueText={
+                        names.special(value)
+                          ? gt`${{ version: names.name(value) }}, ${{ time: time(value) }}`
+                          : gt`Version ${{ number: value.version }}, ${{ time: time(value) }}`
+                      }
                       state={drag?.role === role ? "lift" : armed === role ? "armed" : "rest"}
                       onStep={(next) => step(role, next)}
                       onPointerDown={(event) => startDrag(role, event)}
@@ -723,6 +773,7 @@ function FilmSide({
   reference: boolean;
 }) {
   const gt = useGT();
+  const names = useVersionNames();
   return (
     <div data-film="side" data-role={role}>
       <p data-film="kicker">
@@ -730,7 +781,7 @@ function FilmSide({
         <RoleName role={role} />
       </p>
       <p data-film="name">
-        <b>{gt`Version ${{ number: version.version }}`}</b>
+        <b>{names.short(version)}</b>
         <time dateTime={version.createdAt}>{time}</time>
       </p>
       <p data-film="note">{note}</p>
@@ -788,6 +839,7 @@ function FilmFrame({
   onFocusSlot: (slot: number) => void;
 }) {
   const gt = useGT();
+  const names = useVersionNames();
   const factsId = useId();
   const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
   const image = usePreviewVersionImage(threadRef, near ? version.id : null);
@@ -827,7 +879,7 @@ function FilmFrame({
     >
       {expanded ? (
         <span data-film="edge" aria-hidden="true">
-          {String(number).padStart(2, "0")} · {time}
+          {names.special(version) ? names.tag(version) : String(number).padStart(2, "0")} · {time}
           {markName ? <em> · {markName}</em> : null}
         </span>
       ) : null}
@@ -838,7 +890,11 @@ function FilmFrame({
         data-state={state}
         data-tint={tint ?? undefined}
         tabIndex={focusable ? 0 : -1}
-        aria-label={gt`Version ${{ number }}, ${{ time }}`}
+        aria-label={
+          names.special(version)
+            ? gt`${{ version: names.name(version) }}, ${{ time }}`
+            : gt`Version ${{ number }}, ${{ time }}`
+        }
         aria-describedby={facts.length > 0 ? factsId : undefined}
         aria-keyshortcuts="B A"
         onClick={() => onPick(slot)}
@@ -856,7 +912,7 @@ function FilmFrame({
           <ImageOffIcon data-film="missing" aria-hidden="true" />
         ) : null}
         <span data-film="vnum" aria-hidden="true">
-          {gt`V${{ number }}`}
+          {names.tag(version)}
         </span>
         {live ? (
           <span data-film="live" aria-hidden="true">
@@ -879,7 +935,11 @@ function FilmFrame({
         <button
           type="button"
           data-film="retry"
-          aria-label={gt`Retry Version ${{ number }} screenshot`}
+          aria-label={
+            names.special(version)
+              ? gt`Retry ${{ version: names.name(version) }} picture`
+              : gt`Retry Version ${{ number }} screenshot`
+          }
           onClick={() => {
             setBrokenSrc(null);
             image.retry();
@@ -890,7 +950,7 @@ function FilmFrame({
       ) : null}
       {expanded ? null : (
         <span data-film="slot" data-taken={taken ? "" : undefined} aria-hidden="true">
-          {gt`V${{ number }}`}
+          {names.tag(version)}
           <span>{time}</span>
         </span>
       )}
@@ -926,6 +986,7 @@ function FilmHandle({
   onPointerCancel: (event: PointerEvent<HTMLDivElement>) => void;
 }) {
   const gt = useGT();
+  const names = useVersionNames();
   return (
     <div
       data-film="handle"
@@ -945,7 +1006,7 @@ function FilmHandle({
         <span>
           <RoleName role={role} />
         </span>
-        <em>{gt`V${{ number: version.version }}`}</em>
+        <em>{names.tag(version)}</em>
       </span>
       <input
         type="range"

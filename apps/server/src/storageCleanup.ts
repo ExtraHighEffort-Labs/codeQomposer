@@ -63,7 +63,9 @@ import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
+import * as DesignSandbox from "./design/DesignSandbox.ts";
 import * as PreviewVersions from "./preview/PreviewVersions.ts";
+import { isProcessAlive } from "./serverRuntimeState.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
@@ -375,6 +377,7 @@ const make = Effect.gen(function* () {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const gitManager = yield* GitManager.GitManager;
   const previewVersions = yield* PreviewVersions.PreviewVersions;
+  const designs = yield* DesignSandbox.DesignSandbox;
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const reconcileBranch = yield* WorktreeBranchSync.makeReconcile;
   const terminals = yield* TerminalManager.TerminalManager;
@@ -970,6 +973,22 @@ const make = Effect.gen(function* () {
     }
   });
 
+  // Names the machine and platform too: a container or WSL has its own process ids.
+  const lockOwner = `codeqomposer-cleanup ${platform} ${yield* HostProcess.Hostname} `;
+  /** Removes a Git lock this app left behind when its server was killed; true when it did. */
+  const clearDeadLock = Effect.fn("StorageCleanup.clearDeadLock")(
+    function* (lock: string) {
+      const text = yield* fs.readFileString(lock);
+      const pid = text.startsWith(lockOwner) && /^(\d+)\n$/.exec(text.slice(lockOwner.length));
+      if (!pid || isProcessAlive(Number(pid[1]))) return false;
+      yield* fs.remove(lock);
+      return true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+  const lockedReason = (lock: string) =>
+    `another Git program is using this worktree. If none is running, delete ${lock}`;
+
   // Use two small Git reads: statusDetailsLocal also diffs and counts for every worktree.
   // Task-folder checkouts pass undefined to accept any branch: no thread branch follows them,
   // and removal keeps branches. "detached" is a detached HEAD on no branch, which only a merged
@@ -1026,10 +1045,10 @@ const make = Effect.gen(function* () {
     if (paths === null) return true;
     const [index, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
     if (!index || states.length !== operations.length) return true;
-    if (yield* fs.exists(`${path.resolve(cwd, index)}.lock`))
-      return yield* failure(
-        "Git index is locked. Status will resume when the index lock is removed.",
-      );
+    const lock = `${path.resolve(cwd, index)}.lock`;
+    yield* clearDeadLock(path.join(path.dirname(lock), "HEAD.lock"));
+    if ((yield* fs.exists(lock)) && !(yield* clearDeadLock(lock)))
+      return yield* failure(lockedReason(lock));
     // Even on a branch, a paused merge can have clean status and hold edits only in its autostash.
     for (const state of states) {
       if (yield* fs.exists(path.resolve(cwd, state))) return true;
@@ -1307,6 +1326,45 @@ const make = Effect.gen(function* () {
     return nested;
   });
 
+  // The commit and branch a checkout or repository is on. Unreadable is a failure. `moves` also
+  // changes when HEAD left and came back: Git appends to its log, and rewrites HEAD (or the
+  // reftable) on every switch, so a missing or disabled log still leaves a trace.
+  const readHead = Effect.fn("StorageCleanup.readHead")(function* (
+    cwd: string,
+    repository: ReadonlyArray<string> = [],
+  ) {
+    const head = yield* git.execute({
+      operation: "StorageCleanup.readHead",
+      cwd,
+      args: [
+        ...repository,
+        "rev-parse",
+        "--absolute-git-dir",
+        "HEAD",
+        "--symbolic-full-name",
+        "HEAD",
+      ],
+    });
+    const [gitDir = "", commit = "", ref = ""] = head.stdout.split(/\r?\n/);
+    const moves = yield* Effect.forEach(["logs/HEAD", "HEAD", "reftable/tables.list"], (name) =>
+      fs.stat(path.join(gitDir, name)).pipe(
+        Effect.map(({ size, mtime }) => `${size} ${Option.getOrUndefined(mtime)?.getTime()}`),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("missing")),
+      ),
+    );
+    return { commit, ref, moves: moves.join() };
+  });
+  type Head = Effect.Success<ReturnType<typeof readHead>>;
+  const headChange = (before: Head, after: Head) =>
+    before.commit !== after.commit
+      ? "commit changed since check"
+      : before.ref !== after.ref
+        ? "branch changed since check"
+        : before.moves !== after.moves
+          ? "HEAD moved and came back since check"
+          : null;
+
+  /** `heads` has every submodule repository at any depth, deinitialized ones included. */
   const submoduleRemoval = Effect.fn("StorageCleanup.submoduleRemoval")(
     function* (
       cwd: string,
@@ -1322,9 +1380,10 @@ const make = Effect.gen(function* () {
           maxOutputBytes: 64 * 1024,
           appendTruncationMarker: true,
         });
+      const heads = new Map<string, Head>();
       const admin = yield* inspect(["rev-parse", "--absolute-git-dir"]);
       if (admin.stdoutTruncated || admin.stderrTruncated)
-        return { force: false, reason: "submodule inspection exceeded the limit" };
+        return { heads, force: false, reason: "submodule inspection exceeded the limit" };
       const modules = path.join(admin.stdout.replace(/\n$/, ""), "modules");
       const stored = yield* fs.exists(modules);
       let paths: string[] = [];
@@ -1337,16 +1396,16 @@ const make = Effect.gen(function* () {
           'printf "%s\\0" "$toplevel/$sm_path"',
         ]);
         if (populated.stdoutTruncated || populated.stderrTruncated)
-          return { force: false, reason: "submodule inspection exceeded the limit" };
+          return { heads, force: false, reason: "submodule inspection exceeded the limit" };
         paths = populated.stdout.split("\0").filter(Boolean);
       } else if (gitlinks.length === 0) {
-        return { force: false, reason: null };
+        return { heads, force: false, reason: null };
       }
       const pending = [modules];
       for (const submodule of paths) {
         const directory = yield* inspect(["-C", submodule, "rev-parse", "--absolute-git-dir"]);
         if (directory.stdoutTruncated || directory.stderrTruncated)
-          return { force: false, reason: "submodule inspection exceeded the limit" };
+          return { heads, force: false, reason: "submodule inspection exceeded the limit" };
         pending.push(directory.stdout.replace(/\n$/, ""));
       }
       const visited = new Set<string>();
@@ -1357,15 +1416,14 @@ const make = Effect.gen(function* () {
         if (visited.has(canonical)) continue;
         visited.add(canonical);
         if (visited.size > 10_000)
-          return { force: false, reason: "submodule inspection exceeded the limit" };
+          return { heads, force: false, reason: "submodule inspection exceeded the limit" };
         if ((yield* fs.stat(directory)).type !== "Directory")
-          return { force: false, reason: "submodule repository could not be inspected" };
+          return { heads, force: false, reason: "submodule repository could not be inspected" };
         if (yield* fs.exists(path.join(directory, "HEAD"))) {
+          const repository = ["--git-dir", directory, "--work-tree", cwd];
+          heads.set(canonical, yield* readHead(cwd, repository));
           const unpushed = yield* inspect([
-            "--git-dir",
-            directory,
-            "--work-tree",
-            cwd,
+            ...repository,
             "rev-list",
             "--max-count=1",
             "HEAD",
@@ -1377,9 +1435,13 @@ const make = Effect.gen(function* () {
             "--remotes",
           ]);
           if (unpushed.stdoutTruncated || unpushed.stderrTruncated)
-            return { force: false, reason: "submodule inspection exceeded the limit" };
+            return { heads, force: false, reason: "submodule inspection exceeded the limit" };
           if (unpushed.stdout.trim() !== "")
-            return { force: false, reason: "submodule has commits not on a remote-tracking ref" };
+            return {
+              heads,
+              force: false,
+              reason: "submodule has commits not on a remote-tracking ref",
+            };
           pending.push(path.join(directory, "modules"));
         } else {
           for (const name of yield* fs.readDirectory(directory))
@@ -1389,7 +1451,7 @@ const make = Effect.gen(function* () {
       // Check files after walking stored history to shorten the gap before forced removal.
       for (const submodule of paths) {
         const changes = yield* localChangesReason(submodule, rules, undefined, gitlinks);
-        if (changes !== null) return { force: false, reason: `submodule ${changes}` };
+        if (changes !== null) return { heads, force: false, reason: `submodule ${changes}` };
       }
       const force = stored || paths.length > 0;
       if (gitlinks.length > 0) {
@@ -1400,7 +1462,7 @@ const make = Effect.gen(function* () {
         for (const { repository, file } of gitlinks) {
           const submodule = path.resolve(repository === cwd ? root : repository, file);
           if (file.includes("\uFFFD") || !inside(root, submodule))
-            return { force: false, reason: "submodules could not be inspected" };
+            return { heads, force: false, reason: "submodules could not be inspected" };
           if (repository === cwd && nestedCheckouts?.has(file)) continue;
           if (!populatedPaths.has(pathKey(submodule)) && (yield* fs.exists(submodule)))
             unchecked.push(submodule);
@@ -1408,22 +1470,26 @@ const make = Effect.gen(function* () {
         let inspected = unchecked.length;
         while (unchecked.length > 0) {
           if (inspected > 10_000)
-            return { force: false, reason: "submodule inspection exceeded the limit" };
+            return { heads, force: false, reason: "submodule inspection exceeded the limit" };
           const target = unchecked.pop()!;
           if (
             (yield* fs.realPath(target)) !== path.resolve(target) ||
             (yield* fs.stat(target)).type !== "Directory"
           )
-            return { force: false, reason: "submodule has local files" };
+            return { heads, force: false, reason: "submodule has local files" };
           if (path.basename(target) === "node_modules") continue;
           const names = yield* fs.readDirectory(target);
           inspected += names.length;
           for (const name of names) unchecked.push(path.join(target, name));
         }
       }
-      return { force, reason: null };
+      return { heads, force, reason: null };
     },
-    Effect.orElseSucceed(() => ({ force: false, reason: "submodules could not be inspected" })),
+    Effect.orElseSucceed(() => ({
+      heads: new Map<string, Head>(),
+      force: false,
+      reason: "submodules could not be inspected",
+    })),
   );
 
   const cleanupGit = Effect.fn("StorageCleanup.cleanupGit")(function* (
@@ -1478,6 +1544,78 @@ const make = Effect.gen(function* () {
     });
     return gitDir.stdout.trim();
   });
+  const CONFIRM_REMOVAL = "StorageCleanup.confirmRemoval";
+  /**
+   * The last look at a checkout before it is deleted: whatever changed since `checked` was read,
+   * or can no longer be read, keeps it. Holding Git's own locks through the removal stops other
+   * Git programs from committing, stashing or switching branches in it or its submodules.
+   */
+  const confirmRemoval = Effect.fn(CONFIRM_REMOVAL)(
+    function* (
+      cwd: string,
+      rules: WorktreeCleanupRules,
+      checked: { readonly head: Head; readonly submodules: ReadonlyMap<string, Head> },
+      nestedCheckouts?: ReadonlySet<string>,
+      /** Nested checkouts are still in place, as they are for a layout's teardown command. */
+      beforeTeardown = false,
+    ) {
+      const refuse = (detail: string) =>
+        new GitCommandError({
+          operation: CONFIRM_REMOVAL,
+          command: "git worktree remove",
+          cwd,
+          detail,
+        });
+      const adminDir = yield* worktreeAdminDir(cwd);
+      for (const gitDir of [adminDir, ...checked.submodules.keys()]) {
+        for (const name of ["index.lock", "HEAD.lock"]) {
+          const lock = path.join(gitDir, name);
+          yield* clearDeadLock(lock);
+          // Created empty first: a marker that cannot be written, as on a full disk, is still removed.
+          yield* Effect.acquireRelease(fs.writeFileString(lock, "", { flag: "wx" }), () =>
+            fs.remove(lock, { force: true }).pipe(Effect.ignore({ log: true })),
+          ).pipe(
+            Effect.catchReason("PlatformError", "AlreadyExists", () =>
+              Effect.fail(refuse(lockedReason(lock))),
+            ),
+          );
+          yield* fs.writeFileString(lock, `${lockOwner}${process.pid}\n`);
+        }
+      }
+      // Still open until the folder is gone: file edits, and Git commands that write a submodule
+      // ref without touching its index or HEAD (`git update-ref`, `git branch`, `git fetch`).
+      const gitlinks: Gitlink[] = [];
+      const changes = yield* localChangesReason(cwd, rules, nestedCheckouts, gitlinks);
+      if (changes !== null) return yield* refuse(changes);
+      const submodules = yield* submoduleRemoval(
+        cwd,
+        rules,
+        gitlinks,
+        beforeTeardown ? nestedCheckouts : undefined,
+      );
+      if (submodules.reason !== null) return yield* refuse(submodules.reason);
+      if (!Equal.equals(submodules.heads, checked.submodules))
+        return yield* refuse("submodule changed since check");
+      const moved = headChange(checked.head, yield* readHead(cwd));
+      if (moved !== null) return yield* refuse(moved);
+      if (yield* fs.exists(path.join(adminDir, "locked")))
+        return yield* refuse("worktree is locked");
+    },
+    (effect, cwd) =>
+      effect.pipe(
+        Effect.mapError((error) =>
+          isGitCommandError(error) && error.operation === CONFIRM_REMOVAL
+            ? error
+            : new GitCommandError({
+                operation: CONFIRM_REMOVAL,
+                command: "git worktree remove",
+                cwd,
+                detail: `worktree could not be checked again: ${cleanupFailureReason(error)}`,
+                cause: error,
+              }),
+        ),
+      ),
+  );
   const noteLeftover = Effect.fn("StorageCleanup.noteLeftover")(
     function* (adminDir: string, entry: StorageCleanupReportEntry) {
       if (entry.path === null || path.basename(path.dirname(adminDir)) !== "worktrees") return;
@@ -1691,11 +1829,7 @@ const make = Effect.gen(function* () {
         mergedHead?: string,
       ) {
         const gitlinks: Gitlink[] = [];
-        const resolveHead = git.resolveCommit({ cwd: checkoutPath, revision: "HEAD" }).pipe(
-          Effect.map(({ commitSha }) => commitSha),
-          Effect.orElseSucceed(() => null),
-        );
-        const checkedHead = yield* resolveHead;
+        const checkedHead = yield* readHead(checkoutPath).pipe(Effect.orElseSucceed(() => null));
         const reason =
           (yield* worktreePathReason(checkoutPath)) ??
           ((yield* branchChanged(checkoutPath, undefined, mergedHead))
@@ -1726,10 +1860,18 @@ const make = Effect.gen(function* () {
           submodules.force || (yield* nestedGitlinksOnly(checkoutPath, nestedCheckouts));
         // Again, because measuring took time: files, the commit, and what else still holds it.
         const changes = yield* localChangesReason(checkoutPath, rules, nestedCheckouts);
-        const moved = checkedHead === null || (yield* resolveHead) !== checkedHead;
+        if (changes !== null) return { keep: changes, force, bytes };
+        if (checkedHead === null) return { keep: "commit changed since check", force, bytes };
         return {
-          keep: changes ?? (moved ? "commit changed since check" : yield* unshippedReason),
+          keep: headChange(checkedHead, yield* readHead(checkoutPath)) ?? (yield* unshippedReason),
           force,
+          confirm: confirmRemoval(
+            checkoutPath,
+            rules,
+            { head: checkedHead, submodules: submodules.heads },
+            nestedCheckouts,
+            phase === "teardown",
+          ),
           allowUntracked: rules.worktreeKeepWhen === "tracked-changes",
           bytes,
         };
@@ -2349,7 +2491,7 @@ const make = Effect.gen(function* () {
         });
         if (changed !== false && !detached) return yield* keepChanged;
         const keepNotDue = (reason: string) => (detached ? keepChanged : keepUnlessLimited(reason));
-        const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+        const head = yield* readHead(worktreePath);
         let trackedHeads: ReadonlyMap<string, string> | null = null;
         let fileRules = settings;
         if (overLimitOnly && limitFolder === null) {
@@ -2425,7 +2567,7 @@ const make = Effect.gen(function* () {
           const ancestor = yield* git.execute({
             operation: "StorageCleanup.integratedBranch",
             cwd: worktreePath,
-            args: ["merge-base", "--is-ancestor", head.commitSha, base.commitSha],
+            args: ["merge-base", "--is-ancestor", head.commit, base.commitSha],
             allowNonZeroExit: true,
           });
           // A rebase or cherry-pick land rewrites SHAs; patch-equivalent commits still count.
@@ -2440,7 +2582,7 @@ const make = Effect.gen(function* () {
                   "rev-list",
                   "--cherry-pick",
                   "--right-only",
-                  `${base.commitSha}...${head.commitSha}`,
+                  `${base.commitSha}...${head.commit}`,
                 ],
                 allowNonZeroExit: true,
                 appendTruncationMarker: true,
@@ -2473,12 +2615,12 @@ const make = Effect.gen(function* () {
             // A review checkout sits on the pull request's head, under a branch name of its own.
             const pullRequest = yield* gitManager.commitPullRequest({
               cwd: worktreePath,
-              commit: head.commitSha,
+              commit: head.commit,
             });
             eligible = storageCleanupPullRequestMerged(pullRequest, {
               branch: pullRequest?.headRef ?? "",
               defaultBranch: branch,
-              headSha: head.commitSha,
+              headSha: head.commit,
               integrated: false,
             });
             if (eligible) removalReason = "pull request was merged";
@@ -2503,7 +2645,7 @@ const make = Effect.gen(function* () {
             eligible = storageCleanupPullRequestMerged(pullRequest, {
               branch: thread.branch,
               defaultBranch: branch,
-              headSha: head.commitSha,
+              headSha: head.commit,
               integrated,
               checkedOut,
             });
@@ -2585,7 +2727,7 @@ const make = Effect.gen(function* () {
               const shipped = yield* git.execute({
                 operation: "StorageCleanup.shippedThroughParent",
                 cwd: worktreePath,
-                args: ["merge-base", "--is-ancestor", head.commitSha, headSha],
+                args: ["merge-base", "--is-ancestor", head.commit, headSha],
                 allowNonZeroExit: true,
               });
               eligible = shipped.exitCode === 0;
@@ -2598,9 +2740,9 @@ const make = Effect.gen(function* () {
             );
         }
         if (!eligible) return yield* keepNotDue(notDueReason);
-        const mergedHead = detached ? head.commitSha : undefined;
+        const mergedHead = detached ? head.commit : undefined;
         if (taskFolder !== null)
-          return yield* removeTaskFolder(taskFolder, head.commitSha, mergedHead, trackedHeads);
+          return yield* removeTaskFolder(taskFolder, head.commit, mergedHead, trackedHeads);
         // A full status walks the whole checkout, so only a removable worktree pays for it.
         const changes = yield* localChangesReason(worktreePath, settings);
         if (changes !== null) {
@@ -2620,6 +2762,10 @@ const make = Effect.gen(function* () {
             if (pathReason !== null) return keep(pathReason);
             const blockedWhileMeasuring = yield* blockedSinceCheck(true);
             if (blockedWhileMeasuring !== null) return keep(blockedWhileMeasuring);
+            // Read before the checks it vouches for; the rules passed for this commit only.
+            const checkedHead = yield* readHead(worktreePath);
+            const moved = headChange(head, checkedHead);
+            if (moved !== null) return keep(moved);
             if (yield* branchChanged(worktreePath, thread.branch, mergedHead))
               return keep("repository or branch changed since check");
             const gitlinks: Gitlink[] = [];
@@ -2633,31 +2779,31 @@ const make = Effect.gen(function* () {
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
             const submodules = yield* submoduleRemoval(worktreePath, fileRules, gitlinks);
             if (submodules.reason !== null) return keep(submodules.reason);
-            if (submodules.force) {
-              const changes = yield* localChangesReason(worktreePath, fileRules);
-              if (changes !== null) return keep(changes);
-            }
             const repository = yield* worktreeRepository(worktreePath);
             const adminDir = yield* worktreeAdminDir(worktreePath);
-            // Last: the inspections above take time, and the rules vouched for this commit only.
-            if (
-              (yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" })).commitSha !==
-              head.commitSha
-            )
-              return keep("commit changed since check");
-            yield* removeLinkedWorktree({
+            const keptBecause = yield* removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",
               cwd: repository,
               worktreePath,
-              // Git requires force for submodules; recursive checks above cannot make removal atomic.
+              // Git requires force for submodules.
               force: submodules.force,
               allowUntracked: fileRules.worktreeKeepWhen === "tracked-changes",
+              confirm: confirmRemoval(worktreePath, fileRules, {
+                head: checkedHead,
+                submodules: submodules.heads,
+              }),
               execute: git.execute,
               run: cleanupGit,
             }).pipe(
+              Effect.as(null),
+              Effect.catchIf(
+                (error) => error.operation === CONFIRM_REMOVAL,
+                (error) => Effect.succeed(error.detail),
+              ),
               Effect.tapError(() => noteLeftover(adminDir, entry)),
               Effect.ensuring(uncountIfRemoved),
             );
+            if (keptBecause !== null) return keep(keptBecause);
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
             // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.
@@ -3196,6 +3342,7 @@ const make = Effect.gen(function* () {
         Effect.logWarning("worktree count failed", { cause }).pipe(Effect.as(null)),
       ),
     );
+    yield* designs.sweep.pipe(Effect.ignore);
     const previewUsage = yield* previewVersions.sweep.pipe(Effect.orElseSucceed(() => null));
     const counts = { removed: 0, kept: 0, failed: 0 };
     let bytesFreed = 0;

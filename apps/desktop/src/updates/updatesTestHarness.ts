@@ -46,12 +46,19 @@ export interface UpdatesHarnessOptions {
   readonly installRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
+  readonly isCodeQomposerBuild?: boolean;
   /** Starts from in-memory settings with this track saved, as after a restart. */
   readonly savedChannel?: DesktopAppSettings.DesktopSettings["updateChannel"];
   /** Adds a WSL backend beside the primary, as on a Windows host with WSL enabled. */
   readonly wslBackend?: boolean;
   readonly metered?: boolean;
   readonly alwaysOn?: boolean;
+  /** Replaces the scripted updater, as with a real electron-updater. */
+  readonly updater?: Layer.Layer<ElectronUpdater.ElectronUpdater>;
+  /** Contents of packaged files, by file name. */
+  readonly packagedFiles?: Readonly<Record<string, string>>;
+  /** Where downloaded installers really are, when the updater writes them to disk. */
+  readonly downloads?: FileSystem.FileSystem;
 }
 
 export function makeHarness(options: UpdatesHarnessOptions = {}) {
@@ -83,7 +90,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     }
   };
 
-  const layerUpdater = Layer.succeed(ElectronUpdater.ElectronUpdater, {
+  const layerScriptedUpdater = Layer.succeed(ElectronUpdater.ElectronUpdater, {
     setFeedURL: (options) =>
       Effect.sync(() => {
         feedUrls.push(options);
@@ -102,6 +109,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         fullChangelog = value;
       }),
     setDisableDifferentialDownload: () => options.setDisableDifferentialDownload ?? Effect.void,
+    setUpdateVerifier: () => Effect.void,
     checkForUpdates: () =>
       Effect.sync(() => {
         checkCount += 1;
@@ -127,6 +135,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
           }),
       ).pipe(Effect.asVoid),
   } satisfies ElectronUpdater.ElectronUpdater["Service"]);
+  const layerUpdater = options.updater ?? layerScriptedUpdater;
 
   const layerPowerMonitor = Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor, {
     onSimpleEvent: (eventName, listener) =>
@@ -203,6 +212,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     platform: options.platform ?? "darwin",
     processArch: "x64",
     appVersion: options.appVersion ?? "1.2.3",
+    isCodeQomposerBuild: options.isCodeQomposerBuild ?? false,
     appPath: "/repo",
     isPackaged: true,
     resourcesPath: "/missing/resources",
@@ -284,8 +294,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
               pathOrDescriptor: path,
             }),
           ),
+    ...(options.downloads ? { stream: options.downloads.stream } : {}),
     readFileString: (path) => {
-      const marker = updateMarkerContents.get(path);
+      const marker =
+        updateMarkerContents.get(path) ?? options.packagedFiles?.[path.split(/[\\/]/).at(-1) ?? ""];
       if (marker !== undefined) return Effect.succeed(marker);
       const installRecord = isInstallRecord(path)
         ? (installRecords.get(path) ?? previousInstallRecord)
@@ -303,7 +315,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
             }),
           );
     },
-    exists: (path) => Effect.succeed(!deletedFiles.has(path)),
+    exists: (path) => options.downloads?.exists(path) ?? Effect.succeed(!deletedFiles.has(path)),
     makeDirectory: () => Effect.void,
     writeFileString: (path, data) =>
       Effect.sync(() => {
@@ -326,7 +338,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         updateMarkerContents.delete(path);
         installRecords.delete(path);
         if (isInstallRecord(path)) previousInstallRecord = undefined;
-      }),
+      }).pipe(Effect.andThen(options.downloads?.remove(path, { force: true }) ?? Effect.void)),
   });
 
   const layer = DesktopUpdates.layer.pipe(

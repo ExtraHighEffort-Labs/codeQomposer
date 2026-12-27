@@ -1,18 +1,13 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   type KeybindingCommand,
-  type KeybindingShortcut,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   type ScopedThreadRef,
-  THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
   isFilePreviewScrollRestored,
   readFilePreviewScroll,
-  type HtmlRenderShortcut,
-  htmlRenderShortcutsMessage,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
@@ -23,11 +18,6 @@ import {
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
 } from "@t3tools/shared/htmlRender";
-import {
-  isMacPlatform,
-  matchesKeybindingShortcut,
-  normalizeEventKey,
-} from "@t3tools/shared/keybindings";
 import {
   lazy,
   type ReactNode,
@@ -47,14 +37,14 @@ import type { PdfViewState } from "./PdfViewer";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
+import { FRAME_SHORTCUT_COMMANDS, useFrameShortcuts } from "~/hooks/useFrameShortcuts";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
-import { shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { postMessageFrom } from "~/lib/postMessageFrom";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
-import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
 
 /**
  * The page reports the keys, and a page script can report any key it likes,
@@ -62,22 +52,9 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server"
  * changes a thread.
  */
 const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
-  "commandPalette.toggle",
-  "filePicker.toggle",
-  "projectSearch.toggle",
+  ...FRAME_SHORTCUT_COMMANDS,
   "chat.find",
   "preview.find",
-  "sidebar.toggle",
-  "rightPanel.toggle",
-  "rightPanel.toggleMaximized",
-  "threadPanel.toggle",
-  "terminal.toggle",
-  "preview.toggle",
-  "navigation.back",
-  "navigation.forward",
-  "thread.previous",
-  "thread.next",
-  ...THREAD_JUMP_KEYBINDING_COMMANDS,
   ...MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 ]);
 
@@ -234,31 +211,6 @@ const FILE_DOCUMENT_SWAP_TIMEOUT_MS = 5_000;
 
 const savedScrolls = createPositionMemory<FilePreviewScroll>();
 
-const popoutPosters = new WeakMap<Window, (target: Window, message: unknown) => void>();
-
-/**
- * Preview pages take scroll restores and HTML render shortcuts only from their parent (see
- * FILE_PREVIEW_SCROLL_SCRIPT, which older servers also inject, and the HTML render bootstrap), and a
- * message's source is the window whose code sent it. A pop-out runs no code of its own, so it gets a
- * one-line script that posts for this page.
- */
-function postMessageFrom(view: Window, target: Window, message: unknown) {
-  let post = view === window ? undefined : popoutPosters.get(view);
-  if (view !== window && post === undefined) {
-    const script = view.document.createElement("script");
-    script.textContent = "window.t3PostMessage=function(t,m){t.postMessage(m,'*')}";
-    view.document.head.append(script);
-    script.remove();
-    const posted: unknown = Reflect.get(view, "t3PostMessage");
-    if (typeof posted === "function") {
-      post = (to, data) => Reflect.apply(posted, undefined, [to, data]);
-      popoutPosters.set(view, post);
-    }
-  }
-  if (post === undefined) target.postMessage(message, "*");
-  else post(target, message);
-}
-
 // URL renewals keep a revision's first URL, so they do not discard form input or scroll. A new
 // revision loads beneath the page on screen, takes its scroll position and replaces it once
 // painted, so no blank frame shows and the reader keeps their place.
@@ -392,62 +344,18 @@ export function HtmlRenderDocument(props: {
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
   useEffect(postTheme, [theme]);
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const environmentKeybindings = useAtomValue(
-    serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null),
-    (config) => config?.keybindings,
+  const shortcuts = useFrameShortcuts(
+    props.threadRef?.environmentId ?? null,
+    HTML_RENDER_SHORTCUT_COMMANDS,
   );
-  // Replay only Cmd/Ctrl chords exclusive to allowed commands regardless of when; live resolution could
-  // otherwise type in the composer.
-  const mac = isMacPlatform(navigator.platform);
-  const resolve = (shortcut: KeybindingShortcut): HtmlRenderShortcut => ({
-    key: shortcut.key,
-    metaKey: shortcut.metaKey || (shortcut.modKey && mac),
-    ctrlKey: shortcut.ctrlKey || (shortcut.modKey && !mac),
-    shiftKey: shortcut.shiftKey,
-    altKey: shortcut.altKey,
-  });
-  const blocked = [...keybindings, ...(environmentKeybindings ?? [])]
-    .filter((binding) => !HTML_RENDER_SHORTCUT_COMMANDS.has(binding.command))
-    .map((binding) => resolve(binding.shortcut));
-  const shortcutsByKey = new Map<string, HtmlRenderShortcut>();
-  for (const { command, shortcut } of keybindings) {
-    if (
-      HTML_RENDER_SHORTCUT_COMMANDS.has(command) &&
-      (shortcut.metaKey || shortcut.ctrlKey || shortcut.modKey)
-    ) {
-      shortcutsByKey.set(shortcutConflictKey(shortcut), resolve(shortcut));
-    }
-  }
-  const shortcuts = [...shortcutsByKey.values()];
   const postShortcuts = () => {
     const frame = frameRef.current;
     const page = frame?.contentWindow;
     if (!frame || !page) return;
-    postMessageFrom(
-      frame.ownerDocument.defaultView ?? window,
-      page,
-      htmlRenderShortcutsMessage(shortcuts, blocked),
-    );
+    postMessageFrom(frame.ownerDocument.defaultView ?? window, page, shortcuts.message);
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
-  useEffect(postShortcuts, [blocked, shortcuts]);
-  // Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
-  // shortcut.
-  const isShortcut = useEffectEvent(
-    (key: NonNullable<ReturnType<typeof readHtmlRenderKeyDown>>) => {
-      const matches = (shortcut: HtmlRenderShortcut) =>
-        matchesKeybindingShortcut(key, { ...shortcut, modKey: false }, navigator.platform);
-      const allowed = shortcuts.filter(matches);
-      return (
-        allowed.length > 0 &&
-        !blocked.some(matches) &&
-        (key.key.length === 1 ||
-          key.key === "Dead" ||
-          allowed.some((shortcut) => shortcut.key === normalizeEventKey(key.key)))
-      );
-    },
-  );
+  useEffect(postShortcuts, [shortcuts.message]);
   const openChangeRequestLink = useOpenChangeRequestLink(props.threadRef);
   const openIssueLink = useOpenIssueLink(props.threadRef);
   const openLink = useOpenLink(props.threadRef);
@@ -505,11 +413,7 @@ export function HtmlRenderDocument(props: {
       return;
     }
     if (key !== undefined) {
-      if (isShortcut(key)) {
-        frame.dispatchEvent(
-          new view.KeyboardEvent("keydown", { ...key, view, bubbles: true, cancelable: true }),
-        );
-      }
+      shortcuts.replay(frame, event.data);
       return;
     }
     const imageRequest = readHtmlRenderImageRequest(event.data);

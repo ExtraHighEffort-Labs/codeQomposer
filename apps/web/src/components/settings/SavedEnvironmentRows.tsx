@@ -27,6 +27,8 @@ import {
   localEnvironmentMcpUrl,
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
+import { isCodeQomposerServer } from "@t3tools/client-runtime/environment";
+import { isCodeQomposerBuild } from "@t3tools/shared/releaseResource";
 import * as Option from "effect/Option";
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
@@ -174,7 +176,10 @@ export function LocalMachineRow({
   const messages = useMessages();
   const versionName = useVersionName();
   const serverVersion = environment.serverConfig?.environment.serverVersion;
-  const version = serverVersion === undefined ? undefined : versionName(serverVersion);
+  const version =
+    serverVersion === undefined
+      ? undefined
+      : versionName(serverVersion, isCodeQomposerServer(environment.serverConfig?.environment));
   const reached = primary
     ? environment.displayUrl
     : environmentTransportLabel(environment, null, messages);
@@ -431,7 +436,7 @@ export function SavedBackendListRow({
         <>
           {versionMismatch ? (
             <p className="mh-set-item-note">
-              {gt`Version ${{ serverVersion: versionName(versionMismatch.serverVersion) }}, update to ${{ clientVersion: versionName(versionMismatch.clientVersion) }} available`}
+              {gt`Version ${{ serverVersion: versionName(versionMismatch.serverVersion, isCodeQomposerServer(environment.serverConfig?.environment)) }}, update to ${{ clientVersion: versionName(versionMismatch.clientVersion, isCodeQomposerBuild) }} available`}
             </p>
           ) : null}
           {/* A diagnosis names the failure in full. */}
@@ -525,7 +530,7 @@ export function SavedBackendListRow({
         <OutdatedServerUpdateAction
           environmentId={environmentId}
           serverLabel={gt({
-            context: "names a myHarness server inside sentences such as {serverLabel} updated",
+            context: "names a codeQomposer server inside sentences such as {serverLabel} updated",
           })`${{ label: environment.label }} server`}
           fromVersion={lastDescriptor?.serverVersion}
           targetVersion={APP_VERSION}
@@ -537,7 +542,7 @@ export function SavedBackendListRow({
         <ServerUpdateAction
           environmentId={environmentId}
           serverLabel={gt({
-            context: "names a myHarness server inside sentences such as {serverLabel} updated",
+            context: "names a codeQomposer server inside sentences such as {serverLabel} updated",
           })`${{ label: environment.label }} server`}
           selfUpdate={resolveServerSelfUpdateCapability(environment.serverConfig)}
           installation={environment.serverConfig?.environment.capabilities.serverInstallation}

@@ -31,7 +31,9 @@ import {
 
 import { observeResize } from "~/lib/observeResize";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { pairReveal, railChips, roveIndex, splitAddress } from "./CompareShell.logic";
+import { hasTurn, pairReveal, railChips, roveIndex, splitAddress } from "./CompareShell.logic";
+import { designName } from "./designName";
+import { useVersionNames } from "./versionNames";
 import type { CompareDevice, CompareMode } from "./compareTypes";
 import { usePreviewVersionImage } from "./usePreviewVersions";
 import "./CompareShell.css";
@@ -90,6 +92,7 @@ export function CompareShell({
   pinCount,
   canPin,
   hasLive,
+  returnsToLive,
   onBackToChat,
   onClose,
   onJump,
@@ -110,6 +113,8 @@ export function CompareShell({
   pinCount: number;
   canPin: boolean;
   hasLive: boolean;
+  /** Closing shows the live page, rather than whatever is open behind. */
+  returnsToLive: boolean;
   onBackToChat: () => void;
   onClose: () => void;
   onJump: (version: PreviewVersion) => void;
@@ -119,7 +124,7 @@ export function CompareShell({
   const gt = useGT();
   const tipsRef = useRef<HTMLDivElement>(null);
   const address = splitAddress(urlLabel);
-  const exitLabel = hasLive ? gt`Back to live` : gt`Close`;
+  const exitLabel = returnsToLive ? gt`Back to live` : gt`Close`;
   return (
     <div data-pcs="shell">
       <TipLayer value={tipsRef}>
@@ -135,7 +140,7 @@ export function CompareShell({
           <div data-pcs="room">
             <header data-pcs="top">
               <div data-pcs="lead">
-                <SiteStamp threadRef={threadRef} version={after} />
+                <SiteStamp threadRef={threadRef} version={after.source ? before : after} />
                 {projectName && (
                   <>
                     <span data-pcs="project">{projectName}</span>
@@ -165,13 +170,13 @@ export function CompareShell({
                     <button
                       type="button"
                       data-pcs="exit"
-                      data-live={hasLive ? "" : undefined}
+                      data-live={returnsToLive ? "" : undefined}
                       aria-keyshortcuts="Escape"
                       onClick={onClose}
                     />
                   }
                 >
-                  {hasLive ? (
+                  {returnsToLive ? (
                     <>
                       <span data-pcs="dot" aria-hidden />
                       <Undo2Icon aria-hidden data-pcs="narrow" />
@@ -230,6 +235,7 @@ function ChatRail({
   onJump: (version: PreviewVersion) => void;
 }) {
   const gt = useGT();
+  const names = useVersionNames();
   const beforeId = useId();
   const afterId = useId();
   const liveId = useId();
@@ -289,7 +295,16 @@ function ChatRail({
               side === "before" ? beforeId : side === "after" ? afterId : null,
               live ? liveId : null,
             ].filter((id) => id !== null);
-            const label = gt`Jump to turn for Version ${{ number }}`;
+            const design = version.source && designName(gt, version.source);
+            const from = names.designOf(version.runId);
+            const jumps = hasTurn(version);
+            const label = design
+              ? jumps
+                ? gt`Jump to turn for design ${{ name: design }}`
+                : gt`Design ${{ name: design }}`
+              : from === null
+                ? gt`Jump to turn for Version ${{ number }}`
+                : gt`Jump to turn for ${{ version: names.name(version) }}`;
             return (
               <Fragment key={version.id}>
                 <span data-pcs="you" aria-hidden />
@@ -306,11 +321,14 @@ function ChatRail({
                       tabIndex={version.id === stop?.version.id ? 0 : -1}
                       aria-label={label}
                       aria-describedby={described.length > 0 ? described.join(" ") : undefined}
-                      onClick={() => onJump(version)}
+                      aria-disabled={jumps ? undefined : true}
+                      onClick={() => {
+                        if (jumps) onJump(version);
+                      }}
                     />
                   }
                 >
-                  {gt`V${{ number }}`}
+                  {design ?? gt`V${{ number }}`}
                   {live && <span data-pcs="live" aria-hidden />}
                 </Tip>
               </Fragment>

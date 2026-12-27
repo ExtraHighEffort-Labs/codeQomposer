@@ -1,3 +1,5 @@
+import { TextDocument, type TextDocumentChange } from "@pierre/diffs/edit";
+import { createFileEditReader } from "@t3tools/client-runtime/file-preview";
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { createFileSaveSessions } from "./fileSaveSessions";
@@ -46,6 +48,51 @@ function setup() {
 }
 
 describe("file save sessions", () => {
+  it.each([
+    ["\r\n", "\n"],
+    ["\n", "\r\n"],
+  ])("preserves mixed endings across saves and undo (%j first)", async (first, second) => {
+    const h = setup();
+    h.acquire();
+    const original = `first${first}second${second}third${first}`;
+    h.state.disk = original;
+    const doc = new TextDocument("file:///file.txt", original);
+    const read = createFileEditReader(original, doc.getText());
+    const change = (edit: TextDocumentChange) => {
+      const previous = h.draft()?.contents ?? h.state.disk;
+      h.sessions.change(target, previous, read(previous, doc.getText(), edit.changes, doc));
+    };
+    change(doc.applyResolvedEdits([{ start: 0, end: 0, text: "X" }])!);
+    await h.save();
+    const saved = `X${original}`;
+    expect(h.write).toHaveBeenCalledExactlyOnceWith(saved, original);
+
+    change(doc.applyResolvedEdits([{ start: 7, end: 7, text: "new\n" }])!);
+    const inserted = `Xfirst${first}new${first}second${second}third${first}`;
+    expect(h.state.local).toBe(inserted);
+    change(doc.applyResolvedEdits([{ start: 11, end: 18, text: "" }])!);
+    expect(h.state.local).toBe(`Xfirst${first}new${first}third${first}`);
+    change(doc.undo()![0]);
+    expect(h.state.local).toBe(inserted);
+    change(doc.undo()![0]);
+    expect(h.draft()).toBeUndefined();
+    change(doc.redo()![0]);
+    await h.save();
+    expect(h.write).toHaveBeenLastCalledWith(inserted, saved);
+
+    change(
+      doc.applyResolvedEdits([
+        { start: 0, end: 1, text: "Y" },
+        { start: 11, end: 23, text: "a\r\nb\nc" },
+      ])!,
+    );
+    await h.save();
+    expect(h.state.disk).toBe(`Yfirst${first}new${first}a${second}b${first}c${first}`);
+    change(doc.undo()![0]);
+    await h.save();
+    expect(h.state.disk).toBe(inserted);
+  });
+
   it("keeps edits local across a close and reopen until an explicit Save", async () => {
     const h = setup();
     const release = h.acquire();

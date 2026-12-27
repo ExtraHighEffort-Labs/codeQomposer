@@ -30,6 +30,7 @@ import {
 import { useQuietThreadProjection, useQuietThreadShell } from "~/state/entities";
 import { useEnvironment } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
+import { toastManager } from "../ui/toast";
 import type { CompareFeedback } from "./compareTypes";
 import {
   FeedbackProvider,
@@ -42,11 +43,22 @@ import type { FeedbackSubmit } from "./feedbackSession";
 import { PreviewVersionCard, PreviewVersionStatus } from "./PreviewVersionCard";
 import { PreviewVersionHistory, PreviewVersionsButton } from "./PreviewVersionHistory";
 import { historyPrompt } from "./PreviewVersionHistory.logic";
+import { DesignCompareSetup } from "./DesignCompareSetup";
+import { versionsWithDesign } from "./designReference.logic";
+import { backToDesign } from "./openDesign";
 import { indexPreviewVersions } from "./previewVersionIndex";
+import { versionPage } from "./PreviewVersionViewer.logic";
+import { useDesignFeedbackMode } from "./useDesignFeedbackMode";
+import { useDesignReference } from "./useDesignReference";
 import { usePreviewVersionProgress } from "./previewVersionState";
 import { usePreviewVersions } from "./usePreviewVersions";
 import "./PreviewVersions.css";
-import { PreviewVersionsContext, type Versions, type TimelineJump } from "./PreviewVersionsContext";
+import {
+  type ComparedPage,
+  PreviewVersionsContext,
+  type TimelineJump,
+  type Versions,
+} from "./PreviewVersionsContext";
 export { PreviewVersionsContext } from "./PreviewVersionsContext";
 
 const PreviewCompare = lazy(() => import("./PreviewCompare"));
@@ -94,17 +106,25 @@ export function PreviewVersionsProvider({
   const origin =
     connection._tag === "Some" ? (URL.parse(connection.value.httpBaseUrl)?.origin ?? null) : null;
   const index = indexPreviewVersions(versions, preview, origin);
+  const [designCompare, setDesignCompare] = useState<{
+    readonly snapshotId: string;
+    readonly page: ComparedPage | null;
+  } | null>(null);
+  const design = useDesignReference(threadRef, designCompare?.snapshotId ?? null);
+  const switchToCode = useDesignFeedbackMode(threadRef);
   const [owner, setOwner] = useState(key);
   const [history, setHistory] = useState<{ siteKey: string; docked: boolean } | null>(null);
   const [compareId, setCompareId] = useState<string | null>(null);
   const [compareFrom, setCompareFrom] = useState<string | null>(null);
   const [jump, setTimelineJump] = useState<TimelineJump | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const designOpener = useRef<HTMLElement | null>(null);
   if (key !== owner) {
     setOwner(key);
     setHistory(null);
     setCompareId(null);
     setCompareFrom(null);
+    setDesignCompare(null);
     setTimelineJump(null);
   }
   if (!threadRef) return <PreviewVersionsContext value={null}>{children}</PreviewVersionsContext>;
@@ -182,18 +202,41 @@ export function PreviewVersionsProvider({
     if (!docked) panels.setMaximized(threadRef, false);
   };
 
-  const compare = compareId && index.byId.get(compareId);
-  const site = compare ? index.sites.get(compare.siteKey) : undefined;
-  const newest = site?.[0];
+  const requested = compareId ? index.byId.get(compareId) : undefined;
+  const page = designCompare?.page ?? versions[0];
+  // A page that isn't saved yet has nothing to compare, whatever else is.
+  const shown = designCompare ? (page?.id === undefined ? undefined : page) : requested;
+  const saved = shown && (index.sites.get(shown.siteKey) ?? []);
+  // A version saved a moment ago can be missing from the list for now.
+  const app = shown && saved?.every(({ id }) => id !== shown.id) ? [shown, ...saved] : saved;
+  const site = app && versionsWithDesign(app, design.pictures);
+  const newest = app?.[0];
+  const compare = designCompare ? design.pictures && newest : requested;
   const live = newest && index.liveTabs.get(newest.tabId)?.id === newest.id ? newest : null;
-  const comparing = Boolean(site && site.length > 1);
+  const comparing = Boolean(compare && site && site.length > 1);
+  const closeDesignCompare = () => {
+    setDesignCompare(null);
+    const target = designOpener.current;
+    designOpener.current = null;
+    requestAnimationFrame(() => target?.isConnected && target.focus({ preventScroll: true }));
+  };
   const backToChat = () => {
     setCompareId(null);
+    setDesignCompare(null);
     if (history) showHistory(null);
     const panels = useRightPanelStore.getState();
     panels.setMaximized(threadRef, false);
     if (panelSheet) panels.close(threadRef);
   };
+  // Once a design is built, notes on the running app change the project, which a Design turn can't.
+  const switchForNotes = () => (design.reference === null ? null : switchToCode());
+  const submitFeedback: FeedbackSubmit | null =
+    onSubmitFeedback &&
+    (async (feedback, send) => {
+      const refusal = feedback.annotation.design ? null : await switchForNotes();
+      if (refusal !== null) throw new Error(refusal);
+      return onSubmitFeedback(feedback, send);
+    });
   return (
     <PreviewVersionsContext
       value={{
@@ -217,6 +260,14 @@ export function PreviewVersionsProvider({
           setCompareId(after.id);
           refresh();
         },
+        design: design.reference,
+        compareDesign: (snapshotId, from) => {
+          designOpener.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          setCompareId(null);
+          setDesignCompare({ snapshotId, page: from ?? null });
+          refresh();
+        },
         loading,
         error,
         refresh,
@@ -225,12 +276,19 @@ export function PreviewVersionsProvider({
       <FeedbackProvider
         threadRef={threadRef}
         panelSheet={panelSheet}
-        previewOpen={active?.kind === "preview" || active?.kind === "snapshot"}
+        openSurface={
+          active?.kind === "preview" || active?.kind === "snapshot"
+            ? "preview"
+            : active?.kind === "design"
+              ? "design"
+              : null
+        }
         agentLabel={agentLabel}
-        onSubmit={onSubmitFeedback}
+        onSubmit={submitFeedback}
         onOpen={() => {
           if (history) setHistory(null);
           if (compareId) setCompareId(null);
+          if (designCompare) setDesignCompare(null);
         }}
       >
         <PreviewTimelineContext
@@ -241,17 +299,28 @@ export function PreviewVersionsProvider({
         {comparing && compare && site ? (
           <Suspense fallback={null}>
             <PreviewCompare
-              key={compare.id}
+              key={designCompare?.snapshotId ?? compare.id}
               threadRef={threadRef}
               versions={site}
               requested={compare}
-              beforeId={compareFrom}
+              beforeId={designCompare ? (design.pictures?.id ?? null) : compareFrom}
               liveId={live?.id ?? null}
               projectName={projectName}
               threadTitle={threadTitle}
               agentLabel={agentLabel}
+              returnsToLive={live !== null && !designCompare}
+              onBackToDesign={() => {
+                setCompareId(null);
+                setDesignCompare(null);
+                if (history) showHistory(null);
+                backToDesign(threadRef);
+              }}
               onBackToChat={backToChat}
               onClose={() => {
+                if (designCompare) {
+                  closeDesignCompare();
+                  return;
+                }
                 setCompareId(null);
                 if (live) {
                   if (history) showHistory(null);
@@ -260,19 +329,60 @@ export function PreviewVersionsProvider({
               }}
               onJump={(entry) => {
                 backToChat();
-                setJump(entry);
+                // A design has no card of its own here, so its turn is found by its run.
+                setJump(
+                  entry.source
+                    ? { id: entry.id, runId: entry.runId, assistantMessageId: null }
+                    : entry,
+                );
               }}
               onFeedback={
                 onFeedback &&
-                (async (feedback, sendNow) => {
+                (async (feedback, sendNow, againstDesign) => {
+                  const refusal = await (againstDesign ? switchToCode() : switchForNotes());
+                  if (refusal !== null) {
+                    toastManager.add({ type: "error", title: refusal });
+                    return false;
+                  }
                   if (!(await onFeedback(feedback, sendNow))) return false;
                   setCompareId(null);
+                  setDesignCompare(null);
                   if (history) showHistory(null);
                   return true;
                 })
               }
             />
           </Suspense>
+        ) : designCompare ? (
+          <DesignCompareSetup
+            threadRef={threadRef}
+            design={design.wanted}
+            needs={
+              design.loading || loading
+                ? "loading"
+                : design.wanted !== null && design.pictures !== null
+                  ? "app"
+                  : "design"
+            }
+            tabId={designCompare.page?.tabId ?? null}
+            other={
+              versions[0]
+                ? {
+                    path: versionPage(versions[0]).path,
+                    compare: () => setDesignCompare({ ...designCompare, page: null }),
+                  }
+                : null
+            }
+            error={design.error ?? (loading ? null : error)}
+            onRetry={() => {
+              design.refresh();
+              refresh();
+            }}
+            onSaved={(version) =>
+              setDesignCompare((current) => current && { ...current, page: version })
+            }
+            onClose={closeDesignCompare}
+          />
         ) : null}
       </FeedbackProvider>
     </PreviewVersionsContext>

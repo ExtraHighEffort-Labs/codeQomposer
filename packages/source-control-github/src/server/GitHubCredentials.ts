@@ -197,21 +197,11 @@ export function environmentToken(
   return null;
 }
 
-/** @public */
-export const make = Effect.gen(function* () {
-  const sourceControlHost = yield* SourceControlHost.SourceControlHost;
+const makeGhLoginReader = Effect.gen(function* () {
   const process = yield* makeGhProcess;
-  const crypto = yield* Digest.Digest;
-  const environment = yield* HostProcess.Environment;
   const workingDirectory = yield* HostProcess.WorkingDirectory;
 
-  const fingerprintOf = (host: string, token: string) =>
-    crypto.digest(Digest.sha256, new TextEncoder().encode(token)).pipe(
-      Effect.map((digest) => `${host}:${Hex.encode(digest)}`),
-      Effect.orDie,
-    );
-
-  const fromGh = (host: string, account: string | undefined) =>
+  return (host: string, account: string | undefined) =>
     process
       .run({
         operation: "GitHubCredentials.get",
@@ -254,6 +244,67 @@ export const make = Effect.gen(function* () {
           () => new GitHubNotSignedInError({ host, ...(account === undefined ? {} : { account }) }),
         ),
       );
+});
+
+const decodeReleaseSettings = Schema.decodeOption(GitHubClient.settings);
+
+// A release approval names one login. A stale rule may never fall through to another login.
+export const makeReleaseCredentials = Effect.gen(function* () {
+  const sourceControlHost = yield* SourceControlHost.SourceControlHost;
+  const environment = yield* HostProcess.Environment;
+  const credentials = yield* GitHubCredentials;
+  const fromGh = yield* makeGhLoginReader;
+  const host = "github.com";
+  const account = Effect.fn("GitHubCredentials.releaseAccount")(function* (repository: string) {
+    const settings = yield* sourceControlHost.settings.get;
+    const decoded = decodeReleaseSettings(
+      settings.sourceControlHosts[GitHubClient.definition.kind] ?? {},
+    );
+    if (Option.isNone(decoded)) return yield* new GitHubHostDisabledError({ host });
+    const { hosts, tokens, signIns } = decoded.value;
+    const choice = hosts[host];
+    if (!choice?.enabled) return yield* new GitHubHostDisabledError({ host });
+    const [login] = hostAccountsFor(choice, repository);
+    const { account: _default, ...rules } = choice;
+    if (
+      !login ||
+      !LOGIN.test(login) ||
+      tokens[host] ||
+      environmentToken(host, environment) !== null ||
+      (signIns[host] && hostAccountsFor(rules, repository).length === 0)
+    ) {
+      return yield* new GitHubNotSignedInError({ host });
+    }
+    return login;
+  });
+  const get = Effect.fn("GitHubCredentials.release")(function* (repository: string, login: string) {
+    if ((yield* account(repository)) !== login) return yield* new GitHubNotSignedInError({ host });
+    const token = yield* fromGh(host, login);
+    return {
+      host,
+      account: login,
+      source: "gh" as const,
+      token: Redacted.make(token),
+      credentialFingerprint: yield* credentials.fingerprint(host, token),
+    };
+  });
+  return { account, get };
+});
+
+/** @public */
+export const make = Effect.gen(function* () {
+  const sourceControlHost = yield* SourceControlHost.SourceControlHost;
+  const process = yield* makeGhProcess;
+  const crypto = yield* Digest.Digest;
+  const environment = yield* HostProcess.Environment;
+  const workingDirectory = yield* HostProcess.WorkingDirectory;
+  const fromGh = yield* makeGhLoginReader;
+
+  const fingerprintOf = (host: string, token: string) =>
+    crypto.digest(Digest.sha256, new TextEncoder().encode(token)).pipe(
+      Effect.map((digest) => `${host}:${Hex.encode(digest)}`),
+      Effect.orDie,
+    );
 
   /** The login gh uses for `host` when none is asked for, read from its config without a request. */
   const activeAccount = (host: string) =>

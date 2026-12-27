@@ -31,6 +31,7 @@ import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "../assets/WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -68,6 +69,9 @@ interface World {
   readonly threads: Map<ThreadId, ThreadFixture>;
   projectRoot: string;
   readonly captured: Array<PreviewVersionSaveInput>;
+  /** The design each thread is building. */
+  readonly references: Map<ThreadId, string>;
+  readonly deletedDesigns: Set<string>;
   capture: (
     input: PreviewVersionSaveInput,
   ) => Effect.Effect<PreviewVersionFrame, PreviewVersionError>;
@@ -75,11 +79,14 @@ interface World {
 
 const PROJECT_ID = ProjectId.make("project-site");
 const ORIGIN = "http://127.0.0.1:3773";
+const designId = (number: number) => `00000000-0000-4000-8000-00000000000${number}`;
 
 const makeWorld = (): World => ({
   threads: new Map(),
   projectRoot: "",
   captured: [],
+  references: new Map(),
+  deletedDesigns: new Set(),
   capture: () => Effect.die("This save must not capture."),
 });
 
@@ -124,6 +131,13 @@ const layerFor = (
     Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
     Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
     Layer.mock(Orchestrator.OrchestratorV2)({}),
+    DesignFixtures.makeLayer({
+      snapshotIndex: (threadId) =>
+        Effect.succeed({
+          referenceSnapshotId: world.references.get(threadId) ?? null,
+          ids: new Set([1, 2, 3, 4, 5].map(designId).filter((id) => !world.deletedDesigns.has(id))),
+        }),
+    }),
     // Captures go through world.capture instead.
     Layer.mock(ServerBrowser.ServerBrowser)({}),
     Layer.mock(ProjectStore.ProjectStoreV2)({
@@ -941,6 +955,116 @@ describe("PreviewVersions", () => {
         layerFor(world, { maxVersionsPerThread: 3, maxStoreBytes: Math.floor(imageBytes * 4.5) }),
       ),
     );
+  });
+
+  it.effect(
+    "keeps designs beside a reply's own version, and the one being built from pruning",
+    () => {
+      const world = makeWorld();
+      return Effect.gen(function* () {
+        const versions = yield* PreviewVersions.PreviewVersions;
+        const fixture = addThread(world, "thread-design", null);
+        world.projectRoot = yield* makeSite();
+        const threadId = fixture.thread.id;
+        const runId = addRun(fixture);
+        const { desktop, phone } = PREVIEW_VERSION_SIZES;
+        const design = (number: number) => ({
+          threadId,
+          runId,
+          snapshotId: designId(number),
+          number,
+          frame: presetFrame("png", desktop, 0),
+          captures: [
+            {
+              target: { device: "phone", region: "top" } as const,
+              frame: presetFrame("jpeg", phone, 0),
+            },
+          ],
+        });
+        const first = yield* versions.saveDesign(design(1));
+        expect(first).toMatchObject({ version: 1, runId, route: "/D1", source: { number: 1 } });
+        expect(yield* versions.saveDesign(design(1))).toEqual(first);
+        expect((yield* versions.read({ threadId, id: first.captures![0]!.id })).src).toBe(
+          design(1).captures[0]!.frame.src,
+        );
+
+        const tabId = yield* openTab(threadId, "localhost:5173", {});
+        const site = yield* versions.save(
+          desktopSave(threadId, runId, tabId, { root: "", route: "/", port: 5173 }),
+        );
+        expect(site.version).toBe(1);
+        expect((yield* versions.list({ threadId })).versions).toEqual([site]);
+        const all = versions
+          .list({ threadId, includeDesign: true })
+          .pipe(Effect.map((result) => result.versions.map((version) => version.route).toSorted()));
+        expect(yield* all).toEqual(["/", "/D1"]);
+
+        world.references.set(threadId, design(1).snapshotId);
+        for (const number of [2, 3, 4]) {
+          yield* TestClock.adjust("1 minute");
+          yield* versions.saveDesign(design(number));
+        }
+        expect(yield* all).toEqual(["/", "/D1", "/D3", "/D4"]);
+        world.references.set(threadId, design(4).snapshotId);
+        yield* TestClock.adjust("1 minute");
+        yield* versions.saveDesign(design(5));
+        expect(yield* all).toEqual(["/", "/D3", "/D4", "/D5"]);
+        const last = yield* versions.saveDesign(design(5));
+        world.deletedDesigns.add(designId(5));
+        yield* versions.removeDesign(threadId, designId(5));
+        expect(yield* all).toEqual(["/", "/D3", "/D4"]);
+        const folder = storeFolder((yield* ServerConfig.ServerConfig).stateDir, threadId);
+        const files = yield* (yield* FileSystem.FileSystem).readDirectory(folder);
+        expect(files.some((name) => name.startsWith(last.id))).toBe(false);
+        // A capture that started before deletion finishes after it.
+        expect((yield* Effect.flip(versions.saveDesign(design(5)))).reason).toBe("not-found");
+        world.deletedDesigns.add(designId(3));
+        yield* versions.sweep;
+        expect(yield* all).toEqual(["/", "/D4"]);
+      }).pipe(Effect.provide(layerFor(world, { maxVersionsPerThread: 3 })));
+    },
+  );
+
+  it.effect("makes room in a full store with designs before any version of the site", () => {
+    const world = makeWorld();
+    const imageBytes = pngBytes(64, 40).length;
+    return Effect.gen(function* () {
+      const versions = yield* PreviewVersions.PreviewVersions;
+      const site = addThread(world, "thread-site", null);
+      const designing = addThread(world, "thread-designing", null);
+      world.projectRoot = yield* makeSite();
+      const saveSite = Effect.fn("test.saveSite")(function* () {
+        yield* TestClock.adjust("1 minute");
+        const tabId = yield* openTab(site.thread.id, "localhost:5173", {});
+        yield* versions.save(
+          desktopSave(site.thread.id, addRun(site), tabId, { root: "", route: "/", port: 5173 }),
+        );
+      });
+      const saveDesign = Effect.fn("test.saveDesign")(function* (number: number) {
+        yield* TestClock.adjust("1 minute");
+        yield* versions.saveDesign({
+          threadId: designing.thread.id,
+          runId: null,
+          snapshotId: designId(number),
+          number,
+          frame: presetFrame("png", PREVIEW_VERSION_SIZES.desktop, 0),
+          captures: [],
+        });
+      });
+      const listed = Effect.forEach([site, designing], ({ thread }) =>
+        versions
+          .list({ threadId: thread.id, includeDesign: true })
+          .pipe(Effect.map((result) => result.versions.map((entry) => entry.version))),
+      );
+      yield* saveSite();
+      yield* saveSite();
+      yield* saveDesign(1);
+      expect(yield* listed).toEqual([[2, 1], [1]]);
+      yield* saveDesign(2);
+      expect(yield* listed).toEqual([[2, 1], [2]]);
+      yield* saveSite();
+      expect(yield* listed).toEqual([[3, 2], []]);
+    }).pipe(Effect.provide(layerFor(world, { maxStoreBytes: Math.floor(imageBytes * 2.5) })));
   });
 
   it.effect("removes the files of deleted conversations and leaves the rest", () => {

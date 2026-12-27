@@ -12,6 +12,7 @@ import {
   ProviderDriverKind,
   ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   WS_METHODS,
@@ -54,6 +55,7 @@ import {
   interruptThreadTurn,
   promoteQueuedRun,
   reorderQueuedRun,
+  respondToThreadApproval,
   revertThreadCheckpoint,
   resumeThreadQueue,
   startThreadTurn,
@@ -1108,14 +1110,20 @@ describe("V2 environment commands", () => {
       }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect.each([false, true])(
-    "an app-owned subagent stop clears the orphan and targets only its child run (reused: %s)",
-    (reused) =>
+  it.effect.each(["current", "original", "reused", "advanced", "unstarted", "unbound"] as const)(
+    "an app-owned subagent stop clears the orphan and targets only its child run (%s)",
+    (scenario) =>
       Effect.gen(function* () {
         const subagentId = NodeId.make("app-owned-subagent");
         const runId = RunId.make("parent-run");
         const childThreadId = ThreadId.make("app-owned-child-thread");
         const childRunId = RunId.make("child-run");
+        const observed =
+          scenario === "unstarted"
+            ? null
+            : scenario === "advanced"
+              ? RunId.make("earlier-run")
+              : childRunId;
         const commands: OrchestrationV2Command[] = [];
         const supervisor = yield* makeSupervisor({
           commands,
@@ -1124,13 +1132,22 @@ describe("V2 environment commands", () => {
           advertiseTargetedThreadStop: true,
           childProjection: {
             ...v2Projection,
-            thread: { ...v2Projection.thread, id: childThreadId },
+            thread: {
+              ...v2Projection.thread,
+              id: childThreadId,
+              forkedFrom: scenario === "original" ? { type: "node", nodeId: subagentId } : null,
+            },
             runs: [
               {
                 id: childRunId,
                 threadId: childThreadId,
                 ordinal: 1,
-                delegatedTaskId: reused ? NodeId.make("different-task") : subagentId,
+                ...(scenario === "unbound" || scenario === "original"
+                  ? {}
+                  : {
+                      delegatedTaskId:
+                        scenario === "reused" ? NodeId.make("different-task") : subagentId,
+                    }),
                 providerInstanceId: v2Projection.thread.providerInstanceId,
                 modelSelection: v2Projection.thread.modelSelection,
                 providerThreadId: null,
@@ -1177,6 +1194,9 @@ describe("V2 environment commands", () => {
           commandId: CommandId.make("lineage-stop"),
           threadId: v2ThreadId,
           subagentId,
+          ...(scenario === "advanced" || scenario === "unstarted"
+            ? { expectedLatestRunId: observed }
+            : {}),
           // A parent run must not be interrupted on the child thread.
           runId,
         }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
@@ -1188,18 +1208,38 @@ describe("V2 environment commands", () => {
             runId,
             subagentId,
           },
-          ...(reused
+          ...(scenario === "reused" || scenario === "unbound"
             ? []
             : [
                 {
                   type: "thread.stop",
                   commandId: "lineage-stop",
                   threadId: childThreadId,
-                  expectedLatestRunId: childRunId,
+                  expectedLatestRunId: observed,
                 },
               ]),
         ]);
       }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("does not send an approval through a session still reconnecting", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const connecting: SupervisorConnectionState = { ...CONNECTED_STATE, phase: "connecting" };
+      yield* SubscriptionRef.set(supervisor.state, connecting);
+      const respond = respondToThreadApproval({
+        threadId: v2ThreadId,
+        requestId: RuntimeRequestId.make("approval"),
+        decision: "accept",
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      const failure = yield* Effect.flip(respond);
+      expect(commands).toEqual([]);
+      expect(failure).toMatchObject({ _tag: "EnvironmentRpcUnavailableError" });
+      yield* SubscriptionRef.set(supervisor.state, CONNECTED_STATE);
+      yield* respond;
+      expect(commands).toMatchObject([{ type: "runtime-request.respond", decision: "accept" }]);
+    }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect.each([true, false])(

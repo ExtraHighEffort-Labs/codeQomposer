@@ -53,6 +53,7 @@ import type * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderA
 import * as ProviderRuntimeRecoveryService from "../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import type * as ProviderSessionManager from "../src/orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartFixtures.ts";
+import * as DesignFixtures from "./DesignFixtures.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as RuntimeLayer from "../src/orchestration-v2/runtimeLayer.ts";
 import * as RuntimePolicy from "../src/orchestration-v2/RuntimePolicy.ts";
@@ -238,6 +239,8 @@ export interface ProviderReplayLayerOptions {
    * orchestrator offers. It is a reference, so the layer's type cannot name it.
    */
   readonly continuationRequests?: Layer.Layer<never>;
+  /** The design store and prompt. Left out, the provider can't design. */
+  readonly design?: typeof DesignFixtures.layerUnused;
   /** Off for tests about projects themselves; the rest only name the project of a new thread. */
   readonly seedProjects?: boolean;
 }
@@ -320,11 +323,22 @@ export function layerWithRegistry<Error>(
       ).pipe(Effect.orDie);
       return {
         resolve: (input) =>
-          Effect.succeed({
-            runtimeMode: input.thread.runtimeMode,
-            interactionMode: input.thread.interactionMode,
-            cwd: input.thread.worktreePath ?? workspace,
-          }),
+          input.design?.mode === "design" && options.design === undefined
+            ? Effect.fail(
+                new RuntimePolicy.RuntimePolicyDesignUnsupportedError({
+                  threadId: input.thread.id,
+                  providerInstanceId: input.modelSelection.instanceId,
+                }),
+              )
+            : Effect.succeed({
+                ...(input.design?.mode === "design"
+                  ? RuntimePolicy.DESIGN_ACCESS
+                  : {
+                      runtimeMode: input.thread.runtimeMode,
+                      interactionMode: input.thread.interactionMode,
+                    }),
+                cwd: input.thread.worktreePath ?? workspace,
+              }),
       };
     }),
   );
@@ -465,6 +479,7 @@ export function layerWithRegistry<Error>(
       ),
     ),
     Layer.provide(ProviderTurnStartServiceTestkit.layer),
+    Layer.provide(options.design ?? DesignFixtures.layerUnused),
     Layer.provide(
       Layer.mergeAll(
         options.providerInstances === undefined

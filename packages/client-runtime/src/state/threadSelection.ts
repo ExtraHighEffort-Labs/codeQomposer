@@ -8,7 +8,7 @@ export type ThreadSelectionState =
   | { readonly active: false }
   | {
       readonly active: true;
-      readonly phase: "selecting" | "deleting";
+      readonly phase: "selecting" | "deleting" | symbol;
       readonly selectedKeys: ReadonlySet<string>;
     };
 
@@ -18,6 +18,53 @@ export function threadSelectionKey(
   thread: Pick<EnvironmentThreadShell, "environmentId" | "id">,
 ): string {
   return `${thread.environmentId}:${thread.id}`;
+}
+
+export function describeThreadFailure(
+  thread: Pick<EnvironmentThreadShell, "environmentId" | "id" | "title">,
+  message: string,
+) {
+  return `${thread.title} · ${threadSelectionKey(thread)} · ${message}`;
+}
+
+export function createThreadActionFailures() {
+  const keys = new Set<string>();
+  const messages: string[] = [];
+  return {
+    keys,
+    messages,
+    add(thread: Pick<EnvironmentThreadShell, "environmentId" | "id" | "title">, message: string) {
+      keys.add(threadSelectionKey(thread));
+      messages.push(describeThreadFailure(thread, message));
+    },
+  };
+}
+
+export type ThreadActionFailures = ReturnType<typeof createThreadActionFailures>;
+
+export async function runSelectedThreadAction(
+  update: (change: (current: ThreadSelectionState) => ThreadSelectionState) => void,
+  run: (failures: ThreadActionFailures) => Promise<number>,
+) {
+  const failures = createThreadActionFailures();
+  // A slow batch must never clear a newer selection after the user leaves and returns.
+  const pending = Symbol();
+  update((state) =>
+    state.active && state.phase === "selecting" ? { ...state, phase: pending } : state,
+  );
+  let completed = false;
+  try {
+    await run(failures);
+    completed = true;
+  } finally {
+    update((state) => {
+      if (!state.active || state.phase !== pending) return state;
+      const remaining = completed ? retainThreadSelection(state, failures.keys) : state;
+      return remaining.active && remaining.selectedKeys.size > 0
+        ? { ...remaining, phase: "selecting" }
+        : IDLE_THREAD_SELECTION;
+    });
+  }
 }
 
 export function enterThreadSelection(initialKey?: string): ThreadSelectionState {
@@ -33,7 +80,7 @@ export function exitThreadSelection(): ThreadSelectionState {
 }
 
 export function beginThreadSelectionDelete(state: ThreadSelectionState): ThreadSelectionState {
-  if (!state.active || state.phase === "deleting") return state;
+  if (!state.active || state.phase !== "selecting") return state;
   return { active: true, phase: "deleting", selectedKeys: state.selectedKeys };
 }
 
@@ -43,7 +90,7 @@ export function finishThreadSelectionDelete(
   availableKeys?: ReadonlySet<string>,
 ): ThreadSelectionState {
   if (!state.active) return state;
-  const base = availableKeys === undefined ? state : pruneThreadSelection(state, availableKeys);
+  const base = availableKeys === undefined ? state : retainThreadSelection(state, availableKeys);
   if (!base.active) return base;
   if (deletedKeys.size === 0) {
     return base.phase === "selecting"
@@ -63,7 +110,7 @@ export function toggleThreadSelection(
   state: ThreadSelectionState,
   key: string,
 ): ThreadSelectionState {
-  if (!state.active || state.phase === "deleting") return state;
+  if (!state.active || state.phase !== "selecting") return state;
   const next = new Set(state.selectedKeys);
   if (next.has(key)) next.delete(key);
   else next.add(key);
@@ -85,7 +132,7 @@ export function toggleSelectAllThreads(
   state: ThreadSelectionState,
   visibleKeys: ReadonlyArray<string>,
 ): ThreadSelectionState {
-  if (!state.active || state.phase === "deleting") return state;
+  if (!state.active || state.phase !== "selecting") return state;
   if (areAllVisibleThreadsSelected(state, visibleKeys)) {
     return { active: true, phase: "selecting", selectedKeys: new Set() };
   }
@@ -93,6 +140,15 @@ export function toggleSelectAllThreads(
 }
 
 export function pruneThreadSelection(
+  state: ThreadSelectionState,
+  availableKeys: ReadonlySet<string>,
+): ThreadSelectionState {
+  // Optimistic updates can hide even the rows that will fail and need a retry.
+  if (!state.active || state.phase !== "selecting") return state;
+  return retainThreadSelection(state, availableKeys);
+}
+
+function retainThreadSelection(
   state: ThreadSelectionState,
   availableKeys: ReadonlySet<string>,
 ): ThreadSelectionState {

@@ -3,7 +3,10 @@ import { ArrowLeft, ArrowRight, CheckCheck, Compass, Pin, X } from "lucide-react
 import { fileBasename } from "@t3tools/shared/path";
 import { Tool } from "./ChangesShared";
 import { reviewStop, type ReviewEntry, type StopKind } from "./changesReview.logic";
+import { unshownReason } from "./ReviewGaps";
 import type { ChangesReview } from "./useChangesReview";
+
+const WAYPOINT_LIMIT = 12;
 
 function guidance(gt: ReturnType<typeof useGT>, kind: StopKind, file: ReviewEntry) {
   const name = fileBasename(file.path);
@@ -86,31 +89,40 @@ export function ChangesWalkthrough({ c }: { c: ChangesReview }) {
   const index = c.walkIndex;
   const stop = reviewStop(file);
   const text = stop ? guidance(gt, stop.kind, file) : null;
-  const last = index === c.stops.length - 1;
+  const total = c.stops.length;
+  const last = index === total - 1;
+  const missing = unshownReason(gt, file);
   return (
     <aside className="cr-walk" aria-label={gt`Review walkthrough`}>
       <div className="cr-walk-top cr-row">
         <span className="cr-walk-place">
           <Compass size={15} />
           {gt`Walkthrough`}
-          <b>
-            {index + 1} / {c.stops.length}
-          </b>
+          <b>{gt`${{ number: index + 1 }} of ${{ total }}`}</b>
         </span>
-        <div className="cr-waypoints">
-          {c.stops.map((s, j) => (
-            <button
-              type="button"
-              key={s.key}
-              aria-current={index === j ? "step" : undefined}
-              className={index > j ? "passed" : ""}
-              onClick={() => c.goGuide(j)}
-              aria-label={gt`Stop ${{ number: j + 1 }} · ${{ file: s.path }}`}
-            >
-              <i className="cr-waypoint" />
-            </button>
-          ))}
-        </div>
+        {total <= WAYPOINT_LIMIT ? (
+          <div className="cr-waypoints">
+            {c.stops.map((s, j) => (
+              <button
+                type="button"
+                key={s.key}
+                aria-current={index === j ? "step" : undefined}
+                className={index > j ? "passed" : ""}
+                onClick={() => c.goGuide(j)}
+                aria-label={gt`Stop ${{ number: j + 1 }} · ${{ file: s.path }}`}
+              >
+                <i className="cr-waypoint" />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <progress
+            className="cr-walk-progress"
+            value={index + 1}
+            max={total}
+            aria-label={gt`Walkthrough progress`}
+          />
+        )}
         <span className="cr-end" />
         <Tool
           className="cr-guide-pin"
@@ -140,11 +152,18 @@ export function ChangesWalkthrough({ c }: { c: ChangesReview }) {
       </div>
       <div className="cr-walk-content" aria-live="polite" aria-atomic="true">
         <div key={file.key}>
-          <h3>{text?.title ?? fileBasename(file.path)}</h3>
+          <h3>{(missing ? null : text?.title) ?? fileBasename(file.path)}</h3>
           <p>
-            {text?.body ??
-              (file.pending ? gt`Loading changes...` : gt`No patch available for this selection.`)}
+            {missing
+              ? gt`${{ reason: missing }}. There is no full diff to read here, so check it another way before you mark it reviewed.`
+              : (text?.body ??
+                (file.pending || file.unavailable
+                  ? gt`Loading changes...`
+                  : gt`This file has no changed lines, for example because it was only renamed.`))}
           </p>
+          {index === c.keyStops && index > 0 ? (
+            <p className="cr-walk-rest">{gt`Those were the key files. The rest of the changes follow.`}</p>
+          ) : null}
         </div>
       </div>
     </aside>

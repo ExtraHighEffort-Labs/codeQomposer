@@ -25,6 +25,8 @@ Customize keyboard shortcuts in **Settings → Keyboard shortcuts** on web and d
 | Pick workspace mode         | `mod+shift+x`   | `mod+shift+l` reuses the previous worktree directly.                                                                                     |
 | Pick Git branch             | `mod+shift+g`   |                                                                                                                                          |
 
+Open the mode menu beside the model to choose **Code**, **Design** or **Swarm** for your next message. `mod+Alt+Shift+G` cycles through available modes. `mod+Alt+G` still switches directly between Code and Design.
+
 Configure whether `Enter` sends or requires `mod+Enter` in **Settings → Conversations → Composer and messages → Send shortcut** (`Shift+Enter` always inserts a newline).
 
 In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right` to return to search or move into effort levels, and `Up`/`Down`/`Enter` to select.

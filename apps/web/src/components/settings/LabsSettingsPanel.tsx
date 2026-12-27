@@ -189,7 +189,7 @@ function WorkflowsRow() {
       {...setting}
       settingKeys={["workflowsEnabled"]}
       description={gt`Run multi-step workflows from files in the workflows folder of the codeQomposer home folder. While off, nothing in that folder runs, and runs wait until it is on again.`}
-      status={gt`Open them from the command palette.`}
+      status={gt`Open Workflows from the sidebar or, when enabled, the command palette.`}
       control={
         <ScopedSwitch
           settingKeys={["workflowsEnabled"]}

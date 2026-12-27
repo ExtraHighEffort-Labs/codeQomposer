@@ -8,6 +8,7 @@ import {
   hasRelayRoute,
   presentConnectionDiagnosis,
 } from "@t3tools/client-runtime/connection";
+import { isCodeQomposerServer } from "@t3tools/client-runtime/environment";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -49,6 +50,7 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
             relayStatus: relayOnly ? Option.getOrNull(relayStatus ?? Option.none()) : null,
             clientVersion: APP_VERSION,
             serverVersion: environment.serverConfig?.environment.serverVersion,
+            serverBranded: isCodeQomposerServer(environment.serverConfig?.environment),
           },
           m,
         )

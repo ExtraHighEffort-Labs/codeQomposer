@@ -1199,6 +1199,10 @@ it.effect(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
           const { runId } = yield* workflows.start("flaky", { id: "a" }, { idempotencyKey: "a" });
+          const conflict = yield* workflows
+            .start("flaky", { id: "different" }, { idempotencyKey: "a" })
+            .pipe(Effect.flip);
+          assert.equal(conflict._tag, "WorkflowInputError");
           const again = yield* workflows.start("flaky", { id: "a" }, { idempotencyKey: "a" });
           assert.equal(again.runId, runId);
 
@@ -1644,7 +1648,7 @@ it.effect(
           // Clicked twice: one answer, and nothing kept to answer it again.
           const before = yield* DateTime.now;
           const laptop = { label: "Laptop", sessionId: "session-laptop" };
-          yield* Effect.all(
+          const receipts = yield* Effect.all(
             [
               workflows.answer(runId, "merge", { choice: "Merge" }, laptop),
               workflows.answer(runId, "merge", { choice: "Merge" }, laptop),
@@ -1652,7 +1656,14 @@ it.effect(
             { concurrency: "unbounded" },
           );
           const after = yield* DateTime.now;
-          yield* workflows.answer(runId, "merge", { choice: "Leave" });
+          assert.sameDeepMembers(receipts, [
+            { accepted: true, choice: "Merge" },
+            { accepted: false, choice: "Merge" },
+          ]);
+          assert.deepStrictEqual(yield* workflows.answer(runId, "merge", { choice: "Leave" }), {
+            accepted: false,
+            choice: "Merge",
+          });
           assert.isUndefined(yield* kept!.mailNext([{ runId, wait: "merge" }]));
 
           const land = yield* agents.started(runId, "land/0");
@@ -3351,7 +3362,7 @@ it.effect("a withdrawn question ends unanswered, and its run goes on and can ask
         const [withdrawn, by] = yield* withdrawer("x1", "wanted");
         assert.equal(withdrawn, "withdrawn");
         yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(answer);
+        assert.deepStrictEqual(yield* Fiber.join(answer), { accepted: false, choice: null });
         assert.isUndefined(yield* kept.mailNext([{ runId, wait: "wanted" }]));
         yield* workflows.waitFor(runId, (run) => run.detail === "again");
         assert.deepStrictEqual(
@@ -3559,6 +3570,34 @@ it.effect(
           });
           // The clock runs beside the test, so the stamp is some instant of the signal's call.
           assert.isTrue(stampedBetween(answeredAt, before, after), answeredAt);
+
+          const race = yield* workflows.start("described", {}, { idempotencyKey: "race" });
+          yield* workflows.waitFor(race.runId, status("waiting"));
+          const receipts = yield* Effect.forEach(
+            ["No", "Yes"],
+            (choice) =>
+              workflows.answer(
+                race.runId,
+                "wanted",
+                { choice, reason: "Evidence ".repeat(1_000) },
+                { label: "Browser", sessionId: choice },
+              ),
+            { concurrency: "unbounded" },
+          );
+          const won = receipts[0]!.accepted ? "No" : "Yes";
+          assert.deepStrictEqual(receipts, [
+            { accepted: won === "No", choice: won },
+            { accepted: won === "Yes", choice: won },
+          ]);
+          const ended = yield* workflows.waitFor(race.runId, status("completed"));
+          assert.deepInclude(ended.result, { choice: won, answeredBySession: won });
+          assert.deepStrictEqual(
+            yield* workflows.answer(race.runId, "wanted", { choice: "Later" }),
+            {
+              accepted: false,
+              choice: won,
+            },
+          );
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

@@ -5,6 +5,7 @@ import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ComposerContextRecord,
   type EnvironmentId,
+  type ProjectId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type PreviewAnnotationPayload,
   type ThreadContextRecord,
@@ -126,6 +127,7 @@ export interface QueuedMessageStashMove {
  */
 export function useComposerStash(input: {
   readonly environmentId: EnvironmentId;
+  readonly projectId?: ProjectId | null;
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly composerDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly promptRef: ChatComposerProps["promptRef"];
@@ -200,6 +202,7 @@ export function useComposerStash(input: {
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setComposerDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
+  const setKnowledge = useComposerDraftStore((store) => store.setKnowledge);
   const addComposerDraftImages = useComposerDraftStore((store) => store.addImages);
   const addComposerDraftFiles = useComposerDraftStore((store) => store.addFiles);
   const removeComposerDraftPreviewAnnotation = useComposerDraftStore(
@@ -267,7 +270,19 @@ export function useComposerStash(input: {
   });
 
   const currentEnvironment = useStableCallback(() => environmentId);
+  const currentProject = useStableCallback(() => input.projectId);
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
+    if (
+      menuEntry.knowledge &&
+      (menuEntry.knowledge.environmentId !== environmentId ||
+        menuEntry.knowledge.projectId !== input.projectId)
+    ) {
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Restore these knowledge notes in their original project.")),
+      });
+      return;
+    }
     const filesToVerify = menuEntry.files ?? [];
     if (
       (menuEntry.secretEnvironmentId !== undefined &&
@@ -345,6 +360,7 @@ export function useComposerStash(input: {
     if (
       isRevertingCheckpoint() ||
       currentEnvironment() !== environmentId ||
+      (menuEntry.knowledge && currentProject() !== menuEntry.knowledge.projectId) ||
       !isComposerDraftTargetOpen(composerTargetKey(composerDraftTarget)) ||
       refuseRestoreDuringQuestion(menuEntry)
     ) {
@@ -366,6 +382,9 @@ export function useComposerStash(input: {
       });
     }
 
+    if (entry.knowledge && !getComposerDraft(composerDraftTarget)?.knowledge) {
+      setKnowledge(composerDraftTarget, entry.knowledge);
+    }
     const rewrittenContextIds = entry.records
       ? importContextRecords(entry.records, null, composerDraftTarget)
       : new Map<string, string>();
@@ -681,6 +700,7 @@ export function useComposerStash(input: {
       return;
     }
     const replyTo = getComposerDraft(composerDraftTarget)?.replyTo;
+    const knowledge = getComposerDraft(composerDraftTarget)?.knowledge;
     // Leading whitespace can be code indentation, so only trailing whitespace is dropped.
     const trimmedPrompt = promptRef.current.trimEnd();
     // A trailing chip only parses with whitespace after it, so keep one space to restore it.
@@ -712,7 +732,7 @@ export function useComposerStash(input: {
       });
       return;
     }
-    if (prompt.length === 0 && images.length === 0 && files.length === 0) {
+    if (prompt.length === 0 && images.length === 0 && files.length === 0 && !knowledge) {
       const entries = usePromptStashStore.getState().entries;
       const entry = entries.length === 1 ? entries[0] : undefined;
       if (entry && !entry.pendingImageCount) {
@@ -792,6 +812,7 @@ export function useComposerStash(input: {
         unreadableImageNames: [],
         pendingImageCount: images.length,
         ...(stashedRecords.length > 0 ? { records: stashedRecords } : {}),
+        ...(knowledge ? { knowledge } : {}),
       });
 
       // A full or rejected write kept nothing, so leave the composer untouched.
@@ -842,6 +863,7 @@ export function useComposerStash(input: {
         setComposerDraftThreadContexts(stashTarget, []);
         setComposerDraftEnvironmentContexts(stashTarget, []);
         setComposerDraftReplyTo(stashTarget, null);
+        if (knowledge) setKnowledge(stashTarget, undefined);
         for (const comment of composerReviewComments) {
           removeComposerDraftReviewComment(stashTarget, comment.id);
         }

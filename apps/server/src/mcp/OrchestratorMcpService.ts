@@ -5,12 +5,14 @@ import {
   ProviderDriverKind,
   type RunId,
   idleCompactionOf,
+  isDelegatedAppThread,
   isProviderAvailable,
   MessageId,
   type ModelSelection,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   TurnItemId,
+  type OrchestrationV2AppThreadLineage,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -159,6 +161,13 @@ import {
   taskPrompt,
 } from "./delegatedTaskModes.ts";
 import {
+  jsonBytes,
+  longestFitting,
+  MCP_RESULT_MAX_BYTES,
+  textPageEnd,
+  textPageStart,
+} from "./resultPages.ts";
+import {
   assertSendableThread,
   DEFAULT_WAIT_TIMEOUT_MS,
   MAX_WAIT_TIMEOUT_MS,
@@ -193,9 +202,6 @@ const DEFAULT_THREAD_ITEM_MAX_CHARS = 500;
 const THREAD_READ_TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`.";
 const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
-// Claude Code saves MCP results over ~25k tokens to a file instead of showing them. Bytes, not
-// chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
-const THREAD_RESULT_MAX_BYTES = 30_000;
 
 interface ResolvedTarget {
   readonly modelSelection: ModelSelection;
@@ -215,6 +221,7 @@ export interface OrchestratorMcpServiceShape {
   readonly delegateTask: (
     scope: McpInvocationScope,
     input: OrchestratorMcpDelegateTaskInput,
+    options?: { readonly ticket: NonNullable<OrchestrationV2AppThreadLineage["ticket"]> },
   ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
   readonly taskStatus: (
     scope: McpInvocationScope,
@@ -1019,7 +1026,7 @@ function threadSnooze(
   };
 }
 
-// Providers report whole shell commands here; uncut, one row can outgrow THREAD_RESULT_MAX_BYTES.
+// Providers report whole shell commands here; uncut, one row can outgrow MCP_RESULT_MAX_BYTES.
 function backgroundTaskDescription(description: string): string {
   if (description.length <= DEFAULT_THREAD_ITEM_MAX_CHARS) return description;
   return `${graphemePrefix(description, DEFAULT_THREAD_ITEM_MAX_CHARS - 3).trimEnd()}...`;
@@ -1392,22 +1399,6 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
   }
 }
 
-/** A cut inside a surrogate pair would leave half an emoji on each page. */
-function textPageEnd(text: string | null, offset: number, maxChars: number): number {
-  const end = offset + maxChars;
-  if (text === null || end >= text.length) return end;
-  const last = text.charCodeAt(end - 1);
-  if (last < 0xd800 || last > 0xdbff) return end;
-  return end - 1 > offset ? end - 1 : end + 1;
-}
-
-function textPageStart(text: string | null, offset: number): number {
-  if (text === null || offset <= 0 || offset >= text.length) return offset;
-  const code = text.charCodeAt(offset);
-  const prev = text.charCodeAt(offset - 1);
-  return code >= 0xdc00 && code <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff ? offset - 1 : offset;
-}
-
 function commandPage(
   item: Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
   text: string,
@@ -1486,23 +1477,6 @@ function timelineItem(input: {
   };
 }
 
-const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
-
-/** The longest prefix length in [low, high] that `fits`, or `low - 1`. */
-function longestFitting(low: number, high: number, fits: (length: number) => boolean): number {
-  let best = low - 1;
-  while (low <= high) {
-    const mid = Math.floor((low + high) / 2);
-    if (fits(mid)) {
-      best = mid;
-      low = mid + 1;
-    } else {
-      high = mid - 1;
-    }
-  }
-  return best;
-}
-
 /** The item with its text cut, and an oversized title too, until its JSON fits `maxBytes`. */
 function timelineItemWithin(
   input: Parameters<typeof timelineItem>[0],
@@ -1529,7 +1503,7 @@ function timelineItemWithin(
 
 /**
  * The items, read from the end the caller pages toward, whose result fits
- * THREAD_RESULT_MAX_BYTES; `start` is the first kept index. Never empty for a non-empty page.
+ * MCP_RESULT_MAX_BYTES; `start` is the first kept index. Never empty for a non-empty page.
  */
 function timelineItemsWithinBudget(
   envelope: Omit<OrchestratorMcpThreadReadResult, "items">,
@@ -1538,8 +1512,8 @@ function timelineItemsWithinBudget(
 ): { readonly items: Array<OrchestratorMcpThreadTimelineItem>; readonly start: number } {
   // An oversized envelope (say, a huge thread title) must not starve items to one char per read.
   const budget = Math.max(
-    THREAD_RESULT_MAX_BYTES - jsonBytes({ ...envelope, items: [] }),
-    THREAD_RESULT_MAX_BYTES / 2,
+    MCP_RESULT_MAX_BYTES - jsonBytes({ ...envelope, items: [] }),
+    MCP_RESULT_MAX_BYTES / 2,
   );
   const items: Array<OrchestratorMcpThreadTimelineItem> = [];
   let bytes = 0;
@@ -1559,7 +1533,7 @@ function timelineItemsWithinBudget(
 }
 
 /**
- * How many leading rows of a thread list page fit THREAD_RESULT_MAX_BYTES. Never zero for a
+ * How many leading rows of a thread list page fit MCP_RESULT_MAX_BYTES. Never zero for a
  * non-empty page, so paging always moves on.
  */
 function threadListRowsWithinBudget(
@@ -1574,7 +1548,7 @@ function threadListRowsWithinBudget(
   let count = 0;
   for (const row of rows) {
     bytes += jsonBytes(row) + (count === 0 ? 0 : 1);
-    if (count > 0 && bytes > THREAD_RESULT_MAX_BYTES) break;
+    if (count > 0 && bytes > MCP_RESULT_MAX_BYTES) break;
     count += 1;
   }
   return count;
@@ -3317,15 +3291,17 @@ const make = Effect.gen(function* () {
         },
       };
     }),
-    delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
+    delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (caller, input, opts) {
+      const ticket = opts?.ticket;
       const title = firstLineTitle(input.title);
       const environmentId =
         input.target === undefined
           ? undefined
-          : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
+          : PeerForwarding.remoteTarget(caller, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
-        yield* requireCapability(callerScope);
-        const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        if (ticket) return yield* failure("invalid_request", "Tickets run in the lead's project.");
+        yield* requireCapability(caller);
+        const scope = yield* requireThreadScope(caller, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
@@ -3336,7 +3312,20 @@ const make = Effect.gen(function* () {
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, false, true);
       }
-      const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      const { scope, parent } = yield* loadThreadCaller(caller, "delegate_task");
+      if (
+        ticket &&
+        (!scope.capabilities.has("tickets") ||
+          scope.thread.subagent ||
+          isDelegatedAppThread(parent.thread) ||
+          parent.thread.linkOrigin !== undefined ||
+          parent.thread.interactionMode === "plan" ||
+          parent.thread.archivedAt !== null ||
+          parent.thread.deletedAt !== null ||
+          parent.thread.providerInstanceId !== scope.thread.providerInstanceId)
+      ) {
+        return yield* failure("capability_denied", "Only the active lead can dispatch tickets.");
+      }
       if (
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId
@@ -3348,10 +3337,11 @@ const make = Effect.gen(function* () {
       }
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
-        (yield* backgroundSubagentRun(scope, parent.thread.id));
+        (ticket ? undefined : yield* backgroundSubagentRun(scope, parent.thread.id));
       if (
         parentRun === undefined ||
         parentRun.rootNodeId === null ||
+        (ticket && parentRun.design?.mode === "design") ||
         parentRun.providerInstanceId !== scope.thread.providerInstanceId
       ) {
         return yield* failure(
@@ -3362,9 +3352,10 @@ const make = Effect.gen(function* () {
       const providers = yield* loadProviders;
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({
-        scope,
+        // A board survives provider restarts and must never replay an ordinary delegation.
+        scope: ticket ? { ...scope, requestNamespace: parent.thread.id } : scope,
         requestKey: key,
-        operation: "delegate-task",
+        operation: ticket ? `delegate-ticket-${ticket.ticketId}` : "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const target = yield* resolveTargetRechecking({
@@ -3484,6 +3475,7 @@ const make = Effect.gen(function* () {
               parentRunId: parentRun.id,
               parentNodeId,
               task: taskPrompt(input),
+              ...(ticket === undefined ? {} : { ticket }),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,
@@ -3517,6 +3509,22 @@ const make = Effect.gen(function* () {
           }
           const taskId = taskEvent.event.payload.id;
           const childThreadId = taskEvent.event.payload.childThreadId;
+          if (
+            ticket &&
+            !result.storedEvents.some(
+              ({ event }) =>
+                event.type === "thread.created" &&
+                event.threadId === childThreadId &&
+                event.payload.lineage.ticket?.ticketId === ticket.ticketId &&
+                event.payload.lineage.ticket.mode === ticket.mode &&
+                withinLimits({ runtimeMode, interactionMode }, event.payload),
+            )
+          ) {
+            return yield* failure(
+              "invalid_request",
+              "The existing task does not match this ticket or its permitted access.",
+            );
+          }
           const childRunEvent = result.storedEvents.find(
             (stored) =>
               stored.event.type === "run.created" && stored.event.threadId === childThreadId,

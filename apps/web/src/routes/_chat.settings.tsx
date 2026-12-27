@@ -298,7 +298,9 @@ function SettingsRouteLayout() {
     <SettingsScopeProvider
       search={rawSearch}
       singleEnvironment={
-        (pathname === "/settings/providers" && !overview) || pathname === "/settings/secrets"
+        (pathname === "/settings/providers" && !overview) ||
+        pathname === "/settings/secrets" ||
+        pathname === "/settings/knowledge"
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {

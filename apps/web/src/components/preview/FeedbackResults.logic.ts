@@ -56,12 +56,12 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
  * around it, or the area around the point. Fractions of the image, with the box's pixel shape.
  */
 export function pinCrop(
-  pin: Pick<FeedbackPin, "x" | "y" | "element">,
+  pin: Pick<FeedbackPin, "x" | "y" | "element" | "area">,
   image: { readonly width: number; readonly height: number },
   box: { readonly width: number; readonly height: number },
 ): FeedbackRect {
   const shape = image.width / image.height / (box.width / box.height);
-  const rect = pin.element?.rect;
+  const rect = pin.area ?? pin.element?.rect;
   let width = rect ? Math.max(rect.width * 1.25, rect.height * 1.25 * shape, 0.16) : 0.24;
   if (width * shape > 1) width = 1 / shape;
   width = Math.min(width, 1);

@@ -1,4 +1,4 @@
-import { myHarnessVersionName } from "@t3tools/shared/releaseResource";
+import { codeQomposerVersionName } from "@t3tools/shared/releaseResource";
 import { APP_BASE_NAME, APP_VERSION } from "../../branding";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProviderInstanceId, ScopedProjectRef } from "@t3tools/contracts";
@@ -21,7 +21,7 @@ import { T, useGT, Var, plural, part } from "gt-react";
 import { lazy, Suspense, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { isElectron } from "../../env";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { getLocalStorageItem, useLocalStorage } from "../../hooks/useLocalStorage";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { BetaPrivacy } from "../settings/BetaPrivacy";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -37,6 +37,7 @@ import { welcomeFinish, welcomeOffersPairing } from "../../onboarding/welcomePag
 import {
   StoredWelcomeImportSelection,
   type WelcomeImportSelection,
+  legacyWelcomeFolderKey,
   welcomeFolderKey,
   welcomeImportSelectionKey,
   welcomeImportToastId,
@@ -87,7 +88,7 @@ export function WelcomePage({
   const agentReady = agents.readyCount > 0;
   const [storedFolder, storeFolder] = useLocalStorage(
     welcomeFolderKey(environmentId),
-    "",
+    getLocalStorageItem(legacyWelcomeFolderKey(environmentId), Schema.String) ?? "",
     Schema.String,
   );
   const [folder, setFolder] = useState(storedFolder);
@@ -498,7 +499,7 @@ export function WelcomePage({
                   {gt`Support and build information`}
                 </Button>
                 <p className="s2-a01-build">
-                  {APP_BASE_NAME} {myHarnessVersionName(APP_VERSION) ?? gt`development build`}
+                  {APP_BASE_NAME} {codeQomposerVersionName(APP_VERSION) ?? gt`development build`}
                 </p>
               </div>
             </aside>

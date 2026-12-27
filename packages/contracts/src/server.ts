@@ -304,6 +304,18 @@ export const ServerProviderRuntimeModeDescription = Schema.Struct({
 });
 export type ServerProviderRuntimeModeDescription = typeof ServerProviderRuntimeModeDescription.Type;
 
+/**
+ * How a provider keeps the project unchanged in a Design turn. "enforced": the agent cannot write
+ * there. "checked": every write it asks for is refused, but it could write without asking, so the
+ * project is compared after each turn. An older server sends no protection and means "enforced".
+ */
+export const ServerProviderDesign = Schema.Struct({
+  available: Schema.Boolean,
+  protection: Schema.optionalKey(Schema.Literals(["enforced", "checked"])),
+  detail: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ServerProviderDesign = typeof ServerProviderDesign.Type;
+
 export const ServerProvider = Schema.Struct({
   mcpStartupFailures: Schema.optionalKey(Schema.Array(McpStartupFailure)),
   // Only instanceId is stable enough for provider routing.
@@ -323,6 +335,8 @@ export const ServerProvider = Schema.Struct({
     ForwardCompatibleArray(ServerProviderRuntimeModeDescription),
   ),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
+  /** Whether this provider can run Design turns. Absent: it cannot. */
+  design: Schema.optionalKey(ServerProviderDesign),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   /** Its text generation can read a checkout, which review guides need. */
   investigatesCheckout: Schema.optional(Schema.Boolean),

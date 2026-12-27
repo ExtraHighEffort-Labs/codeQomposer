@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Windows directory junctions require an explicit link type.
+import * as NodeFSP from "node:fs/promises";
+
 import { assert, describe, it } from "@effect/vitest";
 import {
   type OrchestrationV2RuntimeRequest,
@@ -9,6 +12,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -160,7 +164,12 @@ const withSymlinkedWorkspace = <A, E, R>(
     const real = path.join(base, "real-workspace");
     const link = path.join(base, "linked-workspace");
     yield* fs.makeDirectory(real, { recursive: true });
-    yield* fs.symlink(real, link);
+    // Provider fixtures can simulate Linux while the real workspace is on Windows.
+    if (HostProcess.Platform.defaultValue() === "win32") {
+      yield* Effect.promise(() => NodeFSP.symlink(real, link, "junction"));
+    } else {
+      yield* fs.symlink(real, link);
+    }
     return yield* use(link);
   });
 

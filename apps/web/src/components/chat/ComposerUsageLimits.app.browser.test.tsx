@@ -68,9 +68,9 @@ it("offers usage access setup from the sidebar for accounts that have not allowe
   await using _app = await openThread(thread.id);
 
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  await page.elementLocator(document.querySelector('button[data-chrome-action="usage"]')!).click();
-  await expect.element(page.getByText(/^Usage access needed:/)).toBeVisible();
-  await page.getByRole("button", { name: "Set up", exact: true }).click();
+  await page.getByRole("button", { name: "Account usage", exact: true }).click();
+  await expect.element(page.getByText("Needs setup", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^Set up usage for Codex/i }).click();
   await expect.element(page.getByRole("dialog").getByRole("switch")).toBeVisible();
 });
 

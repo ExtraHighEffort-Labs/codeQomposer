@@ -3,10 +3,14 @@ import { AsyncResult } from "effect/reactivity";
 import { useGT, plural, part, n } from "gt-react";
 import {
   Files,
+  BookOpen,
+  FileText,
+  Orbit,
   GitBranch,
   Globe2,
   GitCompareArrows,
   PanelsTopLeft,
+  PenTool,
   TerminalSquare,
 } from "lucide-react";
 import { useContext, useState, type KeyboardEvent } from "react";
@@ -93,6 +97,42 @@ export function WorkspaceTools({
       panel.previewSessions[surface.resourceId]?.navStatus._tag === "Success",
   );
   const actions = [
+    ...(panel.onAddTickets || current === "tickets" || current === "spec"
+      ? ([
+          {
+            id: "tickets",
+            label: gt`Swarm`,
+            icon: Orbit,
+            open: panel.onAddTickets ? () => panel.onAddTickets?.("tickets") : null,
+          },
+          {
+            id: "spec",
+            label: gt`Spec`,
+            icon: FileText,
+            open: panel.onAddTickets ? () => panel.onAddTickets?.("spec") : null,
+          },
+        ] as const)
+      : []),
+    ...(panel.onAddDesign || current === "design"
+      ? ([
+          {
+            id: "design",
+            label: gt({ context: "right panel tab: visual prototype" })`Design`,
+            icon: PenTool,
+            open: panel.onAddDesign ?? null,
+          },
+        ] as const)
+      : []),
+    ...(panel.onAddKnowledge || current === "knowledge"
+      ? ([
+          {
+            id: "knowledge",
+            label: gt`Knowledge`,
+            icon: BookOpen,
+            open: panel.onAddKnowledge ?? null,
+          },
+        ] as const)
+      : []),
     {
       id: "preview",
       label: gt`Preview`,

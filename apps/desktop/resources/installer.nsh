@@ -8,9 +8,13 @@
   Var t3AppWasRunning
 !endif
 
-!if "${APP_ID}" == "com.myharness.preview"
+!if "${APP_ID}" == "com.codeqomposer.app"
   ; PRODUCT_FILENAME still names both executables. The uninstaller uses APP_FILENAME for app data.
   !define /redef PRODUCT_NAME "${SHORTCUT_NAME}"
+  ; Uninstalling the app this one replaced deletes $SMPROGRAMS\codeQomposer.lnk whatever it opens,
+  ; so this app's Start menu shortcut has its own folder.
+  !define /ifndef MENU_FILENAME "${SHORTCUT_NAME}"
+  !define CQ_PREVIOUS_LINK_NAME "${SHORTCUT_NAME} (previous version)"
   !ifndef BUILD_UNINSTALLER
     !define /redef APP_FILENAME "${SHORTCUT_NAME}"
     !macro customHeader
@@ -21,7 +25,7 @@
 !endif
 
 !macro customAppRunningMessages
-  !if "${APP_ID}" == "com.myharness.preview"
+  !if "${APP_ID}" == "com.codeqomposer.app"
     ; Builder can emit the localized strings before including this file.
     ${T3StrRep} $appRunningMessage $appRunningMessage "${PRODUCT_FILENAME}" "${PRODUCT_NAME}"
     ${T3StrRep} $appClosingMessage $appClosingMessage "${PRODUCT_FILENAME}" "${PRODUCT_NAME}"
@@ -53,7 +57,7 @@
 !macroend
 
 !ifndef BUILD_UNINSTALLER
-  !if "${APP_ID}" == "com.myharness.preview"
+  !if "${APP_ID}" == "com.codeqomposer.app"
     Var /GLOBAL cqFirstLightUsed
     Var /GLOBAL cqWantStartMenu
     Var /GLOBAL cqWantDesktop
@@ -62,7 +66,8 @@
     Var /GLOBAL cqOldInstallDir
     Var /GLOBAL cqShortcutStatus
 
-    ; Checks whether an existing shortcut resolves to expectedExe or oldExe.
+    ; Checks whether an existing shortcut resolves to expectedExe or oldExe ("ours"), to the app this
+    ; one replaced ("previous", or "stale" once that app is gone) or to anything else ("foreign").
     ; Pop order: oldExe, expectedExe, shortcutPath. Result in $cqShortcutStatus.
     Function cqCheckShortcutIsOurs
       Exch $R0
@@ -88,7 +93,7 @@
       ${Else}
         System::Call 'kernel32::SetEnvironmentVariable(t "CQ_OLD_EXE", p 0)'
       ${EndIf}
-      nsExec::ExecToStack `"$2" -NoProfile -NonInteractive -C "$$ErrorActionPreference='Stop';try{$$t=(New-Object -ComObject WScript.Shell).CreateShortcut($$env:CQ_SHORTCUT_PATH).TargetPath;if(-not $$t){[Console]::Write('foreign')}else{$$n=[IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($$t)).TrimEnd('\');$$e=if($$env:CQ_EXPECTED_EXE){[IO.Path]::GetFullPath($$env:CQ_EXPECTED_EXE).TrimEnd('\')}else{''};$$o=if($$env:CQ_OLD_EXE){[IO.Path]::GetFullPath($$env:CQ_OLD_EXE).TrimEnd('\')}else{''};if(($$e -and $$n -ieq $$e) -or ($$o -and $$n -ieq $$o)){[Console]::Write('ours')}else{[Console]::Write('foreign')}}}catch{[Console]::Write('foreign')}"`
+      nsExec::ExecToStack /TIMEOUT=30000 `"$2" -NoProfile -NonInteractive -C "$$ErrorActionPreference='Stop';try{$$t=(New-Object -ComObject WScript.Shell).CreateShortcut($$env:CQ_SHORTCUT_PATH).TargetPath;if(-not $$t){[Console]::Write('foreign')}else{$$n=[IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($$t)).TrimEnd('\');$$e=if($$env:CQ_EXPECTED_EXE){[IO.Path]::GetFullPath($$env:CQ_EXPECTED_EXE).TrimEnd('\')}else{''};$$o=if($$env:CQ_OLD_EXE){[IO.Path]::GetFullPath($$env:CQ_OLD_EXE).TrimEnd('\')}else{''};if(($$e -and $$n -ieq $$e) -or ($$o -and $$n -ieq $$o)){[Console]::Write('ours')}elseif([IO.Path]::GetFileName($$n) -ieq 'myHarness Preview.exe'){if([IO.File]::Exists($$n) -or -not [IO.Directory]::Exists([IO.Path]::GetPathRoot($$n))){[Console]::Write('previous')}else{[Console]::Write('stale')}}else{[Console]::Write('foreign')}}}catch{[Console]::Write('foreign')}"`
       Pop $0
       Pop $1
       System::Call 'kernel32::SetEnvironmentVariable(t "CQ_SHORTCUT_PATH", p 0)'
@@ -97,9 +102,10 @@
 
       ${If} $0 == 0
         ${If} $1 == "ours"
-          StrCpy $cqShortcutStatus "ours"
-        ${ElseIf} $1 == "foreign"
-          StrCpy $cqShortcutStatus "foreign"
+        ${OrIf} $1 == "previous"
+        ${OrIf} $1 == "stale"
+        ${OrIf} $1 == "foreign"
+          StrCpy $cqShortcutStatus $1
         ${EndIf}
       ${EndIf}
       Goto cqCheckShortcut_done
@@ -114,6 +120,71 @@
         Pop $R2
         Pop $R0
         Pop $R1
+    FunctionEnd
+
+    ; The app this one replaced can stay installed, and its shortcut has the same name. Keeps that
+    ; shortcut working under a name that tells the two apart. Pops the folder to look in.
+    Function cqSeparatePreviousLink
+      Exch $R0
+      Push $R1
+      StrCpy $R1 "$R0\${CQ_PREVIOUS_LINK_NAME}.lnk"
+      ${If} ${FileExists} "$R1"
+        Push ""
+        Push ""
+        Push "$R1"
+        Call cqCheckShortcutIsOurs
+        ${If} $cqShortcutStatus == "stale"
+          Delete "$R1"
+        ${EndIf}
+      ${EndIf}
+      ${If} ${FileExists} "$R0\${SHORTCUT_NAME}.lnk"
+        Push ""
+        Push ""
+        Push "$R0\${SHORTCUT_NAME}.lnk"
+        Call cqCheckShortcutIsOurs
+        ${If} $cqShortcutStatus == "previous"
+          ${IfNot} ${FileExists} "$R1"
+            Rename "$R0\${SHORTCUT_NAME}.lnk" "$R1"
+          ${EndIf}
+        ${ElseIf} $cqShortcutStatus == "stale"
+          Delete "$R0\${SHORTCUT_NAME}.lnk"
+        ${EndIf}
+      ${EndIf}
+      ClearErrors
+      Pop $R1
+      Pop $R0
+    FunctionEnd
+
+    ; Pops a folder and pushes "1" if it holds files but not this app, so another product owns it.
+    Function cqIsFolderTaken
+      Exch $R0
+      Push $0
+      Push $1
+      StrCpy $1 ""
+      ${If} ${FileExists} "$R0\*.*"
+        ${IfNot} ${FileExists} "$R0\${PRODUCT_FILENAME}.exe"
+          FindFirst $0 $1 "$R0\*.*"
+          ${Do}
+            ${If} $1 != "."
+            ${AndIf} $1 != ".."
+              ${Break}
+            ${EndIf}
+            FindNext $0 $1
+          ${Loop}
+          FindClose $0
+        ${EndIf}
+      ${ElseIf} ${FileExists} "$R0"
+        StrCpy $1 "file"
+      ${EndIf}
+      ClearErrors
+      ${If} $1 == ""
+        StrCpy $R0 "0"
+      ${Else}
+        StrCpy $R0 "1"
+      ${EndIf}
+      Pop $1
+      Pop $0
+      Exch $R0
     FunctionEnd
 
     !ifdef APP_64
@@ -470,7 +541,7 @@
       ClearErrors
 
       ${If} ${Silent}
-        ${StdUtils.TestParameter} $0 "cq-restart"
+        !insertmacro TestCommandLineParameter $0 "cq-restart"
         ${If} $0 == "true"
           StrCpy $cqRestartAfterInstall "1"
         ${EndIf}
@@ -584,6 +655,34 @@
         !endif
       ${EndIf}
 
+      ; Installing over another product would close it, overwrite its files and delete them on
+      ; uninstall. The app this one replaced can have the same default folder.
+      Push "$INSTDIR"
+      Call cqIsFolderTaken
+      Pop $0
+      ${If} $0 == "1"
+        !insertmacro GetDParameter $1
+        ${If} ${Silent}
+        ${AndIf} $1 == ""
+          StrCpy $1 2
+          ${Do}
+            Push "$INSTDIR $1"
+            Call cqIsFolderTaken
+            Pop $0
+            ${If} $0 == "0"
+              StrCpy $INSTDIR "$INSTDIR $1"
+              ${Break}
+            ${EndIf}
+            IntOp $1 $1 + 1
+          ${LoopUntil} $1 > 9
+        ${EndIf}
+        ${If} $0 == "1"
+          MessageBox MB_OK|MB_ICONSTOP "$INSTDIR contains other files, so codeQomposer was not installed. Please choose another folder." /SD IDOK
+          SetErrorLevel 2
+          Quit
+        ${EndIf}
+      ${EndIf}
+
       ; Preserve a foreign Start menu shortcut before addStartMenuLink overwrites it.
       !ifdef MENU_FILENAME
         StrCpy $0 "$SMPROGRAMS\${MENU_FILENAME}\${SHORTCUT_NAME}.lnk"
@@ -619,18 +718,19 @@
 !endif
 
 !macro customInstall
-  !if "${APP_ID}" == "com.myharness.preview"
-    ; Register on install as well as launch. A moved portable build may have
-    ; been the last program to claim the preview callback before this upgrade.
-    WriteRegStr HKCU "Software\Classes\myharness-preview" "" "URL:codeQomposer"
-    WriteRegStr HKCU "Software\Classes\myharness-preview" "URL Protocol" ""
-    WriteRegStr HKCU "Software\Classes\myharness-preview\shell\open\command" "" '"$appExe" "%1"'
-    ; Thread links from other apps open here before the first launch registers the app itself.
-    WriteRegStr HKCU "Software\Classes\myharness" "" "URL:codeQomposer"
-    WriteRegStr HKCU "Software\Classes\myharness" "URL Protocol" ""
-    WriteRegStr HKCU "Software\Classes\myharness\shell\open\command" "" '"$appExe" "%1"'
+  !if "${APP_ID}" == "com.codeqomposer.app"
+    ; Register on install as well as launch. A moved portable build may have been the last program to
+    ; claim sign-in callbacks and thread links, and links should open before the first launch.
+    WriteRegStr HKCU "Software\Classes\codeqomposer" "" "URL:codeQomposer"
+    WriteRegStr HKCU "Software\Classes\codeqomposer" "URL Protocol" ""
+    WriteRegStr HKCU "Software\Classes\codeqomposer\shell\open\command" "" '"$appExe" "%1"'
 
     !ifndef BUILD_UNINSTALLER
+      Push "$SMPROGRAMS"
+      Call cqSeparatePreviousLink
+      Push "$DESKTOP"
+      Call cqSeparatePreviousLink
+
       ${If} $cqOldInstallDir != ""
         StrCpy $2 "$cqOldInstallDir\${APP_EXECUTABLE_FILENAME}"
       ${Else}
@@ -773,31 +873,25 @@
 !macroend
 
 !macro customUnInstall
-  !if "${APP_ID}" == "com.myharness.preview"
+  !if "${APP_ID}" == "com.codeqomposer.app"
     Push $0
-    ReadRegStr $0 HKCU "Software\Classes\myharness-preview\shell\open\command" ""
-    ${If} $0 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
-      DeleteRegValue HKCU "Software\Classes\myharness-preview\shell\open\command" ""
-      DeleteRegKey /ifempty HKCU "Software\Classes\myharness-preview\shell\open\command"
-      DeleteRegKey /ifempty HKCU "Software\Classes\myharness-preview\shell\open"
-      DeleteRegKey /ifempty HKCU "Software\Classes\myharness-preview\shell"
-      DeleteRegValue HKCU "Software\Classes\myharness-preview" "URL Protocol"
-      DeleteRegValue HKCU "Software\Classes\myharness-preview" ""
-      DeleteRegKey /ifempty HKCU "Software\Classes\myharness-preview"
-    ${EndIf}
-    ; An update or a rollback installs again at once; only a real uninstall gives up thread links,
-    ; and only while they still open this installation.
+    ; An update or a rollback installs again at once; only a real uninstall gives up the protocol,
+    ; and only while it still opens this installation.
     ${ifNot} ${isUpdated}
-      ReadRegStr $0 HKCU "Software\Classes\myharness\shell\open\command" ""
+      ReadRegStr $0 HKCU "Software\Classes\codeqomposer\shell\open\command" ""
       ${If} $0 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
-        DeleteRegValue HKCU "Software\Classes\myharness\shell\open\command" ""
-        DeleteRegKey /ifempty HKCU "Software\Classes\myharness\shell\open\command"
-        DeleteRegKey /ifempty HKCU "Software\Classes\myharness\shell\open"
-        DeleteRegKey /ifempty HKCU "Software\Classes\myharness\shell"
-        DeleteRegValue HKCU "Software\Classes\myharness" "URL Protocol"
-        DeleteRegValue HKCU "Software\Classes\myharness" ""
-        DeleteRegKey /ifempty HKCU "Software\Classes\myharness"
+        DeleteRegValue HKCU "Software\Classes\codeqomposer\shell\open\command" ""
+        DeleteRegKey /ifempty HKCU "Software\Classes\codeqomposer\shell\open\command"
+        DeleteRegKey /ifempty HKCU "Software\Classes\codeqomposer\shell\open"
+        DeleteRegKey /ifempty HKCU "Software\Classes\codeqomposer\shell"
+        DeleteRegValue HKCU "Software\Classes\codeqomposer" "URL Protocol"
+        DeleteRegValue HKCU "Software\Classes\codeqomposer" ""
+        DeleteRegKey /ifempty HKCU "Software\Classes\codeqomposer"
       ${EndIf}
+      ; Give the app this one replaced its shortcut names back. Rename never overwrites a file.
+      Rename "$SMPROGRAMS\${CQ_PREVIOUS_LINK_NAME}.lnk" "$SMPROGRAMS\${SHORTCUT_NAME}.lnk"
+      Rename "$DESKTOP\${CQ_PREVIOUS_LINK_NAME}.lnk" "$DESKTOP\${SHORTCUT_NAME}.lnk"
+      ClearErrors
     ${endIf}
     Pop $0
   !endif

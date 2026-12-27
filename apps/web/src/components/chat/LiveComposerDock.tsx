@@ -24,6 +24,7 @@ import {
   Files,
   ListOrdered,
   ShieldCheck,
+  ShieldX,
   SquareTerminal,
   TriangleAlert,
 } from "lucide-react";
@@ -42,6 +43,7 @@ import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { useClientSettings } from "../../hooks/useSettings";
 import { tickTextContent } from "../../lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   dockActionLabel,
@@ -85,14 +87,19 @@ function Steps({
   const gt = useGT();
   return (
     <span data-live-dock-steps="">
-      <span aria-hidden>
+      <span data-step-bars="" aria-hidden>
         {stepSegments(completed, total, running).map(({ id, state, size }) => (
           <i key={id} data-step={state} style={{ flexGrow: size }} />
         ))}
       </span>
-      {running
-        ? gt`Step ${{ step: completed + 1 }} of ${{ total }}`
-        : gt`${{ completed }} of ${{ total }} done`}
+      <span className="@max-[28rem]/live-dock:sr-only">
+        {running
+          ? gt`Step ${{ step: completed + 1 }} of ${{ total }}`
+          : gt`${{ completed }} of ${{ total }} done`}
+      </span>
+      <span className="@min-[28rem]/live-dock:hidden" aria-hidden>
+        {running ? completed + 1 : completed}/{total}
+      </span>
     </span>
   );
 }
@@ -305,23 +312,36 @@ export function LiveComposerDock({
     (entry) => entry.status === "queued" && entry.queueHeld === true,
   );
 
+  const { failed: failedCount, files, checks, passed, failedCheck } = details;
   const controls = [
     {
       key: "activity",
-      label: gt`Activity`,
-      Icon: Activity,
-      count: details.failed > 0 ? gt`${{ count: details.failed }} failed` : null,
-      failed: details.failed > 0,
+      label: failedCount
+        ? gt`Activity · ${{ count: failedCount }} failed`
+        : gt`Activity · ${{ count: rows.length }}`,
+      Icon: failedCount ? TriangleAlert : Activity,
+      count: failedCount || rows.length,
+      failed: failedCount > 0,
     },
-    { key: "files", label: gt`Files`, Icon: Files, count: details.files, failed: false },
+    {
+      key: "files",
+      label: gt`Files changed · ${{ count: files }}`,
+      Icon: Files,
+      count: files || null,
+      failed: false,
+    },
     {
       key: "checks",
-      label: gt`Checks`,
-      Icon: ShieldCheck,
-      count: `${details.passed}/${details.checks}`,
-      failed: details.failedCheck,
+      label: failedCheck
+        ? gt`Checks · ${{ passed }} of ${{ checks }} passed, some failed`
+        : gt`Checks · ${{ passed }} of ${{ checks }} passed`,
+      Icon: failedCheck ? ShieldX : ShieldCheck,
+      count: checks ? `${passed}/${checks}` : null,
+      failed: failedCheck,
     },
   ] as const;
+  // A new run can inherit an open panel before it has a matching action.
+  const emptyPanel = (tab === "files" && !files) || (tab === "checks" && !checks);
   const choose = (next: LiveTab | null) => {
     const chosen = next === tab ? null : next;
     setTab(chosen);
@@ -330,7 +350,7 @@ export function LiveComposerDock({
     setExtra(0);
   };
   // Hiding a focused row would drop the focus on the page.
-  const rowFocused = () => log.current?.contains(document.activeElement);
+  const rowFocused = () => log.current?.contains(log.current.ownerDocument.activeElement);
   const toggleEarlier = () => {
     if (extra && rowFocused()) earlier.current?.focus();
     setExtra(extra ? 0 : LIVE_DOCK_LOG_LIMIT);
@@ -417,14 +437,30 @@ export function LiveComposerDock({
       >
         {/* Reversed, the list keeps its newest rows in place while older ones open above them. */}
         <div>
-          {tab === "files" && (
+          {(tab === "files" || tab === "checks") && (
             <div data-live-links="">
-              {openTool(gt`Open Files`, tools.onOpenFiles)}
-              {openTool(gt`Open Changes`, tools.onOpenChanges)}
+              {tab === "files" ? (
+                <>
+                  {openTool(gt`Open Files`, tools.onOpenFiles)}
+                  {openTool(gt`Open Changes`, tools.onOpenChanges)}
+                </>
+              ) : (
+                openTool(gt`Open Terminal`, tools.onOpenTerminal)
+              )}
+              {emptyPanel && (
+                <button
+                  type="button"
+                  data-live-dock-toggle=""
+                  onPointerDown={keepFocus}
+                  onClick={() => {
+                    if (rowFocused()) selected.current?.focus({ preventScroll: true });
+                    choose(null);
+                  }}
+                >
+                  {tab === "files" ? gt`Close Files` : gt`Close Checks`}
+                </button>
+              )}
             </div>
-          )}
-          {tab === "checks" && (
-            <div data-live-links="">{openTool(gt`Open Terminal`, tools.onOpenTerminal)}</div>
           )}
           {details.visible.map(action)}
           {tab === "files" && !details.files && (
@@ -522,40 +558,46 @@ export function LiveComposerDock({
               )}
             />
           )}
-          {totalSteps > 0 && (
-            <Steps completed={completedSteps} total={totalSteps} running={stepRunning} />
-          )}
-          {canStop && environmentId && stoppable && (
-            <span
-              key={stoppable.item.id}
-              ref={keepFocusInDock}
-              data-live-stop-step=""
-              onPointerDown={keepFocus}
-            >
-              <StopToolCallButton environmentId={environmentId} row={stoppable} standalone />
-            </span>
-          )}
         </div>
+        {totalSteps > 0 && (
+          <Steps completed={completedSteps} total={totalSteps} running={stepRunning} />
+        )}
+        {canStop && environmentId && stoppable && (
+          <span
+            key={stoppable.item.id}
+            ref={keepFocusInDock}
+            data-live-stop-step=""
+            onPointerDown={keepFocus}
+          >
+            <StopToolCallButton environmentId={environmentId} row={stoppable} standalone />
+          </span>
+        )}
         {run && (
           <div data-live-controls="" role="group" aria-label={gt`Run details`}>
-            {controls.map(({ key, label, Icon, count, failed }) => (
-              <button
-                type="button"
-                key={key}
-                ref={tab === key ? selected : undefined}
-                aria-controls={logId}
-                aria-pressed={tab === key}
-                data-failed={failed || undefined}
-                data-live-dock-toggle=""
-                onPointerDown={keepFocus}
-                onClick={() => choose(key)}
-              >
-                {failed ? <TriangleAlert size={15} aria-hidden /> : <Icon size={15} aria-hidden />}
-                <span>{label}</span>
-                {count !== null && <b>{count}</b>}
-                {key === "checks" && failed && <span className="sr-only">{gt`Failed`}</span>}
-              </button>
-            ))}
+            {controls.map(({ key, label, Icon, count, failed }) =>
+              count === null ? null : (
+                <SharedTooltipTrigger
+                  key={key}
+                  label={label}
+                  render={
+                    <button
+                      type="button"
+                      ref={(emptyPanel ? "activity" : tab) === key ? selected : undefined}
+                      aria-label={label}
+                      aria-controls={logId}
+                      aria-pressed={tab === key}
+                      data-failed={failed || undefined}
+                      data-live-dock-toggle={key}
+                      onPointerDown={keepFocus}
+                      onClick={() => choose(key)}
+                    />
+                  }
+                >
+                  <Icon size={14} aria-hidden />
+                  <b>{count}</b>
+                </SharedTooltipTrigger>
+              ),
+            )}
           </div>
         )}
         <div ref={stopRef} data-live-dock-stop="" />

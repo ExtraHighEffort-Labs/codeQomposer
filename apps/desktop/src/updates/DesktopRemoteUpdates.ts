@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { displayedVersion } from "@t3tools/shared/releaseResource";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -302,7 +303,7 @@ export const listen: Effect.Effect<
                 : {
                     action: "done",
                     outcome: "failed",
-                    reason: `The desktop app found no build of ${request.targetVersion}.`,
+                    reason: `The desktop app found no build of ${displayedVersion(request.targetVersion ?? "")}.`,
                   };
           }
           switch (next.action) {
@@ -382,7 +383,7 @@ export const listen: Effect.Effect<
                 (crossing(state) || behindTarget(state.currentVersion))
                   ? {
                       outcome: "failed" as const,
-                      reason: `The desktop app found no build of ${request.targetVersion}.`,
+                      reason: `The desktop app found no build of ${displayedVersion(request.targetVersion ?? "")}.`,
                     }
                   : next;
               yield* publishReport(

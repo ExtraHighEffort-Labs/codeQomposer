@@ -1,5 +1,5 @@
 import type { ServerProvider } from "@t3tools/contracts";
-import { reportedVersion } from "@t3tools/shared/releaseResource";
+import { isCodeQomposerBuild, reportedVersion } from "@t3tools/shared/releaseResource";
 
 type ProviderStatus = Pick<ServerProvider, "driver" | "enabled" | "installed" | "status" | "auth">;
 
@@ -8,12 +8,13 @@ export function supportSnapshot(
   version: string,
   commit: string | undefined,
   providers: readonly ProviderStatus[] | undefined,
+  branded = isCodeQomposerBuild,
 ) {
   return {
     format: 1,
     application: "codeQomposer",
-    version: /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-myharness-(?:preview\.\d{1,4}|[a-z]))?$/.test(version)
-      ? reportedVersion(version)
+    version: /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version)
+      ? reportedVersion(version, branded)
       : "unknown",
     build: commit && /^[a-f0-9]{7,40}$/i.test(commit) ? commit : "unknown",
     agentStatus: providers === undefined ? "unavailable" : "loaded",

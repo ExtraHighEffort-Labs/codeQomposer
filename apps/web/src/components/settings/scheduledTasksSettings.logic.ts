@@ -29,6 +29,7 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
+import { scheduledTaskPromptError } from "@t3tools/client-runtime/scheduled-task-prompt";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel as sharedWeekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -362,7 +363,8 @@ export function scheduledTaskDraftErrors(
 ): TaskDraftErrors {
   const errors = new Map(scheduleDraftErrors(draft, context.sendWebhookSettings, resolve));
   if (!draft.title.trim()) errors.set("title", resolve(msg("Give the task a name.")));
-  if (!draft.prompt.trim()) errors.set("prompt", resolve(msg("Say what the agent should do.")));
+  const promptError = scheduledTaskPromptError(draft.prompt, resolve);
+  if (promptError) errors.set("prompt", promptError);
   if (!context.projectKnown) errors.set("project", resolve(msg("Choose a project.")));
   if (!context.modelKnown)
     errors.set(

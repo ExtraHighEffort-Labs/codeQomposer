@@ -69,12 +69,19 @@ const makeProviderThread = (
 
 const makeSupportLayer = (input: {
   readonly stateRoot: string;
+  readonly design?: boolean;
   readonly onRename?: () => Effect.Effect<void>;
   readonly providerStatus?: "connected" | "auth" | "unavailable";
   readonly providerCallCount?: { value: number };
 }) => {
   const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
-    [threadA1, makeShell(threadA1, projectA)],
+    [
+      threadA1,
+      {
+        ...makeShell(threadA1, projectA),
+        ...(input.design && { design: { mode: "design" as const } }),
+      },
+    ],
     [threadA2, makeShell(threadA2, projectA)],
     [threadB1, makeShell(threadB1, projectB)],
   ]);
@@ -250,6 +257,7 @@ it.effect("persists project-scoped rules across reloads, checks revisions, and g
       const groupNames = fallbackSnapshot.servers.filter((s) => s.managed).map((s) => s.name);
       expect(groupNames).toContain("Issues and pull requests");
       expect(groupNames).toContain("Preview");
+      expect(groupNames).toContain("Swarm");
       const providerServer = fallbackSnapshot.servers.find((s) => s.id.startsWith("provider:"));
       expect(providerServer).toMatchObject({
         name: "Linear",
@@ -470,6 +478,58 @@ it.effect(
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeHttpServer.layerTest))),
 );
 
+it.effect(
+  "allows only ticket reporting for an authenticated Design child and respects project rules",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-guide-ticket-" });
+        const support = makeSupportLayer({ stateRoot, design: true });
+        const context = makeScope(threadA1);
+        const scope: McpInvocationContext.McpThreadInvocationScope = {
+          ...context,
+          thread: { ...context.thread, subagent: true },
+          capabilities: new Set(["orchestration", "design", "ticket-child"]),
+          ticketDesignChild: true,
+        };
+        yield* Effect.gen(function* () {
+          const guide = yield* ToolGuide.ToolGuide;
+          const authorize = (tool: string, caller = scope) =>
+            guide
+              .authorizeCall({ threadId: threadA1, tool, readOnly: false })
+              .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, caller));
+          const tool = "ticket_message_lead";
+          const lead: McpInvocationContext.McpThreadInvocationScope = {
+            ...context,
+            capabilities: new Set(["knowledge", "design"]),
+            knowledgeWrite: "capture",
+          };
+          expect((yield* authorize("knowledge_capture", lead)).allowed).toBe(true);
+          expect((yield* authorize("knowledge_propose_edit", lead)).allowed).toBe(false);
+          expect((yield* authorize("knowledge_capture")).allowed).toBe(false);
+          expect(
+            (yield* authorize("knowledge_capture", { ...lead, knowledgeWrite: undefined })).allowed,
+          ).toBe(false);
+          expect((yield* authorize(tool)).allowed).toBe(true);
+          expect((yield* authorize(tool, { ...scope, ticketDesignChild: false })).allowed).toBe(
+            false,
+          );
+          expect((yield* authorize("ticket_verify")).allowed).toBe(false);
+          expect((yield* authorize("delegate_task")).allowed).toBe(false);
+          yield* guide.apply({
+            projectId: projectA,
+            threadId: threadA1,
+            serverId: "app:tickets",
+            revision: "0",
+            changes: [{ tool, rule: "off" }],
+          });
+          expect(yield* authorize(tool)).toEqual({ allowed: false, reason: "off" });
+        }).pipe(Effect.provide(ToolGuide.ToolGuideLive.pipe(Layer.provide(support))));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("handles single-use approvals, denial, cancellation, timeout, and rule flip to off", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -498,7 +558,7 @@ it.effect("handles single-use approvals, denial, cancellation, timeout, and rule
 
         // 1. Approve once; second answer fails; next call asks again.
         const fiber1 = yield* Effect.forkChild(
-          guide.authorizeCall({ threadId: threadA1, tool: "create_issue" }),
+          guide.authorizeCall({ threadId: threadA1, tool: "create_issue", readOnly: false }),
         );
         yield* Queue.take(persisted);
         const snap1 = yield* guide.list({ projectId: projectA, threadId: threadA1 });
@@ -539,7 +599,7 @@ it.effect("handles single-use approvals, denial, cancellation, timeout, and rule
 
         // 2. Deny once.
         const fiber2 = yield* Effect.forkChild(
-          guide.authorizeCall({ threadId: threadA1, tool: "create_issue" }),
+          guide.authorizeCall({ threadId: threadA1, tool: "create_issue", readOnly: false }),
         );
         yield* Queue.take(persisted);
         const snap2 = yield* guide.list({ projectId: projectA, threadId: threadA1 });
@@ -555,7 +615,7 @@ it.effect("handles single-use approvals, denial, cancellation, timeout, and rule
 
         // 3. Cancel waiting call via interruption.
         const fiber3 = yield* Effect.forkChild(
-          guide.authorizeCall({ threadId: threadA1, tool: "create_issue" }),
+          guide.authorizeCall({ threadId: threadA1, tool: "create_issue", readOnly: false }),
         );
         yield* Queue.take(persisted);
         const snap3 = yield* guide.list({ projectId: projectA, threadId: threadA1 });
@@ -571,7 +631,7 @@ it.effect("handles single-use approvals, denial, cancellation, timeout, and rule
 
         // 4. Timeout via TestClock.
         const fiber4 = yield* Effect.forkChild(
-          guide.authorizeCall({ threadId: threadA1, tool: "create_issue" }),
+          guide.authorizeCall({ threadId: threadA1, tool: "create_issue", readOnly: false }),
         );
         yield* Queue.take(persisted);
         yield* TestClock.adjust(Duration.seconds(31));
@@ -580,7 +640,7 @@ it.effect("handles single-use approvals, denial, cancellation, timeout, and rule
 
         // 5. Rule switched to off while waiting overrides approval.
         const fiber5 = yield* Effect.forkChild(
-          guide.authorizeCall({ threadId: threadA1, tool: "create_issue" }),
+          guide.authorizeCall({ threadId: threadA1, tool: "create_issue", readOnly: false }),
         );
         yield* Queue.take(persisted);
         const snap5 = yield* guide.list({ projectId: projectA, threadId: threadA1 });
@@ -639,7 +699,9 @@ it.effect("bounds audit events, scopes thread events, and fails closed on corrup
       yield* Effect.gen(function* () {
         const guide = yield* ToolGuide.ToolGuide;
         expect(yield* guide.isToolHidden(threadA1, "list_issues")).toBe(true);
-        expect(yield* guide.authorizeCall({ threadId: threadA1, tool: "list_issues" })).toEqual({
+        expect(
+          yield* guide.authorizeCall({ threadId: threadA1, tool: "list_issues", readOnly: true }),
+        ).toEqual({
           allowed: false,
           reason: "unavailable",
         });

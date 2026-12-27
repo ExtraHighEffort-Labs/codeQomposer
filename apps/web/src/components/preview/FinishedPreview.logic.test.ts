@@ -258,6 +258,24 @@ describe("finished web work", () => {
       ]),
     ).toBeNull();
     expect(changedSite("/site", ["one/index.html", "two/index.html"])).toBeNull();
+    expect(
+      changedSite("/site", ["pages/theme.css", "other/index.html"], "", {
+        kind: "file",
+        path: "pages/a.html",
+      }),
+    ).toBeNull();
+  });
+  it.each([
+    ["pages\\theme.css"],
+    ["C:\\Dev\\Cat\\pages\\js\\cat.js"],
+    ["pages/cat.js", "pages/theme.css"],
+  ])("keeps the nested live page for edits to %s", (...paths) => {
+    const live = { kind: "file" as const, path: "pages/a.html" };
+    expect(changedSite("C:\\Dev\\Cat", paths, "", live)).toEqual({
+      root: "pages",
+      html: live.path,
+      standalone: true,
+    });
   });
   it("reloads the live HTML entry for a script-only revision, even without index.html", () => {
     const cwd = "C:\\Dev\\Cat";

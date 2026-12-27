@@ -1,11 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import {
-  ScheduledTaskUpsertInput,
-  ThreadId,
-  EventId,
-  ProjectId,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ThreadId, EventId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -13,7 +7,6 @@ import * as Fiber from "effect/Fiber";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -26,6 +19,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
+  prepareScheduledTaskInput as decodeInput,
 } from "../../testkit/ScheduledTaskHarness.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
@@ -50,7 +44,6 @@ const failingLaunchLayer = makeScheduledTaskServiceLayer({
   }),
 });
 
-const decodeInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 const input = {
   commandId: "interval-duration",
   title: "Interval review",

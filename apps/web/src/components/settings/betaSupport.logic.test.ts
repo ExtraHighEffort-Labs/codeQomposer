@@ -23,7 +23,7 @@ it("keeps a failed probe useful without copying user-controlled diagnostic text"
     prompt: secret,
     source: secret,
   } as const;
-  const snapshot = supportSnapshot("0.1.11-myharness-preview.22", "abc12345", [
+  const snapshot = supportSnapshot("0.1.0", "abc12345", [
     failed,
     { ...failed, driver: ProviderDriverKind.make("custom-secret-driver"), installed: false },
   ]);
@@ -32,11 +32,9 @@ it("keeps a failed probe useful without copying user-controlled diagnostic text"
     { agent: "other", status: "cli_missing" },
   ]);
   expect(JSON.stringify(snapshot)).not.toMatch(/FAKE_|example.invalid|custom-secret-driver/);
-  expect(supportSnapshot("0.0.1-myharness-a", "abc12345", undefined).version).toBe(
-    "0.0.1-myharness-a",
-  );
+  expect(supportSnapshot("0.1.0", "abc12345", undefined, true).version).toBe("0.1.0");
   // A source build's number is upstream T3 Code's, never a codeQomposer version.
-  expect(supportSnapshot("0.1.17", "abc12345", undefined).version).toBe("based on T3 Code 0.1.17");
+  expect(supportSnapshot("0.1.0", "abc12345", undefined).version).toBe("based on T3 Code 0.1.0");
   expect(supportSnapshot(secret, secret, undefined)).toMatchObject({
     version: "unknown",
     build: "unknown",

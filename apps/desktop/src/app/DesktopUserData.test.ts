@@ -27,14 +27,14 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
       });
       assert.equal(yield* fs.readFileString(path.join(destination, "Local State")), state);
       assert.equal(yield* fs.readFileString(path.join(source, "Local State")), state);
-      const preview = yield* resolveUserDataPath({
+      const branded = yield* resolveUserDataPath({
         appDataDirectory: directory,
         platform: "win32",
         isDevelopment: false,
-        appVersion: "0.1.11-myharness-preview.1",
+        isCodeQomposerBuild: true,
       });
-      assert.equal(preview, path.join(directory, "myharness-preview"));
-      assert.isFalse(yield* fs.exists(path.join(preview, "Local State")));
+      assert.equal(branded, path.join(directory, "codeqomposer"));
+      assert.isFalse(yield* fs.exists(path.join(branded, "Local State")));
       assert.isFalse(yield* fs.exists(path.join(destination, "IndexedDB")));
       yield* fs.writeFileString(path.join(destination, "Local State"), "existing V2 state");
       yield* resolveUserDataPath({

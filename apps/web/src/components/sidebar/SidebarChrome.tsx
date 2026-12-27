@@ -4,11 +4,13 @@ import { T, useGT } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  BugIcon,
   FolderPlusIcon,
   LayersIcon,
   PanelLeftCloseIcon,
   Settings2Icon,
   SquarePenIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import {
   memo,
@@ -54,6 +56,7 @@ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { useSidebarDestinations } from "./useSidebarDestinations";
+import { useWorkflowNavigation } from "./useWorkflowNavigation";
 import "./PostcardChrome.css";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
@@ -204,20 +207,31 @@ function HistoryNavigationButton({
 function SidebarUtilityItem({
   icon,
   label,
+  tooltip,
+  current = false,
   ...button
 }: {
   icon: ReactNode;
   label: string;
+  tooltip?: string;
+  current?: boolean;
 } & Pick<ComponentProps<typeof SidebarMenuButton>, "onClick" | "aria-haspopup">) {
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton aria-label={label} size="icon" {...button}>
+          <SidebarMenuButton
+            aria-label={label}
+            aria-description={tooltip === label ? undefined : tooltip}
+            aria-current={current ? "page" : undefined}
+            isActive={current}
+            size="icon"
+            {...button}
+          >
             {icon}
           </SidebarMenuButton>
         }
-        label={label}
+        label={tooltip ?? label}
       />
     </SidebarMenuItem>
   );
@@ -236,6 +250,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
+  const showsWorkflows = phone && !hiddenEntries.includes("workflows");
+  const workflows = useWorkflowNavigation(showsWorkflows);
 
   return (
     <>
@@ -257,7 +273,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
         )}
       </div>
       {phone && (
-        <SidebarMenu className="flex-row items-center justify-center">
+        <SidebarMenu className="flex-row flex-wrap items-center justify-center">
           <SidebarUtilityItem
             icon={<LayersIcon />}
             label={gt`Conversations`}
@@ -279,6 +295,33 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               onClick={destinations.openIssues}
             />
           ) : null}
+          {showsWorkflows && (
+            <SidebarUtilityItem
+              icon={
+                <>
+                  <WorkflowIcon aria-hidden />
+                  {workflows.badge ? (
+                    <b
+                      aria-hidden
+                      className="absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-you px-1 text-center text-3xs leading-4 text-you-ink tabular-nums"
+                    >
+                      {workflows.badge}
+                    </b>
+                  ) : null}
+                </>
+              }
+              label={workflows.label}
+              tooltip={workflows.tooltip}
+              current={workflows.current}
+              onClick={workflows.open}
+            />
+          )}
+          <SidebarUtilityItem
+            icon={<BugIcon />}
+            label={gt`Report an issue`}
+            aria-haspopup="dialog"
+            onClick={destinations.reportIssue}
+          />
           <SidebarUtilityItem
             icon={
               <>

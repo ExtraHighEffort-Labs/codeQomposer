@@ -9,6 +9,7 @@ import {
   PI_T3_MCP_EXTENSION_SOURCE,
   T3_MCP_BEARER_ENV,
   T3_MCP_BROWSER_TOOLS_ENV,
+  T3_MCP_DESIGN_TOOLS_ENV,
   T3_MCP_URL_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
@@ -266,7 +267,13 @@ export function buildPiRpcLaunch(input: {
   readonly shortLived?: boolean;
   readonly disableExtensions?: boolean;
   readonly disableTools?: boolean;
-  readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+  /** Under "read-only" the extension blocks all but reading and read-only codeQomposer tools. */
+  readonly runtimeMode?:
+    | "approval-required"
+    | "auto-accept-edits"
+    | "auto"
+    | "full-access"
+    | "read-only";
 }): {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
@@ -305,6 +312,7 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_MCP_URL_ENV];
   delete environment[T3_MCP_BEARER_ENV];
   delete environment[T3_MCP_BROWSER_TOOLS_ENV];
+  delete environment[T3_MCP_DESIGN_TOOLS_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
 
   return {
@@ -325,6 +333,8 @@ export function buildPiRpcLaunch(input: {
             [T3_MCP_URL_ENV]: input.mcpSession.endpoint,
             [T3_MCP_BROWSER_TOOLS_ENV]:
               input.mcpSession.capabilities?.has("preview") === true ? "1" : "0",
+            [T3_MCP_DESIGN_TOOLS_ENV]:
+              input.mcpSession.capabilities?.has("design") === true ? "1" : "0",
             [T3_MCP_BEARER_ENV]: bearerTokenFromAuthorizationHeader(
               input.mcpSession.authorizationHeader,
             ),

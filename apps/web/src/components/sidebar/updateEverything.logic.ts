@@ -14,12 +14,13 @@ import {
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
+import { serverMatchesBuild } from "@t3tools/client-runtime/environment";
 import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import {
   resolveServerSelfUpdateCapability,
-  resolveVersionMismatch,
+  runsAtLeast,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import {
@@ -51,8 +52,47 @@ export interface RestartingMachine {
   readonly continuesThreads: boolean;
 }
 
+export interface RestartedChats {
+  readonly stopped: number;
+  /** Also stopped, on machines that can resume chats after a restart. */
+  readonly continuing: number;
+}
+
+/** How many chats a restart stops, or null when none is working. */
+export function restartedChatsWarning(
+  { stopped, continuing }: RestartedChats,
+  resolve: MessageResolver = mSource,
+): string | null {
+  const count = stopped + continuing;
+  if (count === 0) return null;
+  const warning = resolve(
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ count }} chat is working. Restarting stops it.`,
+        other: part`${{ count }} chats are working. Restarting stops them.`,
+      },
+    )}`,
+  );
+  if (continuing === 0) return warning;
+  return `${warning} ${resolve(
+    msg`${plural(
+      { count: continuing },
+      {
+        one: part`${{ count: continuing }} can resume after the restart.`,
+        other: part`${{ count: continuing }} can resume after the restart.`,
+      },
+    )}`,
+  )}`;
+}
+
 export function collectRestartingMachines(
-  machines: ReadonlyArray<UpdateEverythingMachine>,
+  machines: ReadonlyArray<
+    Pick<
+      UpdateEverythingMachine,
+      "environmentId" | "serverConfig" | "connected" | "hostedByThisApp"
+    >
+  >,
   servers: ReadonlyArray<Pick<ServerUpdateTarget, "environmentId">>,
   installsLocal: boolean,
 ): RestartingMachine[] {
@@ -114,17 +154,16 @@ export function collectServerUpdateTargets(
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
-    if (
-      config !== null &&
-      resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null
-    ) {
-      continue;
-    }
+    if (config !== null && runsAtLeast(config.environment, targetVersion)) continue;
     const skip = (reason: string) =>
       skipped.push({ environmentId: machine.environmentId, label: machine.label, reason });
     const unavailable = unavailableReason(machine, resolve);
     if (config === null || unavailable !== null) {
       skip(unavailable ?? resolve(msg("not connected")));
+      continue;
+    }
+    if (!serverMatchesBuild(config.environment)) {
+      skip(resolve(UPDATE_ON_THAT_MACHINE));
       continue;
     }
     const selfUpdate = resolveServerSelfUpdateCapability(config);
@@ -362,11 +401,11 @@ export function collectChannelSwitchTargets(
     });
     const serverVersion = config?.environment.serverVersion;
     const sameTrack = serverVersion !== undefined && isOnTrack(serverVersion, release.channel);
-    if (
-      config !== null &&
-      sameTrack &&
-      resolveVersionMismatch(serverVersion, release.version) === null
-    ) {
+    if (config !== null && !serverMatchesBuild(config.environment)) {
+      skip(resolve(UPDATE_ON_THAT_MACHINE));
+      continue;
+    }
+    if (config !== null && sameTrack && runsAtLeast(config.environment, release.version)) {
       const move = trackSwitchMove(config, true, resolve);
       if (
         !("skip" in move) &&
@@ -644,11 +683,7 @@ export function resolveRestoredRetry(
   const current = machines.find(({ environmentId }) => environmentId === machine.environmentId);
   if (current === undefined) return null;
   const config = current.serverConfig;
-  if (
-    current.connected &&
-    config !== null &&
-    resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null
-  ) {
+  if (current.connected && config !== null && runsAtLeast(config.environment, targetVersion)) {
     return "current";
   }
   return collectServerUpdateTargets([current], targetVersion, m).targets[0] ?? null;

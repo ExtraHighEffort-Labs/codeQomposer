@@ -1020,6 +1020,8 @@ export default function DiffPanel({
         : new Map([...fileStats].filter(([path]) => !repeatedStatPaths.has(path))),
     loadNextFiles: remainingFileCount > 0 ? loadNextFiles : null,
     fileStates,
+    listRead:
+      (isGitSelection ? previewDataUpdatedAt : selectedPatchQuery.dataUpdatedAt) || undefined,
     hideTests: hideTestFiles,
     onHideTests: setHideTestFiles,
     ignoreWhitespace: diffIgnoreWhitespace,
@@ -1042,7 +1044,29 @@ export default function DiffPanel({
     onChat: () => onChat?.(),
     onClose: () => onClose?.(),
     visible,
-    incomplete,
+    incomplete: !incomplete
+      ? null
+      : selectedPatchError
+        ? "failed"
+        : omittedToolCallFiles > 0
+          ? { omitted: omittedToolCallFiles }
+          : preview?.incomplete
+            ? "untracked"
+            : "cut",
+    approval:
+      isGitSelection && gitRepository !== null
+        ? { repository: gitRepository.name }
+        : diffSelection.kind === "branch" &&
+            diffSelection.baseRef === null &&
+            !gitRepositoryResolving
+          ? "full"
+          : "part",
+    onReviewAll: () => {
+      if (!panelThreadRef) return;
+      const store = useDiffPanelStore.getState();
+      store.selectGitRepository(panelThreadRef, null);
+      store.selectBranchBaseRef(panelThreadRef, null);
+    },
     resolved: selectedSection === null && (hasNoNetChanges || renderableFileEntries.length > 0),
     stale: Boolean(
       selectedPatchError ||
@@ -1663,6 +1687,7 @@ export default function DiffPanel({
             if (canRefreshGitDiff && canReadFiles) refreshPreviewQuery();
           },
           comparison: JSON.stringify([scopeKey, diffIgnoreWhitespace]),
+          shownHash: (path) => fileStates.get(path)?.diffHash,
           reviewFor: (path) => {
             // The Git tools below act on the thread's folder, never on another repository.
             if (!isGitSelection || gitRepository !== null || selectedGitScope === "commit")

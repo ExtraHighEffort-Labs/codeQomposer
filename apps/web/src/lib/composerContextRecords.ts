@@ -22,6 +22,7 @@ import type {
   FileContextRecord,
   ImageContextRecord,
   KnownComposerContextRecord,
+  KnowledgeSelection,
   MessageId,
   OrchestrationMessageContext,
   PreviewAnnotationContextRecord,
@@ -532,6 +533,7 @@ export function previewAnnotationContextRecord(
     ...(annotation.sourceVersionId !== undefined
       ? { sourceVersionId: annotation.sourceVersionId }
       : {}),
+    ...(annotation.design !== undefined ? { design: annotation.design } : {}),
     pageUrl: clampPageUrl(annotation.pageUrl),
     pageTitle: clampPageTitle(annotation.pageTitle),
     comment: clampContextText(
@@ -655,6 +657,8 @@ export function attachmentContextRecord(
 }
 
 export function buildMessageContext(input: {
+  knowledge?: KnowledgeSelection | undefined;
+  tickets?: OrchestrationMessageContext["tickets"];
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
@@ -681,7 +685,13 @@ export function buildMessageContext(input: {
     ),
     ...(input.attachments ?? []).map(attachmentContextRecord),
   ];
-  return records.length === 0 ? undefined : { version: 1, records };
+  if (!records.length && !input.knowledge && !input.tickets) return undefined;
+  return {
+    version: 1,
+    records,
+    ...(input.knowledge ? { knowledge: input.knowledge } : {}),
+    ...(input.tickets ? { tickets: { autoDispatch: input.tickets.autoDispatch } } : {}),
+  };
 }
 
 export function asKnownContextRecord(
@@ -798,6 +808,7 @@ export function previewAnnotationFromRecord(
       record.annotationId ||
       producerIdFromComposerContextId("preview-annotation", record.contextId),
     ...(record.sourceVersionId !== undefined ? { sourceVersionId: record.sourceVersionId } : {}),
+    ...(record.design !== undefined ? { design: record.design } : {}),
     pageUrl: record.pageUrl,
     pageTitle: record.pageTitle,
     comment: record.comment,

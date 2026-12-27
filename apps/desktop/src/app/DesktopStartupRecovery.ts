@@ -1,5 +1,5 @@
 import type { DesktopUpdateState } from "@t3tools/contracts";
-import { reportedVersion } from "@t3tools/shared/releaseResource";
+import { displayedVersion, reportedVersion } from "@t3tools/shared/releaseResource";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -136,21 +136,25 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
   switch (offer._tag) {
     case "Checking":
       return { text: m(msg("Checking for a newer version…")), action: "" };
-    case "Update":
+    case "Update": {
+      const version = displayedVersion(offer.version);
       return {
-        text: m(msg`Version ${{ version: offer.version }} is available. It can contain a fix.`),
-        action: actionLink("update", m(msg`Update to ${{ version: offer.version }}`), true),
+        text: m(msg`Version ${{ version }} is available. It can contain a fix.`),
+        action: actionLink("update", m(msg`Update to ${{ version }}`), true),
       };
-    case "Downloading":
+    }
+    case "Downloading": {
+      const version = displayedVersion(offer.version);
       return {
         text:
           offer.percent === null
-            ? m(msg`Downloading ${{ version: offer.version }}.`)
+            ? m(msg`Downloading ${{ version }}.`)
             : m(
-                msg`Downloading ${{ version: offer.version }} (${{ percent: String(Math.floor(offer.percent / 10) * 10) }}%).`,
+                msg`Downloading ${{ version }} (${{ percent: String(Math.floor(offer.percent / 10) * 10) }}%).`,
               ),
         action: "",
       };
+    }
     case "Releases":
       return {
         text: m(msg("Check the releases page for updates.")),
@@ -248,6 +252,7 @@ const RECOVERY_BACKGROUND = { light: "#fbfbfc", dark: "#111215" } as const;
 
 function buildStartupRecoveryHtml(input: {
   readonly appVersion: string;
+  readonly isCodeQomposerBuild: boolean;
   readonly failure: BackendStartupFailure;
   readonly offer: StartupRecoveryOffer;
   readonly meanwhile: StartupRecoveryMeanwhile;
@@ -272,7 +277,7 @@ function buildStartupRecoveryHtml(input: {
     autoRetryStopped && input.canRetry && !input.retrying && input.offer._tag !== "Downloading"
       ? actionLink("retry", m(msg("Try again")), offer.action === "", false)
       : "";
-  const version = reportedVersion(input.appVersion);
+  const version = reportedVersion(input.appVersion, input.isCodeQomposerBuild);
   const footerText =
     input.failure.kind === "incompatible-database"
       ? m(msg`Version ${{ version }}. Logs: ${{ logDir: input.logDir }}`)
@@ -369,6 +374,7 @@ export const listen: Effect.Effect<
     if (Option.isNone(window) || Option.isNone(failure) || window.value.isDestroyed()) return;
     const html = buildStartupRecoveryHtml({
       appVersion: environment.appVersion,
+      isCodeQomposerBuild: environment.isCodeQomposerBuild,
       failure: failure.value,
       offer: yield* offer,
       meanwhile: {
@@ -429,7 +435,7 @@ export const listen: Effect.Effect<
         const failure = yield* Ref.get(failureRef);
         if (Option.isNone(failure)) return;
         yield* electronShell.copyText(
-          `codeQomposer ${reportedVersion(environment.appVersion)} (${environment.platform} ${environment.processArch}) could not start.\n${failure.value.reason}\n\n${failure.value.output}`,
+          `codeQomposer ${reportedVersion(environment.appVersion, environment.isCodeQomposerBuild)} (${environment.platform} ${environment.processArch}) could not start.\n${failure.value.reason}\n\n${failure.value.output}`,
         );
         // Without scripts the page cannot confirm the copy itself; draw it again saying so.
         yield* Ref.set(copiedRef, true);

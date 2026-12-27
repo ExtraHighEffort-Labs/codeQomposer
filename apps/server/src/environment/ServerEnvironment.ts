@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { findVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { codeQomposer, isCodeQomposerBuild } from "@t3tools/shared/releaseResource";
 import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -228,6 +229,7 @@ export const make = Effect.gen(function* () {
   const baseDescriptor: Omit<ExecutionEnvironmentDescriptor, "label" | "platform"> = {
     environmentId,
     serverVersion: packageJson.version,
+    ...(isCodeQomposerBuild ? { product: codeQomposer.packageName } : {}),
     orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
     ...(databaseMigration === undefined ? {} : { databaseMigration }),
     capabilities: {
@@ -241,6 +243,7 @@ export const make = Effect.gen(function* () {
       pullRequests: true,
       pullRequestChecks: true,
       issues: true,
+      issueReports: true,
       linkedThreadRefreshes: true,
       issueLinkedThreads: true,
       gitLabIssueSummaries: true,
@@ -252,6 +255,7 @@ export const make = Effect.gen(function* () {
       newProjectConnectors: true,
       requiredWorktreeBootstrap: true,
       modelComparison: true,
+      designMode: true,
       runScopedModel: true,
       worktreeLaunchWithoutBaseRef: true,
       threadSettlement: true,
@@ -333,7 +337,8 @@ export const make = Effect.gen(function* () {
         ? { serverSelfUpdateProgress: true }
         : {}),
       ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
-      ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
+      ...(desktopAppUpdate ? { desktopAppUpdate: true } : {}),
+      ...(desktopAppUpdate && !isCodeQomposerBuild ? { desktopAppChannelSwitch: true } : {}),
       serverBrowser: true,
       peerLinks: true,
       threadHandoffBlocked: true,

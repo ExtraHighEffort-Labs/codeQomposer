@@ -33,6 +33,9 @@ import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
+import * as DesignStore from "../../testkit/DesignStore.ts";
+import { DesignSandbox } from "../design/DesignSandbox.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -209,6 +212,7 @@ const layerTest = Layer.mergeAll(
   NodeHttpPlatform.layer,
   gitHubMediaDriver(() => new Response(null, { status: 404 })),
   layerNoRepositoryIdentities,
+  DesignFixtures.layerUnused,
   layerConfig,
   WorkspacePaths.layer,
   ProjectFaviconResolver.layer.pipe(
@@ -2028,6 +2032,74 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         expect(unchanged.headers.get("etag")).toBe(etag);
         expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
         expect(yield* Effect.promise(() => unchanged.text())).toBe("");
+      }),
+    ),
+  );
+
+  it.effect("serves a design only from its own signed URL, under a policy with no network", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const shared = yield* Layer.build(
+          Layer.merge(layerTest, Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)).pipe(
+            (services) => DesignStore.layer.pipe(Layer.provideMerge(services)),
+          ),
+        );
+        const { handler, dispose } = HttpRouter.toWebHandler(
+          layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+          { disableLogger: true },
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const get = (url: string) =>
+          Effect.promise(() => handler(new Request(`http://localhost${url}`)));
+
+        yield* Effect.gen(function* () {
+          const sandbox = yield* DesignSandbox;
+          const threadId = ThreadId.make("thread-design");
+          const issue = issueAssetUrl({
+            resource: { _tag: "design-document", threadId, revision: 0 },
+          });
+          expect((yield* Effect.flip(issue))._tag).toBe("AssetWorkspaceAssetNotFoundError");
+          yield* DesignStore.putThread(threadId);
+          expect((yield* Effect.flip(issue))._tag).toBe("AssetWorkspaceAssetNotFoundError");
+          yield* sandbox.write({ threadId, file: "index.html", content: "<p>One</p>" });
+          yield* sandbox.write({ threadId, file: "tokens.css", content: ":root{--a:1px}" });
+          const { relativeUrl } = yield* issue;
+          expect(relativeUrl).toMatch(/^\/api\/assets\/[^/]+\/design\.html$/);
+
+          const response = yield* get(relativeUrl);
+          expect(response.status).toBe(200);
+          expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+          expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+          expect(response.headers.get("cache-control")).toBe("private, no-store");
+          expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+          const policy = response.headers.get("content-security-policy") ?? "";
+          const nonce = /'nonce-([\w-]{36})'/.exec(policy)?.[1];
+          expect(policy).toBe(
+            `sandbox allow-scripts; default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'`,
+          );
+          const body = yield* Effect.promise(() => response.text());
+          expect(body.startsWith(`<!doctype html><script nonce="${nonce}">`)).toBe(true);
+          expect(body).toContain("<style>:root{--a:1px}</style>\n<p");
+          const again = yield* get(relativeUrl);
+          expect(again.headers.get("content-security-policy")).not.toBe(policy);
+
+          const [token] = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/");
+          const [payload, signature] = token!.split(".");
+          const forged = Buffer.from(
+            Buffer.from(payload!, "base64url").toString().replace(threadId, "thread-other"),
+          ).toString("base64url");
+          expect(
+            (yield* get(`${ASSET_ROUTE_PREFIX}/${forged}.${signature}/design.html`)).status,
+          ).toBe(404);
+          yield* TestClock.adjust("2 hours");
+          expect((yield* get(relativeUrl)).status).toBe(404);
+
+          const renewed = yield* issue;
+          expect((yield* get(renewed.relativeUrl)).status).toBe(200);
+          yield* DesignStore.putThread(threadId, { deleted: true });
+          expect((yield* get(renewed.relativeUrl)).status).toBe(404);
+        }).pipe(Effect.provide(shared));
       }),
     ),
   );

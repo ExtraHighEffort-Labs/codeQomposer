@@ -1,6 +1,6 @@
 # Install codeQomposer
 
-codeQomposer is a public beta for **Windows x64**, currently 0.0.034c. It is an unofficial fork of
+codeQomposer is a public beta for **Windows x64**. It is an unofficial fork of
 T3 Code that runs coding agents on your computer.
 
 ## Requirements
@@ -15,17 +15,17 @@ T3 Code that runs coding agents on your computer.
 1. Open [Releases](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases) and choose the
    version you want.
 2. Download its `codeQomposer-Setup-…-x64.exe` and `SHA256SUMS.txt` into the **same folder**. Keep
-   the original filenames. For example, to download 0.0.034c with the GitHub CLI, run
+   the original filenames. For example, to download 0.1.0 with the GitHub CLI, run
 
    ```powershell
-   gh release download v0.0.34-myharness-c -R ExtraHighEffort-Labs/codeQomposer -p codeQomposer-Setup-0.0.34-myharness-c-x64.exe -p SHA256SUMS.txt
+   gh release download v0.1.0 -R ExtraHighEffort-Labs/codeQomposer -p codeQomposer-Setup-0.1.0-x64.exe -p SHA256SUMS.txt
    ```
 
 3. Compare the installer's SHA-256 with its line in `SHA256SUMS.txt`. Substitute the filename of
    your download in the following example.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.0.34-myharness-c-x64.exe
+   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.1.0-x64.exe
    Get-Content .\SHA256SUMS.txt
    ```
 
@@ -41,27 +41,41 @@ replace your organization's software policy.
 Quit any running copy and run Setup as your normal Windows user. Review the folder, space and
 shortcuts before choosing **Install**. The default folder is
 `%LOCALAPPDATA%\Programs\codeQomposer`. Upgrades keep the existing folder. Open
-**Start → codeQomposer** if you kept the Start shortcut, or run **myHarness Preview.exe**
+**Start → codeQomposer** if you kept the Start shortcut, or run **codeQomposer.exe**
 in that folder.
 
 Welcome offers to reopen your last conversation or start fresh. Starting fresh opens a new
 draft and keeps earlier conversations. Choose a connected agent or sign in using your existing
 subscription. Reopening a conversation preserves its model and unsent draft. Nothing sends
 automatically. To open or clone a repository, use **Settings → About → All setup options**.
-[Start a conversation](./myharness-getting-started.md) continues from there.
+[Start a conversation](./getting-started.md) continues from there.
 
 ## Upgrade from an earlier build
 
-codeQomposer does not update itself. Let running agents finish and answer pending requests, then open
-**Settings → About → Review update** and choose the verified download. Review the version and
-whether the current installer can be kept for rollback. Choose **Restart and update** and confirm
-the file Windows will run. You can cancel and keep working. You can also quit and run the new setup
-yourself.
+Finish active work and quit the earlier beta before installing 0.1.0 by hand.
+Back up the old profile and allow space for a second copy. On the first launch with
+default paths, Windows builds copy the previous home and browser profile into the
+[new folders](#where-codeqomposer-keeps-your-data). The original files stay in place.
+Open a saved conversation and check your connections. Keep project and worktree folders
+in their original locations. Git and your saved conversations still use those paths.
+Changes made in the old app after the copy do not sync to the new one.
+
+If the copy stops, close both apps and reopen codeQomposer to retry. If it says the
+folders do not match, keep both sets of folders intact. Restore the home and browser
+profile together from the same backup on the same Windows account, or contact support
+before proceeding. Replacing just one folder can make saved connections unreadable.
+
+If you set `--home-dir`, `T3CODE_HOME`, `--user-data-dir` or `T3CODE_DESKTOP_USER_DATA_DIR`,
+keep using your custom launch settings. The automatic migration is for default profiles only.
+
+For subsequent releases, [update from the app](./updating.md#update-from-the-app)
+or open **Settings → About → Review update** to review a downloaded installer.
 
 ## Roll back to the previous build
 
 Open **Settings → About → Roll back** to review a previous installer saved on this PC.
-The app checks the installer again and requires a matching database migration history.
+The app checks the installer again and requires matching database migrations.
+Installers from before 0.1.0 cannot be used for in-app rollback.
 If the review is blocked, keep the current build. **Restart and roll back** changes the app
 version. Your conversations, project files and Git history stay in place.
 
@@ -85,20 +99,17 @@ before reloading.
 | What                             | Where                                                    |
 | -------------------------------- | -------------------------------------------------------- |
 | The application                  | `%LOCALAPPDATA%\Programs\codeQomposer`                   |
-| Conversations and settings       | `%USERPROFILE%\.myharness-preview`                       |
-| Window state and browser storage | `%APPDATA%\myharness-preview`                            |
+| Conversations and settings       | `%USERPROFILE%\.codeqomposer`                            |
+| Window state and browser storage | `%APPDATA%\codeqomposer`                                 |
 | Your repositories                | Where they already are; codeQomposer opens them in place |
 
-codeQomposer used to be called myHarness. Its data folders above, the executable `myHarness Preview.exe`,
-the app identifier `com.myharness.preview` and the `myharness-preview://` and `myharness://` links
-keep that name; do not delete them as leftovers. Task Manager and Windows firewall prompts show
-**myHarness Preview** too. Setup registers `myharness://` for your Windows user, so a thread link that
-an agent in another app receives, such as `myharness://threads/<environment>/<thread>`, opens that
+Setup registers `codeqomposer://` for your Windows user. A thread link that
+an agent in another app receives, such as `codeqomposer://threads/<environment>/<thread>`, opens that
 conversation here, even before the first launch, and also while codeQomposer's own server is still
 starting or has stopped. Upgrades and rollbacks keep these links. A link to a server you have not
 added, to a conversation that no longer exists or could not be loaded, or a link that is incomplete
 or cannot be read at all, says so and offers a way on. A link that names only the conversation, such
-as `myharness://threads/<thread>`, opens a page that waits until your servers have listed their
+as `codeqomposer://threads/<thread>`, opens a page that waits until your servers have listed their
 conversations. It then opens the one that has it, with the link's prompt; lets you choose when several
 have it; says so when only a server that is not connected lists it; and offers a new conversation with
 the prompt when none has it. Uninstalling **codeQomposer** from **Settings → Apps** removes the
@@ -188,7 +199,7 @@ variable names keep their upstream `T3CODE_` prefix for compatibility.
 
 ## Next steps
 
-- [Start a conversation](./myharness-getting-started.md)
+- [Start a conversation](./getting-started.md)
 - [User guide index](./README.md)
 - [Permission modes](./permission-modes.md)
-- [Windows builds and building from source](../operations/myharness-windows-preview.md)
+- [Windows builds and building from source](../operations/codeqomposer-windows.md)

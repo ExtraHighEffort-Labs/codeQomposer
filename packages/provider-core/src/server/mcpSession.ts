@@ -1,3 +1,5 @@
+import { McpServerName } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import type {
   EnvironmentId,
   OrchestrationV2AppThread,
@@ -15,9 +17,36 @@ import type * as Effect from "effect/Effect";
  * freeze their toolbox per turn).
  */
 export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
-/** Sent on Codex's direct-only MCP registration so `tools/list` returns only its direct pair. */
+/** Sent on Codex's direct-only MCP registration to list only its direct tools. */
 export const MCP_DIRECT_TOOLS_HEADER = "t3-direct-tools";
-export const CODEX_DIRECT_ONLY_T3_TOOLS = ["t3_thread_wait", "delegate_task"] as const;
+export const TICKET_CHILD_TOOLS = [
+  "ticket_progress",
+  "ticket_message_lead",
+  "ticket_submit_for_review",
+] as const;
+export const TICKET_TOOLS = [
+  "spec_write",
+  "spec_update",
+  "ticket_create",
+  "ticket_dispatch",
+  "ticket_reply",
+  "ticket_sync_spec",
+  "ticket_verify",
+  "ticket_update",
+  ...TICKET_CHILD_TOOLS,
+] as const;
+export const DIRECT_KNOWLEDGE_TOOLS = [
+  "knowledge_search",
+  "knowledge_read",
+  "knowledge_capture",
+  "knowledge_propose_edit",
+] as const;
+export const CODEX_DIRECT_ONLY_T3_TOOLS = [
+  "t3_thread_wait",
+  "delegate_task",
+  ...DIRECT_KNOWLEDGE_TOOLS,
+  ...TICKET_TOOLS,
+] as const;
 export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
   CODEX_DIRECT_ONLY_T3_TOOLS,
 );
@@ -39,6 +68,8 @@ export function parseMcpToolExposureMode(
 export interface McpProviderSessionTools {
   /** Enabled servers with secrets materialized, sorted by name. */
   readonly servers: ReadonlyArray<ResolvedMcpServer>;
+  /** Separate HTTP registrations that enforce read-only tools at the gateway. */
+  readonly designServers?: ReadonlyArray<ResolvedMcpServer>;
   /** Skill names hidden from the agent, sorted. */
   readonly disabledSkills: ReadonlyArray<string>;
   /** Servers of the agent's own config the session skips, sorted; absent means none. */
@@ -84,6 +115,27 @@ export interface McpProviderSessionConfig {
    * Only then should Settings offer sign-in for a failed startup.
    */
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
+  /** Checks a tool on this session's ordinary, authenticated gateway registration. */
+  readonly designMcpReadOnly?: (server: string, tool: string) => Effect.Effect<boolean>;
+  /** Opaque lifetime of a routed server for an in-memory Design approval. */
+  readonly designMcpRouteId?: (server: string) => string | undefined;
+}
+
+const isServerName = Schema.is(McpServerName);
+
+export function designMcpServers(
+  session: McpProviderSessionConfig | undefined,
+): ReadonlyArray<ResolvedMcpServer> {
+  if (!session || session.subagent) return [];
+  return (session.tools?.designServers ?? []).filter(
+    ({ name, transport }) =>
+      isServerName(name) &&
+      transport.type === "http" &&
+      transport.url === `${session.endpoint}/up/!${name}` &&
+      transport.headers.length === 1 &&
+      transport.headers[0]?.name.toLowerCase() === "authorization" &&
+      transport.headers[0].value === session.authorizationHeader,
+  );
 }
 
 export function withAgentDeviceEnvironment(

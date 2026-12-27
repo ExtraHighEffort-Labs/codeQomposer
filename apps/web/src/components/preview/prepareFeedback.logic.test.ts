@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS } from "@t3tools/contracts";
 
+import { designHints } from "./designPins.logic";
 import type { FeedbackDraft, FeedbackPin } from "./feedbackTypes";
 import {
   coverRect,
@@ -151,17 +152,15 @@ describe("feedbackSizes", () => {
 });
 
 describe("planFeedback", () => {
-  it("paints masks and detected fields before any pin label", () => {
-    const result = plan(
-      draft({
-        masks: [{ x: 0.5, y: 0.5, width: 0.1, height: 0.1 }],
-        pins: [pin("a"), pin("b", { x: 0, y: 1 })],
-      }),
+  it("tells the agent which area a number covers", () => {
+    const area = { x: 0.1, y: 0.2, width: 0.5, height: 0.25 };
+    const result = plan(draft({ pins: [pin("a", { x: 0.1, y: 0.2, area }), pin("b")] }));
+    expect(result.comment).toBe(
+      "#1 (100, 100 px) area [100,100 501×125 px] note a\n#2 (500, 250 px) note b",
     );
-    expect(result.paints.map((paint) => paint.kind)).toEqual(["mask", "mask", "pin", "pin"]);
-    expect(result.paints.slice(2)).toEqual([
-      { kind: "pin", x: 500, y: 250, radius: 13, label: "1" },
-      { kind: "pin", x: 0, y: 500, radius: 13, label: "2" },
+    expect(result.regions).toEqual([
+      { id: "a", rect: { x: 100, y: 100, width: 501, height: 125 } },
+      { id: "b", rect: { x: 500, y: 250, width: 1, height: 1 } },
     ]);
   });
 
@@ -175,7 +174,7 @@ describe("planFeedback", () => {
     ["fields hidden when hiding is on", { hideSensitive: true }, 1],
   ])("%s", (_name, overrides, masks) => {
     const result = plan(draft(overrides));
-    expect(result.paints.filter((paint) => paint.kind === "mask")).toHaveLength(masks);
+    expect(result.masks).toHaveLength(masks);
   });
 
   it("sends every pin in order, each note once", () => {
@@ -242,9 +241,6 @@ describe("planFeedback", () => {
     expect(
       result.comment.split("\n").map((line) => [line.match(/^#(\d+)/)?.[1], line.slice(-1)]),
     ).toEqual(numbered);
-    expect(
-      result.paints.flatMap((paint) => (paint.kind === "pin" ? [[paint.label, paint.x]] : [])),
-    ).toEqual(result.regions.map(({ rect }, index) => [String(index + 1), rect.x]));
     expect(result.regions.map(({ id }) => id)).toEqual(ids);
     expect(result.elements.map(({ id }) => id)).toEqual(ids);
     expect(JSON.stringify(result).includes("nav")).toBe(!hidden);
@@ -261,6 +257,31 @@ describe("planFeedback", () => {
       elements: [],
       comment: "#1 (500, 250 px) note a",
     });
+  });
+
+  it("tells the agent which design and which data-od-id a pin is on", () => {
+    const { elements } = designHints(
+      [
+        {
+          tag: "h1",
+          designId: "hero-title",
+          rect: { x: 0, y: 0, width: 1, height: 1 },
+          styles: {},
+        },
+      ],
+      (kind) => kind,
+    );
+    const result = plan(
+      draft({
+        frame: { ...draft().frame, url: "about:blank", title: null },
+        design: { number: 2 },
+        includeAddress: false,
+        pins: [pin("a", { element: elements[0]! })],
+      }),
+    );
+    expect(result).toMatchObject({ pageUrl: NEUTRAL_FEEDBACK_ADDRESS, pageTitle: "Design D2" });
+    // `design_read_pins` reads the id back from exactly this selector.
+    expect(result.elements[0]?.element.selector).toBe('[data-od-id="hero-title"]');
   });
 
   it("refuses notes past the comment limit", () => {

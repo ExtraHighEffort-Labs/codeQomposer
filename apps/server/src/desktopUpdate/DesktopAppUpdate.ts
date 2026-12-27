@@ -5,6 +5,7 @@ import {
   type ServerSelfUpdateProgressStage,
   type ServerSelfUpdateResult,
 } from "@t3tools/contracts";
+import { displayedVersion } from "@t3tools/shared/releaseResource";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
@@ -134,7 +135,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
         return { targetVersion: report.state.currentVersion, method: "desktop-app" as const };
       }
       return yield* failWith(
-        `The codeQomposer desktop app on this machine is already up to date on ${report.state.currentVersion}.`,
+        `The codeQomposer desktop app on this machine is already up to date on ${displayedVersion(report.state.currentVersion)}.`,
       );
     }
     const reason = report.reason ?? report.state.message ?? "The desktop app update failed.";

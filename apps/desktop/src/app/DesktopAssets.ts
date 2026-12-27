@@ -66,8 +66,8 @@ function resolveSourceTreeIconPath(
   ext: keyof DesktopIconPaths,
 ): string | undefined {
   if (environment.isPackaged || ext === "icns") return undefined;
-  const fileName = ext === "ico" ? "myharness-windows.ico" : "myharness-universal-1024.png";
-  return environment.path.join(environment.rootDir, "assets", "myharness", fileName);
+  const fileName = ext === "ico" ? "codeqomposer-windows.ico" : "codeqomposer-universal-1024.png";
+  return environment.path.join(environment.rootDir, "assets", "codeqomposer", fileName);
 }
 
 const resolveIconPath = Effect.fn("desktop.assets.resolveIconPath")(function* (

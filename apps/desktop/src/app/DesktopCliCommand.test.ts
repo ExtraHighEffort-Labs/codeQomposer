@@ -1,5 +1,7 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- runs the installed launcher like a terminal would.
+// oxlint-disable effecttsgo/node-builtin-import -- The fixture runs a real launcher and uses a Windows junction for the runtime link.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+// oxlint-enable effecttsgo/node-builtin-import
 
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -30,6 +32,7 @@ const environmentFor = (
     platform?: NodeJS.Platform;
     isPackaged?: boolean;
     appVersion?: string;
+    isCodeQomposerBuild?: boolean;
   },
 ) =>
   DesktopEnvironment.DesktopEnvironment.of({
@@ -37,6 +40,7 @@ const environmentFor = (
     platform: input.platform ?? "linux",
     isPackaged: input.isPackaged ?? true,
     appVersion: input.appVersion ?? "1.0.0",
+    isCodeQomposerBuild: input.isCodeQomposerBuild ?? false,
     homeDirectory: input.home,
     baseDir: input.baseDir,
     stateDir: path.join(input.baseDir, "userdata"),
@@ -50,6 +54,7 @@ const commandIn = (
     home: string;
     baseDir?: string;
     appVersion?: string;
+    isCodeQomposerBuild?: boolean;
     platform?: NodeJS.Platform;
     isPackaged?: boolean;
     env?: NodeJS.ProcessEnv;
@@ -192,15 +197,17 @@ const posixCliFixture = Layer.merge(
 );
 
 it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
-  it.effect("keeps the Windows preview out of the shared t3 CLI path", () =>
+  it.effect("keeps a codeQomposer build out of the shared t3 CLI path", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const home = yield* fs.makeTempDirectoryScoped();
       const { spawner, registry } = fakePowerShell("C:\\T3\\bin");
       const command = yield* commandIn(
-        { home, platform: "win32", appVersion: "0.1.11-myharness-preview.1" },
+        { home, platform: "win32", appVersion: "0.1.0", isCodeQomposerBuild: true },
         spawner,
       );
+      const unbranded = yield* commandIn({ home, platform: "win32", appVersion: "0.1.0" }, spawner);
+      expect((yield* unbranded.state).supported).toBe(true);
       yield* command.installOnFirstLaunch;
       expect((yield* command.state).supported).toBe(false);
       yield* command.install.pipe(Effect.flip);
@@ -263,12 +270,17 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(yield* fs.exists(path.join(laterHome, ".local", "bin", "t3"))).toBe(false);
 
       // An app that ran before left its settings or launcher. Its user may have removed t3 or
-      // chosen another, so first launch leaves it to Settings, where Install still works.
-      for (const left of ["userdata/desktop-settings.json", "bin/t3"]) {
+      // chosen another, so first launch leaves it to Settings, where Install still works, also over
+      // a launcher written under the app's former name.
+      for (const [left, marker] of [
+        ["userdata/desktop-settings.json", DesktopCliShim.MARKER],
+        ["bin/t3", DesktopCliShim.MARKER],
+        ["bin/t3", DesktopCliShim.LEGACY_MARKER],
+      ] as const) {
         const upgradedHome = yield* fs.makeTempDirectoryScoped();
         const leftFile = path.join(upgradedHome, ".t3", left);
         yield* fs.makeDirectory(path.dirname(leftFile), { recursive: true });
-        yield* fs.writeFileString(leftFile, `#!/bin/sh\n# ${DesktopCliShim.MARKER}\n`);
+        yield* fs.writeFileString(leftFile, `#!/bin/sh\n# ${marker}\n`);
         const upgraded = yield* commandIn({ home: upgradedHome, env });
         yield* upgraded.installOnFirstLaunch;
         const upgradedLink = path.join(upgradedHome, ".local", "bin", "t3");
@@ -589,8 +601,39 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const home = yield* fs.makeTempDirectoryScoped();
         const linuxHome = yield* fs.makeTempDirectoryScoped();
         const aliasDir = `${linuxHome}/alias`;
-        const distroPath = `${aliasDir}:${linuxHome}/.local/bin:/usr/bin:/bin`;
-        const distroEnv = { HOME: linuxHome, PATH: distroPath, WSL_DISTRO_NAME: "Ubuntu" };
+        const windows = (yield* HostProcess.Platform) === "win32";
+        // Git for Windows translates a native HOME and semicolon-separated PATH on shell entry.
+        const gitBin = windows
+          ? path.resolve(
+              NodeChildProcess.execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(),
+              "../../../usr/bin",
+            )
+          : "/usr/bin";
+        const shell = windows ? path.join(gitBin, "sh.exe") : "sh";
+        const distroEnv = {
+          HOME: linuxHome,
+          PATH: [
+            aliasDir,
+            path.join(linuxHome, ".local", "bin"),
+            gitBin,
+            ...(windows ? [] : ["/bin"]),
+          ].join(windows ? ";" : ":"),
+          WSL_DISTRO_NAME: "Ubuntu",
+          ...(windows
+            ? {
+                MSYS2_PATH_TYPE: "inherit",
+                USERPROFILE: linuxHome,
+                SYSTEMROOT: (yield* HostProcess.Environment).SystemRoot ?? "C:\\Windows",
+              }
+            : {}),
+        };
+        const shellHome = windows
+          ? NodeChildProcess.execFileSync(shell, ["-c", 'printf "%s" "$HOME"'], {
+              env: distroEnv,
+              encoding: "utf8",
+              windowsHide: true,
+            })
+          : linuxHome;
         for (const profile of [".profile", ".zprofile"]) {
           yield* fs.writeFileString(path.join(linuxHome, profile), "echo 'Welcome to Ubuntu'\n");
         }
@@ -602,16 +645,21 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
           if (file !== "wsl.exe") return Effect.die(`spawned ${file}`);
           wslArgs.push(args);
           return real.spawn(
-            ChildProcess.make("sh", ["-s"], { ...options, env: distroEnv, extendEnv: false }),
+            ChildProcess.make(shell, ["-s"], { ...options, env: distroEnv, extendEnv: false }),
           );
         });
         const command = yield* commandIn({ home, platform: "win32", wslOnly: "Ubuntu" }, spawner);
-        const installed = `${linuxHome}/.local/bin/t3`;
+        const installed = `${shellHome}/.local/bin/t3`;
         const runT3 = () =>
-          NodeChildProcess.spawnSync(installed, ["--version"], {
-            env: distroEnv,
-            encoding: "utf8",
-          });
+          NodeChildProcess.spawnSync(
+            windows ? shell : installed,
+            windows ? [installed, "--version"] : ["--version"],
+            {
+              windowsHide: true,
+              env: distroEnv,
+              encoding: "utf8",
+            },
+          );
 
         expect(yield* command.state).toEqual({
           supported: true,
@@ -625,11 +673,16 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(runT3()).toMatchObject({ status: 127 });
 
         // A link to the launcher earlier on PATH is the launcher, not another t3.
-        yield* fs.makeDirectory(aliasDir);
-        yield* fs.symlink(installed, `${aliasDir}/t3`);
+        if (windows)
+          NodeFS.symlinkSync(path.join(linuxHome, ".local", "bin"), aliasDir, "junction");
+        else {
+          yield* fs.makeDirectory(aliasDir);
+          yield* fs.symlink(installed, `${aliasDir}/t3`);
+        }
         expect(yield* command.state).toMatchObject({ installedPath: installed, onPath: true });
         expect(yield* command.install).toMatchObject({ installedPath: installed, onPath: true });
-        yield* fs.remove(aliasDir, { recursive: true });
+        if (windows) NodeFS.unlinkSync(aliasDir);
+        else yield* fs.remove(aliasDir, { recursive: true });
 
         // Each app version stages a new runtime and prunes old ones; the backend moves `current`.
         const runtimes = path.join(linuxHome, ".t3", "wsl-runtime");
@@ -641,19 +694,21 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
             { mode: 0o755 },
           );
           yield* fs.remove(path.join(runtimes, "current")).pipe(Effect.ignore);
-          yield* fs.symlink(id, path.join(runtimes, "current"));
+          if (windows)
+            NodeFS.symlinkSync(path.join(runtimes, id), path.join(runtimes, "current"), "junction");
+          else yield* fs.symlink(id, path.join(runtimes, "current"));
         }
         yield* fs.remove(path.join(runtimes, "sha256-old"), { recursive: true });
         // Pruning spares a runtime only while a process names its real folder.
         expect(runT3().stdout).toBe(
-          `${path.join(yield* fs.realPath(runtimes), "sha256-new", "t3")} --version via ${installed}\n`,
+          `${windows ? shellHome + "/.t3/wsl-runtime/sha256-new/t3" : path.join(yield* fs.realPath(runtimes), "sha256-new", "t3")} --version via ${installed}\n`,
         );
 
         const theirs = path.join(linuxHome, "bin", "t3");
         yield* fs.makeDirectory(path.dirname(theirs), { recursive: true });
         yield* fs.writeFileString(theirs, "npm's t3\n");
         expect(yield* command.uninstall).toMatchObject({ installedPath: null, onPath: false });
-        expect(yield* fs.exists(installed)).toBe(false);
+        expect(yield* fs.exists(path.join(linuxHome, ".local", "bin", "t3"))).toBe(false);
         expect(yield* fs.readFileString(theirs)).toBe("npm's t3\n");
         // The launcher the Windows command uses is never written in WSL-only mode.
         expect(yield* fs.exists(path.join(home, ".t3", "bin", "t3.cmd"))).toBe(false);

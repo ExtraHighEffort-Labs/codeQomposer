@@ -6,7 +6,11 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   globalIdleCompaction,
+  internalKnowledgeEnabled,
+  KNOWLEDGE_INTERNAL_ROOT_ID,
   type IdleCompactionMode,
+  type KnowledgeMapping,
+  type KnowledgeProject,
   isProviderAvailable,
   isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
@@ -420,6 +424,52 @@ function losesPromptSuggestionSelection(
   );
 }
 
+export function knowledgePinInScope(id: string, mappings: readonly KnowledgeMapping[]): boolean {
+  return mappings.some(({ rootId, folder }) =>
+    id.startsWith(folder === "." ? `${rootId}/` : `${rootId}/${folder}/`),
+  );
+}
+
+export function knowledgeForLinkedRoots(
+  knowledge: KnowledgeProject,
+  linked: ReadonlySet<string>,
+): KnowledgeProject {
+  const mappings = knowledge.mappings.filter(
+    ({ rootId }) => rootId !== KNOWLEDGE_INTERNAL_ROOT_ID && linked.has(rootId),
+  );
+  const pins = knowledge.pins.filter((id) =>
+    id.startsWith(KNOWLEDGE_INTERNAL_ROOT_ID + "/")
+      ? internalKnowledgeEnabled(knowledge)
+      : knowledgePinInScope(id, mappings),
+  );
+  if (
+    !mappings.length &&
+    knowledge.internal === undefined &&
+    !internalKnowledgeEnabled(knowledge)
+  ) {
+    return { ...knowledge, internal: false, mappings, pins };
+  }
+  return { ...knowledge, mappings, pins };
+}
+
+/** Reusing a vault id for another folder must never transfer project grants to that folder. */
+function reconcileKnowledgeRoots(current: ServerSettings, next: ServerSettings): ServerSettings {
+  const previous = new Map(current.knowledgeRoots?.map(({ id, path }) => [id, path]));
+  const linked = new Set(
+    next.knowledgeRoots
+      ?.filter(({ id, path }) => !previous.has(id) || previous.get(id) === path)
+      .map(({ id }) => id),
+  );
+  const entries = { ...next.projectSettingsOverrides };
+  for (const projectId of Object.keys(entries) as ProjectId[]) {
+    const entry = entries[projectId]!;
+    const { knowledge } = entry;
+    if (!knowledge) continue;
+    entries[projectId] = { ...entry, knowledge: knowledgeForLinkedRoots(knowledge, linked) };
+  }
+  return { ...next, projectSettingsOverrides: entries };
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -452,8 +502,10 @@ export function applyServerSettingsPatch(
     setMcpServerEager,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
+    knowledgeRoots,
     // What the entries were built from, not a setting.
     projectSettingsBase: _projectSettingsBase,
+    knowledgeRootsBase: _knowledgeRootsBase,
     promptSuggestionGeneratorSeen: _promptSuggestionGeneratorSeen,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
     projectAutoPullOverrides: _legacyAutoPull,
@@ -563,6 +615,7 @@ export function applyServerSettingsPatch(
   const next = deepMerge(current, patchForMerge);
   const nextWithReplacementsBase = {
     ...next,
+    ...(knowledgeRoots === undefined ? {} : { knowledgeRoots }),
     disabledAgentMcpServers: setAgentMcpServerOff
       ? setMembership(
           next.disabledAgentMcpServers,
@@ -782,9 +835,13 @@ export function applyServerSettingsPatch(
         null,
       )
     : updated;
-  const nextWithReplacements = losesPromptSuggestionSelection(current, replaced, patch)
-    ? { ...replaced, promptSuggestionModelSelection: null }
-    : replaced;
+  const scoped =
+    patch.knowledgeRoots !== undefined || projectSettingsOverridesPatch !== undefined
+      ? reconcileKnowledgeRoots(current, replaced)
+      : replaced;
+  const nextWithReplacements = losesPromptSuggestionSelection(current, scoped, patch)
+    ? { ...scoped, promptSuggestionModelSelection: null }
+    : scoped;
   if (!selectionPatch) {
     return nextWithReplacements;
   }

@@ -118,13 +118,13 @@
   inset: 0;
   cursor: crosshair;
 }
-/* Touch keeps scrolling the pane; covering by touch starts from the Cover an area button. */
+/* Touch keeps scrolling the pane; marking by touch starts from the Mark an area button. */
 @media (pointer: fine) {
   [data-fbr-plane] {
     touch-action: none;
   }
 }
-:is([data-fbr-mask], [data-fbr-sketch]) {
+:is([data-fbr-area], [data-fbr-mask], [data-fbr-sketch]) {
   position: absolute;
   left: calc(var(--fbr-x) * 100%);
   top: calc(var(--fbr-y) * 100%);
@@ -132,26 +132,65 @@
   block-size: calc(var(--fbr-h) * 100%);
   border-radius: 3px;
 }
-[data-fbr-mask] {
+:is([data-fbr-area], [data-fbr-mask]) {
   padding: 0;
-  border: 1.5px dashed #fffaf2;
-  background: repeating-linear-gradient(
-    135deg,
-    rgb(22 23 28 / 55%) 0 6px,
-    rgb(22 23 28 / 35%) 6px 12px
-  );
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 45%);
+  border: 0;
+  background: transparent;
   cursor: move;
   touch-action: none;
 }
-[data-fbr-mask]:focus-visible {
-  outline: 2px solid var(--fbr-apri);
+/* The picture itself already shows a settled area; only a changing one is drawn over it. */
+:is([data-fbr-area][data-moving], [data-stale] > [data-fbr-area], [data-fbr-sketch]) {
+  border: 2px solid var(--pin-fill);
+  background: color-mix(in srgb, var(--pin-fill) 15%, transparent);
+  box-shadow:
+    0 0 0 1px #00000073,
+    inset 0 0 0 1px #00000073;
+}
+[data-fbr-mask] {
+  border: 1.5px dashed #fffaf2;
+  background: #22232a;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 45%);
+}
+:is([data-fbr-area], [data-fbr-mask]):focus-visible {
+  outline: 2px solid #fffaf2;
   outline-offset: 2px;
+  box-shadow: 0 0 0 6px #1d1208;
+}
+[data-fbr-grip] {
+  position: absolute;
+  inset-block-end: -6px;
+  inset-inline-end: -6px;
+  inline-size: 12px;
+  block-size: 12px;
+  border: 2px solid #fffaf2;
+  border-radius: 3px;
+  background: var(--pin-fill, #22232a);
+  box-shadow: 0 0 0 1px #00000073;
+  cursor: nwse-resize;
+}
+[data-fbr-grip]::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
 }
 [data-fbr-sketch] {
-  border: 1.5px dashed var(--fbr-apri);
-  background: rgb(242 162 107 / 18%);
   pointer-events: none;
+}
+[data-fbr-sketch] > b {
+  position: absolute;
+  inset: 3px auto auto 3px;
+  display: grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 50%;
+  background: var(--pin-fill);
+  color: var(--pin-ink);
+  font: 760 0.69rem/1 var(--font-sans);
+}
+[data-fbr-still][data-stale] > img {
+  opacity: 0.6;
 }
 
 [data-fbr-caption] {
@@ -176,7 +215,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-[data-fbr-note] {
+[data-fbr-fields] {
   margin-inline-start: auto;
   display: inline-flex;
   align-items: center;
@@ -184,18 +223,18 @@
   font-weight: 500;
   color: var(--fbr-muted);
 }
-[data-fbr-note] svg {
+[data-fbr-fields] svg {
   color: var(--fbr-muted);
 }
 
-[data-fbr-cover-tools] {
+[data-fbr-tools] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 6px;
   margin-block-start: 8px;
 }
-[data-fbr-cover] {
+[data-fbr-tool] {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -208,18 +247,50 @@
   box-shadow: inset 0 0 0 1px var(--fbr-edge);
   cursor: pointer;
 }
-[data-fbr-cover] svg {
+[data-fbr-tool] svg {
   inline-size: 14px;
   block-size: 14px;
 }
-[data-fbr-cover]:hover:not(:disabled) {
+[data-fbr-tool]:hover:not(:disabled) {
   background: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
-[data-fbr-cover]:disabled {
+[data-fbr-tool]:disabled {
   cursor: default;
   opacity: 0.55;
 }
-[data-fbr-cover-tools] > span {
+[data-fbr-swatch] {
+  inline-size: 14px;
+  block-size: 10px;
+  border-radius: 2px;
+  background: #22232a;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 45%, transparent);
+}
+[data-fbr-targets] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-inline: 4px;
+}
+[data-fbr-targets] > button {
+  inline-size: 24px;
+  block-size: 24px;
+  cursor: pointer;
+}
+[data-fbr-targets] > button[aria-pressed="false"] {
+  opacity: 0.55;
+}
+[data-fbr-targets] > button[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--fbr-card),
+    0 0 0 4px var(--fbr-text);
+}
+[data-fbr-redact] > p {
+  margin-block-start: 6px;
+  font-size: 0.73rem;
+  line-height: 1.35;
+  color: var(--fbr-muted);
+}
+[data-fbr-tools] > span {
   flex-basis: 100%;
   font-size: 0.72rem;
   line-height: 1.35;
@@ -282,12 +353,12 @@
   inline-size: 20px;
   block-size: 20px;
   border-radius: 50%;
-  background: var(--fbr-apri);
-  color: var(--fbr-apri-ink);
+  background: var(--pin-fill);
+  color: var(--pin-ink);
   font: 760 0.69rem/1 var(--font-sans);
   box-shadow:
     0 0 0 1.5px var(--fbr-card),
-    0 0 0 2.5px #e7905a;
+    0 0 0 2.5px color-mix(in srgb, var(--pin-fill) 70%, #6b4a2f);
 }
 [data-fbr-note-text] > small {
   display: block;
@@ -388,7 +459,7 @@
   flex: none;
   font-weight: 640;
 }
-[data-fbr-row] > span,
+[data-fbr-row] > span:not([role="checkbox"]),
 [data-fbr-row] > label > span {
   flex: 1;
   min-inline-size: 0;
@@ -578,8 +649,15 @@
   [data-fbr-action] {
     min-block-size: 44px;
   }
-  [data-fbr-cover] {
+  [data-fbr-tool] {
     min-block-size: 44px;
+  }
+  [data-fbr-targets] > button {
+    inline-size: 36px;
+    block-size: 36px;
+  }
+  [data-fbr-grip]::after {
+    inset: -16px;
   }
 }
 
@@ -609,7 +687,13 @@
   [data-fbr-note]:is([data-drop-before], [data-drop-after])::after {
     background: Highlight;
   }
-  [data-fbr-mask] {
-    border-color: CanvasText;
+  :is([data-fbr-area], [data-fbr-mask], [data-fbr-sketch]) {
+    border: 2px solid CanvasText;
+  }
+  [data-fbr-grip] {
+    background: CanvasText;
+  }
+  [data-fbr-targets] > button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
   }
 }

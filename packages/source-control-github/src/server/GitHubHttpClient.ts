@@ -4,8 +4,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { HttpBody, HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from "effect/http";
 
 import { GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
 
@@ -37,6 +38,7 @@ export const layer = Layer.effect(
     );
     return HttpClient.make((initialRequest, initialUrl) =>
       Effect.gen(function* () {
+        const options = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
         let request = initialRequest;
         let originalUrl = initialUrl;
         for (let redirects = 0; ; redirects++) {
@@ -53,7 +55,8 @@ export const layer = Layer.effect(
           if (
             ![301, 302, 303, 307, 308].includes(response.status) ||
             !location ||
-            redirects >= 10
+            redirects >= 10 ||
+            (Option.isSome(options) && options.value.redirect === "error")
           ) {
             return response;
           }

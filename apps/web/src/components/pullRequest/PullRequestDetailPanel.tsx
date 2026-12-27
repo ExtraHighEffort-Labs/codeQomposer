@@ -132,6 +132,8 @@ import { PullRequestChecksTab } from "./PullRequestChecksTab";
 import { PullRequestJump } from "./PullRequestJump";
 import { PullRequestMergeStatus } from "./PullRequestMergeStatus";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
+import { ReviewFixContext } from "./ReviewFixButton";
+import { useReviewFix } from "./useReviewFix";
 import { WorkspaceReview } from "./WorkspaceReview";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 import {
@@ -897,11 +899,12 @@ export function PullRequestDetailPanel({
     acting?.workspaceRoot ?? detail?.workspaceRoot ?? project?.workspaceRoot ?? null;
   const canOperateThread = useEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope);
   const attachTarget = composerDraftTarget ?? null;
-  const { handoff, setHandoff, startAsk, startHandoff, canCheckoutHere } = usePullRequestHandoffs({
-    environmentId: actingEnvironmentId,
-    detail: handoffSummary,
-    panel: { projectId: acting?.projectId, checkoutRoot, terminology, attachTarget },
-  });
+  const { handoff, setHandoff, startAsk, startHandoff, prepareThread, canCheckoutHere } =
+    usePullRequestHandoffs({
+      environmentId: actingEnvironmentId,
+      detail: handoffSummary,
+      panel: { projectId: acting?.projectId, checkoutRoot, terminology, attachTarget },
+    });
 
   const finishAction = async (
     action: PullRequestAction,
@@ -1312,7 +1315,25 @@ export function PullRequestDetailPanel({
   // The summary renders every comment; these change with every query state, and a new handler
   // would re-render that whole tree. They are only called from events.
   const settleRevealStable = useStableCallback(settleReveal);
-  const startFixFindingStable = useStableCallback(startFixFinding);
+  const reviewFix = useReviewFix({
+    environmentId: actingEnvironmentId,
+    projectId: acting?.projectId ?? reference.projectId,
+    reference,
+    detail,
+    headSha: shownHeadSha,
+    attachTarget,
+    prepareThread,
+    checkoutRoot,
+    pending: handoff !== null,
+    setPending: setHandoff,
+    connected:
+      !backgroundThread &&
+      environments.some(
+        (entry) =>
+          entry.environmentId === actingEnvironmentId && entry.connection.phase === "connected",
+      ),
+    supportsLinks: environmentConfigs.has(actingEnvironmentId),
+  });
   const addCommentToChatStable = useStableCallback(addCommentToChat);
 
   if (detailQuery.isPending && !detail) {
@@ -1362,7 +1383,7 @@ export function PullRequestDetailPanel({
     />
   ) : null;
 
-  return (
+  const panel = (
     <div
       className="cq-pr-root cq-pr-detail relative flex h-full min-h-0 w-full flex-col bg-background"
       data-view={tab}
@@ -2115,9 +2136,6 @@ export function PullRequestDetailPanel({
                       onTimeline={() => selectTab("timeline")}
                     />
                   }
-                  pendingFinding={handoff}
-                  fixFindingLabel={handoffLabels.fixFinding}
-                  {...(canFixFindings ? { onFixFinding: startFixFindingStable } : {})}
                   {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
                   onRefresh={refreshDetail}
                 />
@@ -2233,9 +2251,6 @@ export function PullRequestDetailPanel({
                     shownHeadSha={shownHeadSha}
                     selectedCommitOid={selectedCodeCommitOid}
                     onSelectedCommitChange={selectCodeCommit}
-                    pendingFinding={handoff}
-                    fixFindingLabel={handoffLabels.fixFinding}
-                    {...(canFixFindings ? { onFixFinding: startFixFinding } : {})}
                     {...(attachTarget === null ? {} : { onAddToChat: addCommentToChat })}
                     onRefresh={refreshDetail}
                     refreshToken={refreshToken}
@@ -2252,4 +2267,5 @@ export function PullRequestDetailPanel({
       </div>
     </div>
   );
+  return <ReviewFixContext value={reviewFix}>{panel}</ReviewFixContext>;
 }

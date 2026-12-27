@@ -232,11 +232,20 @@
   margin-inline: auto;
   background: transparent;
   border: none;
+  padding-block: 0;
+  box-shadow: inset 0 -1px var(--mc-line);
+}
+[data-mc-work] [data-mc-modes] button {
+  border-radius: 0;
+  border-block-end: 2px solid transparent;
+  background: transparent;
+}
+[data-mc-work] [data-mc-modes] button:focus-visible {
+  outline-offset: -4px;
 }
 [data-mc-work] [data-mc-modes] button[aria-pressed="true"] {
-  background: var(--mc-soft);
   color: var(--mc-accent);
-  box-shadow: inset 0 -2px var(--mc-accent);
+  border-block-end-color: currentColor;
 }
 [data-mc-project] {
   min-width: 4rem;

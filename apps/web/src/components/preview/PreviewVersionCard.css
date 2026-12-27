@@ -240,7 +240,8 @@
   font-weight: 600;
   line-height: 1.15;
   letter-spacing: -0.4px;
-  white-space: nowrap;
+  min-inline-size: 0;
+  text-wrap: balance;
 }
 [data-chat-version="chip"] {
   display: inline-flex;

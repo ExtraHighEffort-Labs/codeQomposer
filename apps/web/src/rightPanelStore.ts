@@ -43,6 +43,10 @@ export type { PanelPersistenceFailureReason, PanelPersistenceFlushResult, PanelP
 
 const RIGHT_PANEL_KINDS = [
   "agent-run",
+  "design",
+  "knowledge",
+  "tickets",
+  "spec",
   "diff",
   "files",
   "file",
@@ -98,6 +102,11 @@ export type RightPanelSurface =
       activeTerminalId: string;
       splitDirection?: "horizontal" | "vertical";
     }
+  /** The thread's prototype. Which saved version shows is view state, not part of the tab. */
+  | { id: "design"; kind: "design" }
+  | { id: "knowledge"; kind: "knowledge"; noteId?: string }
+  | { id: "tickets"; kind: "tickets" }
+  | { id: "spec"; kind: "spec" }
   | { id: "diff"; kind: "diff" }
   | {
       id: "files";
@@ -216,13 +225,15 @@ export interface ThreadRightPanelState {
   proactiveDiffTurnId?: RunId;
   proactiveSubagentsKey?: string;
   proactivePullRequestsKey?: string;
+  /** The last `openRequestId` the tab opened for, so closing it sticks. */
+  designOpenRequestId?: string;
 }
 
 export interface ThreadPanelVisibility {
   inlineOpen: boolean;
   popoverOpen: boolean;
-  /** The floating card would cover the chat beside an open right panel, so it returns after. */
-  popoverWaits?: boolean;
+  /** An open right panel hides the card, unless it was asked for beside that panel. */
+  besidePanel?: boolean;
 }
 
 interface RightPanelStoreState {
@@ -253,6 +264,9 @@ interface RightPanelStoreState {
     expectedUserActionRevision: number,
     activateExisting?: boolean,
   ) => boolean;
+  /** Shows the Design tab for an agent's request, once per request id. */
+  openRequestedDesign: (ref: ScopedThreadRef, openRequestId: string) => void;
+  openKnowledge: (ref: ScopedThreadRef, noteId?: string) => void;
   open: (
     ref: ScopedThreadRef,
     kind: Exclude<
@@ -380,6 +394,8 @@ interface RightPanelStoreState {
   toggleVisibility: (ref: ScopedThreadRef, inPopout?: boolean) => void;
   /** Pinned or floating, one choice: opening or closing either does both. */
   setThreadPanelOpen: (ref: ScopedThreadRef, open: boolean) => void;
+  /** Closing beside an open right panel only hides it there; it is back once the panel closes. */
+  showThreadPanel: (ref: ScopedThreadRef, shown: boolean) => void;
   /** Puts the floating card away without closing thread details. */
   hideFloatingThreadPanel: (ref: ScopedThreadRef) => void;
   toggleThreadPanel: (ref: ScopedThreadRef, presentation: ThreadPanelPresentation) => void;
@@ -419,6 +435,14 @@ const singletonSurface = (
   switch (kind) {
     case "agent-run":
       return { id: "agent-run", kind };
+    case "design":
+      return { id: "design", kind };
+    case "knowledge":
+      return { id: "knowledge", kind };
+    case "tickets":
+      return { id: "tickets", kind };
+    case "spec":
+      return { id: "spec", kind };
     case "diff":
       return { id: "diff", kind };
     case "files":
@@ -603,7 +627,9 @@ const upsertSurface = (
   ...current,
   isOpen: true,
   surfaces: current.surfaces.some((entry) => entry.id === surface.id)
-    ? surface.kind === "snapshot" || surface.kind === "preview"
+    ? surface.kind === "snapshot" ||
+      surface.kind === "preview" ||
+      (surface.kind === "knowledge" && surface.noteId !== undefined)
       ? current.surfaces.map((entry) => (entry.id === surface.id ? surface : entry))
       : current.surfaces
     : [...current.surfaces, surface],
@@ -681,7 +707,8 @@ const updateThreadStateMap = (
     !next.dismissedDeviceSurfaceIds?.length &&
     next.proactiveDiffTurnId === undefined &&
     next.proactiveSubagentsKey === undefined &&
-    next.proactivePullRequestsKey === undefined
+    next.proactivePullRequestsKey === undefined &&
+    next.designOpenRequestId === undefined
   ) {
     if (!(threadKey in byThreadKey)) return byThreadKey;
     const { [threadKey]: _removed, ...rest } = byThreadKey;
@@ -698,7 +725,7 @@ const updateThreadPanelVisibilityMap = (
 ): Record<string, ThreadPanelVisibility> => {
   const current = byThreadKey[threadKey] ?? DEFAULT_THREAD_PANEL_VISIBILITY;
   const next = updater(current);
-  if (next.inlineOpen && !next.popoverOpen && !next.popoverWaits) {
+  if (next.inlineOpen && !next.popoverOpen && !next.besidePanel) {
     if (!(threadKey in byThreadKey)) return byThreadKey;
     const { [threadKey]: _removed, ...rest } = byThreadKey;
     return rest;
@@ -712,20 +739,16 @@ type RightPanelStoreData = Pick<
   "byThreadKey" | "threadPanelVisibilityByThreadKey"
 >;
 
-/** Puts a floating card aside as the right panel opens, and back as it closes. */
+/** Asking for the card beside the right panel lasts as long as that panel stays open. */
 const besideRightPanel = (
   visibility: ThreadPanelVisibility,
   before: ThreadRightPanelState | undefined,
   after: ThreadRightPanelState | undefined,
 ): ThreadPanelVisibility => {
-  const isOpen = after?.isOpen === true;
-  if ((before?.isOpen === true) === isOpen) return visibility;
-  if (!(isOpen ? visibility.popoverOpen : visibility.popoverWaits)) return visibility;
-  return {
-    inlineOpen: visibility.inlineOpen,
-    popoverOpen: !isOpen,
-    ...(isOpen && { popoverWaits: true }),
-  };
+  if (!visibility.besidePanel || (before?.isOpen === true) === (after?.isOpen === true)) {
+    return visibility;
+  }
+  return { inlineOpen: visibility.inlineOpen, popoverOpen: visibility.popoverOpen };
 };
 
 const updateThread = (
@@ -964,6 +987,14 @@ function sanitizePersistedSurface(raw: unknown): RightPanelSurface | null {
   switch (kind) {
     case "agent-run":
       return id === "agent-run" ? { id: "agent-run", kind: "agent-run" } : null;
+    case "design":
+      return id === "design" ? { id: "design", kind: "design" } : null;
+    case "knowledge":
+      return id === "knowledge" ? { id: "knowledge", kind: "knowledge" } : null;
+    case "tickets":
+      return id === "tickets" ? { id: "tickets", kind } : null;
+    case "spec":
+      return id === "spec" ? { id: "spec", kind } : null;
     case "diff":
       return id === "diff" ? { id: "diff", kind: "diff" } : null;
     case "pull-requests":
@@ -1254,6 +1285,11 @@ function sanitizePersistedThreadState(
     rawThreadState.proactivePullRequestsKey.length > 0
       ? rawThreadState.proactivePullRequestsKey
       : undefined;
+  const designOpenRequestId =
+    typeof rawThreadState.designOpenRequestId === "string" &&
+    rawThreadState.designOpenRequestId.length > 0
+      ? rawThreadState.designOpenRequestId
+      : undefined;
 
   if (
     omitPrivateOnlyEmpty &&
@@ -1264,7 +1300,8 @@ function sanitizePersistedThreadState(
     !dismissedDeviceSurfaceIds?.length &&
     proactiveDiffTurnId === undefined &&
     proactiveSubagentsKey === undefined &&
-    proactivePullRequestsKey === undefined
+    proactivePullRequestsKey === undefined &&
+    designOpenRequestId === undefined
   ) {
     return null;
   }
@@ -1276,6 +1313,7 @@ function sanitizePersistedThreadState(
     ...(proactiveDiffTurnId === undefined ? {} : { proactiveDiffTurnId }),
     ...(proactiveSubagentsKey === undefined ? {} : { proactiveSubagentsKey }),
     ...(proactivePullRequestsKey === undefined ? {} : { proactivePullRequestsKey }),
+    ...(designOpenRequestId === undefined ? {} : { designOpenRequestId }),
     ...(dismissedDeviceSurfaceIds === undefined ? {} : { dismissedDeviceSurfaceIds }),
     ...(rawThreadState.maximized === true ? { maximized: true as const } : {}),
   };
@@ -1546,6 +1584,31 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         });
         return opened;
       },
+      openRequestedDesign: (ref, openRequestId) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const current = selectThreadRightPanelState(state.byThreadKey, ref);
+          if (current.designOpenRequestId === openRequestId) return state;
+          // Activating would unmount a side chat's composer mid-keystroke, so the tab joins behind it.
+          const activate =
+            !current.isOpen ||
+            current.surfaces.find((entry) => entry.id === current.activeSurfaceId)?.kind !==
+              "thread";
+          return automaticUpdate(state, threadKey, (thread) => ({
+            ...upsertSurface(thread, singletonSurface("design"), activate),
+            designOpenRequestId: openRequestId,
+          }));
+        }),
+      openKnowledge: (ref, noteId) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, {
+              kind: "knowledge",
+              id: "knowledge",
+              ...(noteId ? { noteId } : {}),
+            }),
+          ),
+        ),
       open: (ref, kind) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
@@ -2225,28 +2288,42 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           threadPanelVisibilityByThreadKey: updateThreadPanelVisibilityMap(
             state.threadPanelVisibilityByThreadKey,
             scopedThreadKey(ref),
-            (visibility) =>
-              visibility.inlineOpen === open &&
-              visibility.popoverOpen === open &&
-              !visibility.popoverWaits
+            (visibility) => {
+              const besidePanel = open && state.byThreadKey[scopedThreadKey(ref)]?.isOpen === true;
+              return visibility.inlineOpen === open &&
+                visibility.popoverOpen === open &&
+                (visibility.besidePanel ?? false) === besidePanel
                 ? visibility
-                : { inlineOpen: open, popoverOpen: open },
+                : { inlineOpen: open, popoverOpen: open, ...(besidePanel && { besidePanel }) };
+            },
           ),
         })),
+      showThreadPanel: (ref, shown) => {
+        if (shown || !selectThreadRightPanelState(get().byThreadKey, ref).isOpen) {
+          get().setThreadPanelOpen(ref, shown);
+          return;
+        }
+        set((state) => ({
+          threadPanelVisibilityByThreadKey: updateThreadPanelVisibilityMap(
+            state.threadPanelVisibilityByThreadKey,
+            scopedThreadKey(ref),
+            ({ inlineOpen, popoverOpen }) => ({ inlineOpen, popoverOpen }),
+          ),
+        }));
+      },
       hideFloatingThreadPanel: (ref) =>
         set((state) => ({
           threadPanelVisibilityByThreadKey: updateThreadPanelVisibilityMap(
             state.threadPanelVisibilityByThreadKey,
             scopedThreadKey(ref),
             (visibility) =>
-              visibility.popoverOpen ? { ...visibility, popoverOpen: false } : visibility,
+              visibility.popoverOpen
+                ? { inlineOpen: visibility.inlineOpen, popoverOpen: false }
+                : visibility,
           ),
         })),
       toggleThreadPanel: (ref, presentation) =>
-        get().setThreadPanelOpen(
-          ref,
-          !selectThreadPanelOpen(get().threadPanelVisibilityByThreadKey, ref, presentation),
-        ),
+        get().showThreadPanel(ref, !selectThreadPanelOpen(get(), ref, presentation)),
       removeThread: (ref) => {
         const threadKey = scopedThreadKey(ref);
         set((state) => {
@@ -2404,7 +2481,7 @@ rightPanelPersistence.connect({
             currentVis?.inlineOpen === false
               ? currentVis
               : { inlineOpen: false, popoverOpen: false };
-        } else if (currentVis?.popoverOpen || currentVis?.popoverWaits) {
+        } else if (currentVis?.popoverOpen || currentVis?.besidePanel) {
           nextVisibility[threadKey] = besideRightPanel(
             currentVis.inlineOpen ? currentVis : { ...currentVis, inlineOpen: true },
             current.byThreadKey[threadKey],
@@ -2459,7 +2536,8 @@ function stripEnvironmentFromByThreadKey(
       surfaces.length === 0 &&
       !threadState.dismissedDeviceSurfaceIds?.length &&
       threadState.proactiveDiffTurnId === undefined &&
-      threadState.proactiveSubagentsKey === undefined
+      threadState.proactiveSubagentsKey === undefined &&
+      threadState.designOpenRequestId === undefined
     ) {
       continue;
     }
@@ -2596,11 +2674,14 @@ function selectThreadPanelVisibility(
 }
 
 export function selectThreadPanelOpen(
-  byThreadKey: Record<string, ThreadPanelVisibility>,
+  state: RightPanelStoreData,
   ref: ScopedThreadRef | null | undefined,
   presentation: ThreadPanelPresentation,
 ): boolean {
-  const visibility = selectThreadPanelVisibility(byThreadKey, ref);
+  const visibility = selectThreadPanelVisibility(state.threadPanelVisibilityByThreadKey, ref);
+  if (selectThreadRightPanelState(state.byThreadKey, ref).isOpen) {
+    return visibility.besidePanel === true;
+  }
   return presentation === "inline" ? visibility.inlineOpen : visibility.popoverOpen;
 }
 

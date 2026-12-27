@@ -116,7 +116,7 @@ export function VersionFeedback({
       }}
       onCompare={() => before && compare(before, version)}
       onPin={
-        workspace.submit && workspace.state.ready
+        workspace.submit && workspace.state.ready && !receipt.design
           ? (src) => {
               if (workspace.state.draft) {
                 workspace.resume();

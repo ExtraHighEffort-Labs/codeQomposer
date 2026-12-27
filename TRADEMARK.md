@@ -1,6 +1,6 @@
 # Trademark and Branding Policy
 
-> codeQomposer is an unofficial fork of T3 Code. It is not affiliated with, endorsed by or maintained by T3 Tools, Inc. The policy below is T3 Tools' own, for its marks, and is kept unchanged. The artwork in [`assets/myharness`](./assets/myharness/) is codeQomposer's own and is not a T3 asset.
+> codeQomposer is an unofficial fork of T3 Code. It is not affiliated with, endorsed by or maintained by T3 Tools, Inc. The policy below is T3 Tools' own, for its marks, and is kept unchanged. The artwork in [`assets/codeqomposer`](./assets/codeqomposer/) is codeQomposer's own and is not a T3 asset.
 
 The [MIT License](./LICENSE) in this repository applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, service marks, trade names, trade dress, or branding.
 

@@ -1,11 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  EnvironmentId,
+  McpServerName,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -74,7 +77,7 @@ const makeAgent = Effect.fn("makeAgent")(function* (
     });
     return { harness, thread: yield* harness.ensureThread(), controller: controllers.at(-1)! };
   });
-  return { open, finish: settle("end_turn") };
+  return { open, finish: settle("end_turn"), starts: () => controllers.length };
 });
 
 describe("AcpAdapter after an agent leaves plan mode itself", () => {
@@ -236,6 +239,175 @@ describe("AcpAdapter forking a conversation that is open elsewhere", () => {
       const forked = fork.pollUnsafe();
       assert.isTrue(forked !== undefined && Exit.isFailure(forked), "the fork never gives up");
       assert.isDefined(next.pollUnsafe(), "the source cannot start its next turn");
+    }).pipe(Effect.provide(layerTest)),
+  );
+});
+
+describe("AcpAdapter switching between Code and Design in Supervised", () => {
+  const design = {
+    approvalPolicy: "never",
+    sandboxPolicy: { type: "readOnly", networkAccess: false },
+  } as const;
+  const modeOption = (currentValue: string): EffectAcpSchema.SessionConfigOption => ({
+    id: "mode",
+    name: "Mode",
+    category: "mode",
+    type: "select",
+    currentValue,
+    options: ["ask", "yolo"].map((value) => ({ value, name: value })),
+  });
+
+  it.effect("moves the agent to its asking mode for Design and back for Code", () =>
+    Effect.gen(function* () {
+      const agent = yield* makeAgent(
+        {
+          configOptions: [modeOption("yolo")],
+          onSetConfigOption: (_id, value) =>
+            Effect.succeed({ configOptions: [modeOption(String(value))] }),
+        },
+        { designSessionMode: (ids) => ids.find((id) => id === "ask") },
+      );
+      const { controller, thread } = yield* agent.open("design", {
+        runtimeMode: "approval-required",
+      });
+      const run = Effect.fnUntraced(function* (text: string, runtimePolicy: object) {
+        const turn = yield* thread.startTurn(text, { runtimePolicy });
+        const permission = yield* controller
+          .requestPermission({
+            sessionId: controller.sessionId,
+            toolCall: { toolCallId: text, title: "Write", kind: "edit" },
+            options: [
+              { optionId: "allow", name: "Allow", kind: "allow_once" },
+              { optionId: "reject", name: "Reject", kind: "reject_once" },
+            ],
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        if (runtimePolicy === design) {
+          assert.deepEqual((yield* Fiber.join(permission)).outcome, {
+            outcome: "selected",
+            optionId: "reject",
+          });
+        }
+        yield* agent.finish;
+        yield* turn.awaitTerminal();
+      });
+      const modes = () => controller.configWrites().map(({ value }) => value);
+      yield* run("Design it", design);
+      assert.deepEqual(modes(), ["ask"]);
+      yield* run("Again", design);
+      assert.deepEqual(modes(), ["ask"]);
+      const code = yield* thread.startTurn("Build it");
+      assert.equal(modes().at(-1), "yolo");
+      yield* agent.finish;
+      yield* code.awaitTerminal();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps parallel Design approvals separate by server, thread and mode", () =>
+    Effect.gen(function* () {
+      const agent = yield* makeAgent({});
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const open = Effect.fnUntraced(function* (name: string) {
+        yield* sessions.set({
+          threadId: ThreadId.make(name),
+          providerInstanceId: INSTANCE,
+          environmentId: EnvironmentId.make("fixture"),
+          providerSessionId: `credential-${name}`,
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: "Bearer fixture",
+          browserToolsAvailable: false,
+          tools: {
+            fingerprint: "same",
+            disabledSkills: [],
+            servers: ["mobbin", "docs"].map((server) => ({
+              name: McpServerName.make(server),
+              transport: { type: "http", url: `https://example.invalid/${server}`, headers: [] },
+            })),
+          },
+        });
+        const { controller, thread } = yield* agent.open(name, {
+          runtimeMode: "approval-required",
+        });
+        const ask = (server: string) =>
+          controller
+            .requestPermission({
+              sessionId: controller.sessionId,
+              toolCall: {
+                toolCallId: server,
+                kind: "execute",
+                _meta: { is_mcp_tool_call: true },
+                rawInput: { server, tool: "update", arguments: {} },
+              },
+              options: [
+                { optionId: "once", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            })
+            .pipe(Effect.forkScoped);
+        return { thread, ask };
+      });
+      const first = yield* open("first");
+      const designTurn = yield* first.thread.startTurn("Design", { runtimePolicy: design });
+      const mobbin = yield* first.ask("mobbin");
+      const request = yield* designTurn.awaitRequest();
+      const docs = yield* first.ask("docs");
+      const other = yield* designTurn.awaitRequest((item) => item.id !== request.id);
+      yield* designTurn.respond({ requestId: request.id, decision: "acceptForSession" });
+      yield* designTurn.respond({ requestId: other.id, decision: "decline" });
+      assert.deepEqual((yield* Fiber.join(mobbin)).outcome, {
+        outcome: "selected",
+        optionId: "once",
+      });
+      assert.deepEqual((yield* Fiber.join(docs)).outcome, {
+        outcome: "selected",
+        optionId: "deny",
+      });
+      yield* agent.finish;
+      yield* designTurn.awaitTerminal();
+      const second = yield* open("second");
+      for (const [target, runtimePolicy] of [
+        [second, design],
+        [first, {}],
+      ] as const) {
+        const turn = yield* target.thread.startTurn("Another request", { runtimePolicy });
+        const pending = yield* target.ask("mobbin");
+        yield* turn.respond({ requestId: (yield* turn.awaitRequest()).id, decision: "decline" });
+        assert.deepEqual((yield* Fiber.join(pending)).outcome, {
+          outcome: "selected",
+          optionId: "deny",
+        });
+        yield* agent.finish;
+        yield* turn.awaitTerminal();
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reopens the conversation when the agent was told to always allow something", () =>
+    Effect.gen(function* () {
+      const agent = yield* makeAgent({});
+      const { controller, thread } = yield* agent.open("lasting", {
+        runtimeMode: "approval-required",
+      });
+      const code = yield* thread.startTurn("Build it");
+      const permission = yield* controller
+        .requestPermission({
+          sessionId: controller.sessionId,
+          toolCall: { toolCallId: "run", title: "npm test", kind: "execute" },
+          options: [{ optionId: "always", name: "Always", kind: "allow_always" }],
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      const request = yield* code.awaitRequest();
+      yield* code.respond({ requestId: request.id, decision: "acceptForSession" });
+      yield* Fiber.join(permission);
+      yield* agent.finish;
+      yield* code.awaitTerminal();
+
+      const more = yield* thread.startTurn("Go on");
+      yield* agent.finish;
+      yield* more.awaitTerminal();
+      assert.equal(agent.starts(), 1);
+      yield* thread.startTurn("Design it", { runtimePolicy: design });
+      assert.equal(agent.starts(), 2);
     }).pipe(Effect.provide(layerTest)),
   );
 });

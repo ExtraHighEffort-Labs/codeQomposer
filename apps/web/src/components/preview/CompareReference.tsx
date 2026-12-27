@@ -24,6 +24,7 @@ import {
 import { previewVersionEnvironment } from "~/state/previewVersions";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useCanKeepPreviewVersions, usePreviewVersionImage } from "./usePreviewVersions";
+import { useVersionNames } from "./versionNames";
 import "./CompareReference.css";
 
 /**
@@ -85,6 +86,7 @@ export function CompareReference({
   onClose: () => void;
 }) {
   const gt = useGT();
+  const names = useVersionNames();
   const titleId = useId();
   const noteId = useId();
   const group = useId();
@@ -104,7 +106,9 @@ export function CompareReference({
     announce(
       version === null
         ? gt`Reference cleared`
-        : gt`Version ${{ number: version.version }} is your reference`,
+        : names.special(version)
+          ? gt`${{ version: names.name(version) }} is your reference`
+          : gt`Version ${{ number: version.version }} is your reference`,
       ANNOUNCEMENT,
     );
     onClose();
@@ -165,7 +169,9 @@ export function CompareReference({
             </h2>
             <p data-cmp-ref="lede">
               {elsewhere
-                ? gt`Version ${{ number: reference.version }} is your reference now.`
+                ? names.special(reference)
+                  ? gt`${{ version: names.name(reference) }} is your reference now.`
+                  : gt`Version ${{ number: reference.version }} is your reference now.`
                 : gt`New versions are compared with it.`}
             </p>
             {reference !== null && (
@@ -215,8 +221,12 @@ export function CompareReference({
             <button type="submit" data-cmp-ref="button" data-tone="primary">
               <BookmarkCheckIcon aria-hidden />
               {unchanged
-                ? gt`Keep Version ${{ number: picked.version }}`
-                : gt`Use Version ${{ number: picked.version }}`}
+                ? names.special(picked)
+                  ? gt`Keep ${{ version: names.name(picked) }}`
+                  : gt`Keep Version ${{ number: picked.version }}`
+                : names.special(picked)
+                  ? gt`Use ${{ version: names.name(picked) }}`
+                  : gt`Use Version ${{ number: picked.version }}`}
             </button>
           </div>
         </form>
@@ -245,6 +255,8 @@ function ReferenceOption({
   onSelect: (side: Side) => void;
 }) {
   const gt = useGT();
+  const names = useVersionNames();
+  const named = names.special(version) ? names.name(version) : null;
   const current = version.id === reference?.id;
   const number = version.version;
   return (
@@ -277,8 +289,12 @@ function ReferenceOption({
         </span>
         <span data-cmp-ref="outcome">
           {current
-            ? gt`Version ${{ number }} stays the reference`
-            : gt`Version ${{ number }} becomes the reference`}
+            ? named === null
+              ? gt`Version ${{ number }} stays the reference`
+              : gt`${{ version: named }} stays the reference`
+            : named === null
+              ? gt`Version ${{ number }} becomes the reference`
+              : gt`${{ version: named }} becomes the reference`}
         </span>
       </span>
     </label>

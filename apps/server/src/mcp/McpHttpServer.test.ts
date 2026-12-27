@@ -6,6 +6,9 @@ import {
   DeviceId,
   EnvironmentId,
   EventId,
+  NodeId,
+  type OrchestrationV2Subagent,
+  type TicketAction,
   OrchestratorMcpFailure,
   PreviewTabId,
   type PreviewVersion,
@@ -36,6 +39,15 @@ import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from 
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import {
+  makeMessage,
+  makeRun,
+  makeThread,
+  messageUpdatedEvent,
+  runEvent,
+  TEST_PROVIDER_DRIVER,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
@@ -47,7 +59,13 @@ import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ServerHttp from "../http.ts";
+import * as KnowledgeIndex from "../knowledge/KnowledgeIndex.ts";
+import * as KnowledgeVault from "../knowledge/KnowledgeVaultService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { TicketOrchestrationService } from "../tickets/TicketOrchestrationService.ts";
+import * as TicketStore from "../workflows/TicketStore.ts";
+import { ticketAccess } from "./ticketAccess.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
@@ -1960,6 +1978,103 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+const decodeNoteRevision = Schema.decodeUnknownEffect(Schema.Struct({ revision: Schema.String }));
+
+const seedTicketFollowup = Effect.fn("test.seedTicketFollowup")(function* () {
+  const events = yield* EventSink.EventSinkV2;
+  const store = yield* TicketStore.TicketStore;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const now = yield* DateTime.now;
+  const lead = makeThread(ThreadId.make("tickets-lead"), now);
+  const leadRun = makeRun(lead.id, RunId.make("lead-run"), now, { status: "running" });
+  const leadMessage = makeMessage(lead.id, leadRun.userMessageId, now, {
+    runId: leadRun.id,
+    role: "user",
+    context: { version: 1, records: [], tickets: { autoDispatch: true } },
+  });
+  const original = NodeId.make("initial-task");
+  const child = makeThread(ThreadId.make("tickets-child"), now, {
+    projectId: lead.projectId,
+    forkedFrom: { type: "node", nodeId: original },
+    lineage: {
+      rootThreadId: lead.id,
+      parentThreadId: lead.id,
+      relationshipToParent: "subagent",
+      ticket: { ticketId: "T-1", mode: "design" },
+    },
+  });
+  const task: OrchestrationV2Subagent = {
+    id: NodeId.make("follow-up-task"),
+    threadId: lead.id,
+    childThreadId: child.id,
+    parentNodeId: NodeId.make("root"),
+    runId: leadRun.id,
+    origin: "app_owned",
+    createdBy: "agent",
+    driver: TEST_PROVIDER_DRIVER,
+    providerInstanceId: child.providerInstanceId,
+    providerThreadId: null,
+    nativeTaskRef: null,
+    prompt: "Fix the invoice preview",
+    title: null,
+    model: null,
+    status: "running",
+    result: null,
+    startedAt: now,
+    completedAt: null,
+    updatedAt: now,
+  };
+  const childRun = makeRun(child.id, RunId.make("fix-run"), now, {
+    status: "running",
+    delegatedTaskId: task.id,
+  });
+  const taskEvent = (status: "running" | "completed") => ({
+    type: "subagent.updated" as const,
+    id: EventId.make(`ticket-task-${status}`),
+    threadId: lead.id,
+    occurredAt: now,
+    payload: { ...task, status },
+  });
+  yield* events.write({
+    events: [
+      threadCreatedEvent("lead", lead),
+      runEvent("lead-run", "run.created", leadRun),
+      messageUpdatedEvent("lead-message", leadMessage),
+      threadCreatedEvent("child", child),
+      runEvent("child-run", "run.created", childRun),
+      taskEvent("running"),
+    ],
+  });
+  expect(yield* ticketAccess(projections, store, lead.id, lead.providerInstanceId, true)).toBe(
+    "tickets",
+  );
+  expect(
+    yield* ticketAccess(projections, store, lead.id, lead.providerInstanceId, false),
+  ).toBeUndefined();
+  yield* store.start({
+    threadId: lead.id,
+    projectId: lead.projectId,
+    runId: leadRun.id,
+    autoDispatch: true,
+  });
+  yield* store.apply(lead.id, {
+    type: "spec",
+    expectedVersion: 0,
+    content: "Private spec",
+    tickets: [
+      { mode: "design", title: "Invoices", task: "Design invoice", checklist: ["Preview"] },
+    ],
+  });
+  const board = yield* store.apply(lead.id, {
+    type: "bind",
+    specVersion: 1,
+    taskId: original,
+    childThreadId: child.id,
+    ticketId: "T-1",
+  });
+  return { board, lead, child, finish: events.write({ events: [taskEvent("completed")] }) };
+});
+
 it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1976,6 +2091,67 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const deferringToken = yield* issueFor("deferringToken");
       const proxyToken = yield* issueFor("proxyToken");
       const otherToken = yield* issueFor("otherToken");
+      const threadId = ThreadId.make("linked-vault");
+      const shell = McpToolAccessTestkit.liveThreadShell(threadId);
+      const { projectId } = shell;
+      const designId = ThreadId.make("linked-design");
+      const planId = ThreadId.make("linked-plan");
+      const fencedId = ThreadId.make("linked-fenced");
+      const issueVault = (subagent: boolean, id = threadId) =>
+        registry
+          .issue({
+            threadId: id,
+            providerInstanceId: shell.providerInstanceId,
+            capabilities: new Set(["knowledge"]),
+            subagent,
+          })
+          .pipe(Effect.map((issued) => issued.config.authorizationHeader.slice("Bearer ".length)));
+      const support = yield* Layer.build(
+        Layer.merge(KnowledgeVault.layer, TicketStore.layer).pipe(
+          Layer.provide(KnowledgeIndex.layer),
+          Layer.provideMerge(makeLayerMcpSupport("t3-mcp-proxy-test-")),
+        ),
+      );
+      const fs = Context.get(support, FileSystem.FileSystem);
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "mcp-notes-" }));
+      yield* fs.makeDirectory(`${root}/App`);
+      yield* fs.writeFileString(`${root}/App/Rules.md`, "Body");
+      const settings = Context.get(support, ServerSettings.ServerSettingsService);
+      yield* settings.updateSettings({
+        knowledgeRootsBase: [],
+        projectSettingsBase: { [projectId]: {} },
+        knowledgeRoots: [{ id: "vault", path: root, name: "Team" }],
+        projectSettingsOverrides: {
+          [projectId]: {
+            knowledge: {
+              budget: 600,
+              policy: "balanced",
+              mappings: [{ rootId: "vault", folder: "App", writable: true }],
+              pins: [],
+            },
+          },
+        },
+      });
+      const { thread } = McpToolAccessTestkit.idleThreadProjection(shell);
+      const designRun = makeRun(designId, RunId.make("design-run"), yield* DateTime.now, {
+        status: "running",
+        design: { mode: "design" },
+      });
+      yield* Context.get(support, EventSink.EventSinkV2).write({
+        events: [
+          threadCreatedEvent("knowledge", thread),
+          // The composer has switched back to Code, but the active run is still in Design.
+          threadCreatedEvent("design", { ...thread, id: designId, design: { mode: "code" } }),
+          runEvent("design-run", "run.created", designRun),
+          threadCreatedEvent("plan", { ...thread, id: planId, interactionMode: "plan" }),
+          threadCreatedEvent("fenced", {
+            ...thread,
+            id: fencedId,
+            linkOrigin: { sessionId: "peer", label: "Peer", access: "approval-required" },
+          }),
+        ],
+      });
+      const noteId = "vault/App/Rules.md";
       const tool = (name: string, description: string) =>
         Tool.make(name, {
           description,
@@ -2050,8 +2226,21 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           }),
         ),
       ).pipe(Layer.provide(DeviceService.layer.pipe(Layer.provide(NetService.layer))));
+      const tickets = yield* seedTicketFollowup().pipe(Effect.provide(support));
+      const actions: TicketAction[] = [];
+      const threads = Context.get(support, ThreadManagementService.ThreadManagementService);
       const serverLayer = McpHttpServer.layerMcpTransport(
         Layer.mergeAll(
+          McpHttpServer.layerTicketsToolkit.pipe(
+            Layer.provide(
+              Layer.succeed(TicketOrchestrationService, {
+                execute: (_, action) => {
+                  actions.push(action);
+                  return Effect.succeed(tickets.board);
+                },
+              }),
+            ),
+          ),
           McpHttpServer.toolkitRegistration(
             OptionalToolkit,
             McpToolAccess.toLayer(OptionalToolkit, {
@@ -2064,12 +2253,21 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             }),
           ),
           McpHttpServer.layerDeviceToolkit,
+          McpHttpServer.layerKnowledgeToolkit,
           McpHttpServer.layerToolSearch,
         ),
       ).pipe(
         Layer.provide(layerDevice),
-        Layer.provide(layerLiveThreadShell),
-        Layer.provide(makeLayerMcpSupport("t3-mcp-proxy-test-")),
+        Layer.provide(
+          Layer.succeed(ThreadManagementService.ThreadManagementService, {
+            ...threads,
+            getThreadShell: (id) =>
+              id === tickets.child.id || id === tickets.lead.id || id === designId
+                ? threads.getThreadShell(id)
+                : Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+          }),
+        ),
+        Layer.provide(Layer.succeedContext(support)),
         Layer.provide(Layer.succeedContext(registryContext)),
       );
       yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
@@ -2149,6 +2347,191 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const deferring = yield* session(deferringToken, "deferred");
       const proxying = yield* session(proxyToken, "deferred-proxy");
       const other = yield* session(otherToken);
+      const linked = yield* session(yield* issueVault(false), "deferred-proxy");
+      const direct = yield* session(yield* issueVault(false), "deferred");
+      const child = yield* session(yield* issueVault(true), "deferred");
+      const design = yield* session(yield* issueVault(false, designId));
+      const plan = yield* session(yield* issueVault(false, planId), "deferred");
+      const fenced = yield* session(yield* issueVault(false, fencedId), "deferred");
+      const lookups = ["knowledge_read", "knowledge_search"];
+      const ticketSession = (subagent: boolean) =>
+        registry
+          .issue({
+            threadId: subagent ? tickets.child.id : tickets.lead.id,
+            providerInstanceId: shell.providerInstanceId,
+            subagent,
+            capabilities: new Set(["tickets", "ticket-child", "design"]),
+          })
+          .pipe(
+            Effect.flatMap(({ config }) =>
+              session(
+                config.authorizationHeader.slice("Bearer ".length),
+                subagent ? "deferred-proxy" : "deferred",
+              ),
+            ),
+          );
+      const lead = yield* ticketSession(false);
+      const worker = yield* ticketSession(true);
+      expect(yield* lead.listed).toEqual([
+        "delegate_task",
+        "spec_update",
+        "spec_write",
+        "ticket_create",
+        "ticket_dispatch",
+        "ticket_reply",
+        "ticket_sync_spec",
+        "ticket_update",
+        "ticket_verify",
+        "tool_search",
+      ]);
+      expect(yield* worker.listed).toEqual([
+        "delegate_task",
+        "ticket_message_lead",
+        "ticket_progress",
+        "ticket_submit_for_review",
+        "tool_call",
+        "tool_search",
+      ]);
+      expect(
+        (yield* worker.call("tool_call", { name: "spec_write", arguments: {} })).error?.message,
+      ).toContain("not found");
+      expect(
+        (yield* lead.call("ticket_progress", { specVersion: 1, completed: [0] })).error?.message,
+      ).toContain("not found");
+      const progress = yield* worker.call("ticket_progress", { specVersion: 1, completed: [0] });
+      expect(progress.result?.structuredContent, JSON.stringify(progress)).toEqual({
+        ticketId: "T-1",
+        version: 1,
+        status: "working",
+      });
+      yield* worker.call("ticket_progress", { specVersion: 1, completed: [0], ticketId: "T-2" });
+      yield* lead.call("ticket_reply", { ticketId: "T-1", message: "Use the sample" });
+      yield* tickets.finish;
+      expect(yield* worker.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
+      expect(
+        (yield* worker.call("ticket_progress", { specVersion: 1, completed: [0] })).error?.message,
+      ).toContain("not found");
+      expect(actions).toEqual([
+        { type: "ticket_progress", specVersion: 1, completed: [0] },
+        { type: "ticket_reply", ticketId: "T-1", message: "Use the sample" },
+      ]);
+      expect(yield* direct.listed).toEqual([
+        "delegate_task",
+        "knowledge_capture",
+        "knowledge_propose_edit",
+        ...lookups,
+        "tool_search",
+      ]);
+      expect(yield* linked.listed).toEqual([
+        "delegate_task",
+        "knowledge_capture",
+        "knowledge_propose_edit",
+        ...lookups,
+        "tool_call",
+        "tool_search",
+      ]);
+      expect(yield* child.listed).toEqual(["delegate_task", ...lookups, "tool_search"]);
+      for (const restricted of [plan, fenced]) {
+        expect(yield* restricted.listed).toEqual(["delegate_task", ...lookups, "tool_search"]);
+        expect((yield* restricted.call("knowledge_capture", {})).error?.message).toContain(
+          "not found",
+        );
+      }
+      const search = yield* child.call("knowledge_search", { query: "rules" });
+      expect(search.result?.structuredContent).toEqual({
+        results: [{ noteId, citation: "[[Rules]]", title: "Rules", snippet: "Body" }],
+      });
+      const read = yield* linked.call("knowledge_read", { noteId });
+      expect(read.result?.structuredContent).toEqual({
+        noteId,
+        citation: "[[Rules]]",
+        title: "Rules",
+        revision: expect.any(String),
+        content: "Body",
+      });
+      const listing = yield* design.call("knowledge_list", { limit: 1 });
+      expect(listing.result?.structuredContent).toEqual(search.result?.structuredContent);
+      const { revision } = yield* decodeNoteRevision(read.result?.structuredContent);
+      const edit = { noteId, revision, title: "Rules", content: "Replacement" };
+      const proxyEdit = { name: "knowledge_propose_edit", arguments: edit };
+      const proposal = yield* linked.call("knowledge_propose_edit", edit);
+      expect(proposal.result?.structuredContent).toEqual({
+        noteId,
+        title: "Rules",
+        status: "pending",
+      });
+      const capture = yield* linked.call("knowledge_capture", { title: "New", content: "Draft" });
+      expect(capture.result?.structuredContent).toEqual({
+        noteId: "vault/App/New.md",
+        title: "New",
+        status: "applied",
+      });
+      yield* linked.call("knowledge_capture", { ...edit, projectId: "other" });
+      yield* linked.call("knowledge_propose_edit", { ...edit, threadId: "other" });
+      const childEdit = yield* child.call("knowledge_propose_edit", edit);
+      expect(childEdit.error?.message).toContain("not found");
+      expect(yield* design.listed).toContain("knowledge_read");
+      expect(yield* design.listed).toContain("knowledge_capture");
+      expect(yield* design.listed).not.toContain("knowledge_propose_edit");
+      const designEdit = yield* design.call("knowledge_propose_edit", edit);
+      expect(designEdit.error?.message).toContain("not found");
+      const saved = yield* design.call("knowledge_capture", { title: "Layout", content: "Grid" });
+      expect(saved.result?.structuredContent, JSON.stringify(saved)).toEqual({
+        noteId: "cq-internal/Layout.md",
+        title: "Layout",
+        status: "applied",
+      });
+      expect(yield* fs.exists(`${root}/App/Layout.md`)).toBe(false);
+      const layout = yield* design.call("knowledge_read", { noteId: "cq-internal/Layout.md" });
+      expect(layout.result?.structuredContent).toMatchObject({
+        citation: "[[Layout]]",
+        content: "Grid",
+      });
+      const vault = Context.get(support, KnowledgeVault.KnowledgeVaultService);
+      const [state] = yield* yield* Stream.toPull(vault.changes({ projectId, threadId }));
+      expect(state.receipts).toHaveLength(2);
+      expect(yield* fs.readFileString(`${root}/App/New.md`)).toBe("Draft");
+      expect(yield* fs.readFileString(`${root}/App/Rules.md`)).toBe("Body");
+      const current = yield* settings.getSettings;
+      const readOnly = yield* settings.updateSettings({
+        knowledgeRootsBase: current.knowledgeRoots ?? [],
+        projectSettingsBase: current.projectSettingsOverrides,
+        projectSettingsOverrides: {
+          [projectId]: {
+            knowledge: {
+              internal: false,
+              budget: 600,
+              policy: "balanced",
+              pins: [],
+              mappings: [{ rootId: "vault", folder: "App", writable: false }],
+            },
+          },
+        },
+      });
+      expect(yield* linked.listed).toEqual([
+        "delegate_task",
+        ...lookups,
+        "tool_call",
+        "tool_search",
+      ]);
+      expect(yield* design.listed).not.toContain("knowledge_capture");
+      expect((yield* linked.call("tool_call", proxyEdit)).error?.message).toContain("not found");
+      yield* settings.updateSettings({
+        knowledgeRootsBase: readOnly.knowledgeRoots ?? [],
+        projectSettingsBase: readOnly.projectSettingsOverrides,
+        projectSettingsOverrides: {
+          [projectId]: {
+            knowledge: { internal: false, budget: 600, policy: "balanced", pins: [], mappings: [] },
+          },
+        },
+      });
+      expect(yield* linked.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
+      const hidden = yield* linked.call("tool_search", { query: "knowledge" });
+      expect(hidden.result?.structuredContent).toEqual({ tools: [] });
+      const disconnected = yield* linked.call("knowledge_read", { noteId });
+      expect(disconnected.error?.message).toContain("not found");
+      const stale = yield* linked.call("tool_call", proxyEdit);
+      expect(stale.error?.message).toContain("not found");
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
       expect(yield* other.listed).toEqual([
@@ -2172,6 +2555,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         (yield* deferring.call("tool_search", { query: "browser" })).result?.structuredContent,
       ).toEqual({ tools: [{ name: "preview_open", description: "Opens a browser preview." }] });
       expect(yield* deferring.listed).toEqual(["delegate_task", "preview_open", "tool_search"]);
+
+      expect(
+        (yield* deferring.call("tool_search", { query: "remind me tomorrow" })).result
+          ?.structuredContent,
+      ).toEqual({ tools: [{ name: "schedule_task", description: "Schedules a task." }] });
+      expect(yield* deferring.listed).toContain("schedule_task");
 
       // Proxy deferred mode (Antigravity): returns inputSchema, skips disabled tools and list_changed, keeps fixed list.
       const proxySearchRaw = yield* proxying.callRaw("tool_search", { query: "browser" });

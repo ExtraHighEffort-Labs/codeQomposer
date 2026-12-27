@@ -463,7 +463,7 @@ describe("source file focus", () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const frame = document.createElement("iframe");
-    frame.style.cssText = "width: 700px; height: 400px";
+    frame.style.cssText = "width: 700px; height: 400px; border: 0";
     document.body.append(frame);
     using _frame = { [Symbol.dispose]: () => frame.remove() };
     const popoutWin = frame.contentWindow!;
@@ -503,7 +503,7 @@ describe("source file focus", () => {
       const element = popoutDoc
         .querySelector("diffs-container")
         ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
-      expect(element).toBeTruthy();
+      expect(element?.matches(":focus")).toBe(true);
       return element!;
     });
     const line = content.querySelector<HTMLElement>('[data-line="2"]')!;
@@ -521,7 +521,8 @@ describe("source file focus", () => {
         clickCount: 1,
       });
     }
-    await vi.waitFor(() => expect(content.matches(":focus")).toBe(true));
+    // Edit already focused the first line. Wait for the pop-out to apply the click.
+    await vi.waitFor(() => expect(line.hasAttribute("data-editor-active-line")).toBe(true));
     await userEvent.keyboard("xy");
     await vi.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xy"));
   });
@@ -590,7 +591,7 @@ describe("source file focus", () => {
     await userEvent.click(editor()!);
     await userEvent.keyboard("{Control>}{Home}{/Control}x");
     await vi.waitFor(() => expect(editor()?.textContent).toContain("xconst server"));
-    expect(state.optimistic?.contents).toContain("xconst server");
+    expect(state.optimistic?.contents).toBe("xconst server = 2;\r\nconst port = 3;\n");
     await userEvent.keyboard(
       isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
     );

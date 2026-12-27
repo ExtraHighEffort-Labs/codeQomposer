@@ -34,6 +34,7 @@ import {
   makeCapturingCodexAdapter,
 } from "../../testkit/CapturingCodexAdapter.ts";
 import { makeRun, makeThread } from "../../testkit/PersistenceFixtures.ts";
+import { seedProject } from "../../testkit/projectFixtures.ts";
 import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
@@ -71,6 +72,7 @@ const seedThread = (
   overrides: Parameters<typeof makeThread>[2] = {},
 ) =>
   Effect.gen(function* () {
+    yield* seedProject(projectId);
     const eventSink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
     yield* eventSink.write({
@@ -1465,6 +1467,7 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
         runtimeMode: "full-access",
         interactionMode: "default",
       } as const;
+      yield* seedProject(projectId);
       yield* service.upsert({ ...input, threadMode: "fresh_session" });
 
       assert.equal((yield* service.runNow({ id: input.id })).threadId, launched);
@@ -1485,6 +1488,7 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
       assert.equal(yield* Ref.get(launches), 1);
       assert.deepEqual(yield* Ref.get(sends), [{ threadId: launched, freshContext: true }]);
       // Its thread stays in the old project, so moving the task leaves it for a new one.
+      yield* seedProject(ProjectId.make("project:moved"));
       const moved = yield* service.upsert({
         ...input,
         projectId: ProjectId.make("project:moved"),
@@ -1508,38 +1512,88 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("a launch that fails because the project is gone records that reason", () =>
+const disabledTask = {
+  id: ScheduledTaskId.make("task:validation"),
+  title: "Nightly triage",
+  prompt: "Triage new issues",
+  enabled: false,
+  schedule: { type: "interval", everyMs: 60_000 },
+  projectId: ProjectId.make("project:validation"),
+  workspaceStrategy: { type: "root" },
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  threadMode: "new_thread",
+} as const;
+
+it.effect("checks prompt length on save and before launching a legacy schedule", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const layer = makeScheduledTaskServiceLayer({
-      sql,
-      scheduler: { register: () => Effect.void },
-    });
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const id = ScheduledTaskId.make("task:orphaned");
-      yield* service.upsert({
-        id,
-        title: "Nightly triage",
-        prompt: "Triage new issues",
-        enabled: true,
-        schedule: { type: "interval", everyMs: 60_000 },
-        projectId: ProjectId.make("project:removed"),
-        workspaceStrategy: { type: "root" },
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        threadMode: "new_thread",
-      } as const);
-      const { task } = yield* service.runNow({ id });
+    const service = yield* ScheduledTaskService.ScheduledTaskService;
+    const { id, projectId } = disabledTask;
+    yield* seedProject(projectId);
+    const prompt = "a".repeat(120_000);
+    const oversized = { ...disabledTask, prompt: prompt + "b" };
+    const refused = yield* service.upsert(oversized).pipe(Effect.flip);
+    assert.include(refused.message, "120,000");
+    assert.lengthOf((yield* service.list()).tasks, 0);
+    yield* service.upsert({ ...disabledTask, prompt });
+    yield* service.upsert(oversized).pipe(Effect.flip);
+    assert.equal((yield* service.list()).tasks[0]?.prompt.length, prompt.length);
 
-      assert.equal(task.lastRunStatus, "failed");
-      assert.equal(
-        task.lastRunError,
-        "This project no longer exists. Choose another project and try again.",
-      );
-    }).pipe(Effect.provide(layer));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+    yield* sql`UPDATE scheduled_tasks SET prompt = ${oversized.prompt} WHERE task_id = ${id}`;
+    const { task } = yield* service.runNow({ id });
+    assert.equal(task.lastRunStatus, "failed");
+    assert.equal(task.lastRunError, refused.message);
+    yield* service.upsert({ ...disabledTask, requireExisting: true });
+    yield* service.delete({ id });
+  }).pipe(
+    Effect.provide(makeScheduledTaskServiceLayer({ scheduler: { register: () => Effect.void } })),
+  ),
+);
+
+it.effect(
+  "rejects missing projects and lets an orphaned schedule be paused, moved or deleted",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: { register: () => Effect.void },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { id, projectId } = disabledTask;
+        const missing = yield* service.upsert(disabledTask).pipe(Effect.flip);
+        assert.include(missing.message, "project no longer exists");
+        assert.lengthOf((yield* service.list()).tasks, 0);
+        yield* seedProject(projectId);
+        yield* service.upsert({ ...disabledTask, enabled: true });
+        const replacement = ProjectId.make("project:replacement");
+        yield* service.upsert({ ...disabledTask, projectId: replacement }).pipe(Effect.flip);
+        yield* sql`UPDATE projection_projects SET deleted_at = updated_at WHERE project_id = ${projectId}`;
+        yield* service.upsert(disabledTask).pipe(Effect.flip);
+        const { task } = yield* service.runNow({ id });
+
+        assert.equal(task.lastRunStatus, "failed");
+        assert.equal(
+          task.lastRunError,
+          "This project no longer exists. Choose another project and try again.",
+        );
+        yield* service.setEnabled({ id, enabled: false });
+        yield* service.setEnabled({ id, enabled: true }).pipe(Effect.flip);
+        yield* seedProject(replacement);
+        const moved = yield* service.upsert({
+          ...disabledTask,
+          requireExisting: true,
+          projectId: replacement,
+        });
+        assert.equal(moved.task.projectId, replacement);
+        yield* sql`UPDATE projection_projects SET deleted_at = updated_at WHERE project_id = ${replacement}`;
+        yield* service.delete({ id });
+        assert.lengthOf((yield* service.list()).tasks, 0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect.each([
@@ -1875,6 +1929,7 @@ it.effect(
       });
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* seedProject(ProjectId.make("project:plain-folder"));
         const { task } = yield* service.upsert({
           id: ScheduledTaskId.make("task:plain-folder"),
           title: "Nightly check",
@@ -1924,6 +1979,7 @@ it.effect("an unnamed task's title follows a prompt edit, and a chosen name stay
         runtimeMode: "full-access",
         interactionMode: "default",
       } as const;
+      yield* seedProject(base.projectId);
       // Editors send the stored title back with every save.
       for (const [key, title] of [
         ["unnamed", "Check the bank balance"],

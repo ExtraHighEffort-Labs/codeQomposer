@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { seedProject } from "../../testkit/projectFixtures.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
@@ -1110,6 +1111,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
 
       yield* Effect.gen(function* () {
         const schedules = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* seedProject(foreignProjectId);
         const { task: foreignTask } = yield* schedules.upsert({
           title: "Foreign schedule",
           prompt: "Check foreign project",

@@ -1,6 +1,7 @@
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import { displayedVersion } from "@t3tools/shared/releaseResource";
 import { useState } from "react";
 
 import { environmentIdsKey } from "~/state/environmentAtomList";
@@ -137,7 +138,7 @@ export function useAutoBalanceUpdateBanner(
                 ) : (
                   <div className="text-muted-foreground">
                     {machine.connected
-                      ? gt`Ready to update to ${{ version: machine.targetVersion }}`
+                      ? gt`Ready to update to ${{ version: displayedVersion(machine.targetVersion) }}`
                       : gt`Reconnect this machine to update`}
                   </div>
                 )}

@@ -17,7 +17,6 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import { desktopProviderAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { isAppSchemeLink, promptLinkAppPath } from "@t3tools/shared/promptLinks";
-import { LOCAL_APP_SCHEME } from "@t3tools/shared/threadLinks";
 import { m } from "../i18n/messages.ts";
 import { readPairingAppLink } from "@t3tools/shared/remote";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -28,6 +27,7 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as DesktopLegacyProfileMigration from "./DesktopLegacyProfileMigration.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 
@@ -112,13 +112,13 @@ const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(
   }),
 );
 
-function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean, version: string) {
+function createDesktopClerkBridge(tokenDirectory: string, scheme: string) {
   return createClerkBridge({
     storage: storage({ path: tokenDirectory }),
     manageSingleInstanceLock: false,
     passkeys: true,
     renderer: {
-      scheme: ElectronProtocol.getDesktopScheme(isDevelopment, version),
+      scheme,
       host: ElectronProtocol.DESKTOP_HOST,
     },
   });
@@ -132,12 +132,25 @@ export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronApp = yield* ElectronApp.ElectronApp;
   const shell = yield* ElectronShell.ElectronShell;
+  const dialog = yield* ElectronDialog.ElectronDialog;
   const skipOsProtocolRegistration =
     (yield* HostProcess.Environment)[SKIP_OS_PROTOCOL_REGISTRATION] === "1";
   const path = yield* Path.Path;
+  const desktopScheme = ElectronProtocol.getDesktopScheme(
+    environment.isDevelopment,
+    environment.isCodeQomposerBuild,
+  );
+
+  // Exits before Chromium can write a fresh Local State, which would block the next attempt.
+  const refuseToStart = (error: { readonly message: string }) =>
+    dialog
+      .showErrorBox(m(msg("codeQomposer could not open your data")), error.message)
+      .pipe(Effect.andThen(electronApp.exit(1)), Effect.andThen(Effect.interrupt));
 
   // Must not yield: the bridge registers a scheme Electron rejects once ready.
-  const userDataPath = yield* DesktopUserData.resolveUserDataPath(environment);
+  const userDataPath = yield* DesktopUserData.resolveUserDataPath(environment).pipe(
+    Effect.catchTags({ DesktopProfileRefusedError: refuseToStart }),
+  );
   yield* electronApp.setPath("userData", userDataPath);
 
   const env = yield* HostProcess.Environment;
@@ -150,6 +163,9 @@ export const make = Effect.gen(function* () {
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }
+  yield* DesktopLegacyProfileMigration.migrateLegacyProfile(environment).pipe(
+    Effect.catchTags({ DesktopLegacyProfileMigrationError: refuseToStart }),
+  );
   // Chromium opens these caches at the first event-loop turn, before ready.
   yield* DesktopUserData.clearStaleGpuCaches({
     userDataPath,
@@ -190,12 +206,10 @@ export const make = Effect.gen(function* () {
     Effect.try({
       try: () => {
         const create = () =>
-          createDesktopClerkBridge(
-            path.resolve(environment.stateDir, "clerk"),
-            environment.isDevelopment,
-            environment.appVersion,
-          );
-        // The bridge registers its renderer scheme with the OS itself.
+          createDesktopClerkBridge(path.resolve(environment.stateDir, "clerk"), desktopScheme);
+        // The bridge registers its renderer scheme with the OS itself. In a codeQomposer build that
+        // scheme also carries thread links; other builds must not claim it, or they would receive
+        // the installed app's sign-in callbacks.
         return skipOsProtocolRegistration
           ? ElectronApp.withoutDefaultProtocolClientRegistration(create)
           : create();
@@ -324,11 +338,7 @@ export const make = Effect.gen(function* () {
         return true;
       };
       const resumeProviderAuth = (value: string | undefined) => {
-        const protocol = ElectronProtocol.getDesktopScheme(
-          environment.isDevelopment,
-          environment.appVersion,
-        );
-        const destination = desktopProviderAuthReturnUrl(value, protocol + ":");
+        const destination = desktopProviderAuthReturnUrl(value, `${desktopScheme}:`);
         if (!destination) return false;
         void runPromise(webLinks.receive(destination.href));
         return true;
@@ -362,19 +372,16 @@ export const make = Effect.gen(function* () {
         openWebLink(url) ||
         openAppLink(url);
       for (const url of pendingOpenUrls.splice(0)) handleOpenUrl(url);
-      // Apps outside codeQomposer open threads through its own scheme; t3code:// stays with T3 Code.
       if (skipOsProtocolRegistration) {
         yield* Effect.logInfo(
           `OS protocol registration skipped by ${SKIP_OS_PROTOCOL_REGISTRATION}=1`,
         );
-      } else if (!environment.isDevelopment) {
-        yield* electronApp.setAsDefaultProtocolClient(LOCAL_APP_SCHEME);
       }
       handleOpenFile = (file) => {
         void runPromise(webLinks.receive(NodeURL.pathToFileURL(file).href));
       };
       for (const file of pendingOpenFiles.splice(0)) handleOpenFile(file);
-      const appSchemePrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://`;
+      const appSchemePrefix = `${desktopScheme}://`;
       let relaunchAfterQuit = false;
       handleSecondInstance = (argv, additionalData) => {
         // dev-electron.mjs tags its launches. One that lost the single-instance lock to a

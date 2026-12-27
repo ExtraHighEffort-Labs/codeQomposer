@@ -14,6 +14,7 @@ import { Command, Flag } from "effect/cli";
 import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 
 import {
+  CursorReplayRecordingError,
   recordCursorAgentSdkReplayTranscript,
   type CursorAgentSdkReplayTranscript,
 } from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
@@ -70,7 +71,7 @@ const RECORDINGS = {
     prompts: [PROPOSED_PLAN_PROMPT],
     output: "../testkit/fixtures/proposed_plan/cursor_transcript.ndjson",
     interactionMode: "plan",
-    runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
+    runtimePolicyOverride: WORKSPACE_NEVER_POLICY,
   },
   todo_list: {
     prompts: [TODO_LIST_PROMPT],
@@ -80,7 +81,7 @@ const RECORDINGS = {
   subagent: {
     prompts: [SUBAGENT_PROMPT],
     output: "../testkit/fixtures/subagent/cursor_transcript.ndjson",
-    runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
+    runtimePolicyOverride: WORKSPACE_NEVER_POLICY,
   },
   tool_call_read_only: {
     prompts: [TOOL_CALL_READ_ONLY_PROMPT],
@@ -143,7 +144,6 @@ const recordScenario = Effect.fn("recordScenario")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const apiKey = yield* Config.Redacted("CURSOR_API_KEY");
   const model = yield* Config.NonEmptyString("T3_CURSOR_REPLAY_MODEL").pipe(
     Config.withDefault(CURSOR_MODEL_SELECTION.model),
   );
@@ -151,6 +151,14 @@ const recordScenario = Effect.fn("recordScenario")(function* (
   const recording = RECORDINGS[scenario];
 
   const owned = Option.isNone(configuredCwd);
+  if (!owned && (scenario === "subagent" || scenario === "proposed_plan")) {
+    return yield* new CursorReplayRecordingError({
+      scenario,
+      reason:
+        "Native tasks require a writable sandbox. Unset T3_CURSOR_REPLAY_CWD to record in a temporary workspace.",
+    });
+  }
+  const apiKey = yield* Config.Redacted("CURSOR_API_KEY");
   const cwd = Option.isSome(configuredCwd)
     ? configuredCwd.value
     : yield* checkpointWorkspace(

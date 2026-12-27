@@ -53,6 +53,9 @@ const PAGE_ORIGIN = "http://t3-page.localhost";
 const PAGE_URL = `${PAGE_ORIGIN}/page.html`;
 const PAGE_NAME = "page.html";
 const MEASURE_CONCURRENCY = 3;
+const FRAMES_TIMEOUT = "45 seconds";
+/** Sharp on dense screens, and what the server browser saves site versions at. */
+const FRAME_SCALE = 2;
 
 const textEncoder = new TextEncoder();
 
@@ -189,6 +192,13 @@ const SETTLE_EXPRESSION =
 const MEASURE_EXPRESSION =
   "(() => { const root = document.documentElement; return root.scrollHeight > root.clientHeight ? root.scrollHeight : root.getBoundingClientRect().height; })()";
 
+const FRAME_FORMATS = [
+  { format: "png" },
+  { format: "jpeg", quality: 90 },
+  { format: "jpeg", quality: 75 },
+  { format: "jpeg", quality: 60 },
+] as const;
+
 const Ignored = Schema.Unknown;
 const Navigation = Schema.Struct({ errorText: Schema.optional(Schema.String) });
 const Measured = Schema.Struct({ result: Schema.Struct({ value: Schema.Finite }) });
@@ -199,6 +209,8 @@ const EXIT_SIGNAL = /signal: '(SIG[A-Z0-9]+)'/;
 interface PageEvents {
   readonly mainFrameId: string;
   body: Uint8Array | undefined;
+  /** The Content-Security-Policy the page is served with. */
+  readonly csp: string | undefined;
   loaded: Deferred.Deferred<void, BrowserFailure> | undefined;
   readonly consoleMessages: Array<ConsoleMessage>;
   omittedConsoleMessages: number;
@@ -294,10 +306,20 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     ).pipe(Effect.asVoid);
 
   // Queue shared body bytes between JSON halves to avoid copies across capture widths.
-  const fulfillPage = (sessionId: string, requestId: string, body: Uint8Array) =>
+  const fulfillPage = (
+    sessionId: string,
+    requestId: string,
+    body: Uint8Array,
+    csp: string | undefined,
+  ) =>
     Queue.offerAll(outgoing, [
       textEncoder.encode(
-        `{"id":${++nextId},"sessionId":${JSON.stringify(sessionId)},"method":"Fetch.fulfillRequest","params":{"requestId":${JSON.stringify(requestId)},"responseCode":200,"responseHeaders":[{"name":"Content-Type","value":"text/html; charset=utf-8"}],"body":"`,
+        `{"id":${++nextId},"sessionId":${JSON.stringify(sessionId)},"method":"Fetch.fulfillRequest","params":{"requestId":${JSON.stringify(requestId)},"responseCode":200,"responseHeaders":${JSON.stringify(
+          [
+            { name: "Content-Type", value: "text/html; charset=utf-8" },
+            ...(csp === undefined ? [] : [{ name: "Content-Security-Policy", value: csp }]),
+          ],
+        )},"body":"`,
       ),
       body,
       textEncoder.encode('"}}\0'),
@@ -332,7 +354,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       const body = page.body;
       const url = paused.request.url.split("#", 1)[0]!;
       if (url === PAGE_URL && body !== undefined) {
-        return yield* fulfillPage(sessionId, paused.requestId, body);
+        return yield* fulfillPage(sessionId, paused.requestId, body, page.csp);
       }
       // Subframes may show other sites covered by Local Network Access; the main frame stays on T3's page.
       const otherSiteFrame =
@@ -454,7 +476,11 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     Schema.Struct({ browserContextId: Schema.String }),
   );
 
-  const openPage = Effect.fnUntraced(function* (width: number, appearance: ThemeAppearance) {
+  const openPage = Effect.fnUntraced(function* (
+    width: number,
+    appearance: ThemeAppearance,
+    options: { readonly height?: number; readonly scale?: number; readonly csp?: string } = {},
+  ) {
     const { targetId } = yield* send(
       "Target.createTarget",
       { url: "about:blank", browserContextId },
@@ -469,6 +495,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       // A page target's id is its main frame's id.
       mainFrameId: targetId,
       body: undefined,
+      csp: options.csp,
       loaded: undefined,
       consoleMessages: [],
       omittedConsoleMessages: 0,
@@ -508,7 +535,12 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     );
     yield* send(
       "Emulation.setDeviceMetricsOverride",
-      { width, height: VIEWPORT_HEIGHT, deviceScaleFactor: 1, mobile: false },
+      {
+        width,
+        height: options.height ?? VIEWPORT_HEIGHT,
+        deviceScaleFactor: options.scale ?? 1,
+        mobile: false,
+      },
       Ignored,
       sessionId,
     );
@@ -554,6 +586,29 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         sessionId,
       ).pipe(Effect.map(({ data }) => data));
 
+    /** The viewport as it is scrolled. PNG keeps text sharp; JPEG steps in when it won't fit. */
+    const frame = Effect.fnUntraced(function* (maxLength: number) {
+      for (const image of FRAME_FORMATS) {
+        const { data } = yield* send(
+          "Page.captureScreenshot",
+          image,
+          Schema.Struct({ data: Schema.String }),
+          sessionId,
+        );
+        const src = `data:image/${image.format};base64,${data}`;
+        if (src.length <= maxLength) return src;
+      }
+      return yield* new HtmlRenderBrowserError({ reason: "the picture was too large" });
+    });
+
+    const evaluate = <A>(expression: string, result: Schema.Decoder<A>) =>
+      send(
+        "Runtime.evaluate",
+        { expression, returnByValue: true, awaitPromise: true },
+        Schema.Struct({ result: Schema.Struct({ value: result }) }),
+        sessionId,
+      ).pipe(Effect.map((evaluated) => evaluated.result.value));
+
     const consoleMessages = (): ReadonlyArray<ConsoleMessage> =>
       events.omittedConsoleMessages === 0
         ? [...events.consoleMessages]
@@ -570,7 +625,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       Effect.ignore,
     );
 
-    return { load, screenshot, consoleMessages, close };
+    return { load, screenshot, frame, evaluate, consoleMessages, close };
   });
 
   // Each capture opens one page per browser, so this note belongs to that page alone.
@@ -665,3 +720,79 @@ export const measureHtmlHeights = Effect.fn("headlessChrome.measureHtmlHeights")
     { concurrency: MEASURE_CONCURRENCY },
   );
 }, Effect.scoped);
+
+export interface HtmlFrameView {
+  readonly width: number;
+  readonly height: number;
+  readonly scroll: "top" | "footer" | { readonly x: number; readonly y: number };
+}
+
+const scrollExpression = (scroll: HtmlFrameView["scroll"]) => {
+  const [left, top] =
+    scroll === "top"
+      ? ["0", "0"]
+      : scroll === "footer"
+        ? ["0", "document.documentElement.scrollHeight"]
+        : [JSON.stringify(scroll.x), JSON.stringify(scroll.y)];
+  return `scrollTo({ left: ${left}, top: ${top}, behavior: "instant" }); ${SETTLE_EXPRESSION}.then(() => [scrollX, scrollY])`;
+};
+
+/**
+ * Viewport pictures of a page as its own response would show it, under `csp`. `hintsExpression`
+ * runs after each view has scrolled, so what it answers lines up with the picture.
+ */
+export const captureHtmlFrames = Effect.fn("headlessChrome.captureHtmlFrames")(
+  function* (input: {
+    readonly executable: string;
+    readonly noSandbox: boolean;
+    readonly html: string;
+    readonly csp: string;
+    readonly appearance: ThemeAppearance;
+    readonly views: ReadonlyArray<HtmlFrameView>;
+    readonly maxLength: number;
+    readonly hintsExpression?: string;
+  }) {
+    const path = yield* Path.Path;
+    const directory = yield* scratchDirectory;
+    const browser = yield* launchBrowser({
+      executable: input.executable,
+      noSandbox: input.noSandbox,
+      profileDirectory: path.join(directory, "profile"),
+    });
+    const body = pageBody(input.html);
+    return yield* Effect.forEach(
+      input.views,
+      Effect.fnUntraced(function* ({ width, height, scroll }) {
+        const page = yield* browser.openPage(width, input.appearance, {
+          height,
+          scale: FRAME_SCALE,
+          csp: input.csp,
+        });
+        return yield* Effect.gen(function* () {
+          yield* page.load(body, "");
+          const [scrollX, scrollY] = yield* page.evaluate(
+            scrollExpression(scroll),
+            Schema.Tuple([Schema.Finite, Schema.Finite]),
+          );
+          const src = yield* page.frame(input.maxLength);
+          const hints =
+            input.hintsExpression === undefined
+              ? undefined
+              : yield* page.evaluate(input.hintsExpression, Schema.Unknown);
+          return { frame: { src, width, height, scrollX, scrollY }, hints };
+        }).pipe(Effect.ensuring(page.close));
+      }),
+      { concurrency: MEASURE_CONCURRENCY },
+    );
+  },
+  Effect.scoped,
+  Effect.timeoutOrElse({
+    duration: FRAMES_TIMEOUT,
+    orElse: () =>
+      Effect.fail(
+        new HtmlRenderBrowserError({
+          reason: `the page was not drawn within ${FRAMES_TIMEOUT}`,
+        }),
+      ),
+  }),
+);

@@ -1,4 +1,5 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { isCodeQomposerServer } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
   KeybindingCommand,
@@ -157,6 +158,9 @@ export function planProjectShortcutSave(
       environmentId,
       label: environment.label,
       serverVersion: environment.serverConfig.environment?.serverVersion,
+      ...(isCodeQomposerServer(environment.serverConfig.environment)
+        ? { serverBranded: true as const }
+        : {}),
       previous: settings,
       patch: {
         projectSettingsOverrides: {

@@ -25,6 +25,7 @@ import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
   omitToolOutputImageData,
+  toolOutputIndicatesDenial,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 
@@ -492,6 +493,9 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       return {
         ...projected,
         ...(failed ? { outputIndicatesFailure: true } : {}),
+        ...((failed || item.status === "failed") && toolOutputIndicatesDenial(output)
+          ? { outputIndicatesDenial: true as const }
+          : {}),
         ...(output?.trim() ? { outputOmitted: true } : {}),
       };
     }
@@ -515,6 +519,9 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
         ...projected,
         input: summarizeDynamicValue(item.input),
         ...(output === undefined ? {} : { output }),
+        ...(item.status === "failed" && toolOutputIndicatesDenial(rawOutput)
+          ? { outputIndicatesDenial: true as const }
+          : {}),
         ...(hasDynamicValue(rawOutput) || item.outputExpired ? { outputOmitted: true } : {}),
       };
     }

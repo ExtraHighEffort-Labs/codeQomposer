@@ -1,3 +1,13 @@
+/** Focuses an option row, or the chosen segment of a row that lists its choices. */
+export function focusEffortRow(row: HTMLElement) {
+  const control = row.matches('button, [role="switch"]')
+    ? row
+    : (row.querySelector<HTMLElement>('[aria-pressed="true"]') ??
+      row.querySelector<HTMLElement>("button"));
+  control?.focus({ preventScroll: true });
+  row.scrollIntoView({ block: "nearest" });
+}
+
 interface Span {
   readonly left: number;
   readonly right: number;

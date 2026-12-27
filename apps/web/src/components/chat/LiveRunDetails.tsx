@@ -8,6 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
+import { observedStopRunId } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   AuthOrchestrationOperateScope,
   isOrchestrationV2WorkActive,
@@ -99,7 +100,7 @@ function useAgentRow(agent: LiveAgent, lead: EnvironmentThreadShell) {
   const connected = useConnectedEnvironmentIds();
   const online = connected.includes(target?.environmentId ?? lead.environmentId);
   const shell = agent.child ? child : lead;
-  return { target, ...liveAgentRow(agent, lead, shell, online) };
+  return { target, childShell: child, ...liveAgentRow(agent, lead, shell, online) };
 }
 
 function AgentIdentity({
@@ -443,9 +444,11 @@ function RunPlan({ steps, completed }: { steps: Activity["steps"]; completed: nu
 
 function StopAgent({
   child,
+  childShell,
   environmentId,
 }: {
   child: OrchestrationV2Subagent;
+  childShell: EnvironmentThreadShell | null;
   environmentId: EnvironmentId;
 }) {
   const gt = useGT();
@@ -460,7 +463,11 @@ function StopAgent({
     setBusy(true);
     const result = await interrupt({
       environmentId,
-      input: { threadId: child.threadId, subagentId: child.id },
+      input: {
+        threadId: child.threadId,
+        subagentId: child.id,
+        ...(childShell && { expectedLatestRunId: observedStopRunId(childShell.source) }),
+      },
     });
     setBusy(false);
     if (result._tag === "Failure") {
@@ -503,7 +510,7 @@ function AgentDetail({
   back: () => void;
 }) {
   const gt = useGT();
-  const { status, target } = useAgentRow(agent, lead);
+  const { status, target, childShell } = useAgentRow(agent, lead);
   const canOperate = useEnvironmentScope(
     target?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -620,7 +627,9 @@ function AgentDetail({
           status === "preparing" ||
           status === "answer" ||
           status === "approval") &&
-        canStopLiveAgent(child) && <StopAgent child={child} environmentId={environmentId} />}
+        canStopLiveAgent(child) && (
+          <StopAgent child={child} childShell={childShell} environmentId={environmentId} />
+        )}
       <button type="button" className="lv-agent-action" data-back="" onClick={back}>
         <ArrowLeft size={15} aria-hidden />
         {gt`All agents`}

@@ -14,7 +14,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { autoResumeSource, limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 /** While the quota guard holds a resume, the provider's usage is read again this often. */
@@ -72,30 +72,50 @@ const makeSweep = Effect.gen(function* () {
       affectsLimitRecovery(event) ? due.invalidate : Effect.void,
     ),
   );
-  yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
+  // Keep a disable event even if the switch is turned back on before the next tick.
+  let cancellationPending = false;
+  yield* forkParked(
+    Stream.runForEach(settings.streamChanges, (change) => {
+      if (!change.autoResumeLimitedThreads) cancellationPending = true;
+      return due.invalidate;
+    }),
+  );
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
+    const cancelScheduled = cancellationPending || !preferences.autoResumeLimitedThreads;
+    cancellationPending = false;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
+      includePendingResumes: cancelScheduled,
     });
     let acted = false;
     let held = false;
     for (const thread of candidates) {
+      const recovery = thread.limitRecovery;
+      const automatic =
+        recovery?.autoResume &&
+        recovery.runId === thread.latestRunId &&
+        recovery.resetAt === thread.usageLimitResetAt &&
+        autoResumeSource(recovery) === "settings";
       const candidate = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,
         nowMs,
         preferences.snoozeLimitedThreads,
       );
-      if (candidate === null) continue;
+      if (candidate === null && !(cancelScheduled && automatic)) continue;
       const guard = preferences.autoResumeQuotaPercent ?? null;
-      if (candidate.type === "message.dispatch" && guard !== null) {
+      if (
+        !(cancelScheduled && automatic) &&
+        candidate?.type === "message.dispatch" &&
+        guard !== null
+      ) {
         const hold = yield* quotaHold(thread.providerInstanceId, guard);
         if (hold !== null) {
           held = true;
@@ -111,7 +131,22 @@ const makeSweep = Effect.gen(function* () {
       // A quota refresh or an earlier candidate can outlive the sweep's settings and clock.
       const current = yield* settings.getSettings;
       if (
-        candidate.type === "message.dispatch" &&
+        automatic &&
+        (cancelScheduled || cancellationPending || !current.autoResumeLimitedThreads)
+      ) {
+        acted = true;
+        yield* orchestrator.cancelAutomaticResume(thread.id, recovery).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.limit-recovery.cancel-failed", {
+              threadId: thread.id,
+              cause,
+            }),
+          ),
+        );
+        continue;
+      }
+      if (
+        candidate?.type === "message.dispatch" &&
         (current.autoResumeQuotaPercent ?? null) !== guard
       ) {
         yield* due.invalidate;

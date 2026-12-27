@@ -360,6 +360,7 @@ function Surface({
 export default function WorkflowDefinitionEditor({
   environmentId,
   grouped,
+  hasProjectRelease,
   file,
   away,
   onOpen,
@@ -367,6 +368,7 @@ export default function WorkflowDefinitionEditor({
 }: {
   readonly environmentId: EnvironmentId;
   readonly grouped: boolean;
+  readonly hasProjectRelease?: boolean;
   readonly file: string | null;
   /** The environment's name while it is not connected. */
   readonly away: string | null;
@@ -511,6 +513,22 @@ export default function WorkflowDefinitionEditor({
         )}
       >
         <div className={grouped ? "space-y-3" : "mx-auto w-full max-w-3xl space-y-3 p-4 sm:p-6"}>
+          {hasProjectRelease && (
+            <section className="rounded-xl border bg-card p-4">
+              <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
+                <T>Project release</T>
+                <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                  <T>Built in</T>
+                </span>
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                <T>Choose New run to prepare a release and review its stages in the project.</T>
+              </p>
+            </section>
+          )}
+          <h2 className="pt-2 text-base font-semibold">
+            <T>Workflow files</T>
+          </h2>
           <div className="flex items-start gap-3">
             {grouped ? (
               <code className="min-w-0 flex-1 self-center break-all text-xs text-muted-foreground">
@@ -561,8 +579,7 @@ export default function WorkflowDefinitionEditor({
           {files.length === 0 ? (
             <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
               <T>
-                No workflows yet. Make the first file here, or ask an agent to write one in that
-                folder.
+                No workflow files yet. Create one here, or ask an agent to write one in this folder.
               </T>
             </p>
           ) : (

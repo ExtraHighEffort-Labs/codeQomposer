@@ -667,7 +667,7 @@ function recordingRuntimePolicy(input: {
   };
 }
 
-class CursorReplayRecordingError extends Schema.TaggedError<CursorReplayRecordingError>()(
+export class CursorReplayRecordingError extends Schema.TaggedError<CursorReplayRecordingError>()(
   "CursorReplayRecordingError",
   {
     scenario: Schema.String,

@@ -2409,6 +2409,13 @@ code {
   display: inline-block;
 }
 
+/* Review bots nest badges in <sub> tags. Each one lowers the already middle-aligned image. */
+[data-image-gallery] > .chat-markdown sub:has(img[data-markdown-copy]) {
+  position: static;
+  font-size: inherit;
+  line-height: inherit;
+}
+
 .chat-markdown a {
   text-decoration: none;
 }

@@ -76,9 +76,9 @@ export function resolveProviderCompatibility(
   driver: ProviderDriverKind,
   version: string | null,
   t3CodeVersion = packageJson.version,
+  branded?: boolean,
 ): ServerProviderCompatibilityAdvisory | undefined {
-  // The manifest's ranges are upstream T3 Code versions; codeQomposer numbers restarted at 0.0.x.
-  const comparable = upstreamComparableVersion(t3CodeVersion);
+  const comparable = upstreamComparableVersion(t3CodeVersion, branded);
   const policy = policies?.find(
     (entry) => entry.driver === driver && satisfiesSemverRange(comparable, entry.t3CodeRange),
   );

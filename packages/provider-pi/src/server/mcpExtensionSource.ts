@@ -1,8 +1,12 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Unbundled Node loads the extension as text in dev and tests.
 import * as NodeFS from "node:fs";
 import {
+  DIRECT_KNOWLEDGE_TOOLS,
+  TICKET_CHILD_TOOLS,
+  TICKET_TOOLS,
+} from "@t3tools/provider-core/server/mcpSession";
+import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import {
@@ -15,6 +19,7 @@ import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
 export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
+export const T3_MCP_DESIGN_TOOLS_ENV = "T3_MCP_DESIGN_TOOLS";
 
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
@@ -102,7 +107,17 @@ export default function t3Compaction(pi: Pi.ExtensionAPI) {
 }
 `;
 
+/** With and without a native `subagent` tool. */
+const orchestrationInstructions = (designRouting: boolean) =>
+  [
+    t3CodeOrchestrationSections(true, { designRouting }).join("\n\n"),
+    t3CodeOrchestrationSections(false, { designRouting }).join("\n\n"),
+  ] as const;
+
 export const piMcpConfig = {
+  DIRECT_KNOWLEDGE_TOOLS,
+  TICKET_TOOLS,
+  TICKET_CHILD_TOOLS,
   URL_ENV: T3_MCP_URL_ENV,
   TOKEN_ENV: T3_MCP_BEARER_ENV,
   RUNTIME_MODE_ENV: T3_PI_RUNTIME_MODE_ENV,
@@ -110,8 +125,9 @@ export const piMcpConfig = {
   RUNTIME_INFO: `<runtime_info>${buildRuntimeIdentity({ harness: "Pi" })}</runtime_info>`,
   BROWSER_TOOLS_ENV: T3_MCP_BROWSER_TOOLS_ENV,
   BROWSER_INSTRUCTIONS: T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
-  ORCHESTRATION_INSTRUCTIONS: T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-  DELEGATE_ONLY_INSTRUCTIONS: t3CodeOrchestrationSections(false).join("\n\n"),
+  DESIGN_TOOLS_ENV: T3_MCP_DESIGN_TOOLS_ENV,
+  ORCHESTRATION_INSTRUCTIONS: orchestrationInstructions(false),
+  DESIGN_ORCHESTRATION_INSTRUCTIONS: orchestrationInstructions(true),
   PULL_REQUEST_LINKING_INSTRUCTIONS,
   SERVICE_TIER_COMMAND: PI_T3_SERVICE_TIER_COMMAND,
   PREPARED_COMPACTION_COMMAND: PI_T3_PREPARED_COMPACTION_COMMAND,

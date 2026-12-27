@@ -17,6 +17,22 @@ Use the **Applies to** line at the top of Settings pages (web/desktop) or the he
 
 Open **Settings → Agents** to save the permissions and reply behavior you choose as a profile on this device. Review the values and scope before applying it. A profile holds no credentials, and later changes to it don't follow. Project overrides stay in place until you reset them.
 
+## Review project setup
+
+Open **Project overview → Agent Setup**, or choose **Agent Setup** in a conversation’s **Thread details**. For grouped projects, check the selected folder and machine. **Global** and **This project** open the corresponding settings. Detected provider files are read-only in this view.
+
+**Context Insights** estimates the cost of instructions, tool schemas, skill descriptions and the Knowledge map before you send a message. Providers can defer tools or load different instructions. Unknown schema costs are excluded. Actual token use varies by provider.
+
+## Investigate a failure
+
+Open **Project overview → Production** for GitHub Actions and deployments on the project’s `origin` repository. Choose **Investigate failure** to start a separate draft with available log excerpts and commits since the last successful deployment. Review the evidence and remove sensitive text before sending. Missing logs or a missing comparison are reported in the draft.
+
+Choose **Prepare fix** to start an editable worktree draft for a failure or approved alert with a matching GitHub commit. Check its base before sending. The agent is asked to reproduce the problem, make a local fix and run focused tests. Review the diff and use **Approve & PR** on the fix branch when ready. You can also return to the review through **Changes**. No rollback or deployment is triggered by the alert.
+
+For alerts from other services, enable [Workflows](./workflows.md). Open **Production → Connect a webhook**, create the workflow and copy the secret path into the monitor's HTTPS destination. Keep that path private. Send a JSON POST such as `{"sha":"a12bcde","environment":"staging","branch":"main","alertId":"evt-32"}`. Reuse the same `Webhook-Id` on retries. Keep credentials and raw logs out of the request.
+
+Review the alert in **Needs you**. After approval, use **Investigate alert** in Production. You can select a configured monitoring MCP server to request a read-only lookup. Even without GitHub, you can prepare a draft from an approved alert. Approval alone never sends the draft, rolls back or deploys code.
+
 ## Project tools and handoffs
 
 - **Library** holds saved websites, images, documents and notes. **Open chat** returns to the source, and the **Context** menu opens activity and handoffs for that conversation. Restoring an earlier version adds a local reference and leaves your project files unchanged.

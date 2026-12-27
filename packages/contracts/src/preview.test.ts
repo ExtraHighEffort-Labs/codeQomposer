@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   PREVIEW_VERSION_FRAME_MAX_LENGTH,
+  PreviewVersion,
   PreviewVersionReadInput,
   PreviewVersionSaveInput,
 } from "./preview.ts";
@@ -102,4 +103,36 @@ it("reads a preview version only by its UUID", () => {
     true,
   );
   expect(Exit.isFailure(decodeRead({ threadId, id: "../frames/secret" }))).toBe(true);
+});
+
+const decodeVersion = Schema.decodeUnknownSync(PreviewVersion);
+const encodeVersion = Schema.encodeSync(PreviewVersion);
+
+it("reads saved versions with and without a design source", () => {
+  const saved = {
+    threadId: "thread-1",
+    runId: "run-1",
+    tabId: "preview-1",
+    runtime: "server",
+    profileId: null,
+    root: "",
+    route: "/index.html",
+    port: null,
+    id: "2b0f6c62-3c5e-4f7e-9a0e-6f1d2c3b4a59",
+    siteKey: "site",
+    version: 1,
+    branch: null,
+    checkpoint: null,
+    width: 1280,
+    height: 800,
+    scrollX: 0,
+    scrollY: 0,
+    createdAt: "2026-12-25T00:00:00.000Z",
+  };
+  expect(decodeVersion(saved)).toEqual(saved);
+  const design = {
+    ...saved,
+    source: { kind: "design", snapshotId: "7d6a2f0e-8f0b-4d55-9d4e-0b8f3c2a1e10", number: 2 },
+  };
+  expect(encodeVersion(decodeVersion(design))).toEqual(design);
 });

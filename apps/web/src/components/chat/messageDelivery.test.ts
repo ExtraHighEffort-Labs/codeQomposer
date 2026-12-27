@@ -69,9 +69,11 @@ const snapshotOf = (
   prompt: string,
   files = [artwork],
   previewAnnotations: PreviewAnnotationPayload[] = [],
+  tickets?: Parameters<typeof snapshotComposerSend>[0]["tickets"],
 ) =>
   snapshotComposerSend({
     prompt,
+    tickets,
     images: [],
     files,
     terminalContexts: [],
@@ -459,9 +461,45 @@ describe("a message back in the composer", () => {
     returnToDraft(hold());
 
     expect(originalTurn(threadRef, snapshotOf(text))).toEqual(turn);
+    const tickets = {
+      environmentId,
+      projectId: ProjectId.make("project-shop"),
+      autoDispatch: true,
+    };
+    expect(originalTurn(threadRef, snapshotOf(text, [artwork], [], tickets))).toBeNull();
     expect(originalTurn(threadRef, snapshotOf(`${text} In blue.`))).toBeNull();
     forgetDraftCopies(threadRef);
     expect(originalTurn(threadRef, snapshotOf(text))).toBeNull();
+  });
+
+  it("keeps a paused first send distinct from auto-dispatch, commands and ordinary retries", () => {
+    const tickets = {
+      environmentId,
+      projectId: ProjectId.make("project-shop"),
+      autoDispatch: false,
+    };
+    const snapshot = snapshotOf(text, [], [], tickets);
+    expect(snapshot.tickets).toEqual(tickets);
+    expect(snapshotOf(" /compact", [], [], tickets).tickets).toBeUndefined();
+    const store = useComposerDraftStore.getState();
+    store.setTickets(threadRef, tickets);
+    const paused = {
+      ...turn,
+      input: {
+        ...turn.input,
+        message: {
+          ...turn.input.message,
+          context: { version: 1 as const, records: [], tickets: { autoDispatch: false } },
+        },
+      },
+    };
+    returnToDraft(hold({ snapshot, openSend: { turn: paused, onArrived: () => {} } }));
+    expect(composer()?.tickets).toEqual(tickets);
+    expect(originalTurn(threadRef, snapshot)).toEqual(paused);
+    expect(originalTurn(threadRef, snapshotOf(text, []))).toBeNull();
+    expect(
+      originalTurn(threadRef, snapshotOf(text, [], [], { ...tickets, autoDispatch: true })),
+    ).toBeNull();
   });
 
   it("does not repeat the original request after a note in its review changes", () => {

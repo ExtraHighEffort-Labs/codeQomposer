@@ -1,4 +1,4 @@
-import { isMyHarnessVersion, myHarnessPreview } from "@t3tools/shared/releaseResource";
+import { codeQomposer, isCodeQomposerBuild } from "@t3tools/shared/releaseResource";
 import type {
   DesktopAppBranding,
   DesktopAppStageLabel,
@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import { type ProfileRefusal, resolveBrandedProfile } from "./brandedProfile.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
@@ -30,6 +31,10 @@ export interface MakeDesktopEnvironmentInput {
   readonly isPackaged: boolean;
   readonly resourcesPath: string;
   readonly runningUnderArm64Translation: boolean;
+  /** Defaults to the brand compiled into this build; a version never implies it. */
+  readonly isCodeQomposerBuild?: boolean;
+  /** Read by codeQomposer builds for `--home-dir` and `--user-data-dir`. */
+  readonly argv?: ReadonlyArray<string>;
 }
 
 export class DesktopEnvironment extends Context.Service<
@@ -41,12 +46,16 @@ export class DesktopEnvironment extends Context.Service<
     readonly processArch: string;
     readonly isPackaged: boolean;
     readonly isDevelopment: boolean;
+    readonly isCodeQomposerBuild: boolean;
     readonly appVersion: string;
     readonly appPath: string;
     readonly resourcesPath: string;
     readonly homeDirectory: string;
     readonly appDataDirectory: string;
     readonly userDataDirectoryOverride: string | undefined;
+    readonly hasProfileOverride: boolean;
+    /** Set when an override must not be opened; `resolveUserDataPath` then fails. */
+    readonly profileRefusal: ProfileRefusal | undefined;
     readonly baseDir: string;
     readonly configuredT3Home: Option.Option<string>;
     readonly stateDir: string;
@@ -90,7 +99,7 @@ export class DesktopEnvironment extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
-const APP_BASE_NAME = myHarnessPreview.displayName;
+const APP_BASE_NAME = codeQomposer.displayName;
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
@@ -106,13 +115,14 @@ function resolveDesktopAppStageLabel(input: {
 export function resolveDesktopAppBranding(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
+  readonly isCodeQomposerBuild?: boolean;
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
-  if (isMyHarnessVersion(input.appVersion))
+  if (input.isCodeQomposerBuild ?? isCodeQomposerBuild)
     return {
-      baseName: myHarnessPreview.displayName,
+      baseName: APP_BASE_NAME,
       stageLabel: "Preview",
-      displayName: myHarnessPreview.displayName,
+      displayName: APP_BASE_NAME,
     };
   return {
     baseName: APP_BASE_NAME,
@@ -157,8 +167,8 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const path = yield* Path.Path;
   const config = yield* DesktopConfig.DesktopConfig;
   const homeDirectory = input.homeDirectory;
-  const preview = isMyHarnessVersion(input.appVersion);
-  const devServerUrl = preview ? Option.none<URL>() : config.devServerUrl;
+  const branded = input.isCodeQomposerBuild ?? isCodeQomposerBuild;
+  const devServerUrl = branded ? Option.none<URL>() : config.devServerUrl;
   const isDevelopment = Option.isSome(devServerUrl);
   const appDataDirectory =
     input.platform === "win32"
@@ -168,13 +178,29 @@ const make = Effect.fn("desktop.environment.make")(function* (
       : input.platform === "darwin"
         ? path.join(homeDirectory, "Library", "Application Support")
         : Option.getOrElse(config.xdgConfigHome, () => path.join(homeDirectory, ".config"));
-  const baseDir = preview
-    ? path.join(homeDirectory, myHarnessPreview.home)
-    : resolveDesktopBaseDir({
+  const profile = branded
+    ? resolveBrandedProfile({
+        path,
+        platform: input.platform,
         homeDirectory,
-        joinPath: path.join,
+        appDataDirectory,
+        argv: input.argv ?? [],
         t3Home: config.t3Home,
-      });
+        userDataDirectory: config.userDataDirectoryOverride,
+      })
+    : {
+        baseDir: resolveDesktopBaseDir({
+          homeDirectory,
+          joinPath: path.join,
+          t3Home: config.t3Home,
+        }),
+        userDataDirectoryOverride: isDevelopment
+          ? Option.getOrUndefined(config.userDataDirectoryOverride)
+          : undefined,
+        hasProfileOverride: false,
+        profileRefusal: undefined,
+      };
+  const { baseDir } = profile;
   const rootDir = path.resolve(input.dirname, "../../..");
   const appRoot = input.isPackaged ? input.appPath : rootDir;
   const serverRoot =
@@ -184,6 +210,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const branding = resolveDesktopAppBranding({
     isDevelopment,
     appVersion: input.appVersion,
+    isCodeQomposerBuild: branded,
   });
   const displayName = branding.displayName;
   const stateDir = resolveDesktopStateDir({
@@ -205,14 +232,15 @@ const make = Effect.fn("desktop.environment.make")(function* (
     processArch: input.processArch,
     isPackaged: input.isPackaged,
     isDevelopment,
+    isCodeQomposerBuild: branded,
     appVersion: input.appVersion,
     appPath: input.appPath,
     resourcesPath,
     homeDirectory,
     appDataDirectory,
-    userDataDirectoryOverride: isDevelopment
-      ? Option.getOrUndefined(config.userDataDirectoryOverride)
-      : undefined,
+    userDataDirectoryOverride: profile.userDataDirectoryOverride,
+    hasProfileOverride: profile.hasProfileOverride,
+    profileRefusal: profile.profileRefusal,
     baseDir,
     configuredT3Home: config.t3Home,
     stateDir,
@@ -236,7 +264,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
       : path.join(input.appPath, "dev-app-update.yml"),
     devServerUrl,
     devRemoteT3ServerEntryPath: config.devRemoteT3ServerEntryPath,
-    configuredBackendPort: preview ? Option.none() : config.configuredBackendPort,
+    configuredBackendPort: branded ? Option.none() : config.configuredBackendPort,
     commitHashOverride: config.commitHashOverride,
     otlpTracesUrl: config.otlpTracesUrl,
     otlpMetricsUrl: config.otlpMetricsUrl,
@@ -246,8 +274,8 @@ const make = Effect.fn("desktop.environment.make")(function* (
     otlpProtocol: config.otlpProtocol,
     branding,
     displayName,
-    appUserModelId: preview
-      ? myHarnessPreview.appId
+    appUserModelId: branded
+      ? codeQomposer.appId
       : Option.getOrElse(config.appUserModelIdOverride, () =>
           isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code",
         ),

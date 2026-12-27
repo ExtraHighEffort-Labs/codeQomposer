@@ -1,9 +1,12 @@
 import type { PreviewAnnotationPayload } from "@t3tools/contracts";
 
-const NOTE_PLACE = String.raw`\(\d+, \d+ px\)(?: <[a-z0-9-]+> \[?\d+,\d+ \d+×\d+ px\]?)?`;
-// Notes pinned while comparing versions give their place as percentages.
-const NOTE_PLACES = new RegExp(`^(#\\d+) (?:${NOTE_PLACE}|\\(\\d+%, \\d+%\\)) `, "gim");
-const LEADING_PLACE = new RegExp(`^${NOTE_PLACE} `, "i");
+const NOTE_PLACE = String.raw`\(\d+, \d+ px\)(?: area \[\d+,\d+ \d+×\d+ px\])?(?: <[a-z0-9-]+> \[?\d+,\d+ \d+×\d+ px\]?)?`;
+const FRAME_PLACE = String.raw`\((?:100|\d{1,2})%, (?:100|\d{1,2})%\)`;
+const NOTE_PLACES = new RegExp(`^(#\\d+) (?:${NOTE_PLACE}|${FRAME_PLACE}) `, "gim");
+const LEADING_PLACE = new RegExp(`^(?:${NOTE_PLACE}|${FRAME_PLACE}) `, "i");
+const FRAME_HEAD = new RegExp(`^#1 ${FRAME_PLACE} `);
+
+export const hasFramePins = (comment: string) => FRAME_HEAD.test(comment);
 
 /** The numbered notes as a person reads them; the positions are for the agent. */
 export const withoutNotePlaces = (comment: string) => comment.replace(NOTE_PLACES, "$1 ");
@@ -16,11 +19,14 @@ export interface PreviewAnnotationNote {
   readonly text: string;
 }
 
-/** One note per pin, or null when the comment was not written as one numbered line per pin. */
-export function previewAnnotationNotes({
-  comment,
-  regions,
-}: Pick<PreviewAnnotationPayload, "comment" | "regions">): readonly PreviewAnnotationNote[] | null {
+function noteStarts(comment: string, regions: PreviewAnnotationPayload["regions"]) {
+  if (hasFramePins(comment)) {
+    // Percentages and pixel targets were rounded independently. Only the pin order is exact.
+    const heads = [...comment.matchAll(new RegExp(`^#(\\d+) ${FRAME_PLACE} `, "gm"))];
+    if (heads.length !== regions.length || heads.some((head, i) => head[1] !== String(i + 1)))
+      return null;
+    return heads.map((head) => head.index);
+  }
   const starts: number[] = [];
   for (const [index, { rect }] of regions.entries()) {
     const head = `#${index + 1} (${rect.x}, ${rect.y} px)`;
@@ -34,6 +40,16 @@ export function previewAnnotationNotes({
     if (found < 0) return null;
     starts.push(found);
   }
+  return starts;
+}
+
+/** One note per pin, or null when the comment was not written as one numbered line per pin. */
+export function previewAnnotationNotes({
+  comment,
+  regions,
+}: Pick<PreviewAnnotationPayload, "comment" | "regions">): readonly PreviewAnnotationNote[] | null {
+  const starts = noteStarts(comment, regions);
+  if (!starts) return null;
   const notes = regions.flatMap((region, index) => {
     const number = index + 1;
     const line = comment.slice(starts[index]! + `#${number} `.length, starts[number]).trimEnd();

@@ -61,6 +61,7 @@ const PI_PRESENTATION = {
   showInteractionModeToggle: false,
   supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
   reportsContextWindow: true,
+  design: { available: true, protection: "enforced" },
 } as const;
 
 const VERSION_PROBE_TIMEOUT_MS = 10_000;

@@ -5,6 +5,8 @@ import {
   type AuthSessionState,
   sessionGrantsScope,
 } from "@t3tools/contracts";
+import { serverMatchesBuild } from "@t3tools/client-runtime/environment";
+import { displayedVersion } from "@t3tools/shared/releaseResource";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import type { AsyncResult } from "effect/reactivity";
 import { environmentSession } from "~/state/session";
@@ -38,6 +40,8 @@ import { useServerConfigs } from "~/state/entities";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { environmentPresentations } from "~/state/presentation";
 import { ManagedControl } from "./ManagedPolicy";
+import { readRestartedChats } from "./sidebar/restartedChats";
+import { restartedChatsWarning } from "./sidebar/updateEverything.logic";
 import { manualServerUpdateCommand } from "~/versionSkew";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
 import { Button } from "./ui/button";
@@ -65,6 +69,31 @@ function readUpdatesDenial(environmentId: EnvironmentId, m: M): string | undefin
       ?.managedPolicy,
     m,
   );
+}
+
+/** A remote desktop app's update stops the chats working there, so the question counts them. */
+function confirmDesktopRestart(
+  question: string,
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  m: M,
+): Promise<boolean> | undefined {
+  const configs = appAtomRegistry.get(environmentPresentations.serverConfigsAtom);
+  const warning = restartedChatsWarning(
+    readRestartedChats(
+      environmentIds.map((environmentId) => ({
+        environmentId,
+        continuesThreads:
+          configs.get(environmentId)?.settings.continueThreadsAfterServerUpdate === true,
+      })),
+    ),
+    m,
+  );
+  return warning === null
+    ? requestConfirmDialog(question, { initialFocus: "confirm" })
+    : requestConfirmDialog(`${question}\n\n${warning}`, {
+        cancelLabel: m(msg("Wait")),
+        confirmLabel: m(msg("Update now")),
+      });
 }
 
 /** Hosts refuse a Stable/Nightly crossing outside a track switch, which checks the database first. */
@@ -175,8 +204,12 @@ export function useServerUpdate() {
         title: m(msg`${{ serverLabel }} updated`),
         description:
           selfUpdate === "desktop-managed"
-            ? m(msg`Desktop app relaunched on ${{ version: result.value.targetVersion }}.`)
-            : m(msg`Reconnected on codeQomposer ${{ version: result.value.targetVersion }}.`),
+            ? m(
+                msg`Desktop app relaunched on ${{ version: displayedVersion(result.value.targetVersion) }}.`,
+              )
+            : m(
+                msg`Reconnected on codeQomposer ${{ version: displayedVersion(result.value.targetVersion) }}.`,
+              ),
       });
     }
     return { status: "updated" };
@@ -198,14 +231,16 @@ export function ServerUpdatesAction({
   const serverConfigs = useServerConfigs();
   const pending = useRef(false);
   const [isPending, setIsPending] = useState(false);
-  const eligible = targets.filter(
-    (target) =>
+  const eligible = targets.filter((target) => {
+    const config = serverConfigs.get(target.environmentId);
+    return (
       target.selfUpdate !== null &&
       (target.selfUpdate !== "desktop-managed" || target.desktopAppUpdate) &&
-      managedUpdatesDenial(serverConfigs.get(target.environmentId)?.managedPolicy, messages) ===
-        undefined &&
-      !refusedCrossing(target, serverConfigs.get(target.environmentId)?.environment.serverVersion),
-  );
+      managedUpdatesDenial(config?.managedPolicy, messages) === undefined &&
+      (config === undefined || serverMatchesBuild(config.environment)) &&
+      !refusedCrossing(target, config?.environment.serverVersion)
+    );
+  });
   const handleUpdate = async () => {
     if (pending.current) return;
     pending.current = true;
@@ -217,9 +252,10 @@ export function ServerUpdatesAction({
       const desktopTargets = available.filter((target) => target.selfUpdate === "desktop-managed");
       if (desktopTargets.length > 0) {
         const confirmed =
-          (await requestConfirmDialog(
+          (await confirmDesktopRestart(
             gt`Update the codeQomposer desktop apps on ${{ servers: desktopTargets.map((target) => target.serverLabel).join(", ") }}? They will close and relaunch on those machines.`,
-            { initialFocus: "confirm" },
+            desktopTargets.map((target) => target.environmentId),
+            messages,
           )) ?? true;
         if (!confirmed) return;
       }
@@ -293,7 +329,8 @@ export function ServerUpdateAction({
   const gt = useGT();
   const messages = useMessages();
   const isDesktopAppUpdate = selfUpdate === "desktop-managed";
-  const serverVersion = useServerConfigs().get(environmentId)?.environment.serverVersion;
+  const environment = useServerConfigs().get(environmentId)?.environment;
+  const serverVersion = environment?.serverVersion;
   const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
   const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
@@ -339,9 +376,10 @@ export function ServerUpdateAction({
     }
     if (isDesktopAppUpdate) {
       const confirmed =
-        (await requestConfirmDialog(
+        (await confirmDesktopRestart(
           gt`Update the codeQomposer desktop app that runs the ${{ serverLabel }}? It will close and relaunch on that machine.`,
-          { initialFocus: "confirm" },
+          [environmentId],
+          messages,
         )) ?? true;
       if (!confirmed) {
         return;
@@ -366,6 +404,15 @@ export function ServerUpdateAction({
       </ManagedControl>
     ) : (
       <span className="text-muted-foreground text-xs">{updatesDenial}</span>
+    );
+  }
+
+  // This build's version number means nothing to another product's updater.
+  if (environment !== undefined && !serverMatchesBuild(environment)) {
+    return (
+      <span className="text-muted-foreground text-xs">
+        <T>Install the matching codeQomposer build on that machine to update this server.</T>
+      </span>
     );
   }
 
@@ -477,7 +524,7 @@ export function OutdatedServerUpdateAction({
       ...(switchedOn
         ? {
             description: m(
-              msg`Reconnected on codeQomposer ${{ version: result.value.targetVersion }}.`,
+              msg`Reconnected on codeQomposer ${{ version: displayedVersion(result.value.targetVersion) }}.`,
             ),
           }
         : {}),

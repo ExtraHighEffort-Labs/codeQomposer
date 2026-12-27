@@ -7,6 +7,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "./chatAttachment.ts";
+import { DesignRevision, DesignSnapshotId } from "./design.ts";
 import { ProjectFaviconPath } from "./project.ts";
 import { ToolActivityNativeAppReference } from "./providerRuntime.ts";
 import { EnvironmentThemeId } from "./server.ts";
@@ -52,6 +53,13 @@ export const AssetResource = Schema.Union([
     disposition: Schema.optionalKey(Schema.Literals(["inline", "attachment"])),
     renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
     mcpAppDocumentId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
+  }),
+  Schema.TaggedStruct("design-document", {
+    threadId: ThreadId,
+    /** The working draft when absent. */
+    snapshotId: Schema.optionalKey(DesignSnapshotId),
+    // Changes with the content, so each edit asks for a new URL.
+    revision: DesignRevision,
   }),
   Schema.TaggedStruct("tool-output-image", {
     threadId: ThreadId,

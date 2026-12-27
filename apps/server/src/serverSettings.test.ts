@@ -3,6 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_SNOOZE_PRESETS,
+  decodeSparseServerSettings,
+  encodeSparseServerSettings,
   type ManagedPolicyDocument,
   ModelSelection,
   ProjectId,
@@ -716,6 +718,132 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const raw = (yield* files.contents).settings ?? "";
       assert.deepEqual(JSON.parse(raw).projectSettingsOverrides, expected);
       assert.notInclude(raw, "projectSettingsBase");
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("keeps Knowledge private and revokes project access when a vault moves", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const project = ProjectId.make("project-docs");
+      const other = ProjectId.make("project-other");
+      const root = { id: "docs", name: "Docs", path: "/private/docs" };
+      const shared = { id: "shared", name: "Team", path: "/shared" };
+      const roots = [root, shared];
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({ knowledgeLinkedRootIds: ["fake"] }),
+      );
+      assert.isUndefined((yield* service.getSettings).knowledgeLinkedRootIds);
+      assert.deepEqual(yield* decodeServerSettingsPatch({ knowledgeLinkedRootIds: ["fake"] }), {});
+      for (const invalid of ["relative", "//host/share", "C:\\", "/docs/../other"]) {
+        yield* decodeServerSettingsPatch({ knowledgeRoots: [{ ...root, path: invalid }] }).pipe(
+          Effect.flip,
+        );
+      }
+      yield* decodeServerSettingsPatch({ knowledgeRoots: [root, { ...shared, id: root.id }] }).pipe(
+        Effect.flip,
+      );
+      yield* decodeServerSettingsPatch({ knowledgeRoots: [{ ...root, id: "cq-internal" }] }).pipe(
+        Effect.flip,
+      );
+      const knowledge = {
+        budget: 600,
+        policy: "balanced" as const,
+        mappings: [
+          { rootId: root.id, folder: "Project", writable: true },
+          { rootId: shared.id, folder: "Rules", writable: false },
+        ],
+        pins: ["docs/Project/Plan.md", "shared/Rules/Start.md"],
+      };
+      const linked = yield* service.updateSettings(
+        yield* decodeServerSettingsPatch({ knowledgeRoots: roots }),
+      );
+      assert.deepEqual(linked.knowledgeRoots, roots);
+      assert.deepEqual(linked.projectSettingsOverrides, {});
+      const patch = {
+        knowledgeRootsBase: roots,
+        projectSettingsBase: { [project]: {} },
+        projectSettingsOverrides: { [project]: { knowledge } },
+      };
+      yield* service.updateSettings(
+        yield* decodeServerSettingsPatch({
+          ...patch,
+          projectSettingsOverrides: {
+            [project]: {
+              knowledge: {
+                ...knowledge,
+                pins: [...knowledge.pins, "docs/ProjectTwo/Other.md"],
+              },
+            },
+          },
+        }),
+      );
+      const saved = yield* afterRestart((restarted) => restarted.getSettings);
+      assert.deepEqual(saved.projectSettingsOverrides[project]?.knowledge, knowledge);
+      assert.isUndefined(saved.projectSettingsOverrides[other]);
+      const limited = ServerSettingsModule.redactServerSettingsForClient(saved, {
+        secretReferences: true,
+      });
+      assert.isUndefined(limited.knowledgeRoots);
+      assert.isUndefined(limited.knowledgeLinkedRootIds);
+      assert.deepEqual(limited.projectSettingsOverrides, {});
+      const reader = ServerSettingsModule.redactServerSettingsForClient(
+        { ...saved, knowledgeRoots: [root, { id: "unused", path: "/other", name: "Other" }] },
+        { secretReferences: true, knowledgeRead: true },
+      );
+      const wire = decodeSparseServerSettings(encodeSparseServerSettings(reader));
+      assert.isUndefined(wire.knowledgeRoots);
+      assert.deepEqual(wire.knowledgeLinkedRootIds, [root.id]);
+      assert.deepEqual(wire.projectSettingsOverrides[project]?.knowledge, {
+        ...knowledge,
+        mappings: knowledge.mappings.slice(0, 1),
+        pins: knowledge.pins.slice(0, 1),
+      });
+      const writer = ServerSettingsModule.redactServerSettingsForClient(saved, {
+        secretReferences: true,
+        knowledgeSettings: true,
+      });
+      assert.deepEqual(writer.knowledgeRoots, roots);
+      const changed = { ...knowledge, policy: "strict" as const, budget: 300 };
+      const update = {
+        knowledgeRootsBase: roots,
+        projectSettingsBase: { [project]: { knowledge } },
+        projectSettingsOverrides: { [project]: { knowledge: changed } },
+      };
+      yield* service.updateSettings(update);
+      yield* service
+        .updateSettings({
+          ...update,
+          projectSettingsOverrides: { [project]: { knowledge: { ...knowledge, policy: "auto" } } },
+        })
+        .pipe(Effect.flip);
+      yield* service.updateSettings({
+        projectSettingsOverrides: { [project]: { defaultAutoPull: true } },
+      });
+      const moved = yield* service.updateSettings({
+        knowledgeRootsBase: roots,
+        knowledgeRoots: [{ ...root, path: "/private/other" }, shared],
+      });
+      assert.deepEqual(moved.projectSettingsOverrides[project]?.knowledge, {
+        ...changed,
+        mappings: knowledge.mappings.slice(1),
+        pins: knowledge.pins.slice(1),
+      });
+      yield* service.updateSettings(patch).pipe(Effect.flip);
+      const removed = yield* service.updateSettings({ knowledgeRoots: [] });
+      const disconnected = { ...changed, internal: false, mappings: [], pins: [] };
+      assert.deepEqual(removed.projectSettingsOverrides[project], {
+        defaultAutoPull: true,
+        knowledge: disconnected,
+      });
+      assert.deepEqual(
+        (yield* afterRestart((restarted) => restarted.getSettings)).projectSettingsOverrides[
+          project
+        ]?.knowledge,
+        disconnected,
+      );
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

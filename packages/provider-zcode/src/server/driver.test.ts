@@ -77,8 +77,19 @@ describe("ZCodeDriver", () => {
         );
         // codeQomposer has its own controls for the mode, the permissions and `/model`.
         assert.deepEqual(
-          provider.models[0]?.capabilities?.optionDescriptors?.map(({ id }) => id),
-          ["thought", "teamwork"],
+          provider.models[0]?.capabilities?.optionDescriptors?.map(({ id, group }) => [id, group]),
+          [
+            ["thought", undefined],
+            ["context", "Tools"],
+            ["toolLoading", "Tools"],
+            ["teamwork", "Workers"],
+            ["routing", "Tools"],
+            ["workerMode", "Workers"],
+            ["maxWorkers", "Workers"],
+            ["background", "Tools"],
+            ["workerModel", "Workers"],
+            ["autoCompact", "Tools"],
+          ],
         );
         assert.deepEqual(
           provider.slashCommands.map(({ name }) => name),

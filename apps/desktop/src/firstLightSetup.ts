@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
-import { myHarnessPreview, myHarnessReleaseName } from "@t3tools/shared/releaseResource";
+import { codeQomposer, isCodeQomposerBuild } from "@t3tools/shared/releaseResource";
 import {
   findRetainedPackage,
   inspectPackage,
@@ -54,12 +54,27 @@ async function available(directory: string, fixed: boolean) {
   const stat = await NodeFSP.lstat(directory);
   if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
   return fixed
-    ? NodeFS.existsSync(NodePath.join(directory, myHarnessPreview.name + ".exe"))
+    ? NodeFS.existsSync(NodePath.join(directory, codeQomposer.name + ".exe"))
     : (await NodeFSP.readdir(directory)).length === 0;
 }
 
+// The app before 0.1.0 used this same default folder. Both must keep working side by side.
+async function freeFolder(directory: string) {
+  for (let copy = 2, candidate = directory; copy < 10; copy += 1) {
+    if (await available(candidate, false)) return candidate;
+    candidate = `${directory} ${copy}`;
+  }
+  return directory;
+}
+
 async function reviewSetup() {
-  if (!app.isPackaged || !installer || !original || NodePath.basename(extracted) !== "firstLight")
+  if (
+    !isCodeQomposerBuild ||
+    !app.isPackaged ||
+    !installer ||
+    !original ||
+    NodePath.basename(extracted) !== "firstLight"
+  )
     throw new Error("Invalid setup");
   const data = NodePath.join(NodePath.dirname(extracted), "setup-session");
   NodeFS.mkdirSync(data, { recursive: true });
@@ -70,10 +85,10 @@ async function reviewSetup() {
     installedSize(extracted),
     app.whenReady(),
   ]);
-  const version = myHarnessReleaseName(app.getVersion());
-  if (!version || pkg.version !== app.getVersion()) throw new Error("Invalid package");
-  const fixed = NodeFS.existsSync(NodePath.join(original, myHarnessPreview.name + ".exe"));
-  let destination = await location(original, fixed);
+  const version = app.getVersion();
+  if (pkg.version !== version) throw new Error("Invalid package");
+  const fixed = NodeFS.existsSync(NodePath.join(original, codeQomposer.name + ".exe"));
+  let destination = await location(fixed ? original : await freeFolder(original), fixed);
   let confirming = false;
   const window = new BrowserWindow({
     width: 1280,

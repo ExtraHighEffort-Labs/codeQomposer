@@ -206,7 +206,7 @@ export function hostedThreadLink(
 }
 
 /** The scheme the desktop app registers, so apps outside it can open a thread. */
-export const LOCAL_APP_SCHEME = "myharness";
+const LOCAL_APP_SCHEME = "codeqomposer";
 
 /**
  * Opens the thread in the installed desktop app. For apps on this machine that cannot render

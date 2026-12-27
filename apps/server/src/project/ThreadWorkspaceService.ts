@@ -109,10 +109,12 @@ const make = Effect.gen(function* () {
     // A thread already rooted at its folder is a partial earlier promotion; finish it.
     const alreadyPromoted =
       Option.isSome(project) && project.value.workspaceRoot === folder && !isScratch;
+    const parent = folder === undefined ? undefined : yield* realPath(path.dirname(folder));
     if (
       folder === undefined ||
       scratchRoot === undefined ||
-      (yield* realPath(path.dirname(folder))) !== (yield* realPath(scratchRoot)) ||
+      (parent !== (yield* realPath(scratchRoot)) &&
+        parent !== managedFolders.previousScratchRoot) ||
       !(isScratch || alreadyPromoted)
     ) {
       return yield* new ThreadWorkspaceError({

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { threadDetailsColumnStarts } from "./threadDetailsCardLayout";
 import {
   groupThreadDetailsBlocks,
   moveThreadDetailsBlock,
@@ -69,26 +70,26 @@ describe("thread details items", () => {
     ]);
   });
 
-  it.each([
-    {
-      split: false,
-      columns: [["usage", "environment+workspace", "context", "branch"], []],
-    },
-    {
-      split: true,
-      columns: [
-        ["environment+workspace", "branch"],
-        ["usage", "context"],
-      ],
-    },
-  ])("lays blocks out in the saved order, by column only when two columns show: %o", (row) => {
-    const columns = groupThreadDetailsBlocks(
-      ["usage", "environment", "workspace", "context", "branch"],
-      row.split,
-    );
-    expect(
-      columns.map((runs) => runs.map((run) => run.map((block) => block.id).join("+"))),
-    ).toEqual(row.columns);
+  it("keeps the saved order and adjacent workspace controls together across columns", () => {
+    const runs = groupThreadDetailsBlocks([
+      "usage",
+      "environment",
+      "workspace",
+      "context",
+      "branch",
+    ]);
+    expect(runs.map((run) => run.map((block) => block.id))).toEqual([
+      ["usage"],
+      ["environment", "workspace"],
+      ["context"],
+      ["branch"],
+    ]);
+    expect(groupThreadDetailsBlocks(["usage", "context", "machineLoad"])).toHaveLength(2);
+    const heights = [60, 60, 300, 200];
+    expect([...threadDetailsColumnStarts(heights, 1)]).toEqual([]);
+    expect([...threadDetailsColumnStarts(heights, 2)]).toEqual([3]);
+    expect([...threadDetailsColumnStarts(heights, 3)]).toEqual([2, 3]);
+    expect([...threadDetailsColumnStarts([60, 300], 4)]).toEqual([1]);
   });
 
   it("saves an order equal to the default as empty", () => {

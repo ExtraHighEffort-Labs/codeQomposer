@@ -202,9 +202,7 @@ export function ChatCanvas({
     };
   }, [store, composerOverlayElement, timelineElement, detailsCardTopInset, rightPanelOpen]);
   const detailsCardInlineOpen = useRightPanelStore((state) =>
-    threadRef === null
-      ? false
-      : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
+    threadRef === null ? false : selectThreadPanelOpen(state, threadRef, "inline"),
   );
   // A card the user moved elsewhere no longer takes room beside the conversation.
   const [detailsCardPosition] = useThreadDetailsCardPosition(useOwnerWindow());

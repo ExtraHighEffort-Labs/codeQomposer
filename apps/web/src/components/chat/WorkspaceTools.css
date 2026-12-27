@@ -209,6 +209,23 @@
     min-width: 32px;
   }
 }
+@container workspace-switcher (width < 44rem) {
+  [data-workspace-switcher]:has([data-workspace-tool="tickets"], [data-workspace-tool="knowledge"])
+    [data-workspace-tool] {
+    flex: 1 0 auto;
+    padding-inline: 0.25rem;
+  }
+  [data-workspace-switcher]:has([data-workspace-tool="tickets"], [data-workspace-tool="knowledge"])
+    [data-workspace-tool]:not([aria-pressed="true"])
+    [data-tool-label] {
+    display: none;
+  }
+  [data-workspace-switcher]:has([data-workspace-tool="tickets"], [data-workspace-tool="knowledge"])
+    [data-workspace-tool]
+    svg {
+    display: block;
+  }
+}
 @media (pointer: coarse) {
   [data-workspace-tool],
   [data-workspace-tabs-toggle] {

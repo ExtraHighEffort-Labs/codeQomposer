@@ -1,0 +1,275 @@
+{
+  "repository": "https://github.com/nexu-io/open-design",
+  "commit": "d135716440d37817a35256debba056e291543eff",
+  "upstreamLicenses": [
+    {
+      "path": "licenses/refero_skill-MIT.txt",
+      "repository": "https://github.com/referodesign/refero_skill",
+      "commit": "cc2d355da578c7b301c14aa4d2a41401da9ff619",
+      "sha256": "7b5d57a0e210289fa900a0e2ab0513442e439e9d20b96f0cf5cba0e1b31b665e"
+    }
+  ],
+  "files": [
+    {
+      "path": "LICENSE",
+      "upstreamSha256": "9d95806a26532623360eb84bb17d298f394b55ef73fb4c0796d99b4319b2b0da",
+      "sha256": "9d95806a26532623360eb84bb17d298f394b55ef73fb4c0796d99b4319b2b0da",
+      "license": "Apache-2.0",
+      "evidence": "The upstream licence text itself.",
+      "changes": null,
+      "embed": false
+    },
+    {
+      "path": "apps/daemon/src/lint-artifact.ts",
+      "upstreamSha256": "ecc263f005e17146d6dea929a40e9e020c27058897d04d4ee0fb49cd9db4c381",
+      "sha256": "aaa69642d8c3e89791ab78f6886af8231ccecb616dc95fa7a4a3933e0b312849",
+      "license": "Apache-2.0 AND MIT",
+      "evidence": "Upstream root LICENSE (Apache-2.0). Comments in the file credit Refero rules; its MIT licence is in licenses/refero_skill-MIT.txt.",
+      "changes": "import path; removed the deck rules and the agent message renderer; rewrote patterns and capped theme tokens that could stall on a hostile page; reworded the heading font rule and product references.",
+      "embed": false
+    },
+    {
+      "path": "craft/accessibility-baseline.md",
+      "upstreamSha256": "ef6c5f670d114ceb4c347681bcf3be8637e5d1186165a9c79ca265f316c72d11",
+      "sha256": "d3fa72a6fa4229e4ce22f88c753cf4fed7c7bde230d4ada9ad17108513b29f44",
+      "license": "Apache-2.0 AND MIT",
+      "evidence": "Upstream root LICENSE (Apache-2.0). Upstream craft/README.md says craft content is adapted from refero_skill; its MIT licence is in licenses/refero_skill-MIT.txt.",
+      "changes": "replaced product references.",
+      "embed": true
+    },
+    {
+      "path": "craft/animation-discipline.md",
+      "upstreamSha256": "075273e8404f7931adfe196d508461efdd303b54e0d9a9ef3f642a682c12a760",
+      "sha256": "075273e8404f7931adfe196d508461efdd303b54e0d9a9ef3f642a682c12a760",
+      "license": "Apache-2.0 AND MIT",
+      "evidence": "Upstream root LICENSE (Apache-2.0). Upstream craft/README.md says craft content is adapted from refero_skill; its MIT licence is in licenses/refero_skill-MIT.txt.",
+      "changes": null,
+      "embed": true
+    },
+    {
+      "path": "craft/anti-ai-slop.md",
+      "upstreamSha256": "d0f57d3064451663f9dca81af170fc754acc4b1e77280fd5cfb3a04afeef9a5c",
+      "sha256": "d6a2655df1bfeddb7ed86b619b88d9de9d6c0e234e796163f337472229cd2fde",
+      "license": "Apache-2.0 AND MIT",
+      "evidence": "Upstream root LICENSE (Apache-2.0). Upstream craft/README.md says craft content is adapted from refero_skill; its MIT licence is in licenses/refero_skill-MIT.txt.",
+      "changes": "replaced product and file path references.",
+      "embed": true
+    },
+    {
+      "path": "craft/color.md",
+      "upstreamSha256": "fb45b59fa3055f13d6549f45ae52e88cd09d3facd0e5aaab63600e7fb024db6d",
+      "sha256": "e05a093bc45b0bf4c02a323c0f171880375e5397ab09271e37e4ac60f63aea1e",
+      "license": "Apache-2.0 AND MIT",
+      "evidence": "Upstream root LICENSE (Apache-2.0). Upstream craft/README.md says craft content is adapted from refero_skill; its MIT licence is in licenses/refero_skill-MIT.txt.",
+      "changes": "replaced a product reference.",
+      "embed": true
+    },
+    {
+      "path": "craft/form-validation.md",
+      "upstreamSha256": "a31410ce6ba8b7a762c2975386f2e93ae97b59a8bc85169aa58457927b0a88e6",
+      "sha256": "a31410ce6ba8b7a762c2975386f2e93ae97b59a8bc85169aa58457927b0a88e6",
+      "license": "Apache-2.0 AND MIT",
+      "evidence": "Upstream root LICENSE (Apache-2.0). Upstream craft/README.md says craft content is adapted from refero_skill; its MIT licence is in licenses/refero_skill-MIT.txt.",
+      "changes": null,
+      "embed": true
+    },
+    {
+      "path": "craft/laws-of-ux.md",
+      "upstreamSha256": "9a4db0fe294a240920921111d43a6af5ea0c4df1bf979f6e780610a36a9c6d1c",
+      "sha256": "9a4db0fe294a240920921111d43a6af5ea0c4df1bf979f6e780610a36a9c6d1c",
+      "license": "Apache-2.0 AND MIT",
+      "evidence": "Upstream root LICENSE (Apache-2.0). Upstream craft/README.md says craft content is adapted from refero_skill; its MIT licence is in licenses/refero_skill-MIT.txt.",
+      "changes": null,
+      "embed": true
+    },
+    {
+      "path": "craft/rtl-and-bidi.md",
+      "upstreamSha256": "713abc3707eb056ed1d40ca8f3e91c04afc4003251b9ed266650fd267cbf4391",
+      "sha256": "713abc3707eb056ed1d40ca8f3e91c04afc4003251b9ed266650fd267cbf4391",
+      "license": "Apache-2.0 AND MIT",
+      "evidence": "Upstream root LICENSE (Apache-2.0). Upstream craft/README.md says craft content is adapted from refero_skill; its MIT licence is in licenses/refero_skill-MIT.txt.",
+      "changes": null,
+      "embed": true
+    },
+    {
+      "path": "craft/state-coverage.md",
+      "upstreamSha256": "79bda732b55b0f0e4a366ba934f4a01518d3576091422047690e269222f2b682",
+      "sha256": "79bda732b55b0f0e4a366ba934f4a01518d3576091422047690e269222f2b682",
+      "license": "Apache-2.0 AND MIT",
+      "evidence": "Upstream root LICENSE (Apache-2.0). Upstream craft/README.md says craft content is adapted from refero_skill; its MIT licence is in licenses/refero_skill-MIT.txt.",
+      "changes": null,
+      "embed": true
+    },
+    {
+      "path": "craft/typography-hierarchy-editorial.md",
+      "upstreamSha256": "df5beddb8cd3c2b8f15e74f57ada607f7a89ce9112aaa8f8fad22d89e452bea4",
+      "sha256": "c1964ef542730d36005f6c804cdfba5ebb523219c99ecedc56112df61358b302",
+      "license": "Apache-2.0 AND MIT",
+      "evidence": "Upstream root LICENSE (Apache-2.0). Upstream craft/README.md says craft content is adapted from refero_skill; its MIT licence is in licenses/refero_skill-MIT.txt.",
+      "changes": "removed the opt-in metadata line.",
+      "embed": true
+    },
+    {
+      "path": "craft/typography-hierarchy.md",
+      "upstreamSha256": "e247ca0358dcbdc3921f2148cc44c6ddcc325429b8082f6ad033792b79e39e06",
+      "sha256": "d98e09b862cf0926cee47229d09803e1c07d098c594bf20a265627803f600002",
+      "license": "Apache-2.0 AND MIT",
+      "evidence": "Upstream root LICENSE (Apache-2.0). Upstream craft/README.md says craft content is adapted from refero_skill; its MIT licence is in licenses/refero_skill-MIT.txt.",
+      "changes": "removed the opt-in metadata line.",
+      "embed": true
+    },
+    {
+      "path": "craft/typography.md",
+      "upstreamSha256": "5f8e634b35c6b27a5e86f748825da17efe6a0d2e96f68dc35f57f406420049a6",
+      "sha256": "8a727fd6b335bab75547ab2363ae6af4b8666237b8c14fa9402c341a0d9b33ab",
+      "license": "Apache-2.0 AND MIT",
+      "evidence": "Upstream root LICENSE (Apache-2.0). Upstream craft/README.md says craft content is adapted from refero_skill; its MIT licence is in licenses/refero_skill-MIT.txt.",
+      "changes": "replaced a product reference.",
+      "embed": true
+    },
+    {
+      "path": "design-systems/dashboard/tokens.css",
+      "upstreamSha256": "0bfc514b7c3b46ccfcae09e6aa05061eeefa4b5f55b6fee756fd0ba56cbc7776",
+      "sha256": "0bfc514b7c3b46ccfcae09e6aa05061eeefa4b5f55b6fee756fd0ba56cbc7776",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it. tokens.css was written upstream (477e6029); the DESIGN.md beside it, imported from bergside/awesome-design-skills, is not vendored.",
+      "changes": null,
+      "embed": true
+    },
+    {
+      "path": "design-systems/default/DESIGN.md",
+      "upstreamSha256": "aeba1b5aa9db00f7e08616c0ffb2ee3408ff96edaa2fc26709743eecf13045d7",
+      "sha256": "aeba1b5aa9db00f7e08616c0ffb2ee3408ff96edaa2fc26709743eecf13045d7",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it.",
+      "changes": null,
+      "embed": true
+    },
+    {
+      "path": "design-systems/default/tokens.css",
+      "upstreamSha256": "af18264f698dd2ee30f1227108fd7dee9eb94d08aaa2570d83a5a5bb85d0b321",
+      "sha256": "8325b6c7d9daff10058b2a477e20912565bf7fbd21a75c637ce26fee2083b420",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it.",
+      "changes": "removed comments; declarations are unchanged.",
+      "embed": true
+    },
+    {
+      "path": "design-systems/minimal/tokens.css",
+      "upstreamSha256": "e1f186e689c7ad65618347e654de7601622481c8c0b2ff357d5b12f26857eb33",
+      "sha256": "e1f186e689c7ad65618347e654de7601622481c8c0b2ff357d5b12f26857eb33",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it. tokens.css was written upstream (477e6029); the DESIGN.md beside it, imported from bergside/awesome-design-skills, is not vendored.",
+      "changes": null,
+      "embed": true
+    },
+    {
+      "path": "design-systems/warm-editorial/DESIGN.md",
+      "upstreamSha256": "d478c0b23c15f0ef6b8863048d7ac809d0627216aa1efd6c303c242c6c470a5d",
+      "sha256": "35ea9527c0b9636726b0e2fc8ec72f9c55db1d10ae76a44cd5b586a08ee798f3",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it.",
+      "changes": "palette, fonts, radii and spacing rewritten to match tokens.css; removed a publication comparison.",
+      "embed": true
+    },
+    {
+      "path": "design-systems/warm-editorial/tokens.css",
+      "upstreamSha256": "3da7d460f8fae31e979e2192d34212c73a6ebe564ef4450f44aa3890e2e738c5",
+      "sha256": "3da7d460f8fae31e979e2192d34212c73a6ebe564ef4450f44aa3890e2e738c5",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it.",
+      "changes": null,
+      "embed": true
+    },
+    {
+      "path": "design-templates/dashboard/SKILL.md",
+      "upstreamSha256": "a05a2cb84f7cb3457003859a08dfe9ae278f3cde32a75977e4a8048c11037a5d",
+      "sha256": "a21812b8f9a312f024a0af62519d9f6face35cc3a2180ef3a9043507ff340fff",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it.",
+      "changes": "removed metadata and non-English triggers; rewritten for the design tools and a page without scripts.",
+      "embed": true
+    },
+    {
+      "path": "design-templates/saas-landing/SKILL.md",
+      "upstreamSha256": "38b3ab78e02c44710912ce63683d0bf4c2319dad78a3d225ac046a07ef3ef0e3",
+      "sha256": "53aca5069a3a71a3f96932cacaa1bd50309d1f4e4327d256f2966468f8cd5d7c",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it.",
+      "changes": "removed metadata, typed inputs and the section for template authors; rewritten for the design tools and a page without network or scripts.",
+      "embed": true
+    },
+    {
+      "path": "design-templates/web-prototype/SKILL.md",
+      "upstreamSha256": "8f36016a362c056b57ab7ded3ff3ab6048f9ce49980708aec468c351a0652855",
+      "sha256": "36b88222d7e40e2fb9ebe226895a04b391d929cfbd8020760326351ce1a47984",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it.",
+      "changes": "removed metadata; rewritten for the design tools and a page without network or scripts.",
+      "embed": true
+    },
+    {
+      "path": "design-templates/web-prototype/assets/template.html",
+      "upstreamSha256": "2927248194e18bb57ad0d30ad822b1c8e6e3162d27543c0e6934ed3403b55031",
+      "sha256": "fd497ff019579ea98ec2832ca76d8cd4f60dd2b14b14172075a81106d4a6b53a",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it.",
+      "changes": "palette, fonts, type sizes, spacing, radii and container width now come from tokens.css; reworded instructions; replaced placeholders with sample copy; adjusted the hero, header, footer and phone widths.",
+      "embed": true
+    },
+    {
+      "path": "design-templates/web-prototype/references/checklist.md",
+      "upstreamSha256": "f89c6aa124b34dad999a8d350833d577e2d958e9f529c208c2130eee0369b636",
+      "sha256": "050c510b9acd06173d329e93570a1999aeb3f1ba53346d0103e498a87c785604",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it.",
+      "changes": "adapted to a page without network or scripts; tokens moved to tokens.css; removed brand names; changed a placeholder example.",
+      "embed": true
+    },
+    {
+      "path": "design-templates/web-prototype/references/layouts.md",
+      "upstreamSha256": "d2bf617ee2d82048e7d2d6e9874be0f740fe5ebaed9402e4e699b24929d1d7d2",
+      "sha256": "f2a547b8b7f5b474a946f62a8c341fa1623fb23227d7055247281c91dbcebcde",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it.",
+      "changes": "replaced invented metrics, a quote and brand names with placeholders; adapted image guidance to a page without network; inline spacing and text sizes now use the seed page's variables.",
+      "embed": true
+    },
+    {
+      "path": "packages/contracts/src/api/artifact-lint.ts",
+      "upstreamSha256": "4ca320490ec228af444c2c11202d6ab2b49363e49bb8595d54f1d1494e13f3f1",
+      "sha256": "2164946c2b935a7a2ab7d2024782e4d5c3554f9b2e2af6a9b1a7539cbf8be31c",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0, Copyright 2026 Open Design contributors); no file or directory licence overrides it.",
+      "changes": "kept only the severity and finding types.",
+      "embed": false
+    },
+    {
+      "path": "plugins/_official/scenarios/od-nextjs-export/SKILL.md",
+      "upstreamSha256": "17362ac7b15de6eb8065690c6d3e78666b1a338984cce3645a0c669799161990",
+      "sha256": "0fa4d8a659f956ac2008dea8d064749bf2d62891384d5981043f9ae61809ebe3",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0). The open-design.json beside the file declares MIT; the stricter root licence is followed.",
+      "changes": "replaced product references.",
+      "embed": true
+    },
+    {
+      "path": "plugins/_official/scenarios/od-react-export/SKILL.md",
+      "upstreamSha256": "5e9a6be9bd83a3ea2b4d1b906d83aea3c09cc3a947f3e8dcb35fccea15e6a800",
+      "sha256": "6cab0cd5db9a1a9d68c71e31a7fb1aa200b953cb3f0ffc09758267358ae4dd1a",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0). The open-design.json beside the file declares MIT; the stricter root licence is followed.",
+      "changes": "replaced product references.",
+      "embed": true
+    },
+    {
+      "path": "plugins/_official/scenarios/od-vue-export/SKILL.md",
+      "upstreamSha256": "fbfb65f12d6e3bc193f0a3ee604d304e0a1e635c937d5d77a67267fc4fab4113",
+      "sha256": "bc7dfffb51a63cebc8e91feaf9f7a912d4f57a43be83fbfc4646486954e5b9d4",
+      "license": "Apache-2.0",
+      "evidence": "Upstream root LICENSE (Apache-2.0). The open-design.json beside the file declares MIT; the stricter root licence is followed.",
+      "changes": "replaced product references.",
+      "embed": true
+    }
+  ]
+}

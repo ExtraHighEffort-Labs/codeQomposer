@@ -14,6 +14,7 @@ import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
   ProviderDriverKind,
+  ProviderSetupError,
   type ChatAttachment,
   type ModelSelection,
   type OrchestrationV2ExecutionNode,
@@ -263,6 +264,14 @@ function providerRef(
   return { driver: PI_PROVIDER, nativeId, strength };
 }
 
+const isProviderSetupError = Schema.is(ProviderSetupError);
+
+/** What Pi's permission hook enforces. A Design turn refuses every change instead of asking. */
+const piAccess = (policy: ProviderAdapter.ProviderAdapterRuntimePolicy) =>
+  recordString(policy.sandboxPolicy, "type") === "readOnly"
+    ? ("read-only" as const)
+    : policy.runtimeMode;
+
 const PI_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 interface PiStreamItemState {
@@ -450,6 +459,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       ...(payload === undefined ? {} : { payload }),
     });
 
+  const backgroundWorkBlocksAccessChange = () =>
+    new ProviderSetupError({
+      instanceId: options.instanceId,
+      operation: "design",
+      detail:
+        "Pi still has background work running, which switching between Design and Code would cancel. Wait for it to finish, or press Stop, then send the message again.",
+    });
+
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: options.instanceId,
     driver: PI_PROVIDER,
@@ -515,6 +532,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         (yield* sessionHeaderNamesCwd(input.initialNativeThreadId))
           ? input.initialNativeThreadId
           : undefined;
+      // Pi's permission hook reads its access once, at launch.
+      let launchedAccess = piAccess(input.runtimePolicy);
       const startConnection = Effect.fnUntraced(function* (sessionPath?: string) {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
@@ -529,7 +548,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             mcpSession,
             extensionPath,
             sessionPath,
-            runtimeMode: input.runtimePolicy.runtimeMode,
+            runtimeMode: launchedAccess,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -3919,6 +3938,29 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           const resumeId = existing?.nativeThreadRef?.nativeId;
           const needsNewSession = resumeId == null && registrationAttempted;
           registrationAttempted = true;
+          const access = piAccess(threadInput.runtimePolicy);
+          // A failed registration would lose the conversation, so startTurn refuses over live work.
+          if (
+            access !== launchedAccess &&
+            piAsyncRuns.size === 0 &&
+            asyncCompletionWakeHolds.size === 0 &&
+            !hasOutlivedOpenTools()
+          ) {
+            launchedAccess = access;
+            const gate = yield* Deferred.make<void>();
+            registrationLifecycle = gate;
+            // Ending the transport first moves the event pump on to the replacement.
+            yield* reportingResume(
+              connection.terminate.pipe(Effect.andThen(replaceConnection())),
+            ).pipe(
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  if (registrationLifecycle === gate) registrationLifecycle = null;
+                  return Deferred.succeed(gate, undefined);
+                }),
+              ),
+            );
+          }
           // This probe replaces switch_session as a resume's first request, so it keeps the lifecycle deadline.
           // It also recovers a failed spawn session before lifecycleRequest offers to its dead queue.
           let stateData =
@@ -4329,6 +4371,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               return yield* protocolError("Cannot start a Pi turn during registration");
             if (rollbackBarrier !== null)
               return yield* protocolError("Cannot start a Pi turn during rollback");
+            if (
+              piAccess(turnInput.runtimePolicy) !== launchedAccess &&
+              (threadState?.activeTurn ?? null) === null
+            ) {
+              yield* registerThread({
+                threadId: turnInput.threadId,
+                modelSelection: turnInput.modelSelection,
+                runtimePolicy: turnInput.runtimePolicy,
+                existingProviderThread: turnInput.providerThread,
+              });
+              if (piAccess(turnInput.runtimePolicy) !== launchedAccess)
+                return yield* backgroundWorkBlocksAccessChange();
+            }
             const state = threadState;
             if (state === null) {
               return yield* protocolError("Pi session has no registered thread");
@@ -4529,6 +4584,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     providerThreadId: turnInput.providerThread.id,
                     runId: turnInput.runId,
                     cause,
+                    ...(isProviderSetupError(cause) ? { refusedBeforePrompt: true } : {}),
                   }),
               ),
             ),

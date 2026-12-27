@@ -3,6 +3,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts
 import * as Effect from "effect/Effect";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { seedProject } from "../../testkit/projectFixtures.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as Schedules from "../scheduledTasks/ScheduledTaskService.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -27,6 +28,7 @@ const client: McpInvocationScope = {
 
 const fixture = Effect.gen(function* () {
   const schedules = yield* Schedules.ScheduledTaskService;
+  yield* seedProject(ProjectId.make("project"));
   const { task } = yield* schedules.upsert({
     title: "Scheduled review",
     prompt: "Review",

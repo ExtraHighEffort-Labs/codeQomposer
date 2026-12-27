@@ -58,6 +58,12 @@ const PRESENTATION = {
   showInteractionModeToggle: true,
   reportsContextWindow: true,
   supportedRuntimeModes: DEEPSEEK_RUNTIME_MODES,
+  design: {
+    available: true,
+    protection: "checked",
+    detail:
+      "Harness blocks commands from changing files and asks before it edits, but your own MCP servers may not ask.",
+  },
 } as const;
 
 interface SnapshotInput {

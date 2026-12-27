@@ -46,6 +46,7 @@ export interface ComposerDraftPersistenceDiagnostics {
 export interface ComposerDraftEntryRevision {
   readonly rev: number;
   readonly ts: number;
+  readonly promptChange?: "edit" | "erase";
   readonly deleted?: true;
   readonly promotedTo?: string;
 }
@@ -261,10 +262,14 @@ function parseEntryRevision(value: unknown): ComposerDraftEntryRevision | null {
   ) {
     return null;
   }
-  if (value.deleted !== true) return { rev, ts };
+  const entry: ComposerDraftEntryRevision =
+    value.promptChange === "edit" || value.promptChange === "erase"
+      ? { rev, ts, promptChange: value.promptChange }
+      : { rev, ts };
+  if (value.deleted !== true) return entry;
   return typeof value.promotedTo === "string"
-    ? { rev, ts, deleted: true, promotedTo: value.promotedTo }
-    : { rev, ts, deleted: true };
+    ? { ...entry, deleted: true, promotedTo: value.promotedTo }
+    : { ...entry, deleted: true };
 }
 
 function parseEntryRevisionMap(
@@ -786,6 +791,8 @@ export interface CreateComposerDraftPersistenceOptions<
   readonly debounceMs?: number;
   readonly storage?: Partial<StateStorage> | null;
   readonly emptyPersistedState: TPersistedState;
+  readonly emptyDraft?: TDraft;
+  readonly isPromptErased?: (key: string) => boolean;
   /** With `baseline`, an attachment still being encoded keeps the bytes last saved for it. */
   readonly partialize: (
     state: TStoreState,
@@ -877,6 +884,11 @@ export interface ComposerDraftPersistenceController<
   readonly dispose: () => void;
 }
 
+interface PersistedPrompt {
+  readonly prompt: string;
+  readonly recoveredPrompts?: readonly string[];
+}
+
 export function createComposerDraftPersistence<
   TStoreState extends CapturedComposerDraftSlices,
   TPersistedState extends PersistedComposerDraftSlices<
@@ -886,7 +898,7 @@ export function createComposerDraftPersistence<
     TOptionsByModel,
     TProviderId
   >,
-  TDraft = unknown,
+  TDraft extends PersistedPrompt = PersistedPrompt,
   TDraftThread = unknown,
   TModelSelection = unknown,
   TOptionsByModel = unknown,
@@ -1141,6 +1153,66 @@ export function createComposerDraftPersistence<
     return state === reconciled ? local : options.partialize(reconciled, baseline, stored);
   }
 
+  function promptChange(
+    key: string,
+    draft: TDraft | undefined,
+  ): ComposerDraftEntryRevision["promptChange"] {
+    const previous = baseline.draftsByThreadKey[key]?.prompt;
+    if (!previous || previous === draft?.prompt) return undefined;
+    if (draft?.prompt) return "edit";
+    return options.isPromptErased?.(key) ? "erase" : undefined;
+  }
+
+  function* conflictingPrompts(
+    local: TPersistedState,
+    stored: TPersistedState,
+    meta: ComposerDraftPersistenceMeta | null,
+  ) {
+    if (!meta || meta.writerId === writerId) return;
+    for (const [key, entry] of Object.entries(meta.drafts ?? {})) {
+      const here = local.draftsByThreadKey[key] ?? options.emptyDraft;
+      const there = stored.draftsByThreadKey[key] ?? options.emptyDraft;
+      if (!here || !there || here.prompt === there.prompt) continue;
+      const before = baseline.draftsByThreadKey[key];
+      if (there.prompt === before?.prompt || options.isSupersededDraft?.(key, entry.ts)) continue;
+      const edit = dirty.drafts.get(key);
+      // Two windows can read the same revision before either setItem lands. The losing
+      // window then looks clean, but its version of that revision was never observed.
+      const known = knownDraftEntries?.[key];
+      const collided = entry.rev === known?.rev && lastWrite?.meta?.writerId === writerId;
+      if (!collided && (!edit || entry.rev <= edit.baseRev || here.prompt === before?.prompt)) {
+        continue;
+      }
+      const baseRev = edit?.baseRev ?? knownRev;
+      const session = meta.draftThreads?.[key];
+      if (session?.deleted && session.rev > baseRev) continue;
+      const environment = options.resolveDraftEnvironmentId(
+        key,
+        here,
+        local.draftThreadsByThreadKey[key] ?? baseline.draftThreadsByThreadKey[key],
+      );
+      if (environment && (meta.clearedEnvironments?.[environment]?.rev ?? 0) > baseRev) continue;
+      // Only an editor erasure competes with typing. A send, discard or settings-only
+      // write can have the same empty prompt and even the same revision.
+      let erased: { draft: TDraft; ts: number } | undefined;
+      if (!here.prompt || !there.prompt) {
+        const change = edit ? promptChange(key, here) : known?.promptChange;
+        const localTime = edit?.ts ?? known?.ts;
+        if (localTime === undefined) continue;
+        if (!here.prompt) {
+          if (change !== "erase" || localTime < entry.ts) continue;
+          if (collided && entry.promptChange !== "edit") continue;
+          erased = { draft: here, ts: localTime };
+        } else {
+          if (change !== "edit" || entry.promptChange !== "erase") continue;
+          if (edit && localTime > entry.ts) continue;
+          erased = { draft: there, ts: entry.ts };
+        }
+      }
+      yield { key, here, there, erased };
+    }
+  }
+
   function mergeAndBuildEnvelope(input: {
     readonly capturedState: TStoreState;
     readonly version: number;
@@ -1345,6 +1417,32 @@ export function createComposerDraftPersistence<
           draftsResult.reconcileKeys.delete(draftId);
         }
       }
+    }
+
+    for (const key of draftsResult.acceptedLocalKeys) {
+      const entry = draftsResult.entries[key];
+      const change = promptChange(key, draftsResult.merged[key]);
+      if (entry && change) draftsResult.entries[key] = { ...entry, promptChange: change };
+    }
+
+    for (const { key, here, there, erased } of conflictingPrompts(local, storedState, storedMeta)) {
+      const winner = erased?.draft ?? draftsResult.merged[key];
+      const entry = draftsResult.entries[key];
+      if (!winner || !entry || (entry.deleted && !erased)) continue;
+      const copies = new Set([
+        here.prompt,
+        there.prompt,
+        ...(here.recoveredPrompts ?? []),
+        ...(there.recoveredPrompts ?? []),
+      ]);
+      copies.delete("");
+      copies.delete(winner.prompt);
+      draftsResult.merged[key] = { ...winner, recoveredPrompts: [...copies] };
+      draftsResult.entries[key] = erased
+        ? { rev: nextRev, ts: erased.ts, promptChange: "erase" }
+        : { ...entry, rev: nextRev };
+      draftsResult.acceptedLocalKeys.add(key);
+      draftsResult.reconcileKeys.add(key);
     }
 
     const logicalProjectsDraftThreads = {
@@ -1798,6 +1896,17 @@ export function createComposerDraftPersistence<
     }
 
     const local = reconcilePromotions(storeHooks.getState(), storedState, storedMeta);
+    // Save the displaced text before a storage event can replace the editor or cancel its debounce.
+    if (!conflictingPrompts(local, storedState, storedMeta).next().done) {
+      pendingWrite = {
+        kind: "captured",
+        state: storeHooks.getState(),
+        version: options.version,
+        forceWrite: false,
+      };
+      commitPendingWrite();
+      return;
+    }
     const storedHasMeta = storedMeta !== null;
     const storedRev = storedMeta?.revision ?? 0;
     const blockedLocalClearedEnvs = new Set<string>();

@@ -1113,6 +1113,91 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "spec":
+      label = done ? resolve(msg`Updated the spec`) : resolve(msg`Tried to update the spec`);
+      break;
+    case "ticket":
+      label = done ? resolve(msg`Updated tasks`) : resolve(msg`Tried to update tasks`);
+      break;
+    case "knowledge-read":
+      label = done
+        ? resolve(msg`Checked project notes`)
+        : resolve(msg`Tried to check project notes`);
+      break;
+    case "knowledge-write":
+      label = done
+        ? resolve(msg`Submitted project note changes`)
+        : resolve(msg`Tried to submit project note changes`);
+      break;
+    case "design-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked the design ${{ count }} time`,
+                other: part`Checked the design ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check the design ${{ count }} time`,
+                other: part`Tried to check the design ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "design-write": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Changed the design ${{ count }} time`,
+                other: part`Changed the design ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to change the design ${{ count }} time`,
+                other: part`Tried to change the design ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "design-save": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Saved ${{ count }} design version`,
+                other: part`Saved ${{ count }} design versions`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to save ${{ count }} design version`,
+                other: part`Tried to save ${{ count }} design versions`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "create-artifact": {
       const count = selected.length;
       label = done

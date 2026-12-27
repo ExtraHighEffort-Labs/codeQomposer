@@ -84,35 +84,31 @@ export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibi
 }
 
 // The card's movable blocks. A block in a group shares one section with group neighbors next to it.
-// A wide card puts the two columns side by side, and a block then keeps to its own.
 // Ids are stored in client settings, so never rename one.
 export const THREAD_DETAILS_BLOCKS = [
-  { id: "environment", column: "start", group: "workspace", label: msg("Environment") },
+  { id: "environment", group: "workspace", label: msg("Environment") },
   {
     id: "workspace",
-    column: "start",
     group: "workspace",
     label: msg("Local checkout or worktree"),
   },
-  { id: "openIn", column: "start", group: "workspace", label: msg("Open in editor") },
-  { id: "scripts", column: "start", group: "workspace", label: msg("Project scripts") },
-  { id: "branch", column: "start", group: "versionControl", label: msg("Branch and pull request") },
-  { id: "git", column: "start", group: "versionControl", label: msg("Git actions") },
-  { id: "repositories", column: "start", group: "versionControl", label: msg("Repositories") },
+  { id: "openIn", group: "workspace", label: msg("Open in editor") },
+  { id: "scripts", group: "workspace", label: msg("Project scripts") },
+  { id: "branch", group: "versionControl", label: msg("Branch and pull request") },
+  { id: "git", group: "versionControl", label: msg("Git actions") },
+  { id: "repositories", group: "versionControl", label: msg("Repositories") },
   {
     id: "servers",
-    column: "start",
     group: null,
     label: msg({ context: "thread details item: running dev servers" })`Servers`,
   },
-  { id: "automations", column: "start", group: null, label: msg("Automations") },
-  { id: "relationships", column: "start", group: null, label: msg("Lineage and side chats") },
-  { id: "tasks", column: "start", group: null, label: msg("Agent tasks") },
-  { id: "usage", column: "end", group: null, label: msg("Usage limits") },
-  { id: "context", column: "end", group: null, label: msg("Context window") },
+  { id: "automations", group: null, label: msg("Automations") },
+  { id: "relationships", group: null, label: msg("Lineage and side chats") },
+  { id: "tasks", group: null, label: msg("Agent tasks") },
+  { id: "usage", group: null, label: msg("Usage limits") },
+  { id: "context", group: null, label: msg("Context window") },
   {
     id: "machineLoad",
-    column: "end",
     group: null,
     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
   },
@@ -162,24 +158,19 @@ export const RESET_THREAD_DETAILS_ITEMS = {
 
 type ThreadDetailsBlock = (typeof THREAD_DETAILS_BLOCKS)[number];
 
-/**
- * The shown blocks as the start and end columns, each a list of runs; neighbors of one group share
- * a run. Unless the card is split, the saved order stays whole in the start column.
- */
-export function groupThreadDetailsBlocks(
-  order: ReadonlyArray<ThreadDetailsBlockId>,
-  split: boolean,
-) {
-  const blocks = order.map((id) => THREAD_DETAILS_BLOCKS.find((block) => block.id === id)!);
-  return (["start", "end"] as const).map((column) => {
-    const runs: ThreadDetailsBlock[][] = [];
-    for (const block of blocks.filter((candidate) =>
-      split ? candidate.column === column : column === "start",
-    )) {
-      const last = runs.at(-1);
-      if (last && block.group !== null && last[0]!.group === block.group) last.push(block);
-      else runs.push([block]);
-    }
-    return runs;
-  });
+/** Keep neighboring blocks together in saved order at every card width. */
+export function groupThreadDetailsBlocks(order: ReadonlyArray<ThreadDetailsBlockId>) {
+  const runs: ThreadDetailsBlock[][] = [];
+  for (const id of order) {
+    const block = THREAD_DETAILS_BLOCKS.find((candidate) => candidate.id === id)!;
+    const last = runs.at(-1);
+    const previous = last?.at(-1);
+    const meters =
+      (previous?.id === "usage" && id === "context") ||
+      (previous?.id === "context" && id === "usage");
+    if (last && (meters || (block.group !== null && previous?.group === block.group)))
+      last.push(block);
+    else runs.push([block]);
+  }
+  return runs;
 }

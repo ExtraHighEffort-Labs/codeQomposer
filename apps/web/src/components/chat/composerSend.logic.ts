@@ -1,9 +1,50 @@
-import type { EnvironmentId, ThreadContextRecord } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+  ThreadContextRecord,
+  ThreadId,
+} from "@t3tools/contracts";
 import { supportsModelComparison } from "./modelComparison.logic";
 import { msg, mSource } from "gt-react";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
+
+export function hasTicketRequest(
+  threadId: ThreadId,
+  messages: ReadonlyArray<
+    Pick<
+      OrchestrationV2ConversationMessage,
+      | "id"
+      | "threadId"
+      | "context"
+      | "role"
+      | "createdBy"
+      | "creationSource"
+      | "senderThreadId"
+      | "linkedSender"
+      | "scheduledTaskId"
+    >
+  >,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "userMessageId" | "threadId" | "design">>,
+) {
+  return messages.some(
+    (message) =>
+      message.context?.tickets !== undefined &&
+      !message.context.guest &&
+      message.threadId === threadId &&
+      message.role === "user" &&
+      message.createdBy === "user" &&
+      (message.creationSource === "web" || message.creationSource === "mobile") &&
+      !message.senderThreadId &&
+      !message.linkedSender &&
+      !message.scheduledTaskId &&
+      runs.some(
+        (run) => run.userMessageId === message.id && run.threadId === threadId && !run.design,
+      ),
+  );
+}
 
 /** Compare user content, including edited image bytes, without treating upload metadata as an edit. */
 export function composerDraftContentChanged(
@@ -24,6 +65,8 @@ export function composerDraftContentChanged(
     before.reviewComments !== after.reviewComments ||
     before.threadContexts !== after.threadContexts ||
     before.environmentContexts !== after.environmentContexts ||
+    before.knowledge !== after.knowledge ||
+    before.tickets !== after.tickets ||
     before.replyTo !== after.replyTo
   );
 }

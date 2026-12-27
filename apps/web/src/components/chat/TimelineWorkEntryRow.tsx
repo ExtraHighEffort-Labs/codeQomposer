@@ -53,6 +53,10 @@ import { findRevealRef } from "./markdownFindContext";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
+import {
+  DESIGN_FILES_CHANGED_TITLE,
+  DesignFilesChangedNotice,
+} from "../design/DesignFilesChangedNotice";
 import { McpSignInCard } from "./McpSignInCard";
 import { StopToolCallButton, useStoppableToolCall } from "./StopToolCallButton";
 import {
@@ -534,6 +538,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         providerThreadId={notice.providerThreadId}
         server={notice.mcpSignIn.server}
         noticeAt={DateTime.toEpochMillis(notice.updatedAt)}
+      />
+    );
+  }
+  if (
+    notice?.type === "system_notice" &&
+    notice.level === "warning" &&
+    notice.title === DESIGN_FILES_CHANGED_TITLE
+  ) {
+    return (
+      <DesignFilesChangedNotice
+        message={notice.message}
+        runId={notice.runId}
+        onShowChanges={ctx.onOpenTurnDiff}
       />
     );
   }

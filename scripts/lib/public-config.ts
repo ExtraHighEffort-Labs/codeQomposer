@@ -3,8 +3,22 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
+import type { Rolldown } from "vite-plus/pack";
 
-import { isMyHarnessVersion } from "@t3tools/shared/releaseResource";
+export const BUILD_MARKER_FILE = "codeqomposer-build.txt";
+const branded = process.env.CODEQOMPOSER_BUILD === "1";
+export const distributionDefine = { __CODEQOMPOSER_BUILD__: JSON.stringify(branded) };
+
+// --skip-build validates all three outputs, including the copy of the web client inside the server.
+export const distributionMarker: Rolldown.Plugin = {
+  name: "codeqomposer:build-identity",
+  generateBundle() {
+    if (!branded) return;
+    const version = process.env.APP_VERSION?.trim();
+    if (!version) throw new Error("A codeQomposer package requires APP_VERSION.");
+    this.emitFile({ type: "asset", fileName: BUILD_MARKER_FILE, source: version });
+  },
+};
 
 export interface T3CodePublicConfig {
   readonly clerkPublishableKey: string | undefined;
@@ -50,7 +64,7 @@ export function loadRepoEnv({
 } = {}): Record<string, string | undefined> {
   const rootEnv = readEnvFile(NodePath.join(repoRoot, ".env"));
   const localEnv = readEnvFile(NodePath.join(repoRoot, ".env.local"));
-  if (isMyHarnessVersion(baseEnv.APP_VERSION ?? "")) {
+  if (baseEnv.CODEQOMPOSER_BUILD === "1") {
     // codeQomposer ships no hosted sign-in, relay or hosted app. Never bake upstream keys into it.
     return Object.fromEntries(
       Object.entries({ ...rootEnv, ...localEnv, ...baseEnv }).filter(

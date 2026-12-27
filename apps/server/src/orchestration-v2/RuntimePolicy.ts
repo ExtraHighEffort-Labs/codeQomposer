@@ -5,6 +5,7 @@ import {
   OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
+  type RunDesign,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -55,9 +56,27 @@ export class RuntimePolicyAboveCeilingError extends Schema.TaggedError<RuntimePo
 
 export const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
+/** A Design turn never falls back to the thread's own access, so an unproven provider stops here. */
+export class RuntimePolicyDesignUnsupportedError extends Schema.TaggedError<RuntimePolicyDesignUnsupportedError>()(
+  "RuntimePolicyDesignUnsupportedError",
+  {
+    threadId: ThreadId,
+    providerInstanceId: ProviderInstanceId,
+    detail: Schema.optional(Schema.String),
+  },
+) {
+  override get message(): string {
+    return (
+      this.detail ??
+      "This agent can't keep the project read-only, which Design needs. Switch to Code or choose another agent."
+    );
+  }
+}
+
 export const RuntimePolicyV2Error = Schema.Union([
   RuntimePolicyResolveError,
   RuntimePolicyAboveCeilingError,
+  RuntimePolicyDesignUnsupportedError,
 ]);
 export type RuntimePolicyV2Error = typeof RuntimePolicyV2Error.Type;
 
@@ -69,11 +88,21 @@ export const RuntimePolicyV2Override = Schema.Struct({
 });
 export type RuntimePolicyV2Override = typeof RuntimePolicyV2Override.Type;
 
+/** Nothing asks, so nothing can be approved out of the provider's read-only sandbox. */
+export const DESIGN_ACCESS = {
+  runtimeMode: "approval-required",
+  interactionMode: "default",
+  approvalPolicy: "never",
+  sandboxPolicy: { type: "readOnly", networkAccess: false },
+} as const;
+
 export interface RuntimePolicyV2Shape {
   readonly resolve: (input: {
     readonly thread: OrchestrationV2AppThread;
     readonly modelSelection: ModelSelection;
     readonly includeWorkspace?: boolean;
+    /** The run's own; the thread's choice can have changed since. */
+    readonly design?: RunDesign | undefined;
   }) => Effect.Effect<ProviderAdapter.ProviderAdapterRuntimePolicy, RuntimePolicyV2Error>;
 }
 
@@ -176,10 +205,22 @@ export const layerFromProjectStore: Layer.Layer<
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
-        const supportedRuntimeModes =
-          instance === undefined
-            ? undefined
-            : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+        const snapshot = instance === undefined ? undefined : yield* instance.snapshot.getSnapshot;
+        const supportedRuntimeModes = snapshot?.supportedRuntimeModes;
+        const designing = input.design?.mode === "design";
+        if (
+          designing &&
+          (snapshot?.design?.available !== true ||
+            // A provider that promises to hold the project needs the mode that does it.
+            (snapshot.design.protection !== "checked" &&
+              supportedRuntimeModes?.includes("approval-required") === false))
+        ) {
+          return yield* new RuntimePolicyDesignUnsupportedError({
+            threadId: input.thread.id,
+            providerInstanceId: input.modelSelection.instanceId,
+            detail: snapshot?.design?.detail,
+          });
+        }
         const cwd =
           input.thread.worktreePath ??
           (yield* projects.get(input.thread.projectId).pipe(
@@ -206,8 +247,12 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           ));
         const policy = {
-          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
-          interactionMode: input.thread.interactionMode,
+          ...(designing
+            ? DESIGN_ACCESS
+            : {
+                runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+                interactionMode: input.thread.interactionMode,
+              }),
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
         };

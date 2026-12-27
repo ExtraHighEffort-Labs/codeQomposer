@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import * as NodePathLayer from "@effect/platform-node/NodePath";
 import { codexAuthHandoffUrl, readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
@@ -90,19 +91,24 @@ const layerDesktopClerk = (
   appVersion = "1.0.0",
   stateDir = clerkStateDir,
   pathLayer = NodePathLayer.layerPosix,
+  isCodeQomposerBuild = false,
+  profile: Partial<DesktopEnvironment.DesktopEnvironment["Service"]> = {},
 ) => {
   const branding = DesktopEnvironment.resolveDesktopAppBranding({
     isDevelopment,
     appVersion,
+    isCodeQomposerBuild,
   });
   const environment = DesktopEnvironment.DesktopEnvironment.of({
     stateDir,
     appVersion,
     isDevelopment,
+    isCodeQomposerBuild,
     branding,
     displayName: branding.displayName,
     appDataDirectory: "/tmp/app-data",
     platform,
+    ...profile,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
   const electronApp = {
@@ -118,6 +124,10 @@ const layerDesktopClerk = (
     quit: Effect.sync(() => {
       events.push("quit");
     }),
+    exit: (code: number) =>
+      Effect.sync(() => {
+        events.push(`exit:${code}`);
+      }),
     setAsDefaultProtocolClient: (protocol: string) =>
       Effect.sync(() => {
         events.push(`setAsDefaultProtocolClient:${protocol}`);
@@ -135,6 +145,12 @@ const layerDesktopClerk = (
           }),
       ).pipe(Effect.asVoid),
   } as unknown as ElectronApp.ElectronApp["Service"];
+  const startupDialog = {
+    showErrorBox: () =>
+      Effect.sync(() => {
+        events.push("showErrorBox");
+      }),
+  } as unknown as ElectronDialog.ElectronDialog["Service"];
 
   return DesktopClerk.layer.pipe(
     Layer.provide(
@@ -143,6 +159,7 @@ const layerDesktopClerk = (
         Layer.succeed(DesktopEnvironment.DesktopEnvironment, environment),
         Layer.succeed(ElectronApp.ElectronApp, electronApp),
         Layer.succeed(ElectronShell.ElectronShell, shell),
+        Layer.succeed(ElectronDialog.ElectronDialog, startupDialog),
         fileSystemLayer,
       ),
     ),
@@ -334,9 +351,9 @@ describe("DesktopClerk", () => {
     const second = "t3code://threads/env-1/thread-1";
     const later = "t3code://new?prompt=later";
     // Malformed, but in the app's own scheme: the window explains it.
-    const broken = "myharness://threads/only-one-part";
+    const broken = "codeqomposer://threads/only-one-part";
     // Too broken for the URL parser, and still this app's link to explain.
-    const unreadable = "myharness://threads with space/thread-7";
+    const unreadable = "codeqomposer://threads with space/thread-7";
     const launchPair = "t3code://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
     const delivered = Promise.withResolvers<void>();
     const electronApp = {
@@ -362,7 +379,7 @@ describe("DesktopClerk", () => {
 
       assert.deepEqual(received, [
         launchPair,
-        "file:///tmp/page.html",
+        NodeURL.pathToFileURL("/tmp/page.html").href,
         first,
         second,
         broken,
@@ -419,6 +436,60 @@ describe("DesktopClerk", () => {
         ]);
         assert.equal(createClerkBridgeMock.mock.calls.length, 0);
         assert.equal(storageMock.mock.calls.length, 0);
+      }),
+  );
+
+  it.effect.each(["refused override", "older app still running"] as const)(
+    "stops before opening a profile it must not use (%s)",
+    (problem) =>
+      Effect.gen(function* () {
+        const root = NodeFS.mkdtempSync(NodePath.join(clerkStateDir, "profile-"));
+        const older = NodePath.join(root, "myharness-preview");
+        NodeFS.mkdirSync(older);
+        for (const name of ["Local State", "lockfile"])
+          NodeFS.writeFileSync(NodePath.join(older, name), "{}");
+        const isRefused = problem === "refused override";
+        const events: string[] = [];
+        const exit = yield* Effect.exit(
+          Effect.scoped(
+            Layer.build(
+              layerDesktopClerk(
+                false,
+                events,
+                "win32",
+                undefined,
+                undefined,
+                undefined,
+                "0.1.0",
+                undefined,
+                NodePathLayer.layer,
+                true,
+                {
+                  path: NodePath as unknown as DesktopEnvironment.DesktopEnvironment["Service"]["path"],
+                  appDataDirectory: root,
+                  homeDirectory: root,
+                  isPackaged: true,
+                  hasProfileOverride: isRefused,
+                  profileRefusal: isRefused ? { setting: "T3CODE_HOME", folder: older } : undefined,
+                },
+              ),
+            ),
+          ),
+        );
+
+        assert.isTrue(Exit.hasInterrupts(exit));
+        assert.deepEqual(events, [
+          ...(isRefused
+            ? []
+            : [
+                `setPath:userData:${NodePath.join(root, "codeqomposer")}`,
+                "requestSingleInstanceLock",
+              ]),
+          "showErrorBox",
+          "exit:1",
+        ]);
+        assert.deepEqual(NodeFS.readdirSync(root), ["myharness-preview"]);
+        assert.equal(createClerkBridgeMock.mock.calls.length, 0);
       }),
   );
 
@@ -521,12 +592,12 @@ describe("DesktopClerk", () => {
 });
 
 it.effect.each([
-  { scheme: "myharness-preview", version: "0.1.11-myharness-preview.1", dev: false },
-  { scheme: "t3code", version: "1.0.0", dev: false },
-  { scheme: "t3code-dev", version: "1.0.0", dev: true },
+  { scheme: "codeqomposer", version: "0.1.0", dev: false, branded: true },
+  { scheme: "t3code", version: "0.1.0", dev: false, branded: false },
+  { scheme: "t3code-dev", version: "1.0.0", dev: true, branded: false },
 ])(
   "routes sanitized provider callbacks only to their owning $scheme renderer",
-  ({ scheme, version, dev }) => {
+  ({ scheme, version, dev, branded }) => {
     storageMock.mockReturnValue(storageAdapter);
     createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
     const listeners = new Map<string, (...args: unknown[]) => void>();
@@ -534,13 +605,11 @@ it.effect.each([
     const delivered = Promise.withResolvers<void>();
     const origin = `${scheme}://app`;
     const welcome = origin + "/welcome#agents:machine-id";
-    const registered: string[] = [];
+    const showMessageBox = vi.fn(() => Effect.succeed({ response: 1, checkboxChecked: false }));
     return Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
       yield* clerk.configure();
-      // Installed builds answer myharness:// links from other apps; a development run leaves the
-      // installed app as the handler.
-      assert.deepEqual(registered, dev ? [] : ["myharness"]);
+      assert.equal(createClerkBridgeMock.mock.lastCall?.[0]?.renderer?.scheme, scheme);
       const event = { preventDefault: vi.fn() };
       listeners.get("open-url")!(event, origin + "/auth/callback?code=clerk-code");
       listeners.get("open-url")!(event, (dev ? "t3code" : "t3code-dev") + "://app/welcome");
@@ -550,32 +619,49 @@ it.effect.each([
         origin + "/settings/providers?instanceId=work&code=discard",
       ]);
       yield* Effect.promise(() => delivered.promise);
+      // Clerk's own callback is neither a link for the renderer nor another channel's launch.
+      listeners.get("second-instance")!({}, ["t3", origin + "/?__clerk_oauth_attempt=a"], "/tmp", {
+        stageLabel: "Nightly",
+        execPath: "/opt/nightly",
+      });
+      yield* Effect.yieldNow;
+      assert.equal(showMessageBox.mock.calls.length, 0);
       assert.deepEqual(received, [welcome, origin + "/settings/providers?instanceId=work"]);
       listeners.get("open-url")!(event, welcome);
       assert.equal(event.preventDefault.mock.calls.length, 1);
     }).pipe(
       Effect.scoped,
-      Effect.provide(layerDesktopClerk(dev, [], "win32", undefined, undefined, listeners, version)),
+      Effect.provide(
+        layerDesktopClerk(
+          dev,
+          [],
+          "win32",
+          undefined,
+          undefined,
+          listeners,
+          version,
+          undefined,
+          undefined,
+          branded,
+        ),
+      ),
       Effect.provideService(HostProcess.Arguments, [
         "desktop",
         origin + "/welcome?code=discard#agents:machine-id",
       ]),
       Effect.provideService(ElectronApp.ElectronApp, {
+        whenReady: Effect.void,
         on: (name: string, listener: (...args: unknown[]) => void) =>
           Effect.sync(() => {
             listeners.set(name, listener);
           }),
-        setAsDefaultProtocolClient: (protocol: string) =>
-          Effect.sync(() => {
-            registered.push(protocol);
-            return true;
-          }),
       } as unknown as ElectronApp.ElectronApp["Service"]),
-      Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
-      Effect.provideService(
-        ElectronWindow.ElectronWindow,
-        {} as ElectronWindow.ElectronWindow["Service"],
-      ),
+      Effect.provideService(ElectronDialog.ElectronDialog, {
+        showMessageBox,
+      } as unknown as ElectronDialog.ElectronDialog["Service"]),
+      Effect.provideService(ElectronWindow.ElectronWindow, {
+        currentMainOrFirst: Effect.succeedNone,
+      } as unknown as ElectronWindow.ElectronWindow["Service"]),
       Effect.provide(DesktopState.layer),
       Effect.provideService(DesktopWebLinks.DesktopWebLinks, {
         ...ignoreWebLinks,
@@ -597,7 +683,7 @@ it.effect.each([
   { name: "0", value: "0", skips: false },
   { name: "padded 1", value: " 1", skips: false },
 ])(
-  "registers both OS protocols on a packaged launch unless the override is exactly 1 ($name)",
+  "registers the app's OS protocol on a packaged launch unless the override is exactly 1 ($name)",
   ({ value, skips }) => {
     storageMock.mockReturnValue(storageAdapter);
     osProtocolRegistrations.length = 0;
@@ -609,7 +695,6 @@ it.effect.each([
         return { cleanup: vi.fn(), isPrimaryInstance: true };
       });
     const listeners = new Map<string, (...args: unknown[]) => void>();
-    const appRegistrations: string[] = [];
     const received: string[] = [];
     const delivered = Promise.withResolvers<void>();
     const logs: string[] = [];
@@ -618,13 +703,12 @@ it.effect.each([
         if (typeof part === "string") logs.push(part);
       }
     });
-    const link = "myharness://threads/env-1/thread-1";
+    const link = "codeqomposer://threads/env-1/thread-1";
     return Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
       yield* clerk.configure();
 
-      assert.deepEqual(osProtocolRegistrations, skips ? [] : ["myharness-preview"]);
-      assert.deepEqual(appRegistrations, skips ? [] : ["myharness"]);
+      assert.deepEqual(osProtocolRegistrations, skips ? [] : ["codeqomposer"]);
       assert.equal(
         logs.filter((line) => line.includes(`${skipOsProtocolRegistration}=1`)).length,
         skips ? 1 : 0,
@@ -632,7 +716,7 @@ it.effect.each([
       // Only the bridge's construction is guarded; Electron's method is back afterwards.
       assert.isFalse(Object.hasOwn(electronModuleApp, "setAsDefaultProtocolClient"));
       // The bridge keeps its renderer scheme, and incoming links are still handled.
-      assert.equal(createClerkBridgeMock.mock.calls[0]?.[0]?.renderer?.scheme, "myharness-preview");
+      assert.equal(createClerkBridgeMock.mock.calls[0]?.[0]?.renderer?.scheme, "codeqomposer");
       assert.isTrue(["second-instance", "open-url", "open-file"].every((n) => listeners.has(n)));
       listeners.get("second-instance")!({}, ["codeQomposer.exe", link]);
       yield* Effect.promise(() => delivered.promise);
@@ -647,7 +731,10 @@ it.effect.each([
           undefined,
           undefined,
           listeners,
-          "0.1.11-myharness-preview.1",
+          "0.1.0",
+          undefined,
+          undefined,
+          true,
         ),
       ),
       Effect.provideService(
@@ -659,11 +746,6 @@ it.effect.each([
         on: (name: string, listener: (...args: unknown[]) => void) =>
           Effect.sync(() => {
             listeners.set(name, listener);
-          }),
-        setAsDefaultProtocolClient: (protocol: string) =>
-          Effect.sync(() => {
-            appRegistrations.push(protocol);
-            return true;
           }),
       } as unknown as ElectronApp.ElectronApp["Service"]),
       Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),

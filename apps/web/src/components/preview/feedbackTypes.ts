@@ -1,3 +1,5 @@
+import type { DesignPinSource } from "@t3tools/contracts";
+
 import type { FramePin, PreviewFrame } from "./previewFrame";
 
 export interface FeedbackRect {
@@ -12,6 +14,8 @@ export interface FeedbackElement {
   readonly label: string;
   readonly rect: FeedbackRect;
   readonly styles: Readonly<Record<string, string>>;
+  /** The element's `data-od-id`, on a design only. */
+  readonly designId?: string;
 }
 
 export interface FeedbackHints {
@@ -22,6 +26,8 @@ export interface FeedbackHints {
 export interface FeedbackPin extends FramePin {
   readonly hidden: boolean;
   readonly element: FeedbackElement | null;
+  /** The part of the picture the note is about. The pin then sits on its top left corner. */
+  readonly area?: FeedbackRect;
 }
 
 /** Hidden pins stay on this device. Shared numbers count only these. */
@@ -45,8 +51,11 @@ export interface FeedbackDraft {
   /** Versions that may already have reached the server. */
   readonly attempts?: readonly FeedbackAttempt[];
   readonly frame: PreviewFrame;
+  /** The saved Preview version, or the saved design when `design` is set. */
   readonly versionId: string | null;
+  /** A Preview version's number. A design's own number is in `design`. */
   readonly versionNumber: number | null;
+  readonly design?: DesignPinSource;
   readonly tabId: string | null;
   readonly capturedAt: string;
   readonly hints: FeedbackHints;
@@ -65,6 +74,7 @@ export interface FeedbackReceipt {
   readonly attempts?: readonly FeedbackAttempt[];
   readonly versionId: string | null;
   readonly versionNumber: number | null;
+  readonly design?: DesignPinSource;
   readonly pins: readonly FeedbackPin[];
   readonly sentAt: string;
   readonly runId: string | null;

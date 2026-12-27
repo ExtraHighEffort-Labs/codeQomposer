@@ -25,7 +25,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
-import { isMyHarnessVersion, myHarnessPreview } from "@t3tools/shared/releaseResource";
+import { codeQomposer } from "@t3tools/shared/releaseResource";
 import * as DesktopCliShim from "../app/DesktopCliShim.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
@@ -581,9 +581,9 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ...backendChildEnvPatch(),
         __COMPAT_LAYER: withoutWindowsDetectorLayers(hostEnv.__COMPAT_LAYER),
         ELECTRON_RUN_AS_NODE: "1",
-        ...(isMyHarnessVersion(environment.appVersion)
+        ...(environment.isCodeQomposerBuild
           ? {
-              T3CODE_DEV_ALLOWED_ORIGINS: `${myHarnessPreview.packageName}://app`,
+              T3CODE_DEV_ALLOWED_ORIGINS: `${codeQomposer.packageName}://app`,
               T3CODE_HOME: environment.baseDir,
               // No hosted sign-in, relay or hosted app: an inherited upstream key must not switch
               // them on.

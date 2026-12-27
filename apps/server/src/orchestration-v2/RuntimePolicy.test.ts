@@ -76,14 +76,26 @@ function makeThread(input: {
 
 const grokInstanceId = ProviderInstanceId.make("grok");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
+const lockedInstanceId = ProviderInstanceId.make("codex-locked");
 const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode>>([
   [grokInstanceId, ["approval-required", "auto", "full-access"]],
   [antigravityInstanceId, ["approval-required", "auto-accept-edits", "full-access"]],
+  [lockedInstanceId, ["auto-accept-edits", "full-access"]],
+  [ProviderInstanceId.make("ask-less"), ["auto-accept-edits", "full-access"]],
+]);
+const askLessInstanceId = ProviderInstanceId.make("ask-less");
+const unreadyInstanceId = ProviderInstanceId.make("codex-unready");
+const designByInstance = new Map<ProviderInstanceId, NonNullable<ServerProvider["design"]>>([
+  [providerInstanceId, { available: true }],
+  [lockedInstanceId, { available: true }],
+  [unreadyInstanceId, { available: false, detail: "Set up the sandbox first." }],
+  [askLessInstanceId, { available: true, protection: "checked" }],
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
     snapshot: {
       getSnapshot: Effect.succeed({
+        ...(designByInstance.has(instanceId) ? { design: designByInstance.get(instanceId) } : {}),
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
       } as ServerProvider),
     },
@@ -321,6 +333,69 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     }),
   );
 
+  it.effect("designs read-only with nothing to approve, whatever the thread's own mode", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      for (const runtimeMode of [
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access",
+      ] as const) {
+        assert.deepEqual(
+          yield* policy.resolve({
+            thread: {
+              ...makeThread({ now, worktreePath: "/work", runtimeMode }),
+              interactionMode: "plan",
+            },
+            modelSelection,
+            design: { mode: "design" },
+          }),
+          {
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            approvalPolicy: "never",
+            sandboxPolicy: { type: "readOnly", networkAccess: false },
+            cwd: "/work",
+          },
+        );
+      }
+    }),
+  );
+
+  it.effect("fails a Design turn on a provider that offers none", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const thread = makeThread({ now: yield* DateTime.now, worktreePath: "/work" });
+      for (const [instanceId, reason] of [
+        [grokInstanceId, "can't keep the project read-only"],
+        [unreadyInstanceId, "Set up the sandbox first."],
+        [lockedInstanceId, "can't keep the project read-only"],
+      ] as const) {
+        const selection = { instanceId, model: "test-model" };
+        const refused = yield* policy
+          .resolve({ thread, modelSelection: selection, design: { mode: "design" } })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "RuntimePolicyDesignUnsupportedError");
+        assert.include(refused.message, reason);
+        const implementing = yield* policy.resolve({
+          thread,
+          modelSelection: selection,
+          design: { mode: "code", referenceSnapshotId: "00000000-0000-4000-8000-0000000000d2" },
+        });
+        assert.isUndefined(implementing.sandboxPolicy);
+      }
+      // An agent whose project is checked afterwards needs no asking mode to design.
+      const checked = yield* policy.resolve({
+        thread,
+        modelSelection: { instanceId: askLessInstanceId, model: "test-model" },
+        design: { mode: "design" },
+      });
+      assert.deepEqual(checked.sandboxPolicy, { type: "readOnly", networkAccess: false });
+    }),
+  );
+
   it.effect("plans read-only, asking to inspect only where the thread's own mode would ask", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -402,6 +477,14 @@ it.layer(
           modelSelection,
         });
 
+      const designing = yield* policy
+        .resolve({
+          thread: makeThread({ now, worktreePath: "/work", runtimeMode: "full-access" }),
+          modelSelection,
+          design: { mode: "design" },
+        })
+        .pipe(Effect.flip);
+      assert.equal(designing._tag, "RuntimePolicyAboveCeilingError");
       const refused = yield* resolve("full-access").pipe(Effect.flip);
       assert.equal(refused._tag, "RuntimePolicyAboveCeilingError");
       assert.equal(

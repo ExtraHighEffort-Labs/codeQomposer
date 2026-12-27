@@ -6,7 +6,8 @@ import {
   EyeOff,
   Lock,
   MessageSquarePlus,
-  MousePointerClick,
+  SquareDashed,
+  SquareDashedMousePointer,
   Trash2,
   Undo2,
   X,
@@ -16,7 +17,15 @@ import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { isMacPlatform } from "~/lib/utils";
 import { Kbd } from "../ui/kbd";
 import { feedbackReadiness, mayBeSent, thumbCrop, thumbLayout } from "./FeedbackComposer.logic";
-import { sharedPins, type FeedbackDraft, type FeedbackPin } from "./feedbackTypes";
+import { designName } from "./designName";
+import { areaAround, type PinPlace } from "./feedbackAreas";
+import {
+  sharedPins,
+  type FeedbackDraft,
+  type FeedbackPin,
+  type FeedbackRect,
+} from "./feedbackTypes";
+import { pinStyle } from "./pinColors";
 import { FEEDBACK_LIMITS } from "./feedbackStorage.logic";
 import "./FeedbackComposer.css";
 
@@ -29,7 +38,10 @@ export interface FeedbackComposerProps {
   readonly resume: boolean;
   readonly saved: boolean;
   readonly removed: FeedbackPin | null;
+  /** The last area change that can be undone, with the pin's place before it. */
+  readonly reshaped: { readonly id: string; readonly place: PinPlace } | null;
   readonly onSelect: (id: string) => void;
+  readonly onArea: (id: string, area: FeedbackRect | null) => void;
   readonly onNote: (id: string, note: string) => void;
   readonly onHide: (id: string) => void;
   readonly onShowPins: () => void;
@@ -45,6 +57,8 @@ const isTextField = (target: EventTarget) =>
   target instanceof HTMLElement && target.matches("textarea, input, [contenteditable='true']");
 
 function versionName(gt: Translate, draft: FeedbackDraft) {
+  if (draft.design)
+    return draft.design.number === null ? gt`the design draft` : designName(gt, draft.design);
   return draft.versionNumber === null
     ? gt`this page`
     : gt`V${{ number: String(draft.versionNumber) }}`;
@@ -66,6 +80,7 @@ function PinThumb({ draft, pin }: { draft: FeedbackDraft; pin: FeedbackPin }) {
   return (
     <span data-feedback-thumb="" aria-hidden="true">
       <img src={draft.frame.src} alt="" draggable={false} style={layout.image} />
+      {layout.area ? <i data-area="" style={layout.area} /> : null}
       <i style={layout.spot} />
     </span>
   );
@@ -78,6 +93,7 @@ function PinRow({
   active,
   onSelect,
   onNote,
+  onArea,
   onHide,
   onRemove,
   onSubmit,
@@ -88,6 +104,7 @@ function PinRow({
   active: boolean;
   onSelect: (id: string) => void;
   onNote: (id: string, note: string) => void;
+  onArea: (id: string, area: FeedbackRect | null) => void;
   onHide: (id: string) => void;
   onRemove: (id: string) => void;
   onSubmit: () => void;
@@ -112,6 +129,7 @@ function PinRow({
       data-feedback-row={pin.id}
       data-active={active ? "" : undefined}
       data-hidden={pin.hidden ? "" : undefined}
+      style={pinStyle(number)}
     >
       <button
         type="button"
@@ -127,6 +145,7 @@ function PinRow({
         <div data-feedback-label="">
           <b>{label ?? gt`Pin ${{ number: n }}`}</b>
           {pin.element ? <code>{pin.element.tag}</code> : null}
+          {pin.area ? <em>{gt`Area`}</em> : null}
           {pin.hidden ? <em>{hiddenText(gt, draft, pin)}</em> : null}
         </div>
         <textarea
@@ -154,6 +173,17 @@ function PinRow({
         ) : null}
       </div>
       <div data-feedback-actions="">
+        <button
+          type="button"
+          aria-label={
+            pin.area
+              ? gt`Remove the area of comment ${{ number: n }}`
+              : gt`Mark an area for comment ${{ number: n }}`
+          }
+          onClick={() => onArea(pin.id, pin.area ? null : areaAround(pin))}
+        >
+          <SquareDashed aria-hidden="true" />
+        </button>
         <button
           type="button"
           aria-pressed={pin.hidden}
@@ -238,7 +268,7 @@ function ResumeCard({
         <div data-feedback-stack="" data-count={Math.min(count, 3)}>
           <ol>
             {slips.map((pin, index) => (
-              <li key={pin.id}>
+              <li key={pin.id} style={pinStyle(index + 1)}>
                 <span data-feedback-badge="" aria-hidden="true">
                   {index + 1}
                 </span>
@@ -295,15 +325,20 @@ function ResumeCard({
       </div>
       {ready ? null : (
         <p id={reasonId} data-feedback-reason="">
-          {readinessText(gt, readiness)}
+          {readinessText(gt, readiness, !!draft.design)}
         </p>
       )}
     </section>
   );
 }
 
-function readinessText(gt: Translate, readiness: ReturnType<typeof feedbackReadiness>) {
-  if (readiness.status === "empty") return gt`Pin something in Preview first.`;
+function readinessText(
+  gt: Translate,
+  readiness: ReturnType<typeof feedbackReadiness>,
+  onDesign: boolean,
+) {
+  if (readiness.status === "empty")
+    return onDesign ? gt`Pin something on the design first.` : gt`Pin something in Preview first.`;
   if (readiness.status === "hidden")
     return gt`Every pin is hidden, so there’s nothing to send. Show one to review it.`;
   if (readiness.status === "unwritten")
@@ -317,6 +352,19 @@ function readinessText(gt: Translate, readiness: ReturnType<typeof feedbackReadi
   return "";
 }
 
+function areaChange(
+  gt: Translate,
+  draft: FeedbackDraft,
+  { id, place }: NonNullable<FeedbackComposerProps["reshaped"]>,
+) {
+  const index = draft.pins.findIndex((pin) => pin.id === id);
+  const number = String(index + 1);
+  if (!place.area) return gt`Marked an area for comment ${{ number }}`;
+  return draft.pins[index]?.area
+    ? gt`Changed the area of comment ${{ number }}`
+    : gt`Removed the area of comment ${{ number }}`;
+}
+
 /** Pinned comments on a frozen Preview frame, shown just above the chat composer. */
 export function FeedbackComposer(props: FeedbackComposerProps) {
   const {
@@ -325,8 +373,10 @@ export function FeedbackComposer(props: FeedbackComposerProps) {
     showPins,
     resume,
     removed,
+    reshaped,
     onSelect,
     onNote,
+    onArea,
     onHide,
     onShowPins,
     onRemove,
@@ -364,7 +414,7 @@ export function FeedbackComposer(props: FeedbackComposerProps) {
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (
-      removed &&
+      (removed || reshaped) &&
       (event.metaKey || event.ctrlKey) &&
       !event.shiftKey &&
       event.key.toLowerCase() === "z" &&
@@ -420,6 +470,7 @@ export function FeedbackComposer(props: FeedbackComposerProps) {
               active={pin.id === selected}
               onSelect={onSelect}
               onNote={onNote}
+              onArea={onArea}
               onHide={onHide}
               onRemove={onRemove}
               onSubmit={review}
@@ -429,12 +480,12 @@ export function FeedbackComposer(props: FeedbackComposerProps) {
       ) : null}
 
       <p data-feedback-hint="">
-        <MousePointerClick aria-hidden="true" />
+        <SquareDashedMousePointer aria-hidden="true" />
         {count >= FEEDBACK_LIMITS.pins
           ? gt`Review these comments before adding more pins.`
-          : count === 0
-            ? gt`Click or press Enter in Preview to pin a comment`
-            : gt`Click or press Enter in Preview to add a pin`}
+          : draft.design
+            ? gt`Drag over the design to mark an area, or click to pin a spot`
+            : gt`Drag over Preview to mark an area, or click to pin a spot`}
       </p>
 
       {shared > 0 && shared < count ? (
@@ -444,13 +495,15 @@ export function FeedbackComposer(props: FeedbackComposerProps) {
         </p>
       ) : null}
 
-      {removed ? (
+      {removed || reshaped ? (
         <div data-feedback-toast="" role="status">
-          <Trash2 aria-hidden="true" />
+          {reshaped ? <SquareDashed aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
           <span>
-            {removed.element?.label.trim()
-              ? gt`Removed the comment on ${{ label: removed.element.label.trim() }}`
-              : gt`Removed a comment`}
+            {reshaped
+              ? areaChange(gt, draft, reshaped)
+              : removed?.element?.label.trim()
+                ? gt`Removed the comment on ${{ label: removed.element.label.trim() }}`
+                : gt`Removed a comment`}
           </span>
           <button type="button" onClick={onUndo}>
             <Undo2 aria-hidden="true" />
@@ -463,11 +516,11 @@ export function FeedbackComposer(props: FeedbackComposerProps) {
       <footer data-feedback-foot="">
         <button type="button" data-feedback-button="quiet" onClick={onClose}>
           <X aria-hidden="true" />
-          {gt`Back to live`}
+          {draft.design ? gt`Back to design` : gt`Back to live`}
         </button>
         {ready ? null : (
           <span id={reasonId} data-feedback-reason="">
-            {readinessText(gt, readiness)}
+            {readinessText(gt, readiness, !!draft.design)}
           </span>
         )}
         <ReviewButton

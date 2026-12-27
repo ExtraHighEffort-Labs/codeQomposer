@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Windows path rules must apply on every build host.
 import * as NodePath from "node:path";
-import { myHarnessPreview, myHarnessReleaseName } from "@t3tools/shared/releaseResource";
+import { codeQomposer, isCodeQomposerRelease } from "@t3tools/shared/releaseResource";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 
 export function validDestination(directory: string) {
@@ -24,7 +24,7 @@ export function validDestination(directory: string) {
 }
 
 export function installFolderFor(parent: string) {
-  return NodePath.win32.join(parent, myHarnessPreview.displayName);
+  return NodePath.win32.join(parent, codeQomposer.displayName);
 }
 
 export function serializeChoice(directory: string, input: unknown): string | null {
@@ -51,7 +51,7 @@ export function serializeChoice(directory: string, input: unknown): string | nul
 }
 
 export function buildDirection(current: string, target: string) {
-  if (!myHarnessReleaseName(current) || !myHarnessReleaseName(target)) return null;
+  if (!isCodeQomposerRelease(current) || !isCodeQomposerRelease(target)) return null;
   const diff = compareSemverVersions(target, current);
   return diff > 0 ? "update" : diff < 0 ? "rollback" : null;
 }

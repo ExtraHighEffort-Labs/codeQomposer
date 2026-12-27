@@ -35,7 +35,7 @@ codeQomposer automatically discovers every Git repository inside the project fol
 - Choose repositories from the repositories control next to the workspace picker before sending (all repos are selected by default when there are 8 or fewer; none when more; repos with no commits are excluded).
 - Add more repositories to a running thread from **Other repositories…** (web/desktop) or the mobile Git sheet.
 - Each repository branches from the thread's base branch if it has one, otherwise its own default branch.
-- In a plain project folder, files outside repositories are linked (shared) rather than copied—editing them affects all threads.
+- In a plain project folder, files outside repositories are shared. Editing them affects all threads. On Windows without symlink privileges, codeQomposer can use directory junctions and file hard links. Keep the worktree folder on the same volume so those shared files can be linked.
 
 ### Custom worktree layout
 

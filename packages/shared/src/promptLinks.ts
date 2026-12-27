@@ -230,17 +230,20 @@ export function buildNewThreadLink(input: {
   return url.toString();
 }
 
-// The desktop app answers its own myharness:// links and, as upstream does, t3code:// links.
-const APP_SCHEME = /^(?:t3code|myharness)(?:-[a-z]+)?:$/;
+// The desktop app answers its own codeqomposer:// links and, as upstream does, t3code:// links.
+// Links written by builds before the rename still use myharness://.
+const APP_SCHEME = /^(?:t3code(?:-[a-z]+)?|codeqomposer|myharness):$/;
+const APP_SCHEME_HOST = /^\s*codeqomposer:(?:\/\/)?(?:[^/?#\\]*@)?([^/?#\\:]*)/i;
 const THREAD_PATH = /^\/([^/]+)\/([^/]+)\/?$/;
 
 /**
- * Whether the value is in the scheme this app registers for thread links, valid or not. Other
- * builds' schemes, such as a provider callback for t3code-dev, belong to those builds. It reads the
- * scheme as written, so a link too broken to parse still reaches the window that explains it.
+ * Whether the value is a link in the scheme this app registers, valid or not. It reads the text as
+ * written, so a link too broken to parse still reaches the window that explains it. The `app` host
+ * is the desktop renderer's own origin, where sign-in callbacks return, and never a link.
  */
 export function isAppSchemeLink(value: string): boolean {
-  return /^\s*myharness:/i.test(value);
+  const host = APP_SCHEME_HOST.exec(value)?.[1];
+  return host !== undefined && host.toLowerCase() !== "app";
 }
 
 export function promptLinkAppPath(

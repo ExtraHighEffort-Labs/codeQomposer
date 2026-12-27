@@ -9,7 +9,11 @@ import {
   type ResolvedKeybindingsConfig,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
-import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  isCodeQomposerServer,
+  scopedProjectKey,
+  scopeProjectRef,
+} from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
 import { ChevronDownIcon, FolderIcon, FolderPlusIcon, ListTreeIcon } from "lucide-react";
@@ -284,6 +288,7 @@ export function DraftHeroHeadline({
       <TriageDraftHero
         machineLabel={environment?.label ?? null}
         serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
+        serverBranded={isCodeQomposerServer(environment?.serverConfig?.environment)}
       />
     );
   }

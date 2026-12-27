@@ -32,6 +32,9 @@ import {
   type RuntimeRequestId,
   type ThreadGroup,
   type ThreadId,
+  type ThreadUndoPlacement,
+  type DesignSnapshotId,
+  type ThreadDesign,
   type ThreadToolOverrides,
   type ThreadEnvMode,
   type TurnItemId,
@@ -118,12 +121,16 @@ export type ArchiveThreadInput = ThreadCommandInput;
 export type UnarchiveThreadInput = ThreadCommandInput;
 export type SettleThreadInput = ThreadCommandInput;
 
-export interface UnsettleThreadInput extends ThreadCommandInput {
+interface UndoableThreadCommandInput extends ThreadCommandInput {
+  readonly expectedPlacement?: ThreadUndoPlacement | undefined;
+}
+
+export interface UnsettleThreadInput extends UndoableThreadCommandInput {
   readonly reason: "user";
   readonly restoreUnsettledAt?: string | null;
 }
 
-export interface PinThreadInput extends ThreadCommandInput {
+export interface PinThreadInput extends UndoableThreadCommandInput {
   readonly orderKey?: string;
 }
 export type UnpinThreadInput = ThreadCommandInput;
@@ -132,15 +139,15 @@ export interface ReorderPinnedThreadInput extends ThreadCommandInput {
   readonly orderKey: string;
 }
 
-export interface ReorderActiveThreadInput extends ThreadCommandInput {
+export interface ReorderActiveThreadInput extends UndoableThreadCommandInput {
   readonly orderKey: string;
 }
 
-export interface SnoozeThreadInput extends ThreadCommandInput {
+export interface SnoozeThreadInput extends UndoableThreadCommandInput {
   readonly snoozedUntil: string;
 }
 
-export interface UnsnoozeThreadInput extends ThreadCommandInput {
+export interface UnsnoozeThreadInput extends UndoableThreadCommandInput {
   readonly reason: "user";
 }
 
@@ -172,6 +179,10 @@ export interface SetThreadInteractionModeInput extends ThreadCommandInput {
   readonly interactionMode: ProviderInteractionMode;
 }
 
+export interface SetThreadDesignInput extends ThreadCommandInput {
+  readonly design: ThreadDesign;
+}
+
 export interface SetThreadToolOverridesInput extends ThreadCommandInput {
   readonly toolOverrides: ThreadToolOverrides;
 }
@@ -194,6 +205,7 @@ interface StartThreadBootstrap {
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
+    readonly design?: ThreadDesign;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -237,6 +249,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
   /** Start a new provider session; needs the server's `freshContext` capability. */
   readonly freshContext?: boolean;
+  /** Builds this saved design in an existing thread's project; needs `designMode`. */
+  readonly implementDesign?: DesignSnapshotId;
   /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
   readonly resendAfterSocketLoss?: boolean;
   /**
@@ -250,6 +264,7 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
 
 export interface InterruptThreadTurnInput extends ThreadCommandInput {
   readonly runId?: RunId;
+  /** The run shown on the thread being stopped, including a rerouted child. */
   readonly expectedLatestRunId?: RunId | null;
   readonly subagentId?: NodeId;
   readonly turnId?: string;
@@ -710,6 +725,7 @@ export const pinThread = Effect.fn("EnvironmentCommands.pinThread")(function* (
     type: "thread.pin",
     commandId,
     threadId: input.threadId,
+    expectedPlacement: input.expectedPlacement,
     ...(input.orderKey === undefined ? {} : { orderKey: input.orderKey }),
   });
 });
@@ -747,6 +763,7 @@ export const reorderActiveThread = Effect.fn("EnvironmentCommands.reorderActiveT
     type: "thread.active.reorder",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
+    expectedPlacement: input.expectedPlacement,
     orderKey: input.orderKey,
   });
 });
@@ -764,6 +781,7 @@ export const unsettleThread = Effect.fn("EnvironmentCommands.unsettleThread")(fu
     type: "thread.unsettle",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
+    expectedPlacement: input.expectedPlacement,
     reason: input.reason,
     ...(input.restoreUnsettledAt === undefined
       ? {}
@@ -778,6 +796,7 @@ export const snoozeThread = Effect.fn("EnvironmentCommands.snoozeThread")(functi
     type: "thread.snooze",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
+    expectedPlacement: input.expectedPlacement,
     snoozedUntil: input.snoozedUntil,
   });
 });
@@ -789,6 +808,7 @@ export const unsnoozeThread = Effect.fn("EnvironmentCommands.unsnoozeThread")(fu
     type: "thread.unsnooze",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
+    expectedPlacement: input.expectedPlacement,
     reason: input.reason,
   });
 });
@@ -876,6 +896,17 @@ export const setThreadInteractionMode = Effect.fn("EnvironmentCommands.setThread
     });
   },
 );
+
+export const setThreadDesign = Effect.fn("EnvironmentCommands.setThreadDesign")(function* (
+  input: SetThreadDesignInput,
+) {
+  return yield* dispatch({
+    type: "thread.design.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    design: input.design,
+  });
+});
 
 export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadToolOverrides")(
   function* (input: SetThreadToolOverridesInput) {
@@ -994,6 +1025,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
+      ...(bootstrap?.design === undefined ? {} : { design: bootstrap.design }),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,
@@ -1034,6 +1066,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
           ? {}
           : { sourcePlanRef: input.sourceProposedPlan }),
         ...(input.freshContext ? { freshContext: true } : {}),
+        ...(input.implementDesign === undefined ? {} : { implementDesign: input.implementDesign }),
         dispatchMode: { type: "start_immediately" },
       },
       resend,
@@ -1064,6 +1097,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),
       ...(input.freshContext ? { freshContext: true } : {}),
+      ...(input.implementDesign === undefined ? {} : { implementDesign: input.implementDesign }),
       ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
       dispatchMode,
     },
@@ -1101,7 +1135,18 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
       if (childRun?.delegatedTaskId !== undefined && childRun.delegatedTaskId !== subagent.id) {
         return { sequence: 0 };
       }
-      observed = childRun?.id ?? null;
+      if (observed === undefined) {
+        // With no child shell, only the task binding or original fork identifies the work.
+        const fork = child.value.thread.forkedFrom;
+        if (
+          childRun !== null &&
+          childRun.delegatedTaskId === undefined &&
+          !(fork?.type === "node" && fork.nodeId === subagent.id)
+        ) {
+          return { sequence: 0 };
+        }
+        observed = childRun?.id ?? null;
+      }
       threadId = subagent.childThreadId;
     } else {
       if (subagent?.runId == null) return { sequence: 0 };
@@ -1196,9 +1241,25 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
   });
 });
 
+const dispatchRequestResponse = Effect.fn("EnvironmentCommands.dispatchRequestResponse")(function* (
+  command: Extract<
+    OrchestrationV2Command,
+    { type: "runtime-request.respond" | "thread.user-input.dismiss" }
+  >,
+) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  if ((yield* SubscriptionRef.get(supervisor.state)).phase !== "connected") {
+    return yield* new EnvironmentRpcUnavailableError({
+      environmentId: supervisor.target.environmentId,
+      ...translatableMessage(msg("Reconnect to respond to this request.")),
+    });
+  }
+  return yield* dispatch(command);
+});
+
 export const respondToThreadApproval = Effect.fn("EnvironmentCommands.respondToThreadApproval")(
   function* (input: RespondToThreadApprovalInput) {
-    return yield* dispatch({
+    return yield* dispatchRequestResponse({
       type: "runtime-request.respond",
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
@@ -1211,7 +1272,7 @@ export const respondToThreadApproval = Effect.fn("EnvironmentCommands.respondToT
 
 export const respondToThreadUserInput = Effect.fn("EnvironmentCommands.respondToThreadUserInput")(
   function* (input: RespondToThreadUserInputInput) {
-    return yield* dispatch({
+    return yield* dispatchRequestResponse({
       type: "runtime-request.respond",
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
@@ -1227,7 +1288,7 @@ export const respondToThreadUserInput = Effect.fn("EnvironmentCommands.respondTo
 
 export const dismissThreadUserInput = Effect.fn("EnvironmentCommands.dismissThreadUserInput")(
   function* (input: DismissThreadUserInputInput) {
-    return yield* dispatch({
+    return yield* dispatchRequestResponse({
       type: "thread.user-input.dismiss",
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,

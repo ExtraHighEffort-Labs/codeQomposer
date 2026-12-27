@@ -35,6 +35,12 @@ const MUSE_PRESENTATION = {
   reportsContextWindow: true,
   // Muse has no accept-edits mode.
   supportedRuntimeModes: ["approval-required", "auto", "full-access"],
+  design: {
+    available: true,
+    protection: "checked",
+    detail:
+      "Muse's file and shell tools are off while designing, but an MCP server you always allow in Muse can still change the project.",
+  },
 } as const;
 
 const FALLBACK_CAPABILITIES = museModelCapabilities();

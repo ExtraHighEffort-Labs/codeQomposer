@@ -109,6 +109,8 @@ const make = Effect.gen(function* () {
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
   const gateway = yield* Effect.serviceOption(McpGateway.McpGateway);
+  const grantChanged = (server: ResolvedMcpServer) =>
+    Option.isSome(gateway) ? gateway.value.grantChanged(server) : Effect.void;
   const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
   const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
 
@@ -426,7 +428,7 @@ const make = Effect.gen(function* () {
           return yield* fail(input.server, `Start the sign-in to ${input.server} again.`);
         }
         yield* target.oauth
-          .complete(target.server, input.callbackUrl)
+          .complete(target.server, input.callbackUrl, grantChanged(target.server))
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
         yield* signedIn(input.server, input);
@@ -639,7 +641,7 @@ const make = Effect.gen(function* () {
   ) {
     const { server, oauth: client } = yield* gatewayServer(input);
     yield* client
-      .complete(server, input.callbackUrl)
+      .complete(server, input.callbackUrl, grantChanged(server))
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
     yield* signedIn(input.server, input);
     // Live sessions offered the server connect it now, as after a thread's own sign-in. Each is

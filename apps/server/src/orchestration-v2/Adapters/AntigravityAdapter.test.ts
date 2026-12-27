@@ -8,6 +8,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ChatFileAttachment,
   EnvironmentId,
+  McpServerName,
   MessageId,
   type ModelSelection,
   type OrchestrationV2TurnItem,
@@ -361,6 +362,8 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
 });
 
 interface OpenAgyOptions {
+  readonly profileMcpNames?: ReadonlySet<string>;
+  readonly clientTerminals?: boolean;
   readonly instanceId?: ProviderInstanceId;
   readonly threadId?: ThreadId;
   readonly cwd?: string;
@@ -450,7 +453,10 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
         });
         controllers.push(fake.controller);
         yield* Effect.addFinalizer(() => fake.controller.close());
-        return fake.attach(runtimeInput);
+        const attached = fake.attach(runtimeInput);
+        return options.profileMcpNames
+          ? { ...attached, profileMcpNames: options.profileMcpNames }
+          : attached;
       }),
   };
 
@@ -460,6 +466,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     ? yield* makeAcpAdapter({
         instanceId,
         selfInvocation,
+        ...(options.clientTerminals ? { clientTerminals: {} } : {}),
         flavor: {
           ...makeAntigravityAcpAdapterFlavor({
             ...adapterOptions,
@@ -3203,6 +3210,350 @@ describe("AntigravityAdapter executed model", () => {
 });
 
 describe("AntigravityAdapter runtime mode ceiling", () => {
+  it.effect("checks only the attached Design MCP gateway route and rejects stale decisions", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const threadId = ThreadId.make("design-routes");
+      const instanceId = ProviderInstanceId.make("antigravity-routes");
+      const endpoint = "http://127.0.0.1:3773/mcp";
+      const authorizationHeader = "Bearer fixture";
+      const checked: Array<string> = [];
+      const inspecting = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const config = {
+        environmentId: EnvironmentId.make("environment"),
+        threadId,
+        providerSessionId: "fixture-credential",
+        providerInstanceId: instanceId,
+        endpoint,
+        authorizationHeader,
+        browserToolsAvailable: false,
+        designMcpRouteId: (server: string) => server,
+        designMcpReadOnly: (server: string, tool: string) =>
+          Effect.gen(function* () {
+            checked.push(`${server}/${tool}`);
+            if (tool === "slow") {
+              yield* Deferred.succeed(inspecting, undefined);
+              yield* Deferred.await(finish);
+            }
+            return tool !== "write";
+          }),
+        tools: {
+          servers: ["mobbin", "native", "alias"].map((name) => ({
+            name: McpServerName.make(name),
+            transport: {
+              type: "http" as const,
+              url: `${endpoint}/up/${name === "alias" ? "other" : name}`,
+              headers: [{ name: "Authorization", value: authorizationHeader, sensitive: true }],
+            },
+          })),
+          disabledSkills: [],
+          fingerprint: "gateway",
+        },
+      };
+      yield* sessions.set(config);
+      const done = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const agy = yield* openAgyHarness({
+        instanceId,
+        threadId,
+        profileMcpNames: new Set(["native"]),
+        runtimeMode: "approval-required",
+        runtime: { onPrompt: () => Deferred.await(done) },
+      });
+      const turn = yield* agy.thread.startTurn("Read references", {
+        runtimePolicy: { approvalPolicy: "never", sandboxPolicy: { type: "readOnly" } },
+      });
+      const ctrl = agy.controller();
+      const request = (server: string, tool: string) =>
+        ctrl.requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: tool, title: `Run mcp_${server}_${tool}?`, kind: "execute" },
+          options: [
+            { optionId: "remember", name: "Always", kind: "allow_always" },
+            { optionId: "one", name: "Allow", kind: "allow_once" },
+            { optionId: "no", name: "Deny", kind: "reject_once" },
+          ],
+        });
+      const form = {
+        sessionId: SESSION_ID,
+        message: 'Allow the mobbin MCP server to run tool "list"?',
+        mode: "form",
+        requestedSchema: { type: "object", properties: {} },
+        _meta: { codex_approval_kind: "mcp_tool_call" },
+      } as const;
+      const read = yield* request("mobbin", "search").pipe(Effect.forkScoped);
+      const answer = yield* Effect.raceFirst(Fiber.join(read), turn.awaitRequest());
+      assert.deepEqual(answer, { outcome: { outcome: "selected", optionId: "one" } });
+      assert.deepEqual(yield* ctrl.requestElicitation(form), { action: "accept", content: {} });
+      const seen = new Set<string>();
+      const nextRequest = turn
+        .awaitRequest((item) => !seen.has(item.id))
+        .pipe(Effect.tap((item) => Effect.sync(() => seen.add(item.id))));
+      for (const name of ["native", "alias"]) {
+        const pending = yield* request(name, "search").pipe(Effect.forkScoped);
+        yield* turn.respond({
+          requestId: (yield* nextRequest).id,
+          decision: name === "native" ? "decline" : "acceptForSession",
+        });
+        assert.deepEqual((yield* Fiber.join(pending)).outcome, {
+          outcome: "selected",
+          optionId: "no",
+        });
+      }
+      assert.deepEqual(checked, ["mobbin/search", "mobbin/list"]);
+      const slow = yield* request("mobbin", "slow").pipe(Effect.forkScoped);
+      yield* Deferred.await(inspecting);
+      yield* sessions.set({ ...config, designMcpRouteId: () => "changed" });
+      yield* Deferred.succeed(finish, undefined);
+      assert.deepEqual((yield* Fiber.join(slow)).outcome, { outcome: "selected", optionId: "no" });
+      yield* sessions.set(config);
+      const write = yield* ctrl
+        .requestElicitation({
+          ...form,
+          message: 'Allow the mobbin MCP server to run tool "write"?',
+        })
+        .pipe(Effect.forkScoped);
+      const pending = yield* nextRequest;
+      yield* sessions.set({
+        ...config,
+        tools: { ...config.tools, disabledAgentMcpServers: ["mobbin"] },
+      });
+      yield* turn.respond({ requestId: pending.id, decision: "acceptForSession" });
+      assert.deepEqual(yield* Fiber.join(write), { action: "decline" });
+      yield* sessions.set(config);
+      const retry = yield* ctrl
+        .requestElicitation({
+          ...form,
+          message: 'Allow the mobbin MCP server to run tool "write"?',
+        })
+        .pipe(Effect.forkScoped);
+      yield* turn.respond({ requestId: (yield* nextRequest).id, decision: "acceptForSession" });
+      assert.deepEqual(yield* Fiber.join(retry), { action: "accept", content: {} });
+      assert.deepEqual((yield* request("mobbin", "write")).outcome, {
+        outcome: "selected",
+        optionId: "one",
+      });
+      yield* sessions.set({ ...config, designMcpRouteId: () => "new-route" });
+      const changed = yield* request("mobbin", "write").pipe(Effect.forkScoped);
+      yield* turn.respond({ requestId: (yield* nextRequest).id, decision: "decline" });
+      assert.deepEqual((yield* Fiber.join(changed)).outcome, {
+        outcome: "selected",
+        optionId: "no",
+      });
+      yield* Deferred.succeed(done, END_TURN);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "remembers a Design MCP server across turns without granting execute or terminal access",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const threadId = ThreadId.make("design-mcp");
+        const instanceId = ProviderInstanceId.make("antigravity-design");
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("environment"),
+          threadId,
+          providerSessionId: "provider-session-antigravity-test",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: "Bearer fixture",
+          browserToolsAvailable: false,
+          tools: {
+            servers: [
+              {
+                name: McpServerName.make("mobbin"),
+                transport: { type: "http", url: "https://example.invalid/mcp", headers: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "design",
+          },
+        });
+        const done = yield* Queue.unbounded<EffectAcpSchema.PromptResponse>();
+        const agy = yield* openAgyHarness({
+          instanceId,
+          threadId,
+          clientTerminals: true,
+          runtimeMode: "approval-required",
+          runtimePolicy: { allowExternalConnectors: false },
+          runtime: { onPrompt: () => Queue.take(done) },
+        });
+        const servers = () =>
+          agy
+            .controller()
+            .attachedInput()
+            .mcpServers?.map((server) => server.name);
+        assert.deepEqual(servers(), ["t3-code"]);
+        const runtimePolicy = {
+          allowExternalConnectors: true,
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "readOnly" },
+        } as const;
+        const turn = yield* agy.thread.startTurn("Find login screens", { runtimePolicy });
+        assert.deepEqual(servers(), ["t3-code", "mobbin"]);
+        const ctrl = agy.controller();
+        const call = {
+          sessionId: SESSION_ID,
+          toolCall: {
+            toolCallId: "call",
+            title: "MCP Tool search_screens",
+            kind: "execute",
+            rawInput: {
+              ServerName: "mobbin",
+              ToolName: "search_screens",
+              Arguments: { query: "login" },
+            },
+          },
+          options: [
+            { optionId: "remember", name: "Always", kind: "allow_always" },
+            { optionId: "one", name: "Allow", kind: "allow_once" },
+            { optionId: "no", name: "Deny", kind: "reject_once" },
+          ],
+        } as const;
+        const permission = yield* ctrl.requestPermission(call).pipe(Effect.forkScoped);
+        const first = yield* turn.awaitRequest();
+        const card = yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.type === "approval_request" && event.turnItem.requestId === first.id,
+        );
+        assert.deepInclude(card.turnItem, {
+          requestKind: "mcp-elicitation",
+          prompt: 'mobbin/search_screens\n{"query":"login"}',
+          options: [
+            { decision: "accept", label: "Allow once" },
+            {
+              decision: "acceptForSession",
+              scope: "thread",
+              label: "Allow mobbin for this thread",
+              warning:
+                "Allows all tools on mobbin in Design, including tools that can change external data.",
+            },
+            { decision: "decline", label: "Deny" },
+          ],
+        });
+        const repeated = yield* ctrl
+          .requestPermission({
+            ...call,
+            toolCall: { ...call.toolCall, toolCallId: "parallel" },
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* turn.respond({ requestId: first.id, decision: "accept" });
+        assert.deepEqual((yield* Fiber.join(permission)).outcome, {
+          outcome: "selected",
+          optionId: "one",
+        });
+        const second = yield* turn.awaitRequest((request) => request.id !== first.id);
+        const form = {
+          sessionId: SESSION_ID,
+          message: 'Allow the mobbin MCP server to run tool "get_collection_contents"?',
+          mode: "form",
+          requestedSchema: { type: "object", properties: {} },
+          _meta: { codex_approval_kind: "mcp_tool_call", persist: ["session", "always"] },
+        } as const;
+        const parallel = yield* ctrl
+          .requestElicitation(form)
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* turn.respond({ requestId: second.id, decision: "acceptForSession" });
+        assert.deepEqual((yield* Fiber.join(repeated)).outcome, {
+          outcome: "selected",
+          optionId: "one",
+        });
+        assert.deepEqual(yield* Fiber.join(parallel), { action: "accept", content: {} });
+        assert.equal(
+          agy.harness
+            .events()
+            .filter(
+              (event) =>
+                event.type === "runtime_request.updated" &&
+                event.runtimeRequest.status === "pending",
+            ).length,
+          2,
+        );
+        assert.deepEqual(
+          (yield* ctrl.requestPermission({
+            ...call,
+            options: [call.options[0], call.options[2]],
+          })).outcome,
+          { outcome: "selected", optionId: "no" },
+        );
+        const checkAccess = Effect.gen(function* () {
+          assert.deepEqual((yield* ctrl.requestPermission(call)).outcome, {
+            outcome: "selected",
+            optionId: "one",
+          });
+          assert.deepEqual(
+            (yield* ctrl.requestPermission({
+              ...call,
+              toolCall: {
+                toolCallId: "shell",
+                kind: "execute",
+                rawInput: { CommandLine: "git status" },
+              },
+            })).outcome,
+            { outcome: "selected", optionId: "no" },
+          );
+          const denied = yield* ctrl
+            .createTerminal({ sessionId: SESSION_ID, command: "fixture-terminal" })
+            .pipe(Effect.flip);
+          assert.include(denied.message, "does not allow terminal/create");
+        });
+        yield* checkAccess;
+        yield* agy.send({
+          sessionUpdate: "tool_call",
+          toolCallId: "mixed",
+          kind: "execute",
+          title: "Terminal",
+          rawInput: { CommandLine: "git status" },
+        });
+        assert.deepEqual(
+          (yield* ctrl.requestPermission({
+            ...call,
+            toolCall: { ...call.toolCall, toolCallId: "mixed" },
+          })).outcome,
+          { outcome: "selected", optionId: "no" },
+        );
+        assert.deepEqual(yield* ctrl.requestElicitation({ ...form, toolCallId: "mixed" }), {
+          action: "decline",
+        });
+        yield* agy.send({
+          sessionUpdate: "tool_call",
+          toolCallId: "mismatched",
+          kind: "execute",
+          title: "MCP Tool get_collection_contents",
+          rawInput: { ServerName: "docs", ToolName: "get_collection_contents", Arguments: {} },
+        });
+        assert.deepEqual(yield* ctrl.requestElicitation({ ...form, toolCallId: "mismatched" }), {
+          action: "decline",
+        });
+        yield* Queue.offer(done, END_TURN);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const next = yield* agy.thread.startTurn("More screens", { runtimePolicy });
+        yield* checkAccess;
+        const original = (yield* sessions.read(threadId))!;
+        yield* sessions.set({
+          ...original,
+          tools: { servers: [], disabledSkills: [], fingerprint: "off" },
+        });
+        assert.deepEqual((yield* ctrl.requestPermission(call)).outcome, {
+          outcome: "selected",
+          optionId: "no",
+        });
+        assert.deepEqual(yield* ctrl.requestElicitation(form), { action: "decline" });
+        yield* sessions.set(original);
+        const reenabled = yield* ctrl.requestPermission(call).pipe(Effect.forkScoped);
+        yield* next.respond({ requestId: (yield* next.awaitRequest()).id, decision: "decline" });
+        assert.deepEqual((yield* Fiber.join(reenabled)).outcome, {
+          outcome: "selected",
+          optionId: "no",
+        });
+        yield* Queue.offer(done, END_TURN);
+        assert.equal((yield* next.awaitTerminal()).status, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   const modesSetFor = Effect.fn("modesSetFor")(function* (
     pickedMode: string,
     modes: Pick<ProviderAdapter.ProviderAdapterRuntimePolicy, "runtimeMode" | "maxRuntimeMode">,

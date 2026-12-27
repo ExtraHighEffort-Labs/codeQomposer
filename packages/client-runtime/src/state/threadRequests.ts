@@ -17,6 +17,7 @@ import type {
 } from "@t3tools/contracts";
 import { isProviderAvailable, resolveReportedProviderEnabled } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import type { EnvironmentConnectionPresentation } from "../connection/presentation.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   getProjectionArrayReplacementIndex,
@@ -29,6 +30,18 @@ import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+export function requestConnectionNotice(
+  connection: Pick<EnvironmentConnectionPresentation, "phase" | "sessionRejected"> | null,
+  resolve: M = mSource,
+) {
+  if (connection?.sessionRejected) {
+    return resolve(msg("This session is no longer authorized. Pair again to respond."));
+  }
+  return connection?.phase === "connected"
+    ? null
+    : resolve(msg("Reconnect to respond to this request."));
+}
 
 export type ApprovalResponder = (
   requestId: RuntimeRequestId,

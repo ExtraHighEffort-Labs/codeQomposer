@@ -252,6 +252,27 @@ describe("GitHubCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("release credentials never fall back from a stale repository rule", () => {
+    const { layer, calls } = harness(
+      {
+        "github.com": {
+          account: "personal",
+          owners: { org: "owner" },
+          repositories: { "org/repo": "work" },
+        },
+      },
+      ["work"],
+    );
+    return Effect.gen(function* () {
+      const release = yield* GitHubCredentials.makeReleaseCredentials;
+      expect(yield* release.account("Org/Repo")).toBe("work");
+      yield* Effect.flip(release.get("Org/Repo", "personal"));
+      expect(calls).toEqual([]);
+      yield* Effect.flip(release.get("Org/Repo", "work"));
+      expect(calls).toEqual([["auth", "token", "--hostname", "github.com", "--user", "work"]]);
+    }).pipe(Effect.provide(Layer.merge(layer, FileSystem.layerNoop({}))));
+  });
+
   it.effect("does not attribute a fallback token to a rule if gh switches accounts", () => {
     const { layer } = harness(
       { "github.com": { owners: { acme: "work" } } },

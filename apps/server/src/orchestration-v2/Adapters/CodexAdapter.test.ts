@@ -54,6 +54,7 @@ import { TestClock } from "effect/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { TICKET_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -67,11 +68,13 @@ import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
+import { DESIGN_ACCESS } from "../RuntimePolicy.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
   codexRpcError,
   codexTransportError,
   makeFakeCodexClient,
+  type FakeCodexClientController,
   type FakeCodexClientOptions,
 } from "./CodexFakeClient.ts";
 
@@ -1907,7 +1910,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         url: "http://127.0.0.1:43123/mcp",
         tool_timeout_sec: 3_900,
         http_headers: { Authorization: "Bearer secret-codex-token" },
-        disabled_tools: ["t3_thread_wait", "delegate_task"],
+        disabled_tools: [
+          "t3_thread_wait",
+          "delegate_task",
+          "knowledge_search",
+          "knowledge_read",
+          "knowledge_capture",
+          "knowledge_propose_edit",
+          ...TICKET_TOOLS,
+        ],
       });
       assert.deepEqual(config["mcp_servers.t3-code-direct"], {
         url: "http://127.0.0.1:43123/mcp",
@@ -1916,7 +1927,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           Authorization: "Bearer secret-codex-token",
           "t3-direct-tools": "1",
         },
-        enabled_tools: ["t3_thread_wait", "delegate_task"],
+        enabled_tools: [
+          "t3_thread_wait",
+          "delegate_task",
+          "knowledge_search",
+          "knowledge_read",
+          "knowledge_capture",
+          "knowledge_propose_edit",
+          ...TICKET_TOOLS,
+        ],
         omit_tools_from: ["code_mode", "deferred"],
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
@@ -6971,6 +6990,327 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
           });
         }
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+});
+
+describe("CodexAdapter Design turns", () => {
+  const DESIGN = { ...DESIGN_ACCESS, cwd: "/workspace" };
+  const requestsOf = (controller: FakeCodexClientController, method: string) =>
+    controller
+      .requests()
+      .filter((request) => request.method === method)
+      .map(
+        ({ params }) =>
+          params as Record<string, unknown> & { readonly config: Record<string, unknown> },
+      );
+
+  it.effect("locks the loaded thread for Design and gives Code its access and servers back", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const endpoint = "http://127.0.0.1:43123/mcp";
+      const authorizationHeader = "Bearer test";
+      const session = {
+        environmentId: EnvironmentId.make("test"),
+        threadId: ThreadId.make("thread-design-lock"),
+        providerSessionId: "provider-session-design-lock",
+        providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+        endpoint,
+        authorizationHeader,
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: "mobbin",
+              transport: { type: "http", url: "https://example.org/mcp", headers: [] },
+            },
+          ],
+          designServers: ["mobbin", "docs", "off"].map((name) => ({
+            name,
+            transport: {
+              type: "http" as const,
+              url: `${endpoint}/up/!${name}`,
+              headers: [{ name: "Authorization", value: authorizationHeader, sensitive: true }],
+            },
+          })),
+          disabledSkills: [],
+          disabledAgentMcpServers: ["off"],
+          fingerprint: "with-references",
+        },
+      } as const;
+      yield* sessions.set(session);
+      let readOnly = true;
+      let httpOrigin = "http://127.0.0.1:43123";
+      let connected = true;
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "design-lock",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            if (method === "config/read") {
+              return Effect.succeed({
+                config: {
+                  windows: { sandbox: "elevated" },
+                  default_permissions: "mine",
+                  permissions: {
+                    mine: {
+                      extends: "base",
+                      filesystem: { ":workspace_roots": { ".": "write", "keys/*": "deny" } },
+                    },
+                    base: { filesystem: { "~/.secrets": "none", "/data": "write" } },
+                  },
+                  mcp_servers: { docs: { command: "docs" }, "files.remote": { url: "https://x" } },
+                },
+                origins: {},
+              });
+            }
+            if (method === "mcpServerStatus/list") {
+              if (!connected) return Effect.succeed({ data: [], nextCursor: null });
+              return Effect.succeed({
+                data: [
+                  {
+                    name: "mobbin",
+                    httpOrigin,
+                    runtimeStatus: "connected",
+                    authStatus: "unsupported",
+                    tools: {
+                      search_screens: {
+                        name: "search_screens",
+                        inputSchema: { type: "object" },
+                        annotations: { readOnlyHint: readOnly },
+                      },
+                    },
+                  },
+                ],
+                nextCursor: null,
+              });
+            }
+            if (method === "app/list") {
+              return Effect.succeed({ data: [], nextCursor: null });
+            }
+            if (method === "thread/unsubscribe") return Effect.succeed({ status: "unsubscribed" });
+            if (method === "thread/resume") {
+              const { threadId, approvalPolicy, config } = params as {
+                readonly threadId: string;
+                readonly approvalPolicy: unknown;
+                readonly config: Record<string, unknown>;
+              };
+              return Effect.succeed({
+                thread: { id: threadId, updatedAt: 1_782_622_450 },
+                approvalPolicy,
+                sandbox: { type: "readOnly" },
+                activePermissionProfile: { id: config.default_permissions },
+              });
+            }
+            return fallback();
+          },
+        },
+      });
+      yield* thread.turn("Build it.");
+      yield* thread.turn("Design it.", { runtimePolicy: DESIGN });
+      yield* thread.turn("Bigger.", { runtimePolicy: DESIGN });
+      for (const change of ["writable", "different origin"]) {
+        readOnly = change !== "writable";
+        httpOrigin =
+          change === "different origin" ? "https://example.org" : new URL(endpoint).origin;
+        const failure = yield* thread
+          .turn("Use that tool.", { runtimePolicy: DESIGN })
+          .pipe(Effect.flip);
+        assert.include(
+          (failure as { readonly cause: Error }).cause.message,
+          "kept another MCP server",
+        );
+      }
+      connected = false;
+      yield* sessions.set({
+        ...session,
+        tools: { ...session.tools, designServers: [], fingerprint: "without-references" },
+      });
+      yield* thread.turn("Without references.", { runtimePolicy: DESIGN });
+      yield* thread.turn("Build it.");
+
+      const [design, revoked, code, ...others] = requestsOf(controller, "thread/resume");
+      assert.isEmpty(others);
+      assert.equal(design?.approvalPolicy, "never");
+      assert.notProperty(design, "sandbox");
+      assert.equal(design?.config.default_permissions, "codeqomposer-design");
+      assert.deepEqual(design?.config["permissions.codeqomposer-design"], {
+        extends: ":read-only",
+        filesystem: {
+          ":workspace_roots": { "keys/*": "deny" },
+          "~/.secrets": "none",
+          "~/.codeqomposer-design-lock/*": "deny",
+        },
+      });
+      const servers = design?.config.mcp_servers as Record<string, unknown>;
+      assert.sameMembers(Object.keys(servers), [
+        "t3-code",
+        "t3-code-direct",
+        "docs",
+        "files.remote",
+        "mobbin",
+      ]);
+      assert.deepEqual(servers.docs, { enabled: false });
+      assert.deepEqual(servers["files.remote"], { enabled: false });
+      assert.deepEqual(servers.mobbin, {
+        url: `${endpoint}/up/!mobbin`,
+        http_headers: { Authorization: authorizationHeader },
+      });
+      assert.notProperty(revoked?.config.mcp_servers, "mobbin");
+      assert.deepEqual(code?.config["mcp_servers.mobbin"], {
+        url: "https://example.org/mcp",
+        http_headers: {},
+      });
+      assert.equal(design?.config["agents.max_depth"], 0);
+      assert.equal(code?.config.default_permissions, "mine");
+      assert.notProperty(code?.config, "mcp_servers");
+      assert.notProperty(code?.config, "agents.max_depth");
+      assert.deepEqual(
+        requestsOf(controller, "turn/start").map(({ sandboxPolicy }) => sandboxPolicy),
+        [
+          { type: "dangerFullAccess" },
+          DESIGN_ACCESS.sandboxPolicy,
+          DESIGN_ACCESS.sandboxPolicy,
+          DESIGN_ACCESS.sandboxPolicy,
+          { type: "dangerFullAccess" },
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps Supervised command grants and MCP approvals out of Design", () =>
+    Effect.gen(function* () {
+      const replies: unknown[] = [];
+      const { thread, harness } = yield* openCodexHarness({
+        scenario: "design-approvals",
+        runtimePolicy: { runtimeMode: "approval-required" },
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            if (method === "config/read")
+              return Effect.succeed({ config: { windows: { sandbox: "elevated" } }, origins: {} });
+            if (method === "thread/resume")
+              return Effect.succeed({
+                thread: { id: (params as { threadId: string }).threadId, updatedAt: 1 },
+                activePermissionProfile: { id: "codeqomposer-design" },
+              });
+            if (method === "mcpServerStatus/list" || method === "app/list")
+              return Effect.succeed({ data: [], nextCursor: null });
+            return fallback();
+          },
+          onTurnStart: ({ threadId, turnId, controller, prompt }) =>
+            Effect.gen(function* () {
+              const ids = { threadId, turnId, startedAtMs: 1 };
+              replies.push(
+                yield* controller.sendServerRequest("item/commandExecution/requestApproval", {
+                  ...ids,
+                  itemId: "command",
+                  command: "touch file",
+                }),
+              );
+              if (prompt === "Design.") {
+                replies.push(
+                  yield* controller.sendServerRequest("item/fileChange/requestApproval", {
+                    ...ids,
+                    itemId: "patch",
+                  }),
+                );
+                replies.push(
+                  yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                    threadId,
+                    turnId,
+                    serverName: "t3-code-direct",
+                    mode: "form",
+                    message: "Delegate?",
+                    _meta: {
+                      codex_approval_kind: "mcp_tool_call",
+                      tool_name: "delegate_task",
+                      persist: ["always"],
+                    },
+                    requestedSchema: { type: "object", properties: {} },
+                  }),
+                );
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const first = yield* thread.startTurn("Code.");
+      const request = yield* first.awaitRequest();
+      yield* first.respond({ requestId: request.id, decision: "acceptForSession" });
+      yield* first.awaitTerminal();
+      yield* thread.turn("Design.", { runtimePolicy: DESIGN });
+      assert.lengthOf(harness.requests(), 1);
+      assert.deepEqual(replies, [
+        { decision: "accept" },
+        { decision: "decline" },
+        { decision: "decline" },
+        { action: "cancel" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["unconfirmed", "other-server", "background"] as const)(
+    "starts no Design turn when the project isn't locked: %s",
+    (gap) =>
+      Effect.gen(function* () {
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: `design-${gap}`,
+          client: {
+            ...(gap === "background"
+              ? {
+                  onTurnStart: ({ threadId, turnId, controller }) =>
+                    Effect.gen(function* () {
+                      yield* controller.emitCommand({
+                        threadId,
+                        turnId,
+                        id: "bg-cmd",
+                        command: "sleep 30",
+                        processId: "4242",
+                        status: "inProgress",
+                      });
+                      yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                    }),
+                }
+              : {}),
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "config/read") {
+                return Effect.succeed({
+                  config: { windows: { sandbox: "elevated" } },
+                  origins: {},
+                });
+              }
+              if (method === "thread/backgroundTerminals/list") {
+                return Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null });
+              }
+              if (method === "mcpServerStatus/list") {
+                return Effect.succeed({
+                  data: [{ name: "docs", authStatus: "unsupported", tools: {} }],
+                  nextCursor: null,
+                });
+              }
+              if (method === "thread/resume") {
+                return Effect.succeed({
+                  thread: { id: (params as { threadId: string }).threadId, updatedAt: 1 },
+                  activePermissionProfile:
+                    gap === "unconfirmed" ? null : { id: "codeqomposer-design" },
+                });
+              }
+              return fallback();
+            },
+          },
+        });
+        yield* thread.turn("Build it.");
+        const failure = yield* thread
+          .turn("Design it.", { runtimePolicy: DESIGN })
+          .pipe(Effect.flip);
+        assert.include(
+          (failure as { readonly cause: Error }).cause.message,
+          {
+            unconfirmed: "didn't confirm",
+            "other-server": "kept another MCP server",
+            background: "background work",
+          }[gap],
+        );
+        assert.lengthOf(requestsOf(controller, "turn/start"), 1);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });

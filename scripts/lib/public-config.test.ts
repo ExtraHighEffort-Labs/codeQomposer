@@ -50,20 +50,21 @@ describe("loadRepoEnv", () => {
       T3CODE_RELAY_URL: "https://ci.example.test",
       VITE_T3CODE_RELAY_URL: "https://ci.example.test",
     });
-    const preview = loadRepoEnv({
-      baseEnv: { APP_VERSION: "0.1.11-myharness-preview.23", T3CODE_RELAY_URL: "https://ci.test" },
-      repoRoot,
-    });
-    expect(Object.keys(preview).filter((key) => /CLERK|RELAY/.test(key))).toEqual([]);
-    expect(preview.APP_VERSION).toBe("0.1.11-myharness-preview.23");
+    const upstream = loadRepoEnv({ baseEnv: { APP_VERSION: "0.1.0" }, repoRoot });
+    expect(upstream.T3CODE_CLERK_PUBLISHABLE_KEY).toBeDefined();
     const release = loadRepoEnv({
-      baseEnv: { APP_VERSION: "0.0.1-myharness-a", T3CODE_RELAY_URL: "https://ci.test" },
+      baseEnv: {
+        APP_VERSION: "0.1.0",
+        CODEQOMPOSER_BUILD: "1",
+        T3CODE_RELAY_URL: "https://ci.test",
+      },
       repoRoot,
     });
+    expect(release.APP_VERSION).toBe("0.1.0");
     expect(Object.keys(release).filter((key) => /CLERK|RELAY/.test(key))).toEqual([]);
   });
 
-  it("keeps a preview build local when hosted app values are inherited", () => {
+  it("keeps a codeQomposer build local when hosted app values are inherited", () => {
     const repoRoot = makeTemporaryDirectory();
     NodeFS.writeFileSync(
       NodePath.join(repoRoot, ".env"),
@@ -88,7 +89,7 @@ describe("loadRepoEnv", () => {
     });
 
     const preview = loadRepoEnv({
-      baseEnv: { ...inherited, APP_VERSION: "0.1.11-myharness-preview.24" },
+      baseEnv: { ...inherited, APP_VERSION: "0.1.0", CODEQOMPOSER_BUILD: "1" },
       repoRoot,
     });
     expect(resolveHostedAppConfig(preview)).toEqual({ channel: "", url: undefined });

@@ -95,6 +95,7 @@ export const SETTINGS_SECTION_LABELS = {
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers & models"),
   "/settings/instructions": msg("Agents"),
+  "/settings/knowledge": msg("Knowledge"),
   "/settings/limits": msg("Usage limits"),
   "/settings/threads": msg("Conversations"),
   "/settings/browser": msg("Browser"),
@@ -116,6 +117,7 @@ export const SETTINGS_SECTION_LABELS = {
 /** One line under each page's title: what a person finds there. */
 export const SETTINGS_PAGE_DESCRIPTIONS: Readonly<Record<SettingsPath, string>> = {
   "/settings/general": msg("Startup, notifications, sidebar, confirmations, time and updates."),
+  "/settings/knowledge": msg("Markdown vaults, project folders, pinned notes and write access."),
   "/settings/appearance": msg("Color, themes, type and layout on this device."),
   "/settings/keybindings": msg("Every shortcut, and when it applies."),
   "/settings/voice": msg("Dictation, transcription and the words it should know."),
@@ -191,6 +193,7 @@ export const SETTINGS_NAV_GROUPS = [
     entries: [
       pageEntry("/settings/providers", "/settings/limits"),
       pageEntry("/settings/instructions"),
+      pageEntry("/settings/knowledge"),
       pageEntry("/settings/tools"),
       pageEntry(
         "/settings/projects",
@@ -394,6 +397,7 @@ const hostWritingSetting = settingsPage("/settings/source-control", {
   scope: "project-defaults",
 });
 const instructions = settingsPage("/settings/instructions");
+const knowledge = settingsPage("/settings/knowledge");
 const keybindings = settingsPage("/settings/keybindings");
 const lab = settingsPage("/settings/labs", environmentDefaults);
 const limits = settingsPage("/settings/limits");
@@ -412,6 +416,11 @@ const workspace = settingsPage("/settings/projects", projectDefaults);
 const worktree = settingsPage("/settings/worktrees", projectDefaults);
 
 export const SETTINGS_SEARCH_ITEMS = [
+  knowledge(
+    "knowledge-vaults",
+    msg("Knowledge vaults"),
+    msg("Obsidian Markdown folders project mapping pinned notes capture policy budget"),
+  ),
   about(
     "release-history",
     msg("Release history"),
@@ -673,7 +682,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   general(
     "navigation-entries",
     msg("Navigation entries"),
-    msg("hide show sidebar tabs rail pull requests issues usage"),
+    msg("hide show sidebar tabs rail pull requests issues workflows usage"),
   ),
   general(
     "project-order",

@@ -12,6 +12,7 @@ import type {
 } from "./browserImport.ts";
 import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
+import { DesignPinSource } from "./design.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import type { EditorId } from "./editor.ts";
@@ -308,6 +309,10 @@ export interface DesktopUpdateState {
   channelBlockedByPolicy?: true;
   /** The check failed only because this build's track differs from the saved `channel`. */
   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
+  /** This codeQomposer build carries no update feed, whatever a managed policy says about updates. */
+  installedByHand?: true;
+  /** This build's own installer is not kept on the PC, so an update cannot be rolled back. */
+  rollbackUnavailable?: true;
 }
 
 export interface DesktopUpdateReleaseNote {
@@ -353,6 +358,8 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   notAppliedVersion: Schema.optionalKey(Schema.String),
   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
+  installedByHand: Schema.optionalKey(Schema.Literal(true)),
+  rollbackUnavailable: Schema.optionalKey(Schema.Literal(true)),
 });
 
 export const DesktopCliCommandStateSchema = Schema.Struct({
@@ -953,7 +960,10 @@ export interface PreviewAnnotationScreenshot {
   width: number;
   height: number;
   cropRect: PreviewAnnotationRect;
-  /** Masked pixels beneath each region's pin, as one PNG strip. Stays in the draft. */
+  /**
+   * Masked pixels beneath each region's pin, as one PNG strip. Once a region is an area it is a PNG
+   * the size of the picture instead, clear outside the regions and where redacted. Stays in the draft.
+   */
   underPins?: string;
 }
 
@@ -969,6 +979,7 @@ export const PreviewAnnotationScreenshotSchema: Schema.Codec<PreviewAnnotationSc
 export interface PreviewAnnotationPayload {
   id: string;
   sourceVersionId?: string | null;
+  design?: DesignPinSource;
   pageUrl: string;
   pageTitle: string | null;
   comment: string;
@@ -984,6 +995,7 @@ export const PreviewAnnotationPayloadSchema: Schema.Codec<PreviewAnnotationPaylo
   {
     id: Schema.String,
     sourceVersionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    design: Schema.optionalKey(DesignPinSource),
     pageUrl: Schema.String,
     pageTitle: Schema.NullOr(Schema.String),
     comment: Schema.String,
@@ -1528,6 +1540,9 @@ export interface ConfirmDialogOptions {
   readonly variant?: ConfirmDialogVariant;
   /** Which button takes focus on open. Defaults to Cancel; destructive confirms always keep Cancel. */
   readonly initialFocus?: "confirm" | "cancel";
+  /** Names the choices when "Confirm" and "Cancel" would not say what each does. */
+  readonly confirmLabel?: string;
+  readonly cancelLabel?: string;
 }
 
 export interface LocalApi {

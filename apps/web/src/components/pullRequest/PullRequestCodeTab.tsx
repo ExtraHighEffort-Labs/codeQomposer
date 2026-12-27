@@ -78,12 +78,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
-import {
-  pullRequestFindingKey,
-  readableFailure,
-  type PullRequestChatSubject,
-  type PullRequestFinding,
-} from "./pullRequestDetail.logic";
+import { readableFailure, type PullRequestChatSubject } from "./pullRequestDetail.logic";
 import {
   canEditPullRequestComment,
   canResolvePullRequestThread,
@@ -458,9 +453,6 @@ function PullRequestCodeTab({
   shownHeadSha,
   selectedCommitOid,
   onSelectedCommitChange,
-  pendingFinding,
-  fixFindingLabel: requestedFixFindingLabel,
-  onFixFinding,
   onAddToChat,
   onAddToAgentSelection,
   onRefresh,
@@ -478,9 +470,6 @@ function PullRequestCodeTab({
   shownHeadSha?: string | undefined;
   selectedCommitOid: string | null;
   onSelectedCommitChange: (oid: string | null) => void;
-  pendingFinding?: string | null;
-  fixFindingLabel?: string;
-  onFixFinding?: (finding: PullRequestFinding) => void;
   /** Absent where there is no composer beside the panel to add a conversation to. */
   onAddToChat?: (subject: PullRequestChatSubject) => void;
   onAddToAgentSelection?: (input: PullRequestAgentSelectionInput) => void;
@@ -494,7 +483,6 @@ function PullRequestCodeTab({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const fixFindingLabel = requestedFixFindingLabel ?? gt`Fix in a thread`;
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   // Initialize the shared tokenizer and workers while the diff request is still pending.
@@ -1380,9 +1368,6 @@ function PullRequestCodeTab({
       reference={reference}
       completionScope={completionScope}
       pending={threadPending}
-      fixPending={pendingFinding === pullRequestFindingKey({ kind: "thread", thread })}
-      fixLabel={fixFindingLabel}
-      {...(onFixFinding ? { onFix: () => onFixFinding({ kind: "thread", thread }) } : {})}
       {...(onAddToChat
         ? { onAddToChat: (loaded) => onAddToChat({ kind: "thread", thread: loaded }) }
         : {})}

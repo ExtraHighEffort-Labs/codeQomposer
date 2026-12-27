@@ -89,6 +89,7 @@ function Chat(props: {
   finds?: string[];
   toggles?: string[];
   stops?: string[];
+  cycleMode?: () => boolean;
   findCloses?: string[];
   scriptKeybindings?: ResolvedKeybindingsConfig;
   scriptsRan?: string[];
@@ -101,6 +102,7 @@ function Chat(props: {
     enabled: !props.disabled,
     keybindings: [
       ...stopBindings,
+      ...DEFAULT_RESOLVED_KEYBINDINGS.filter((binding) => binding.command === "composer.cycleMode"),
       ctrl("f", "chat.find"),
       ctrl("m", "modelPicker.toggle", true),
       ctrl("x", "thread.stop", true),
@@ -137,6 +139,7 @@ function Chat(props: {
         },
         isModelPickerOpen: () => false,
         toggleModelPicker: () => void props.toggles?.push("main"),
+        cycleMode: () => props.cycleMode?.() ?? false,
       } as Partial<ChatComposerHandle> as ChatComposerHandle,
     },
     branchToolbarRef: { current: null },
@@ -382,7 +385,10 @@ it("runs a side chat's composer chords only from its composer, and never thread.
   expect(stops).toEqual([]);
 });
 
-it("stops its own thread from a thread pop-out window", async () => {
+it("cycles modes and stops only its own thread from a thread pop-out window", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  const cycleMain = vi.fn(() => true);
+  const cyclePopout = vi.fn(() => true);
   const popoutStops: string[] = [];
   const mainStops: string[] = [];
   function PopOut() {
@@ -392,13 +398,13 @@ it("stops its own thread from a thread pop-out window", async () => {
     const composerFormRef = useRef<HTMLFormElement>(null);
     return (
       <>
-        <Chat composerKeys={[]} stops={mainStops} />
+        <Chat composerKeys={[]} stops={mainStops} cycleMode={cycleMain} />
         <iframe title="Pop-out" sandbox="allow-same-origin" ref={setFrame} />
         {view &&
           createPortal(
             <OwnerWindowContext value={view}>
               <form ref={composerFormRef}>
-                <Chat composerKeys={[]} stops={popoutStops} />
+                <Chat composerKeys={[]} stops={popoutStops} cycleMode={cyclePopout} />
                 <textarea aria-label="Pop-out composer" />
                 <input aria-label="Pop-out find" />
               </form>
@@ -432,7 +438,14 @@ it("stops its own thread from a thread pop-out window", async () => {
   await userEvent.keyboard("{Escape}");
   expect(popout.querySelector("[data-composer-stash-drawer]")).toBeNull();
   expect(popoutStops).toEqual(["main"]);
+  const cycleKeys = "{Control>}{Alt>}{Shift>}G{/Shift}{/Alt}{/Control}";
+  composer.focus();
+  await userEvent.keyboard(cycleKeys);
+  expect(cyclePopout).toHaveBeenCalledTimes(1);
+  expect(cycleMain).not.toHaveBeenCalled();
   popout.querySelector<HTMLElement>("[aria-label='Pop-out find']")!.focus();
+  await userEvent.keyboard(cycleKeys);
+  expect(cyclePopout).toHaveBeenCalledTimes(1);
   await userEvent.keyboard("{Escape}");
   expect(popoutStops).toEqual(["main"]);
   composer.focus();

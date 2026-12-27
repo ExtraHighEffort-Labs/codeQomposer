@@ -166,14 +166,25 @@ const layerEnvironment = (
   );
 };
 
-it.effect("never lets an agent choose connectors through preferences", () =>
+it.effect("never lets an agent choose connectors or Knowledge access through preferences", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const settings = yield* Settings.ServerSettingsService;
     const patch = {
       newWorktreesStartFromOrigin: true,
       newProjectsAllowConnectors: true,
-      projectSettingsOverrides: { [projectId]: { workflow: { allowExternalConnectors: true } } },
+      knowledgeRoots: [{ id: "docs", name: "Docs", path: "/private" }],
+      projectSettingsOverrides: {
+        [projectId]: {
+          workflow: { allowExternalConnectors: true },
+          knowledge: {
+            mappings: [{ rootId: "docs", folder: ".", writable: true }],
+            policy: "auto",
+            budget: 600,
+            pins: [],
+          },
+        },
+      },
     };
     yield* toolkit
       .handle("t3_environment_preferences_update", patch)
@@ -181,6 +192,7 @@ it.effect("never lets an agent choose connectors through preferences", () =>
     const saved = yield* settings.getSettings;
     expect(saved.newWorktreesStartFromOrigin).toBe(true);
     expect(saved.newProjectsAllowConnectors).toBe(false);
+    expect(saved.knowledgeRoots).toBeUndefined();
     expect(saved.projectSettingsOverrides).toEqual({});
   }).pipe(
     Effect.provide(

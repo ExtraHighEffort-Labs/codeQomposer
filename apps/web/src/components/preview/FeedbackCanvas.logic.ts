@@ -1,4 +1,4 @@
-import type { FeedbackElement, FeedbackPin, FeedbackRect } from "./feedbackTypes";
+import type { FeedbackElement, FeedbackPin } from "./feedbackTypes";
 
 export interface CanvasSpot {
   readonly x: number;
@@ -7,26 +7,6 @@ export interface CanvasSpot {
 
 const unit = (value: number) =>
   Number.isFinite(value) ? Math.round(Math.min(1, Math.max(0, value)) * 10_000) / 10_000 : 0.5;
-
-const contains = (rect: FeedbackRect, spot: CanvasSpot) =>
-  spot.x >= rect.x &&
-  spot.x <= rect.x + rect.width &&
-  spot.y >= rect.y &&
-  spot.y <= rect.y + rect.height;
-
-/** The smallest element under a spot, or null for empty space. */
-export function elementAt(
-  elements: readonly FeedbackElement[],
-  spot: CanvasSpot,
-): FeedbackElement | null {
-  let best: FeedbackElement | null = null;
-  for (const element of elements) {
-    const { rect } = element;
-    if (!(rect.width > 0 && rect.height > 0) || !contains(rect, spot)) continue;
-    if (!best || rect.width * rect.height < best.rect.width * best.rect.height) best = element;
-  }
-  return best;
-}
 
 /** Each drawable element once, keyed by where it is, since the page can report a box twice. */
 export function keyedBounds(elements: readonly FeedbackElement[]) {

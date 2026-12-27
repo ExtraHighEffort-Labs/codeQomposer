@@ -615,7 +615,10 @@ export const make = Effect.gen(function* () {
       !environment.isDevelopment &&
       environment.platform === "win32" &&
       (yield* Effect.promise(() => takeFirstLightWelcome().catch(() => false)));
-    const baseApplicationUrl = getDesktopUrl(environment.isDevelopment, environment.appVersion);
+    const baseApplicationUrl = getDesktopUrl(
+      environment.isDevelopment,
+      environment.isCodeQomposerBuild,
+    );
     const applicationUrl = baseApplicationUrl + (welcome ? "#/welcome" : "");
     const iconPaths = yield* assets.iconPaths;
     const iconOption = getIconOption(iconPaths, environment.platform);
@@ -1860,7 +1863,7 @@ export const make = Effect.gen(function* () {
     const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
       window.webContents.session,
       {
-        desktopOrigin: getDesktopOrigin(environment.isDevelopment, environment.appVersion),
+        desktopOrigin: getDesktopOrigin(environment.isDevelopment, environment.isCodeQomposerBuild),
         mainWebContentsId: window.webContents.id,
         clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
         devServerOrigin: Option.getOrUndefined(

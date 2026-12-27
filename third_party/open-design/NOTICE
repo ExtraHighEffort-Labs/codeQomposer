@@ -1,0 +1,20 @@
+Open Design (modified subset)
+
+This directory contains a modified subset of Open Design
+(https://github.com/nexu-io/open-design), commit
+d135716440d37817a35256debba056e291543eff.
+Copyright 2026 Open Design contributors. Licensed under the Apache License,
+Version 2.0; see LICENSE.
+
+codeQomposer is an independent project. It is not affiliated with or endorsed
+by Open Design or Refero.
+
+Each modified file says so at its top. inventory.json lists every file with its
+upstream hash, licence and changes. In short: product references, brand names,
+invented figures and non-English text were removed, the page templates were
+adapted to a sandbox without network or scripts, and the linter lost its slide
+rules and agent message.
+
+The craft rules and parts of the linter are adapted by Open Design from
+refero_skill (https://github.com/referodesign/refero_skill), Copyright (c) 2026
+Refero, MIT License; see licenses/refero_skill-MIT.txt.

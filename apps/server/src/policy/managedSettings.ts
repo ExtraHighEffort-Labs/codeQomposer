@@ -27,6 +27,8 @@ const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
  * and can never raise it.
  */
 const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
+  // Derived per client from the mapped roots. Only knowledgeRoots is stored.
+  "knowledgeLinkedRootIds",
   "projectSettingsOverrides",
   "projectAgentBrowserAccessOverrides",
   "projectAutoPullOverrides",

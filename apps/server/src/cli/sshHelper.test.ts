@@ -24,24 +24,9 @@ it("keeps a same-or-newer server and replaces an older or unidentified one", () 
   assert.isFalse(keepsRunningServer("", 42, "0.1.6"));
 });
 
-it("replaces a Preview build's server with a codeQomposer release, not the reverse", () => {
-  assert.isFalse(
-    keepsRunningServer(
-      runtime({ serverVersion: "0.1.11-myharness-preview.29" }),
-      42,
-      "0.0.1-myharness-a",
-    ),
-  );
-  assert.isTrue(
-    keepsRunningServer(
-      runtime({ serverVersion: "0.0.1-myharness-a" }),
-      42,
-      "0.1.11-myharness-preview.29",
-    ),
-  );
-  assert.isTrue(
-    keepsRunningServer(runtime({ serverVersion: "0.0.1-myharness-b" }), 42, "0.0.1-myharness-a"),
-  );
+it("keeps the newer codeQomposer server across a patch update", () => {
+  assert.isFalse(keepsRunningServer(runtime({ serverVersion: "0.1.0" }), 42, "0.1.1"));
+  assert.isTrue(keepsRunningServer(runtime({ serverVersion: "0.1.1" }), 42, "0.1.0"));
 });
 
 it("treats a response cut off mid-body as not ready", async () => {

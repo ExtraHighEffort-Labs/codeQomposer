@@ -242,7 +242,7 @@ describe("searchSettings", () => {
 });
 
 describe("settings navigation", () => {
-  it("maps old links and every search result to one of twelve destinations", () => {
+  it("maps old links and every search result to a settings destination", () => {
     expect(NAV_ENTRIES.map((entry) => entry.to)).toEqual([
       "/settings/general",
       "/settings/threads",
@@ -250,6 +250,7 @@ describe("settings navigation", () => {
       "/settings/keybindings",
       "/settings/providers",
       "/settings/instructions",
+      "/settings/knowledge",
       "/settings/tools",
       "/settings/projects",
       "/settings/source-control",

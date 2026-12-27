@@ -401,12 +401,25 @@ export function isPreferredRemoteSubagent(candidate: Subagent, current: Subagent
   return candidate.id >= current.id;
 }
 
+export function observedStopRunId(
+  shell: Pick<OrchestrationV2ThreadShell, "activeRunId" | "latestRunId">,
+) {
+  return shell.activeRunId ?? shell.latestRunId;
+}
+
 export type OverviewSubagentStopTarget =
   | {
       readonly kind: "workflow" | "subagent";
-      readonly input: { readonly threadId: ThreadId; readonly subagentId: NodeId };
+      readonly input: {
+        readonly threadId: ThreadId;
+        readonly subagentId: NodeId;
+        readonly expectedLatestRunId?: RunId | null;
+      };
     }
-  | { readonly kind: "thread"; readonly input: { readonly threadId: ThreadId } };
+  | {
+      readonly kind: "thread";
+      readonly input: { readonly threadId: ThreadId; readonly expectedLatestRunId: RunId | null };
+    };
 
 /**
  * Resolves how Stop reaches a subagent row in an Agents overview, reusing
@@ -415,11 +428,23 @@ export type OverviewSubagentStopTarget =
 export function resolveOverviewSubagentStopTarget(input: {
   readonly subagent: Subagent | null;
   readonly childThreadId: ThreadId | null;
-  readonly childShell: Pick<OrchestrationV2ThreadShell, "lineage" | "creationSource"> | null;
+  readonly childShell: Pick<
+    OrchestrationV2ThreadShell,
+    "lineage" | "creationSource" | "activeRunId" | "latestRunId"
+  > | null;
   readonly active: boolean;
 }): OverviewSubagentStopTarget | null {
   if (input.subagent !== null) {
     const projectedTarget = resolveSubagentStopTarget(input.subagent);
+    if (projectedTarget && input.subagent.origin === "app_owned" && input.childShell) {
+      return {
+        ...projectedTarget,
+        input: {
+          ...projectedTarget.input,
+          expectedLatestRunId: observedStopRunId(input.childShell),
+        },
+      };
+    }
     if (projectedTarget !== null) return projectedTarget;
     if (input.subagent.origin === "provider_native") return null;
   }
@@ -429,7 +454,13 @@ export function resolveOverviewSubagentStopTarget(input: {
     input.childShell !== null &&
     sideThreadKindOf(input.childShell) === "subagent"
   ) {
-    return { kind: "thread", input: { threadId: input.childThreadId } };
+    return {
+      kind: "thread",
+      input: {
+        threadId: input.childThreadId,
+        expectedLatestRunId: observedStopRunId(input.childShell),
+      },
+    };
   }
   return null;
 }

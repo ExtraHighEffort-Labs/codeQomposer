@@ -1,4 +1,3 @@
-import { isMyHarnessVersion } from "@t3tools/shared/releaseResource";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.access has no execute check.
 import * as NodeFSP from "node:fs/promises";
 
@@ -274,7 +273,7 @@ export const make = Effect.gen(function* () {
   const userPathStore = yield* WindowsUserPathStore;
   const path = environment.path;
   const windows = environment.platform === "win32";
-  const preview = isMyHarnessVersion(environment.appVersion);
+  const branded = environment.isCodeQomposerBuild;
   const launcher = DesktopCliShim.launcherPath(environment);
   const binDirectory = path.dirname(launcher);
   const ownedPathMarker = path.join(environment.stateDir, "cli-command-path-entry");
@@ -301,7 +300,7 @@ export const make = Effect.gen(function* () {
       const info = yield* fs.stat(link);
       if (info.type !== "File" || Number(info.size) > 16_384) return false;
       const content = yield* fs.readFileString(link);
-      return content.includes(DesktopCliShim.MARKER);
+      return DesktopCliShim.isAppShim(content);
     },
     Effect.orElseSucceed(() => false),
   );
@@ -314,7 +313,7 @@ export const make = Effect.gen(function* () {
       if (resolved !== ours) return false;
       const info = yield* fs.stat(candidate);
       if (info.type !== "File" || Number(info.size) > 16_384) return false;
-      return (yield* fs.readFileString(candidate)).includes(DesktopCliShim.MARKER);
+      return DesktopCliShim.isAppShim(yield* fs.readFileString(candidate));
     },
     Effect.orElseSucceed(() => false),
   );
@@ -497,7 +496,7 @@ export const make = Effect.gen(function* () {
   });
 
   const state: DesktopCliCommand["Service"]["state"] = Effect.gen(function* () {
-    if (!environment.isPackaged || preview) {
+    if (!environment.isPackaged || branded) {
       return { supported: false, installedPath: null, onPath: false, launcherPath: null } as const;
     }
     const launcherPath = (yield* exists(launcher)) ? launcher : null;
@@ -567,7 +566,7 @@ export const make = Effect.gen(function* () {
   );
 
   const install: DesktopCliCommand["Service"]["install"] = Effect.gen(function* () {
-    if (preview) return yield* fail("The preview uses its private CLI launcher.");
+    if (branded) return yield* fail("codeQomposer uses its private CLI launcher.");
     if (!environment.isPackaged) return yield* fail("The t3 command needs an installed app.");
     const distro = yield* wslDistro;
     if (Option.isSome(distro)) return yield* runInWsl(distro.value, "install");
@@ -673,7 +672,7 @@ export const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("desktop.cliCommand.install"));
 
   const uninstall: DesktopCliCommand["Service"]["uninstall"] = Effect.gen(function* () {
-    if (preview) return yield* fail("The preview uses its private CLI launcher.");
+    if (branded) return yield* fail("codeQomposer uses its private CLI launcher.");
     // A first launch put off for the shell PATH must not bring back what the user removed.
     yield* fs.writeFileString(firstLaunchMarker, "").pipe(Effect.ignore);
     const distro = yield* wslDistro;
@@ -727,7 +726,7 @@ export const make = Effect.gen(function* () {
 
   const installOnFirstLaunch: DesktopCliCommand["Service"]["installOnFirstLaunch"] = Effect.gen(
     function* () {
-      if (!environment.isPackaged || preview || (yield* exists(firstLaunchMarker))) return;
+      if (!environment.isPackaged || branded || (yield* exists(firstLaunchMarker))) return;
       // Mark first so a failed or removed install is never retried behind the user's back.
       yield* fs.writeFileString(firstLaunchMarker, "");
       if (!freshInstall) {

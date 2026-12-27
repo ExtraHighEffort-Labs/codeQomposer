@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
+import { DESIGN_ACCESS } from "../RuntimePolicy.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 
 const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
@@ -148,6 +149,46 @@ describe("ClaudeAdapter runtime query policy", () => {
         }),
       /launch arguments conflict/,
     );
+  });
+
+  it("holds a Design turn read-only against launch arguments and the user's MCP servers", () => {
+    const { permissionMode, tools } = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy({
+      ...DESIGN_ACCESS,
+      cwd: null,
+    });
+    const optionsWith = (launchArgs: string) =>
+      ClaudeAdapter.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "design",
+        resume: false,
+        cwd: "/workspace",
+        permissionMode,
+        ...(tools === undefined ? {} : { tools }),
+        readOnlySandbox: true,
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs },
+      });
+    for (const launchArgs of [
+      "",
+      "--dangerously-skip-permissions",
+      "--permission-mode bypassPermissions",
+      "--chrome",
+    ]) {
+      const options = optionsWith(launchArgs);
+      assert.notProperty(options.extraArgs, "chrome");
+      assert.isNull(options.extraArgs?.["no-chrome"]);
+      assert.equal(options.permissionMode, "dontAsk");
+      assert.deepEqual(options.tools, ["Read", "Glob", "Grep"]);
+      assert.isTrue(options.strictMcpConfig);
+    }
+    for (const launchArgs of [
+      "--mcp-config external.json",
+      "--allowedTools Bash",
+      "--allowed-tools Bash",
+      "--tools Bash",
+      "--agents custom.json",
+    ]) {
+      assert.throws(() => optionsWith(launchArgs), /keep the project read-only/);
+    }
   });
 });
 
@@ -357,6 +398,43 @@ describe("ClaudeAdapter background wake turns", () => {
     McpProviderSessions.layer,
     NodeServices.layer,
   ).pipe(Layer.provideMerge(NodeCrypto.layer));
+
+  it.effect("a wake after a switch into Design never runs on the process that could write", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness();
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-code"),
+          text: "Run the build.",
+          attachments: [],
+        }),
+      );
+      yield* harness.offerAndWait(makeResultFrame({ uuid: "result-code", result: "Built." }));
+      yield* harness.awaitTerminal(1);
+      const wake = (attemptId: string, runtimePolicy: typeof CLAUDE_TEST_RUNTIME_POLICY) =>
+        harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(attemptId),
+            text: "Background work finished.",
+            attachments: [],
+            messageCreatedBy: "agent",
+            messageCreationSource: "provider",
+            runtimePolicy,
+          }),
+        );
+      const codeProcess = harness.getOpenedOptions();
+      yield* wake("attempt-design", { ...DESIGN_ACCESS, cwd: CLAUDE_TEST_RUNTIME_POLICY.cwd });
+      assert.notStrictEqual(harness.getOpenedOptions(), codeProcess);
+      assert.equal(harness.getOpenedOptions()?.permissionMode, "dontAsk");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
 
   it.effect("reports a dropped server-owned steer as cancelled, since nothing resends it", () =>
     Effect.gen(function* () {

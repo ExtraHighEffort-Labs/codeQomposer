@@ -6,8 +6,9 @@ import {
   isProviderDriverKind,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as SchemaAST from "effect/SchemaAST";
+import * as SchemaAST from "effect/SchemaAST";
 
 /** Returns the decoded JSON value, or undefined when only the codec can tell. */
 type Read = (value: unknown) => unknown;
@@ -61,14 +62,23 @@ const readers = new Map<SchemaAST.AST, Read | undefined>([
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** A key with an encoding can have a decoding default, so the codec says what a missing one reads as. */
+function staysAbsent(property: SchemaAST.PropertySignature): boolean {
+  if (property.type.context?.isOptional !== true) return false;
+  if (property.type.encoding === undefined) return true;
+  const decode = Schema.decodeUnknownOption(
+    Schema.make<Schema.Codec<object>>(new SchemaAST.Objects([property], [])),
+  );
+  return Option.exists(decode({}), (decoded) => Object.keys(decoded).length === 0);
+}
+
 function structReader(ast: SchemaAST.Objects): Read | undefined {
   if (ast.indexSignatures.length > 0) return undefined;
   const readFields = () =>
-    ast.propertySignatures.map(({ name, type }) => ({
-      name: String(name),
-      // A key with an encoding can have a decoding default, which only the codec fills in.
-      optional: type.context?.isOptional === true && type.encoding === undefined,
-      read: readerFor(type),
+    ast.propertySignatures.map((property) => ({
+      name: String(property.name),
+      optional: staysAbsent(property),
+      read: readerFor(property.type),
     }));
   // Built on first use, so startup does not pay for item types no cached thread holds.
   let fields: ReturnType<typeof readFields> | undefined;

@@ -10,6 +10,7 @@ import {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
+import { codeQomposer } from "@t3tools/shared/releaseResource";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -159,6 +160,7 @@ export class ManagedProjectFolders extends Context.Service<
   ManagedProjectFolders,
   {
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
+    readonly previousScratchRoot?: string;
     /** Like scratchRoot, but waits out failed Git checks until Git answers. */
     readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
@@ -312,15 +314,46 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const previousScratchRoot =
+    path.basename(config.baseDir) === codeQomposer.home &&
+    (yield* fileSystem
+      .exists(path.join(config.baseDir, codeQomposer.migratedScratchMarker))
+      .pipe(Effect.orElseSucceed(() => false)))
+      ? scratchFolderRoot(path.join(path.dirname(config.baseDir), codeQomposer.legacyHome), path)
+      : undefined;
+  // Keep the original project ID and the absolute paths of existing threads. Only new threads
+  // get folders under the new home. This runs inside the shared probe before any racing bootstrap.
+  const migratedRoot = Effect.gen(function* () {
+    const root = scratchFolderRoot(config.baseDir, path);
+    if (previousScratchRoot !== undefined) {
+      const { projects: entries } = yield* projects.snapshot;
+      const previous = entries.find(
+        (entry) => path.resolve(entry.workspaceRoot) === previousScratchRoot,
+      );
+      if (previous && !entries.some((entry) => path.resolve(entry.workspaceRoot) === root)) {
+        yield* fileSystem.makeDirectory(root, { recursive: true });
+        yield* projects.update({
+          commandId: CommandId.make(`scratch-project-home:${previous.id}`),
+          projectId: previous.id,
+          workspaceRoot: root,
+        });
+      }
+    }
+    return Result.succeed(root);
+  });
+
   // Scratch inside a checkout would inherit its git status and checkpoints; require a data dir outside work trees.
   const [probe, invalidate] = yield* Effect.cachedInvalidateWithTTL(
     gitWorkflow.repositoryRoot(config.baseDir).pipe(
       Effect.catchIf(isGitMissing, () => Effect.succeed(null)),
       Effect.flatMap(
-        (repositoryRoot): Effect.Effect<Result.Result<string, ScratchUnavailableError>> => {
-          if (repositoryRoot === null) {
-            return Effect.succeed(Result.succeed(scratchFolderRoot(config.baseDir, path)));
-          }
+        (
+          repositoryRoot,
+        ): Effect.Effect<
+          Result.Result<string, ScratchUnavailableError>,
+          Effect.Error<typeof migratedRoot>
+        > => {
+          if (repositoryRoot === null) return migratedRoot;
           const unavailable = new ScratchUnavailableError({
             baseDir: config.baseDir,
             repositoryRoot,
@@ -647,6 +680,7 @@ const make = Effect.gen(function* () {
 
   return ManagedProjectFolders.of({
     scratchRoot,
+    ...(previousScratchRoot === undefined ? {} : { previousScratchRoot }),
     settledScratchRoot,
     ensureScratchProject,
     isScratchProject,

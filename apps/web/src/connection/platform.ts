@@ -21,7 +21,11 @@ import {
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { bootstrapRemoteBearerSession } from "@t3tools/client-runtime/authorization";
-import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
+import {
+  fetchRemoteEnvironmentDescriptor,
+  isCodeQomposerServer,
+  serverMatchesBuild,
+} from "@t3tools/client-runtime/environment";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
 import {
@@ -339,7 +343,7 @@ const authenticateDesktopSshEnvironment = Effect.fn(
       // the desktop's runner just minted, and answers 500 on every retry.
       if (
         error._tag === "ConnectionBlockedError" ||
-        descriptor.serverVersion === APP_VERSION ||
+        (descriptor.serverVersion === APP_VERSION && serverMatchesBuild(descriptor)) ||
         !error.detail.includes("[ssh_http:500]")
       ) {
         return error;
@@ -347,7 +351,7 @@ const authenticateDesktopSshEnvironment = Effect.fn(
       return new ConnectionBlockedError({
         reason: "configuration",
         detail: m(
-          msg`${{ label: descriptor.label }} could not accept this desktop’s pairing. Its codeQomposer server is ${{ serverVersion: reportedVersion(descriptor.serverVersion) }}, and this desktop is ${{ appVersion: reportedVersion(APP_VERSION) }}. Restart the codeQomposer server on ${{ label: descriptor.label }} so both run the same build, then retry.`,
+          msg`${{ label: descriptor.label }} could not accept this desktop’s pairing. Its codeQomposer server is ${{ serverVersion: reportedVersion(descriptor.serverVersion, isCodeQomposerServer(descriptor)) }}, and this desktop is ${{ appVersion: reportedVersion(APP_VERSION) }}. Restart the codeQomposer server on ${{ label: descriptor.label }} so both run the same build, then retry.`,
         ),
       });
     },

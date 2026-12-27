@@ -5,7 +5,6 @@ import * as NodeSqlite from "node:sqlite";
 
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { upstreamComparableVersion } from "@t3tools/shared/releaseResource";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -209,10 +208,9 @@ const checkBootService = Effect.fn("checkBootService")(
       return yield* new BootServiceUpdatingError({ baseDir });
     }
     // A deferred update names the staged runtime, so the loaded service may still predate
-    // the ownership lock. Only stable 0.1.0 and later are known to support it, and
-    // codeQomposer 0.0.x releases are built on a lock-aware upstream release.
+    // the ownership lock. Check the service's own version independently of this build.
     if (
-      compareExactServiceVersions(upstreamComparableVersion(version), "0.1.0") < 0 ||
+      compareExactServiceVersions(version, "0.1.0") < 0 ||
       (loaded && (yield* fs.exists(NodePath.join(runtimeDir, SERVICE_RESTART_PENDING_FILE))))
     ) {
       return yield* new OlderBootServiceError({ baseDir });

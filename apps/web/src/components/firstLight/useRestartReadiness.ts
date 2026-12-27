@@ -33,7 +33,10 @@ import {
   subscribeUnsavedProjectFiles,
 } from "../files/projectFilesQueryState";
 import { usePullRequestReviewStore } from "../pullRequest/pullRequestReviewStore";
+import type { MessageResolver } from "../../i18n/messages";
 import {
+  type DraftReadinessInput,
+  evaluateDraftReadiness,
   evaluateRestartReadiness,
   hasFailedAttachmentUpload,
   hasInFlightMessageDelivery,
@@ -51,6 +54,40 @@ export interface RestartReadiness {
   readonly problem: string | null;
   readonly check: () => Promise<boolean>;
 }
+
+/** Saves what can be saved, then reads what a restart would still lose. */
+function flushDraftReadiness() {
+  const flushResult = flushComposerDraftPersistence();
+  const workspaceSaved = flushWorkspace();
+  const { draftsByThreadKey } = useComposerDraftStore.getState();
+  const { uploadsByImageId } = useAttachmentUploadStore.getState();
+  const heldMessages = useMessageDeliveryStore.getState().held;
+  return {
+    composerPersistence: getComposerDraftPersistenceStatus(),
+    workspaceSaveFailed: !workspaceSaved,
+    flushResult,
+    hasPendingDraftWork: pendingDraftWork.hasAny(),
+    hasPreparingImages: hasPreparingComposerImages(),
+    hasNonPersistedImages: hasNonPersistedComposerImages(draftsByThreadKey),
+    hasUnuploadedLocalFiles: hasUnuploadedComposerFiles(draftsByThreadKey),
+    hasUploadingAttachment: hasUploadingAttachmentUpload(uploadsByImageId),
+    hasFailedAttachment: hasFailedAttachmentUpload(uploadsByImageId),
+    hasUnsavedProjectFiles: hasUnsavedProjectFiles(),
+    hasPendingQuestionAttachmentPrep: hasPendingQuestionAttachmentPrep(
+      useQuestionAttachmentPreparation.getState().counts,
+    ),
+    hasPendingUserInputDrafts: hasPendingUserInputDrafts(usePendingUserInputAnswers.getState()),
+    hasUnsavedPullRequestReview: hasUnsavedPullRequestReview(usePullRequestReviewStore.getState()),
+    hasInFlightMessageDelivery: hasInFlightMessageDelivery(heldMessages),
+    hasInMemoryHeldImages: hasInMemoryHeldImages(heldMessages),
+  } satisfies DraftReadinessInput;
+}
+
+/** The first thing a restart now would lose from this window, or null. */
+export const unsavedWorkWarning = (resolve: MessageResolver): string | null =>
+  // Review comments come back after a restart, because their store saves itself.
+  evaluateDraftReadiness({ ...flushDraftReadiness(), hasUnsavedPullRequestReview: false }, resolve)
+    .problem;
 
 const subscribePendingDraftWork = (listener: () => void) => pendingDraftWork.subscribe(listener);
 const readHasPendingDraftWork = () => pendingDraftWork.hasAny();
@@ -125,11 +162,7 @@ export function useRestartReadiness(environmentId: EnvironmentId): RestartReadin
   });
 
   const check = async (): Promise<boolean> => {
-    const flushResult = flushComposerDraftPersistence();
-    const workspaceSaved = flushWorkspace();
-    const draftState = useComposerDraftStore.getState();
-    const uploadState = useAttachmentUploadStore.getState();
-    const heldMessages = useMessageDeliveryStore.getState().held;
+    const drafts = flushDraftReadiness();
     const latestConnectionResult = appAtomRegistry.get(environmentCatalog.stateAtom(environmentId));
     const latestConnectionPhase = Option.getOrNull(
       Option.map(AsyncResult.value(latestConnectionResult), (state) => state.phase),
@@ -140,31 +173,13 @@ export function useRestartReadiness(environmentId: EnvironmentId): RestartReadin
       : null;
 
     const latest = evaluateRestartReadiness({
-      composerPersistence: getComposerDraftPersistenceStatus(),
-      workspaceSaveFailed: !workspaceSaved,
-      flushResult,
-      hasPendingDraftWork: pendingDraftWork.hasAny(),
-      hasPreparingImages: hasPreparingComposerImages(),
-      hasNonPersistedImages: hasNonPersistedComposerImages(draftState.draftsByThreadKey),
-      hasUnuploadedLocalFiles: hasUnuploadedComposerFiles(draftState.draftsByThreadKey),
-      hasUploadingAttachment: hasUploadingAttachmentUpload(uploadState.uploadsByImageId),
-      hasFailedAttachment: hasFailedAttachmentUpload(uploadState.uploadsByImageId),
-      hasUnsavedProjectFiles: hasUnsavedProjectFiles(),
-      hasPendingQuestionAttachmentPrep: hasPendingQuestionAttachmentPrep(
-        useQuestionAttachmentPreparation.getState().counts,
-      ),
-      hasPendingUserInputDrafts: hasPendingUserInputDrafts(usePendingUserInputAnswers.getState()),
-      hasUnsavedPullRequestReview: hasUnsavedPullRequestReview(
-        usePullRequestReviewStore.getState(),
-      ),
-      hasInFlightMessageDelivery: hasInFlightMessageDelivery(heldMessages),
-      hasInMemoryHeldImages: hasInMemoryHeldImages(heldMessages),
+      ...drafts,
       connectionPhase: latestConnectionPhase,
       shellStatus: latestShell.status,
       snapshot: Option.getOrNull(latestShell.snapshot),
       runningTerminalCount: selectRunningSubprocessTerminalIds(latestTerminalSessions ?? []).length,
     });
-    return flushResult.ok && latest.canRestart;
+    return drafts.flushResult.ok && latest.canRestart;
   };
 
   return {

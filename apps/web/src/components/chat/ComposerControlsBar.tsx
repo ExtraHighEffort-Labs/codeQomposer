@@ -4,8 +4,11 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
+import type { Ref } from "react";
+import { shortcutLabelForCommand } from "../../keybindings";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerAgentReports, type AgentReportId } from "./ComposerAgentReports";
+import { DesignModeSwitch } from "../design/DesignModeSwitch";
 import { ComposerControl } from "./ComposerControl";
 import {
   ComposerFooterModeControls,
@@ -28,6 +31,7 @@ import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   ComposerEffortColumn,
+  ComposerOptionsSection,
   ComposerPickerFooter,
   describeComposerEffort,
 } from "./ComposerModelEffort";
@@ -43,6 +47,8 @@ import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 const MODEL_TRIGGER_STATES = "data-popup-open:bg-accent data-popup-open:text-foreground";
 
 export function ComposerControlsBar(props: {
+  cycleModeRef: Ref<() => boolean>;
+  tickets?: { selected: boolean; select: (active: boolean) => void } | undefined;
   canOperateThread: boolean;
   environmentId: EnvironmentId;
   workspaceCwd: string | null;
@@ -246,6 +252,7 @@ export function ComposerControlsBar(props: {
         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
       }
       effortColumn={<ComposerEffortColumn traits={traitsInput} />}
+      options={<ComposerOptionsSection traits={traitsInput} />}
       footer={
         <>
           {agentName === undefined ? null : (
@@ -298,6 +305,16 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
+      <DesignModeSwitch
+        threadRef={routeThreadRef}
+        size={controlSize}
+        tickets={props.tickets}
+        hidden={composerControlsHidden}
+        cycleModeRef={props.cycleModeRef}
+        shortcut={shortcutLabelForCommand(keybindings, "composer.cycleMode", {
+          context: { composerFocus: true, editableFocus: true },
+        })}
+      />
       {composerModelPicker}
 
       <>

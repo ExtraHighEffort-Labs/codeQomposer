@@ -2,6 +2,7 @@
 // session that answers the shell, thread and config subscriptions from fixtures. Other RPCs
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
 import {
+  type AuthEnvironmentScope,
   AuthStandardClientScopes,
   EnvironmentId,
   EventId,
@@ -42,6 +43,8 @@ import type {
   EnvironmentConnectionLease,
   RouteCheck,
 } from "@t3tools/client-runtime/connection";
+// The package entry loads the driver, whose mock waits for this file.
+import { ConnectionTransientError } from "../../../packages/client-runtime/src/connection/model";
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { APP_VERSION } from "~/branding";
@@ -651,6 +654,9 @@ const client = new Proxy(handlers, {
     }),
 });
 
+let connectionLost = Deferred.makeUnsafe<never, ConnectionAttemptError>();
+let connectionBack: Deferred.Deferred<void> | null = null;
+
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
   initialConfig: Effect.sync(serverConfig),
@@ -659,7 +665,7 @@ const session: EnvironmentConnectionLease["session"] = {
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
   awaitingReply: Effect.succeed(false),
-  closed: Effect.never,
+  closed: Effect.suspend(() => Deferred.await(connectionLost)),
 };
 
 /** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
@@ -668,7 +674,9 @@ export const fakeDriver = {
     entry: ConnectionCatalogEntry,
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
     // Like the real driver, a connection is not up until its session is ready.
-    session.ready.pipe(
+    Effect.suspend(() =>
+      connectionBack === null ? session.ready : Deferred.await(connectionBack),
+    ).pipe(
       Effect.as({
         prepared: {
           environmentId: ENVIRONMENT_ID,
@@ -720,6 +728,8 @@ export function installFakeEnvironment(
     readonly settings?: Record<string, unknown>;
     /** Capabilities the server has besides the defaults, such as planning. */
     readonly capabilities?: Record<string, boolean>;
+    /** What this client may do there. Defaults to a standard client's scopes. */
+    readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
     /** Thread ids the server has never had, as a link to a deleted conversation finds. */
     readonly missingThreadIds?: ReadonlyArray<string>;
     /** Thread ids whose detail the server fails to read, while the set holds them. */
@@ -769,7 +779,7 @@ export function installFakeEnvironment(
       return json({
         authenticated: true,
         auth,
-        scopes: AuthStandardClientScopes,
+        scopes: options?.scopes ?? AuthStandardClientScopes,
         sessionMethod: "browser-session-cookie",
         expiresAt: "2099-01-01T00:00:00.000Z",
       });
@@ -851,6 +861,24 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
     [Symbol.dispose]: () => {
       if (previous) handlers[method] = previous;
       else delete handlers[method];
+    },
+  };
+}
+
+/** Drops the connection and holds every reconnect until disposed. */
+export function disconnect(): Disposable {
+  const lost = connectionLost;
+  const back = Deferred.makeUnsafe<void>();
+  connectionLost = Deferred.makeUnsafe();
+  connectionBack = back;
+  Deferred.doneUnsafe(
+    lost,
+    Effect.fail(new ConnectionTransientError({ reason: "transport", detail: "Connection lost" })),
+  );
+  return {
+    [Symbol.dispose]: () => {
+      connectionBack = null;
+      Deferred.doneUnsafe(back, Effect.void);
     },
   };
 }

@@ -103,13 +103,34 @@ it("waits for the diff to answer before staging, and not forever", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
   let comparison = "uncommitted";
   let answer: string | null | undefined = null;
-  const ask = () => awaitReview("a.ts", () => ({ comparison, reviewFor: () => answer }));
+  let displayed: string | undefined;
+  const ask = () =>
+    awaitReview("a.ts", () => ({
+      comparison,
+      shownHash: () => displayed,
+      reviewFor: () => answer,
+    }));
   const loaded = ask();
   await vi.advanceTimersByTimeAsync(2_000);
   answer = "revision";
   await vi.advanceTimersByTimeAsync(1_000);
   assert.equal(await loaded, "revision");
 
+  displayed = "revision";
+  answer = null;
+  const unchanged = ask();
+  answer = displayed;
+  await vi.advanceTimersByTimeAsync(1_000);
+  assert.equal(await unchanged, "revision");
+
+  answer = null;
+  const refreshing = ask();
+  displayed = "replacement";
+  answer = displayed;
+  await vi.advanceTimersByTimeAsync(1_000);
+  assert.isNull(await refreshing);
+
+  displayed = undefined;
   answer = null;
   const unanswered = ask();
   await vi.advanceTimersByTimeAsync(7_000);

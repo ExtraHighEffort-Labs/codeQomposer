@@ -31,6 +31,8 @@ import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { type M, mSource, getMessages, msg } from "gt-react";
 
+import { isCodeQomposerServer } from "@t3tools/client-runtime/environment";
+
 import { resolveVersionMismatch } from "../../versionSkew";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -295,9 +297,13 @@ interface ScopedServerWrite {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly serverVersion: string | undefined;
+  readonly serverBranded?: true;
   readonly patch: ServerSettingsPatch;
   readonly previous: ServerSettings;
 }
+
+const serverBrand = (environment: object | undefined) =>
+  isCodeQomposerServer(environment) ? { serverBranded: true as const } : {};
 
 function projectOverrideWrites(
   scope: Extract<ResolvedSettingsScope, { kind: "project" | "checkout" }>,
@@ -323,6 +329,7 @@ function projectOverrideWrites(
       environmentId: member.environmentId,
       label: environment.label,
       serverVersion: environment.serverConfig.environment?.serverVersion,
+      ...serverBrand(environment.serverConfig.environment),
       previous: settings,
       patch: projectEntriesPatch(
         settings,
@@ -438,6 +445,7 @@ export function planScopedSettingsPatch(
                   environmentId: environment.environmentId,
                   label: environment.label,
                   serverVersion: environment.serverConfig?.environment?.serverVersion,
+                  ...serverBrand(environment.serverConfig?.environment),
                   previous,
                   patch: forDestination(
                     previous,
@@ -615,6 +623,7 @@ export function planProjectOverridesClear(
       environmentId,
       label: environment.label,
       serverVersion: environment.serverConfig.environment?.serverVersion,
+      ...serverBrand(environment.serverConfig.environment),
       previous: settings,
       patch: projectEntriesPatch(
         settings,
@@ -866,7 +875,9 @@ async function persistScopedSettingsPlan(
           // A newer server drops keys it retired, so only an older one is fixed by updating it.
           message:
             environment.serverVersion !== undefined &&
-            resolveVersionMismatch(environment.serverVersion) === null
+            resolveVersionMismatch(environment.serverVersion, undefined, undefined, {
+              serverBranded: environment.serverBranded === true,
+            }) === null
               ? m(
                   msg(
                     "This setting no longer exists in the codeQomposer version this environment runs.",

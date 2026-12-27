@@ -41,11 +41,23 @@ const PRESENTATION = {
   showInteractionModeToggle: true,
   reportsContextWindow: true,
   supportedRuntimeModes: ZCODE_SUPPORTED_RUNTIME_MODES,
+  design: {
+    available: true,
+    protection: "checked",
+    detail: "ZCode asks before it changes files, except where you always allowed it for a project.",
+  } as const,
 };
 
 /** ZCode's option names assume its docs. Anything not listed keeps the name ZCode gives it. */
 const OPTION_LABELS: Readonly<
-  Record<string, { readonly label: string; readonly description?: string }>
+  Record<
+    string,
+    {
+      readonly label: string;
+      readonly description?: string;
+      readonly group?: "Tools" | "Workers";
+    }
+  >
 > = {
   thought: {
     label: "Reasoning",
@@ -53,37 +65,49 @@ const OPTION_LABELS: Readonly<
   },
   routing: {
     label: "Model routing",
+    group: "Tools",
     description: "Lets ZCode pick a plan model for each message. Manual uses the model you picked.",
   },
   teamwork: {
     label: "Agent teamwork",
+    group: "Workers",
     description: "Lets ZCode start worker agents for parts of a task. They use your plan too.",
   },
   maxWorkers: {
     label: "Workers at once",
+    group: "Workers",
     description: "How many worker agents may run at the same time.",
   },
-  workerModel: { label: "Worker model", description: "The model new worker agents use." },
+  workerModel: {
+    label: "Worker model",
+    group: "Workers",
+    description: "The model new worker agents use.",
+  },
   workerMode: {
     label: "Waiting for workers",
+    group: "Workers",
     description: "Whether ZCode goes on while workers run, or waits for their results.",
   },
   background: {
     label: "Finished commands",
+    group: "Tools",
     description:
       "What happens when a background command ends: tell ZCode with your next message, or right away, which uses a request.",
   },
   context: {
     label: "Skills",
+    group: "Tools",
     description: "Whether ZCode's skill list is part of the context. Lean leaves it out.",
   },
   toolLoading: {
     label: "Tool loading",
+    group: "Tools",
     description:
       "Load optional tools when needed, which keeps messages small, or all of them at the start.",
   },
   autoCompact: {
     label: "Compact automatically",
+    group: "Tools",
     description: "Summarize the conversation when the context is this full. Uses plan requests.",
   },
 };

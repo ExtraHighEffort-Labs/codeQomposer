@@ -40,9 +40,9 @@ Each finished page gets a numbered preview on its reply. Captures are stored on 
 
 ### Review a page with your agent
 
-Open a page or a saved version in Preview and choose **Pin feedback**. Click a spot on the frozen picture and write a comment. **Back to live** keeps the picture and notes on this device, and **Resume** returns to them.
+Open a page or a saved version in Preview and choose **Pin feedback**. Drag over the part you mean, or click a single spot, and write a comment. Your agent sees each marked area in the color of its number. **Back to live** keeps the picture and notes on this device, and **Resume** returns to them.
 
-Choose **Review** to reorder comments and check the exact picture. Detected fields are covered by default; use **Cover an area** to hide anything the page didn't identify. **Add to chat** appends the picture and comments to your draft, and **Send feedback** sends just the review. When a new version arrives, review the replies by pin number, mark the changes you approve, or choose **Pin again**.
+Choose **Review** to reorder comments and check the exact picture. You can also drag on that picture to mark the area for a comment. Detected fields are covered by default; under **Privacy**, use **Redact private info** to hide anything else behind a solid black box. **Add to chat** appends the picture and comments to your draft, and **Send feedback** sends just the review. When a new version arrives, review the replies by pin number, mark the changes you approve, or choose **Pin again**.
 
 ### Review an artifact in chat
 

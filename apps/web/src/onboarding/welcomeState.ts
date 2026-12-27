@@ -38,4 +38,7 @@ export const welcomeImportToastId = (environmentId: EnvironmentId) =>
 
 /** The typed repository folder, kept per computer until setup finishes. */
 export const welcomeFolderKey = (environmentId: EnvironmentId) =>
+  `codeqomposer:welcome-folder:${environmentId}`;
+
+export const legacyWelcomeFolderKey = (environmentId: EnvironmentId) =>
   `myharness:welcome-folder:${environmentId}`;

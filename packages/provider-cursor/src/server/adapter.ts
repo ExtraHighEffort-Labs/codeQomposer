@@ -8,6 +8,7 @@ import type {
   SDKUserMessage,
   SettingSource,
   ToolCall,
+  ToolName,
 } from "@cursor/sdk";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
@@ -30,6 +31,7 @@ import {
   type OrchestrationV2TurnItem,
   mcpServerVariableRecord,
   type ProviderInstanceId,
+  ProviderSetupError,
   type ServerProviderModel,
   type ServerProviderSkill,
   type ThreadId,
@@ -98,17 +100,40 @@ export interface CursorRuntimeAgentPolicy {
   readonly sandboxEnabled: boolean;
 }
 
+function sandboxPolicyTypeOf(
+  runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+): string | undefined {
+  return typeof runtimePolicy.sandboxPolicy === "object" &&
+    runtimePolicy.sandboxPolicy !== null &&
+    "type" in runtimePolicy.sandboxPolicy &&
+    typeof runtimePolicy.sandboxPolicy.type === "string"
+    ? runtimePolicy.sandboxPolicy.type
+    : undefined;
+}
+
+/** A Design turn. The SDK then offers only tools that cannot change the project. */
+function cursorReadOnly(runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy): boolean {
+  return sandboxPolicyTypeOf(runtimePolicy) === "readOnly";
+}
+
+/** Leaves out `task`: Cursor's subagents keep their own tools, writes and shell included. */
+const CURSOR_READ_ONLY_TOOLS = [
+  "read",
+  "grep",
+  "glob",
+  "ls",
+  "readTodos",
+  "updateTodos",
+  "mcp",
+] as const satisfies ReadonlyArray<ToolName>;
+
 export function cursorRuntimeAgentPolicy(
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   platform: NodeJS.Platform,
 ): CursorRuntimeAgentPolicy {
-  const sandboxPolicyType =
-    typeof runtimePolicy.sandboxPolicy === "object" &&
-    runtimePolicy.sandboxPolicy !== null &&
-    "type" in runtimePolicy.sandboxPolicy &&
-    typeof runtimePolicy.sandboxPolicy.type === "string"
-      ? runtimePolicy.sandboxPolicy.type
-      : undefined;
+  // The SDK refuses every MCP call it cannot ask about under its sandbox or Auto-review.
+  if (cursorReadOnly(runtimePolicy)) return { autoReview: false, sandboxEnabled: false };
+  const sandboxPolicyType = sandboxPolicyTypeOf(runtimePolicy);
   const autoReview =
     runtimePolicy.approvalPolicy === undefined
       ? runtimePolicy.runtimeMode === "approval-required" || runtimePolicy.runtimeMode === "auto"
@@ -125,14 +150,20 @@ export function cursorRuntimeAgentPolicy(
 }
 
 const T3_MCP_SERVER = "t3-code";
+const isProviderSetupError = Schema.is(ProviderSetupError);
 
 export function cursorMcpServers(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
+  runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy,
 ): Record<string, McpServerConfig> | undefined {
   if (session === undefined) {
     return undefined;
   }
-  const servers = session.tools?.servers ?? [];
+  // The user's own servers could write the project outside any Cursor tool limit.
+  const servers =
+    runtimePolicy !== undefined && cursorReadOnly(runtimePolicy)
+      ? []
+      : (session.tools?.servers ?? []);
   return {
     ...Object.fromEntries(
       servers.map((server): [string, McpServerConfig] => [
@@ -240,6 +271,12 @@ const CURSOR_AGENT_SETTING_SOURCES = [
   "plugins",
 ] as const satisfies ReadonlyArray<SettingSource>;
 
+/** Neither loads MCP servers; an administrator's hooks keep running. */
+const CURSOR_READ_ONLY_SETTING_SOURCES = [
+  "team",
+  "mdm",
+] as const satisfies ReadonlyArray<SettingSource>;
+
 /** Whether the checkout's own Cursor config (settings, hooks, MCP servers) may load: only unrestricted turns. */
 function cursorLoadsProjectConfig(
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
@@ -247,8 +284,21 @@ function cursorLoadsProjectConfig(
 ): boolean {
   const policy = cursorRuntimeAgentPolicy(runtimePolicy, platform);
   return (
-    runtimePolicy.runtimeMode === "full-access" && !policy.autoReview && !policy.sandboxEnabled
+    runtimePolicy.runtimeMode === "full-access" &&
+    !cursorReadOnly(runtimePolicy) &&
+    !policy.autoReview &&
+    !policy.sandboxEnabled
   );
+}
+
+/** What an open agent keeps from the policy it was opened with, so a changed one must reopen it. */
+function cursorAgentAccessKey(options: AgentOptions): string {
+  return JSON.stringify([
+    options.tools ?? null,
+    options.local?.autoReview,
+    options.local?.sandboxOptions?.enabled,
+    options.local?.settingSources,
+  ]);
 }
 
 export function makeCursorAgentOptions(input: {
@@ -261,7 +311,9 @@ export function makeCursorAgentOptions(input: {
   readonly platform: NodeJS.Platform;
 }): AgentOptions {
   const policy = cursorRuntimeAgentPolicy(input.runtimePolicy, input.platform);
+  const readOnly = cursorReadOnly(input.runtimePolicy);
   return {
+    ...(readOnly ? { tools: [...CURSOR_READ_ONLY_TOOLS] } : {}),
     model: cursorSdkModelSelection(input.modelSelection, input.models, input.sdkModels),
     name: `codeQomposer ${input.threadId}`,
     mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
@@ -272,9 +324,12 @@ export function makeCursorAgentOptions(input: {
         ? {}
         : { dirs: [...input.runtimePolicy.workspace.extraRoots] }),
       autoReview: policy.autoReview,
-      settingSources: cursorLoadsProjectConfig(input.runtimePolicy, input.platform)
-        ? [...CURSOR_AGENT_SETTING_SOURCES]
-        : CURSOR_AGENT_SETTING_SOURCES.filter((source) => source !== "project"),
+      settingSources: readOnly
+        ? [...CURSOR_READ_ONLY_SETTING_SOURCES]
+        : cursorLoadsProjectConfig(input.runtimePolicy, input.platform)
+          ? [...CURSOR_AGENT_SETTING_SOURCES]
+          : CURSOR_AGENT_SETTING_SOURCES.filter((source) => source !== "project"),
+      ...(readOnly ? { resourceProviderOptions: { suppressDefaultShellExecutor: true } } : {}),
       sandboxOptions: {
         enabled: policy.sandboxEnabled,
       },
@@ -1045,6 +1100,7 @@ const addCursorTurnUsage = (
 interface CursorLiveAgent {
   readonly nativeThreadId: string;
   readonly storeCwd: string;
+  readonly accessKey: string;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
 }
 
@@ -2894,7 +2950,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
         ) => {
           const { cwd } = runtimePolicy;
-          return cwd === null
+          return cwd === null || cursorReadOnly(runtimePolicy)
             ? Effect.succeed({})
             : cursorWorkspaceMcpServers(cwd, adapterOptions.environment, {
                 includeProject: cursorLoadsProjectConfig(runtimePolicy, platform),
@@ -2920,6 +2976,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly agentId?: string;
           readonly storeCwd?: string | undefined;
           readonly reportLaunch?: boolean;
+          /** The agent will run under `runtimePolicy`, so one opened under other access is replaced. */
+          readonly forTurn?: boolean;
         }) {
           const existing = yield* Ref.get(liveAgent);
           const cwd = openInput.runtimePolicy.cwd ?? process.cwd();
@@ -2931,18 +2989,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 : input.resumeFromSession?.cwd
               : undefined) ??
             cwd;
-          if (
-            existing !== null &&
-            openInput.operation === "resume" &&
-            existing.nativeThreadId === openInput.agentId &&
-            existing.session.isAlive?.() !== false
-          ) {
-            return existing;
-          }
-          if (existing !== null) {
-            yield* existing.session.close.pipe(Effect.ignore);
-            yield* Ref.set(liveAgent, null);
-          }
           const options = makeCursorAgentOptions({
             ...(apiKey === undefined ? {} : { apiKey }),
             modelSelection: openInput.modelSelection,
@@ -2952,6 +2998,20 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             platform,
             threadId: openInput.threadId,
           });
+          const accessKey = cursorAgentAccessKey(options);
+          if (
+            existing !== null &&
+            openInput.operation === "resume" &&
+            existing.nativeThreadId === openInput.agentId &&
+            existing.session.isAlive?.() !== false &&
+            (openInput.forTurn !== true || existing.accessKey === accessKey)
+          ) {
+            return existing;
+          }
+          if (existing !== null) {
+            yield* existing.session.close.pipe(Effect.ignore);
+            yield* Ref.set(liveAgent, null);
+          }
           if (
             platform === "win32" &&
             openInput.runtimePolicy.sandboxPolicy === undefined &&
@@ -2984,6 +3044,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           const next = {
             nativeThreadId: sdkSession.agentId,
             storeCwd,
+            accessKey,
             session: sdkSession,
           } satisfies CursorLiveAgent;
           yield* Ref.set(liveAgent, next);
@@ -3034,6 +3095,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           mcpServers: Record<string, McpServerConfig> | undefined,
           hasDeviceTools: boolean,
           hasBrowserTools: boolean,
+          hasDesignTools: boolean,
           delivered: {
             readonly orchestration: boolean;
             readonly device: boolean;
@@ -3060,6 +3122,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             hasT3Mcp: mcpServers !== undefined,
             hasDeviceTools,
             hasBrowserTools,
+            hasDesignTools,
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
@@ -3138,6 +3201,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 reason: "previous_turn_active",
               });
             }
+            if (cursorReadOnly(turnInput.runtimePolicy) && backgroundShells.size > 0) {
+              return yield* new ProviderSetupError({
+                instanceId: adapterOptions.instanceId,
+                operation: "design",
+                detail:
+                  "Grok Build left a command running that can still change the project. Stop it, then send the message again.",
+              });
+            }
             const agentId = nativeThreadId(turnInput.providerThread);
             const agent = yield* openAgent({
               operation: "resume",
@@ -3147,6 +3218,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               modelSelection: turnInput.modelSelection,
               runtimePolicy: turnInput.runtimePolicy,
               reportLaunch: true,
+              forTurn: true,
             });
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const known = yield* Ref.get(told);
@@ -3194,7 +3266,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
               const mcpServers = blocked.has(T3_MCP_SERVER)
                 ? undefined
-                : cursorMcpServers(mcpSession);
+                : cursorMcpServers(mcpSession, turnInput.runtimePolicy);
               const hasDeviceTools =
                 mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
               const hasBrowserTools =
@@ -3221,6 +3293,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                         mcpServers,
                         hasDeviceTools,
                         hasBrowserTools,
+                        mcpServers !== undefined &&
+                          mcpSession?.capabilities?.has("design") === true,
                         delivered,
                         dropped?.text,
                       );
@@ -3498,6 +3572,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     providerThreadId: turnInput.providerThread.id,
                     runId: turnInput.runId,
                     cause,
+                    ...(isProviderSetupError(cause) ? { refusedBeforePrompt: true } : {}),
                   }),
               ),
             ),

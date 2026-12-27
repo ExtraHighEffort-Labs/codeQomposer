@@ -80,6 +80,17 @@
   border-color: #af7d02;
   transform: scale(1.3);
 }
+.cr-walk-progress {
+  flex: 0 1 9rem;
+  min-width: 2.5rem;
+  height: 5px;
+  margin-inline-start: 10px;
+  accent-color: var(--teal);
+}
+.cr-walk-content .cr-walk-rest {
+  color: var(--teal);
+  font-size: 13px;
+}
 .cr-walk-top .cr-guide-pin,
 .cr-walk-top .cr-guide-next {
   font-size: 13px;
@@ -160,6 +171,7 @@
 }
 @container walk (max-width:569px) {
   .cr-waypoints,
+  .cr-walk-progress,
   .cr-guide-pin span {
     display: none;
   }

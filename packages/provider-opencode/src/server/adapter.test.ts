@@ -1287,6 +1287,117 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     }),
   );
 
+  it.effect("isolates Design MCP routes from direct servers across mode changes", () =>
+    Effect.gen(function* () {
+      const url = "http://t3.invalid/mcp/up/!mobbin";
+      yield* setUserTools(ThreadId.make("thread-opencode-design"), {
+        servers: [
+          {
+            name: "mobbin",
+            transport: { type: "http", url: "https://example.com/mcp", headers: [] },
+          },
+        ],
+        designServers: [
+          {
+            name: "mobbin",
+            transport: {
+              type: "http",
+              url,
+              headers: [{ name: "Authorization", value: "Bearer test", sensitive: true }],
+            },
+          },
+          {
+            name: "docs",
+            transport: {
+              type: "http",
+              url: "http://t3.invalid/mcp/up/!docs",
+              headers: [{ name: "Authorization", value: "Bearer test", sensitive: true }],
+            },
+          },
+        ],
+      });
+      type Config = { url: string; headers: Record<string, string>; oauth?: boolean };
+      const registered = new Map<string, Config>();
+      const replies: unknown[] = [];
+      const rules: Rules[] = [];
+      const ctx = yield* openHarness({
+        suffix: "design",
+        exitCode: Effect.never,
+        sdk: {
+          mcp: {
+            add: async ({ name, config }: { name: string; config: Config }) => {
+              registered.set(name, config);
+              if (config.url.endsWith("!docs")) {
+                return ok({
+                  [name]: { status: "connected" },
+                  [`${name}_files`]: { status: "connected" },
+                });
+              }
+              return ok({ [name]: { status: "connected" } });
+            },
+          },
+          permission: { reply: async (i: unknown) => (replies.push(i), ok(true)) },
+        },
+        session: {
+          update: async ({ permission }: { permission: Rules }) => {
+            rules.push(permission);
+            return ok(sess("root"));
+          },
+        },
+      });
+      const turn = yield* ctx.thread.startTurn("Find references", {
+        runtimePolicy: policyOf("approval-required", {
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "readOnly", networkAccess: false },
+        }),
+      });
+      const alias = [...registered].find(([, config]) => config.url === url)?.[0];
+      assert.isDefined(alias);
+      assert.notEqual(alias, "mobbin");
+      assert.deepInclude(registered.get(alias!), {
+        headers: { Authorization: "Bearer test" },
+        oauth: false,
+      });
+      const action = (name: string) =>
+        rules
+          .at(-1)
+          ?.findLast(
+            (r) =>
+              r.permission === "*" ||
+              r.permission === name ||
+              (r.permission.endsWith("_*") && name.startsWith(r.permission.slice(0, -1))),
+          )?.action;
+      assert.equal(action(`${alias}_search_screens`), "allow");
+      const collision = [...registered].find(([, config]) => config.url.endsWith("!docs"))?.[0];
+      assert.isDefined(collision);
+      assert.equal(action(`${collision}_files_write`), "deny");
+      for (const denied of ["mobbin_search_screens", "bash", "edit", "apply_patch", "task"]) {
+        assert.equal(action(denied), "deny");
+      }
+      yield* ctx.push(
+        ev.user(ctx.promptIds[0]!),
+        ev.status("busy"),
+        ev.perm("outside"),
+        ev.status("idle"),
+      );
+      yield* turn.awaitTerminal();
+      assert.deepEqual(replies, [{ requestID: "outside", reply: "reject" }]);
+      const blocked = yield* ctx.thread.startTurn("No connectors", {
+        runtimePolicy: policyOf("approval-required", {
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "readOnly", networkAccess: false },
+          allowExternalConnectors: false,
+        }),
+      });
+      assert.equal(action(`${alias}_search_screens`), "deny");
+      yield* ctx.push(ev.user(ctx.promptIds[1]!), ev.status("busy"), ev.status("idle"));
+      yield* blocked.awaitTerminal();
+      yield* ctx.thread.startTurn("Build", { runtimePolicy: ctx.policy });
+      assert.equal(action("mobbin_search_screens"), "allow");
+      assert.equal(action(`${alias}_search_screens`), "deny");
+    }),
+  );
+
   it.effect(
     "adds user MCP servers only to owned servers and normalizes running usage and overflow",
     () =>
@@ -2865,7 +2976,14 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           ),
         },
       });
-      yield* (yield* b.thread.startTurn("hello")).steer("also cover README");
+      const plan = yield* b.thread.startTurn("hello", {
+        runtimePolicy: {
+          ...b.policy,
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "readOnly", networkAccess: false },
+        },
+      });
+      yield* plan.steer("also cover README");
       const [start, steer] = promptInputs;
       assert.deepInclude(start, { agent: "plan", variant: "high" });
       assert.include(
@@ -3283,7 +3401,13 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       doom_loop: "deny",
       unknown_plugin_tool: "deny",
       external_directory: "allow",
+      task: "deny",
     });
+    // OpenCode names an MCP tool `<server>_<tool>`.
+    const designTool = ro.findLast((r) =>
+      "t3-code_design_open".startsWith(r.permission.slice(0, -1)),
+    );
+    assert.equal(designTool?.action, "allow");
     checkPerms(ws, { edit: "allow", bash: "deny", webfetch: "allow" });
     checkPerms(multi, { edit: "ask" });
 

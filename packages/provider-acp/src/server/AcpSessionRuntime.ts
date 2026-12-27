@@ -204,6 +204,7 @@ export interface AcpForkRequest {
 export class AcpSessionRuntime extends Context.Service<
   AcpSessionRuntime,
   {
+    readonly profileMcpNames?: ReadonlySet<string>;
     readonly handleRequestPermission: EffectAcpClient.AcpClient["Service"]["handleRequestPermission"];
     readonly handleElicitation: EffectAcpClient.AcpClient["Service"]["handleElicitation"];
     readonly handleMcpConnect: EffectAcpClient.AcpClient["Service"]["handleMcpConnect"];

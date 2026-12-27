@@ -401,8 +401,8 @@ export function BranchToolbarBranchSelector({
     canChangeThreadBranch && prReference && onCheckoutPullRequestRequest
       ? `__checkout_pull_request__:${prReference}`
       : null;
-  const canCreateBranch =
-    canChangeThreadBranch && !isSelectingWorktreeBase && trimmedBranchQuery.length > 0;
+  const offersNewBranch = canChangeThreadBranch && !isSelectingWorktreeBase && branchCwd !== null;
+  const canCreateBranch = offersNewBranch && trimmedBranchQuery.length > 0;
   const newRefName = sanitizeNewRefName(trimmedBranchQuery);
   const hasExactBranchMatch = branchByName.has(newRefName);
   const createBranchItemValue = canCreateBranch
@@ -1048,7 +1048,7 @@ export function BranchToolbarBranchSelector({
         >
           <span className="truncate">
             <T>
-              Create new ref &quot;<Var>{newRefName}</Var>&quot;
+              Create branch &quot;<Var>{newRefName}</Var>&quot;
             </T>
           </span>
         </ComboboxItem>
@@ -1410,6 +1410,19 @@ export function BranchToolbarBranchSelector({
         isSelectingWorktreeBase
           ? { checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }
           : undefined
+      }
+      create={
+        offersNewBranch
+          ? {
+              from: currentGitBranch,
+              disabled: branchChangeBlockedByTurn || isBranchActionPending,
+              problem: (name) =>
+                branchByName.has(sanitizeNewRefName(name))
+                  ? gt`${{ branch: sanitizeNewRefName(name) }} already exists. Choose it in the list.`
+                  : null,
+              onCreate: createRef,
+            }
+          : null
       }
       popupProps={{
         align: displayMode === "panel" ? "start" : "end",

@@ -35,13 +35,23 @@ import { type McpSchema, Tool } from "effect/ai";
 import * as ServerConfig from "../config.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { readDesignTurn } from "./designTurn.ts";
 import * as GuideProviders from "./GuideProviders.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
+import {
+  canCaptureKnowledge,
+  isDesignTicketChild,
+  McpInvocationContext,
+} from "./McpInvocationContext.ts";
+import { TicketsToolkit } from "./toolkits/tickets/tools.ts";
+import { TICKET_CHILD_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
+import { DesignToolkit } from "./toolkits/design/tools.ts";
 import { DeviceScreenshotToolkit, DeviceStandardToolkit } from "./toolkits/device/tools.ts";
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import { HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
+import { KnowledgeToolkit } from "./toolkits/knowledge/tools.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
@@ -122,8 +132,11 @@ export type ToolGuideCallDecision =
   | { readonly allowed: true }
   | {
       readonly allowed: false;
-      readonly reason: "off" | "denied" | "timeout" | "unavailable";
+      readonly reason: "off" | "denied" | "timeout" | "unavailable" | "designing";
     };
+
+export const designTurnRefusal = (toolName: string) =>
+  `${toolName} is off during a Design turn, which changes only the design. Continue with the design tools. The user builds a design in the project by choosing Implement.`;
 
 export interface ToolGuideOptions {
   readonly approvalTimeout?: Duration.Input;
@@ -154,6 +167,21 @@ const TOOL_GROUPS: ReadonlyArray<GroupDefinition> = [
     id: "app:devices",
     name: "Devices",
     toolkits: [DeviceStandardToolkit, DeviceScreenshotToolkit],
+  },
+  {
+    id: "app:design",
+    name: "Design",
+    toolkits: [DesignToolkit],
+  },
+  {
+    id: "app:knowledge",
+    name: "Knowledge",
+    toolkits: [KnowledgeToolkit],
+  },
+  {
+    id: "app:tickets",
+    name: "Swarm",
+    toolkits: [TicketsToolkit],
   },
   {
     id: "app:html",
@@ -392,6 +420,8 @@ export class ToolGuide extends Context.Service<
     readonly authorizeCall: (input: {
       readonly threadId: ThreadId;
       readonly tool: string;
+      /** The tool's own read-only annotation. */
+      readonly readOnly: boolean;
     }) => Effect.Effect<ToolGuideCallDecision>;
   }
 >()("t3/mcp/ToolGuide") {}
@@ -865,11 +895,34 @@ const makeWithOptions = Effect.fn("ToolGuide.make")(function* (options: ToolGuid
     );
   });
 
+  /** The running turn keeps its access when the user moves the pill; an unreadable one is refused. */
+  const isDesigning = (threadId: ThreadId) =>
+    readDesignTurn(threads, threadId).pipe(
+      Effect.map(({ pill, run }) => (run === null ? pill : run.design?.mode) === "design"),
+      Effect.orElseSucceed(() => true),
+    );
+
   const authorizeCall = Effect.fn("ToolGuide.authorizeCall")(function* (input: {
     readonly threadId: ThreadId;
     readonly tool: string;
+    readonly readOnly: boolean;
   }): Effect.fn.Return<ToolGuideCallDecision> {
     if (McpToolExposure.isExposureTool(input.tool)) return { allowed: true };
+    if (!input.readOnly && (yield* isDesigning(input.threadId))) {
+      const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
+      if (scope?.thread?.threadId !== input.threadId) {
+        return { allowed: false, reason: "designing" };
+      }
+      const report =
+        isDesignTicketChild(scope) && TICKET_CHILD_TOOLS.some((name) => name === input.tool);
+      const capture =
+        input.tool === "knowledge_capture" &&
+        scope.knowledgeWrite === "capture" &&
+        canCaptureKnowledge(scope);
+      if (!report && !capture) {
+        return { allowed: false, reason: "designing" };
+      }
+    }
     const projectId = yield* resolveProjectForThread(input.threadId);
     if (projectId === undefined) return { allowed: true };
     const loaded = yield* ensureLoaded.pipe(Effect.option);

@@ -29,6 +29,7 @@ const CURSOR_PRESENTATION = {
   displayName: "Grok Build",
   supportsConversationRollback: true,
   showInteractionModeToggle: true,
+  design: { available: true, protection: "enforced" },
 } as const;
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],

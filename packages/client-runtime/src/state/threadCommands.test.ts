@@ -564,7 +564,22 @@ describe("settle and snooze while the environment is offline", () => {
   const target = { environmentId: ENVIRONMENT_ID, input: { threadId: THREAD_ID } };
   const snooze = {
     environmentId: ENVIRONMENT_ID,
-    input: { threadId: THREAD_ID, snoozedUntil: "2099-01-01T00:00:00.000Z" },
+    input: {
+      threadId: THREAD_ID,
+      snoozedUntil: "2099-01-01T00:00:00.000Z",
+      expectedPlacement: {
+        settledOverride: null,
+        settledAt: null,
+        unsettledAt: null,
+        snoozedUntil: null,
+        snoozedAt: null,
+        pinned: false,
+        pinnedAt: null,
+        pinOrderKey: null,
+        activeOrderKey: null,
+        activeOrderAt: null,
+      },
+    },
   };
   const undo = {
     environmentId: ENVIRONMENT_ID,
@@ -594,10 +609,23 @@ describe("settle and snooze while the environment is offline", () => {
   ] as const)("shows a %s at once and sends it once the shell is live", ([action, shown]) =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
+      const later = "2099-01-02T00:00:00.000Z";
+      if (action === "snooze") {
+        yield* h.commands.snooze.run(h.registry, {
+          ...target,
+          input: { threadId: THREAD_ID, snoozedUntil: later },
+        });
+      }
       const run =
         action === "settle"
           ? h.commands.settle.run(h.registry, target)
-          : h.commands.snooze.run(h.registry, snooze);
+          : h.commands.snooze.run(h.registry, {
+              ...target,
+              input: {
+                ...snooze.input,
+                expectedPlacement: { ...snooze.input.expectedPlacement, snoozedUntil: later },
+              },
+            });
       expect(Exit.isSuccess(yield* Effect.exit(run))).toBe(true);
       expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject(shown);
       expect([...h.registry.get(h.pendingSyncAtom)]).toEqual([THREAD_ID]);
@@ -610,6 +638,7 @@ describe("settle and snooze while the environment is offline", () => {
         type: `thread.${action}`,
         threadId: THREAD_ID,
         commandId: entries[0]!.commandId,
+        ...(action === "snooze" ? { expectedPlacement: snooze.input.expectedPlacement } : {}),
       });
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(h);

@@ -20,6 +20,7 @@ import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -103,6 +104,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
 import { withApplicationQueries } from "./applicationQueries.ts";
 import * as WorkspaceIdentity from "./WorkspaceIdentity.ts";
 import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
@@ -215,6 +217,7 @@ const layerPlatformTest = Layer.mergeAll(
   FeatureFlags.layer,
   FetchHttpClient.layer,
   WorktreeSetupTracker.layer,
+  DesignFixtures.layerUnused,
   ProjectCloneTracker.layer.pipe(
     Layer.provide(
       SourceControlRepositoryService.layer.pipe(
@@ -3731,11 +3734,26 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNull(settledProjection.thread.snoozedUntil);
       assert.isNotNull(settledProjection.thread.settledAt);
 
+      const settledPlacement = {
+        settledOverride: "settled",
+        settledAt: DateTime.formatIso(settledProjection.thread.settledAt!),
+        unsettledAt: settledProjection.thread.unsettledAt
+          ? DateTime.formatIso(settledProjection.thread.unsettledAt)
+          : null,
+        snoozedUntil: null,
+        snoozedAt: null,
+        pinned: false,
+        pinnedAt: null,
+        pinOrderKey: null,
+        activeOrderKey: null,
+        activeOrderAt: null,
+      } as const;
       yield* orchestrator.dispatch({
         type: "thread.unsettle",
         commandId: CommandId.make("runtime-layer-lifecycle-unsettle"),
         threadId,
         reason: "user",
+        expectedPlacement: settledPlacement,
       });
       const activeProjection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(activeProjection.thread.settledOverride, "active");
@@ -3746,11 +3764,40 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       );
       assert.deepEqual(activeShell?.unsettledAt, activeProjection.thread.unsettledAt);
 
+      const expectedPlacement = {
+        ...settledPlacement,
+        settledOverride: "active",
+        settledAt: null,
+        unsettledAt: DateTime.formatIso(activeProjection.thread.unsettledAt!),
+      } as const;
+      yield* TestClock.adjust("1 second");
       yield* orchestrator.dispatch({
         type: "thread.settle",
         commandId: CommandId.make("runtime-layer-lifecycle-resettle"),
         threadId,
       });
+      const delayedUndo = yield* orchestrator
+        .dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("runtime-layer-lifecycle-undo-unpin"),
+          threadId,
+          expectedPlacement,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(delayedUndo, Orchestrator.OrchestratorDispatchError);
+      const staleUnsettle = yield* orchestrator
+        .dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make("runtime-layer-lifecycle-undo-older-settle"),
+          threadId,
+          reason: "user",
+          expectedPlacement: { ...settledPlacement, unsettledAt: expectedPlacement.unsettledAt },
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(staleUnsettle, Orchestrator.OrchestratorDispatchError);
+      const stillSettled = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      assert.equal(stillSettled.settledOverride, "settled");
+      assert.isNull(stillSettled.pinnedAt);
       yield* orchestrator.dispatch({
         type: "thread.pin",
         commandId: CommandId.make("runtime-layer-lifecycle-pin-settled"),
@@ -6208,6 +6255,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "archive",
     "stop",
     "manual-snooze",
+    "disabled",
+    "disabled-while-archived",
+    "newer-choice",
     "auto-settle",
     "auto-settle-disabled",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
@@ -6394,6 +6444,60 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
           (thread) => thread.id === threadId,
         )!;
+      }
+      if (scenario === "disabled-while-archived") {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({ autoResumeLimitedThreads: true });
+        yield* Effect.addFinalizer(() =>
+          settings.updateSettings({ autoResumeLimitedThreads: false }).pipe(Effect.ignore),
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("recovery:archive-before-disable"),
+          threadId,
+        });
+        const rejected = yield* orchestrator
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("recovery:archived-direct-update"),
+            threadId,
+            limitRecovery: { runId: run.id, resetAt, autoResume: false },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(rejected, Orchestrator.OrchestratorDispatchError);
+        yield* settings.updateSettings({ autoResumeLimitedThreads: false });
+        yield* Layer.build(UsageLimitRecoveryWorker.layer).pipe(
+          Effect.provideService(Scheduler.Scheduler, {
+            register: (_, sweep) => sweep.pipe(Effect.orDie),
+          }),
+        );
+        const archived = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.isNotNull(archived.archivedAt);
+        assert.isFalse(archived.limitRecovery?.autoResume);
+        yield* settings.updateSettings({ autoResumeLimitedThreads: true });
+        yield* orchestrator.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make("recovery:unarchive-after-enable"),
+          threadId,
+        });
+        const restored = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        assert.isNull(limitRecoveryCommand(restored, true, Date.parse(resetAt)));
+      }
+      if (scenario === "disabled" || scenario === "newer-choice") {
+        const recovery = armedShell.limitRecovery!;
+        if (scenario === "newer-choice") {
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("recovery:manual-resume"),
+            threadId,
+            limitRecovery: { runId: run.id, resetAt, autoResume: true },
+          });
+        }
+        yield* orchestrator.cancelAutomaticResume(threadId, recovery);
+        const saved = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
+        assert.equal(saved?.autoResume, scenario === "newer-choice");
       }
       if (scenario === "manual-snooze") {
         yield* orchestrator.dispatch({

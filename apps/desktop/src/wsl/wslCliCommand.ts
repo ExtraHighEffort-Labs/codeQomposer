@@ -1,4 +1,4 @@
-import { MARKER } from "../app/DesktopCliShim.ts";
+import { LEGACY_MARKER, MARKER } from "../app/DesktopCliShim.ts";
 import { WSL_RUNTIME_CURRENT_LINK } from "./DesktopWslEnvironment.ts";
 
 export type WslCliCommandAction = "state" | "install" | "uninstall";
@@ -38,6 +38,7 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
   [
     "set -u",
     `marker=${shellQuote(MARKER)}`,
+    `legacy_marker=${shellQuote(LEGACY_MARKER)}`,
     'local_bin="$HOME/.local/bin"',
     'home_bin="$HOME/bin"',
     // wsl.exe --exec skips the profile, and a new terminal runs it, so ask the login shell for PATH.
@@ -56,7 +57,7 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
     '  rm -f "$out"',
     "}",
     "is_ours() {",
-    '  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c <"$1")" -le 16384 ] && grep -qF -- "$marker" "$1"',
+    '  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c <"$1")" -le 16384 ] && grep -qF -e "$marker" -e "$legacy_marker" -- "$1"',
     "}",
     "installed_at() {",
     '  for candidate in "$local_bin/t3" "$home_bin/t3"; do',

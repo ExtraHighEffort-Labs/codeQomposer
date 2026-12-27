@@ -2,6 +2,7 @@ import { MspError, type ProcessExit, type SendUserTurnOptions } from "@muse-code
 import {
   MUSE_DEFAULT_MODEL,
   ProviderDriverKind,
+  ProviderSetupError,
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
@@ -110,6 +111,36 @@ import { MuseProviderCapabilities } from "./capabilities.ts";
 
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 const isProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
+const isProviderSetupError = Schema.is(ProviderSetupError);
+
+/** A Design turn, which may read the project but not change it. */
+const museDesigning = ({ sandboxPolicy }: ProviderAdapter.ProviderAdapterRuntimePolicy) =>
+  typeof sandboxPolicy === "object" &&
+  sandboxPolicy !== null &&
+  "type" in sandboxPolicy &&
+  sandboxPolicy.type === "readOnly";
+/** Muse asks before it reads in its supervised profile. The path can also be a search pattern. */
+const museReadsProject = (
+  subject: {
+    readonly kind: string;
+    readonly access?: string | undefined;
+    readonly path?: string | undefined;
+  },
+  cwd: string,
+) => {
+  if (subject.kind !== "fileAccess" || subject.access !== "read" || !subject.path) return false;
+  const plain = (path: string) => path.replace(/^\\\\\?\\/, "").replaceAll("\\", "/");
+  const path = plain(subject.path);
+  if (path.split("/").includes("..")) return false;
+  const root = plain(cwd).replace(/\/$/, "").toLowerCase();
+  return (
+    !/^(?:\/|~|[a-z]:)/i.test(path) ||
+    path.toLowerCase() === root ||
+    path.toLowerCase().startsWith(`${root}/`)
+  );
+};
+const museAccess = (policy: ProviderAdapter.ProviderAdapterRuntimePolicy) =>
+  museDesigning(policy) ? "designing" : policy.runtimeMode;
 
 export interface MuseAdapterOptions {
   readonly instanceId: ProviderInstanceId;
@@ -1248,18 +1279,29 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 })),
               };
         // Muse does not propagate allowAll to workflow children; T3 answers for them.
-        const autoApprove = child && input.runtimePolicy.runtimeMode === "full-access";
+        // A Design turn has nobody to ask: only reading the project and codeQomposer's own tools run.
+        const autoDecision =
+          native.type !== "approval"
+            ? undefined
+            : museDesigning(launchedPolicy)
+              ? /^mcp__t3[-_]code__(?!.*__)/.test(native.value.toolName ?? "") ||
+                museReadsProject(native.value.subject, cwd)
+                ? ("accept" as const)
+                : ("decline" as const)
+              : child && launchedPolicy.runtimeMode === "full-access"
+                ? ("accept" as const)
+                : undefined;
         const entry: PendingRequest = {
           native,
           request: runtimeRequest,
           node,
           item,
-          shown: !autoApprove || previous?.shown === true,
+          shown: autoDecision === undefined || previous?.shown === true,
         };
         pending.set(requestId, entry);
         if (entry.shown) yield* showRequest(entry);
-        if (autoApprove)
-          yield* decideApproval(entry, "accept").pipe(
+        if (autoDecision !== undefined)
+          yield* decideApproval(entry, autoDecision).pipe(
             Effect.catch(() =>
               Effect.gen(function* () {
                 // Native updates may settle or replace this entry while the RPC is in flight.
@@ -1726,6 +1768,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         ),
         Effect.forkIn(scope),
       );
+      // Muse takes its tools at launch, so other access needs another host.
+      let launchedPolicy = input.runtimePolicy;
       const launchHost = Effect.fnUntraced(function* () {
         const epoch = ++hostEpoch;
         const mcpSession = yield* mcpSessions.read(input.threadId);
@@ -1764,7 +1808,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               launchArgs: launch.args,
               cwd,
               environment,
-              runtimeMode: input.runtimePolicy.runtimeMode,
+              runtimeMode: launchedPolicy.runtimeMode,
+              designing: museDesigning(launchedPolicy),
               onProcessExit: (exit) => {
                 stopAfterExit = stopper.stop(exit.signal === "SIGKILL");
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));
@@ -1871,8 +1916,27 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       ) {
         if (closed || (broken && !relaunchable))
           return yield* protocolError("Muse host is unavailable; reopen the session");
-        if (broken) {
+        // A failed registration would lose the conversation, so a turn start refuses over live work.
+        if (
+          museAccess(args.runtimePolicy) !== museAccess(launchedPolicy) &&
+          !active &&
+          observedChildren.size === 0 &&
+          wake === undefined
+        ) {
+          launchedPolicy = args.runtimePolicy;
+          if (!broken) {
+            hostEpoch++;
+            broken = true;
+            relaunchable = true;
+            yield* Effect.tryPromise({
+              try: () => host.close(),
+              catch: (cause) => protocolError("Cannot restart Muse with other access", cause),
+            });
+          }
+        } else if (broken) {
           yield* Effect.logWarning("Relaunching the Muse host after a failure");
+        }
+        if (broken) {
           yield* launchHost();
           broken = false;
           relaunchable = false;
@@ -2061,8 +2125,21 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           });
         if (turnInput.runtimePolicy.interactionMode === "plan")
           return yield* protocolError("Muse does not support dedicated Plan mode");
-        if (turnInput.runtimePolicy.runtimeMode !== input.runtimePolicy.runtimeMode)
-          return yield* protocolError("Runtime policy changes require a fresh Muse host");
+        if (museAccess(turnInput.runtimePolicy) !== museAccess(launchedPolicy)) {
+          yield* register({
+            threadId: turnInput.threadId,
+            modelSelection: turnInput.modelSelection,
+            runtimePolicy: turnInput.runtimePolicy,
+            existingProviderThread: turnInput.providerThread,
+          });
+          if (museAccess(turnInput.runtimePolicy) !== museAccess(launchedPolicy))
+            return yield* new ProviderSetupError({
+              instanceId: options.instanceId,
+              operation: "design",
+              detail:
+                "Muse still has background work running, which switching between Design and Code would cancel. Wait for it to finish, or press Stop, then send the message again.",
+            });
+        }
         const continuation =
           turnInput.message.createdBy === "agent" &&
           turnInput.message.creationSource === "provider";
@@ -2280,7 +2357,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           register({
             threadId: args.threadId ?? args.providerThread.appThreadId ?? input.threadId,
             modelSelection: args.modelSelection ?? input.modelSelection,
-            runtimePolicy: args.runtimePolicy ?? input.runtimePolicy,
+            runtimePolicy: args.runtimePolicy ?? launchedPolicy,
             existingProviderThread: args.providerThread,
           }).pipe(
             commands.withPermits(1),
@@ -2305,10 +2382,27 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                   providerThreadId: args.providerThread.id,
                   runId: args.runId,
                   cause,
+                  ...(isProviderSetupError(cause) ? { refusedBeforePrompt: true } : {}),
                 }),
             ),
           ),
-        compactThread: (args) => start(args, true).pipe(commands.withPermits(1)),
+        compactThread: (args) =>
+          start(args, true).pipe(
+            commands.withPermits(1),
+            Effect.catchTags({
+              ProviderSetupError: (cause) =>
+                Effect.fail(
+                  new ProviderAdapter.ProviderAdapterTurnStartError({
+                    driver: MUSE_PROVIDER,
+                    threadId: args.threadId,
+                    providerThreadId: args.providerThread.id,
+                    runId: args.runId,
+                    cause,
+                    refusedBeforePrompt: true,
+                  }),
+                ),
+            }),
+          ),
         steerTurn: Effect.fn("MuseAdapter.steerTurn")(
           function* (args) {
             const turn = active;

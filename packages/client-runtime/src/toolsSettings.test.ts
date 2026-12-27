@@ -5,7 +5,12 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isAgentMcpServerInT3 } from "./toolsSettings.ts";
+import {
+  classifyMcpServerGroup,
+  isAgentMcpServerInT3,
+  mcpServerNote,
+  offersMcpSignIn,
+} from "./toolsSettings.ts";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
 const agentServer = (
@@ -19,6 +24,18 @@ const agentServer = (
   sources: [],
 });
 const saved: McpServerConfig = { enabled: true, transport };
+
+it("explains a blocked OAuth sign-in without starting it until the gateway is on", () => {
+  const ready = { name: "tracker", summary: transport.url, signIn: "signed-out" } as const;
+  const blocked = { ...ready, unavailable: "labs-off" } as const;
+  expect(classifyMcpServerGroup(blocked)).toBe("needs-sign-in");
+  expect(offersMcpSignIn(blocked)).toBe(false);
+  expect(mcpServerNote(blocked, saved)?.kind).toBe("gateway-off");
+  expect(mcpServerNote({ ...blocked, signIn: "signed-in" }, saved)).toBeNull();
+  expect(mcpServerNote({ ...blocked, signIn: "unreachable" }, saved)?.kind).toBe("unreachable");
+  expect(mcpServerNote(ready, saved)).toBeNull();
+  expect(offersMcpSignIn(ready)).toBe(true);
+});
 
 describe("isAgentMcpServerInT3", () => {
   it("recognizes the numbered name an import picks for a long or reserved name", () => {

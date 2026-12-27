@@ -104,6 +104,7 @@ import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpB
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import { makeDesignMcpApprovals } from "./designMcp.ts";
 import {
   applyAcpAgentTerminalUpdate,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
@@ -124,6 +125,7 @@ import {
   withUnknownChangedPaths,
   withTrackedPermissionToolCall,
   type AcpPermissionRequest,
+  type AcpMcpToolCallIdentity,
   type AcpPlanUpdate,
   type AcpAgentTerminalState,
   type AcpSessionModeState,
@@ -131,8 +133,12 @@ import {
 } from "./runtimeModel.ts";
 import {
   acpClientExecuteDisposition,
+  acpExternalMcpCall,
+  acpExternalMcpElicitation,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
+  acpRefusesChanges,
+  acpTrackedLocalOperation,
   type AcpPermissionDisposition,
   makeAcpClientPolicyGrants,
   unknownRecord,
@@ -614,6 +620,11 @@ export interface AcpAdapterFlavor {
     modelSelection: ModelSelection,
   ) => ReadonlyArray<{ readonly id: string; readonly value: string }>;
   /**
+   * The native mode a Design turn runs in, of those the session offers, where the policy hooks
+   * above do not pick one. The thread's own mode comes back with the next Code turn.
+   */
+  readonly designSessionMode?: (modeIds: ReadonlyArray<string>) => string | undefined;
+  /**
    * The runtime mode a native session mode grants, for flavors whose modes are permission levels.
    * A picked mode this does not place within the thread's runtime mode is not applied.
    */
@@ -643,6 +654,7 @@ export interface AcpAdapterFlavor {
     policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => AcpPermissionDisposition;
+  readonly externalMcpCall?: typeof acpExternalMcpCall;
   readonly approvalOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => ReadonlyArray<ProviderApprovalOption>;
@@ -1224,6 +1236,7 @@ function negotiatedCapabilities(
 }
 
 interface AcpMcpContext {
+  readonly registration?: McpProviderSession.McpProviderSessionConfig;
   readonly servers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -1369,6 +1382,7 @@ export function acpMcpContext(
   ];
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
+    registration: session,
     servers: [
       {
         name: "t3-code",
@@ -1935,6 +1949,11 @@ function completedAtForStatus(status: ProjectedToolStatus, now: DateTime.Utc): D
 function isAcpPlanModeId(id: string): boolean {
   const name = id.slice(id.lastIndexOf("#") + 1);
   return name === "plan" || name === "architect";
+}
+
+function mcpApprovalPrompt({ server, tool, input }: AcpMcpToolCallIdentity): string {
+  const args = input === undefined ? "Arguments unavailable" : JSON.stringify(input);
+  return `${server}/${tool}\n${args}`;
 }
 
 function selectPermissionOptionId(
@@ -2851,13 +2870,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : acpMcpProcessEnvironment(session, self, callLauncher),
             ),
           );
-  const readMcpContext = (threadId: ThreadId | null) =>
+  const readMcpContext = (threadId: ThreadId | null, allowExternalConnectors = true) =>
     threadId === null
       ? Effect.succeed(
           acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
         )
       : Effect.gen(function* () {
-          const session = yield* mcpSessions.read(threadId);
+          const configured = yield* mcpSessions.read(threadId);
+          const session =
+            !allowExternalConnectors && configured?.tools
+              ? { ...configured, tools: { ...configured.tools, servers: [] } }
+              : configured;
           const commands = yield* resolveCommands(session);
           return acpMcpContext(
             session,
@@ -2898,15 +2921,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // The workspace's own variables, such as the GitHub login for its repository, reach every
         // process the session starts: the agent, and the terminals it asks for.
         const workspaceEnvironment = ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy);
+        let latestRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = input.runtimePolicy;
         const readSessionMcpContext = (threadId: ThreadId | null) =>
-          Object.keys(workspaceEnvironment).length === 0
-            ? readMcpContext(threadId)
-            : readMcpContext(threadId).pipe(
-                Effect.map((context): AcpMcpContext => ({
-                  ...context,
-                  processEnvironment: { ...context.processEnvironment, ...workspaceEnvironment },
-                })),
-              );
+          readMcpContext(threadId, latestRuntimePolicy.allowExternalConnectors).pipe(
+            Effect.map((context): AcpMcpContext =>
+              Object.keys(workspaceEnvironment).length === 0
+                ? context
+                : {
+                    ...context,
+                    processEnvironment: { ...context.processEnvironment, ...workspaceEnvironment },
+                  },
+            ),
+          );
         const readSessionTerminalEnvironment = (threadId: ThreadId | null) =>
           Object.keys(workspaceEnvironment).length === 0
             ? readTerminalEnvironment(threadId)
@@ -3121,7 +3147,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
         // Client terminals run with server privileges; apply turn policy and prior user approvals.
         const clientPolicyGrants = makeAcpClientPolicyGrants();
-        let latestRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = input.runtimePolicy;
+        /** The agent was told to always allow something, which this process may no longer ask about. */
+        let agentHoldsLastingApproval = false;
+        const noteLastingApproval = (
+          request: EffectAcpSchema.RequestPermissionRequest,
+          optionId: string | undefined,
+        ) => {
+          agentHoldsLastingApproval ||= request.options.some(
+            (option) => option.optionId === optionId && option.kind === "allow_always",
+          );
+        };
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
@@ -3279,6 +3314,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const configuredRuntimeMode = yield* Ref.make<
           ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"] | null
         >(null);
+        /** Design runs in Supervised too, so the runtime mode alone does not show a switch to it. */
+        const configuredForDesign = yield* Ref.make<boolean | null>(null);
         const promptInstructionStates = yield* Ref.make(new Map<string, T3AcpInstructionState>());
         const promptRuntimeInstructions = yield* Ref.make(new Map<string, string>());
         const deliveredAppContext = yield* Ref.make(new Map<string, ReadonlyMap<string, string>>());
@@ -8314,19 +8351,49 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const beginApprovalRequest = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
-          params: EffectAcpSchema.RequestPermissionRequest,
+          params:
+            | { readonly permission: EffectAcpSchema.RequestPermissionRequest }
+            | { readonly mcp: AcpMcpToolCallIdentity; readonly canRemember: boolean },
           generation: number,
           transportRequestId: string,
         ) {
           yield* closeTextStreams(context);
-          const parsed = parsePermissionRequest(params);
-          const tracked =
-            params.sessionId === (yield* Ref.get(activeSessionId))
-              ? context.tools.get(params.toolCall.toolCallId)
-              : undefined;
-          const presentation = flavor.approvalPresentation?.(params, parsed, tracked);
-          const approvalOptions = flavor.approvalOptions?.(params);
-          const nativeRequestId = params.toolCall.toolCallId;
+          let nativeRequestId: string;
+          let requestKind: ProviderRequestKind;
+          let prompt: string | undefined;
+          let approvalOptions: ReadonlyArray<ProviderApprovalOption> | undefined;
+          if ("mcp" in params) {
+            const ordinal = yield* Ref.getAndUpdate(nextElicitationOrdinal, (n) => n + 1);
+            nativeRequestId = `${context.nativeTurnId}:mcp:${ordinal}`;
+            requestKind = "mcp-elicitation";
+            prompt = mcpApprovalPrompt(params.mcp);
+            approvalOptions = [
+              { decision: "accept", label: "Allow once" },
+              ...(params.canRemember
+                ? [
+                    {
+                      decision: "acceptForSession" as const,
+                      scope: "thread" as const,
+                      label: `Allow ${params.mcp.server} for this thread`,
+                      warning: `Allows all tools on ${params.mcp.server} in Design, including tools that can change external data.`,
+                    },
+                  ]
+                : []),
+              { decision: "decline", label: "Deny" },
+            ];
+          } else {
+            const { permission } = params;
+            const parsed = parsePermissionRequest(permission);
+            const tracked =
+              permission.sessionId === (yield* Ref.get(activeSessionId))
+                ? context.tools.get(permission.toolCall.toolCallId)
+                : undefined;
+            const presentation = flavor.approvalPresentation?.(permission, parsed, tracked);
+            approvalOptions = flavor.approvalOptions?.(permission);
+            nativeRequestId = permission.toolCall.toolCallId;
+            requestKind = presentation?.requestKind ?? providerRequestKind(parsed.kind);
+            prompt = presentation?.prompt ?? parsed.detail;
+          }
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver,
             providerTurnId: context.providerTurnId,
@@ -8344,8 +8411,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           const now = yield* DateTime.now;
           const nodeId = idAllocator.derive.approvalNode({ requestId });
-          const requestKind = presentation?.requestKind ?? providerRequestKind(parsed.kind);
-          const prompt = presentation?.prompt ?? parsed.detail;
           const nativeItemRef = { driver, nativeId: nativeRequestId, strength: "weak" as const };
           const ordinal = yield* resolveItemOrdinal(
             context,
@@ -8441,6 +8506,26 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             requestId,
           } as const;
         });
+
+        const awaitApproval = (
+          generation: number,
+          pending: {
+            decision: Deferred.Deferred<ProviderApprovalDecision>;
+            requestId: RuntimeRequestId;
+          },
+        ) =>
+          Deferred.await(pending.decision).pipe(
+            Effect.ensuring(
+              runRuntimeCallbackAtGeneration(
+                generation,
+                Ref.update(pendingRuntimeRequests, (current) => {
+                  const updated = new Map(current);
+                  updated.delete(String(pending.requestId));
+                  return updated;
+                }),
+              ).pipe(Effect.asVoid),
+            ),
+          );
 
         const beginUserInputRequest = Effect.fnUntraced(function* (
           makeRequest: (context: ActiveAcpTurn) => Effect.Effect<AcpAdapterUserInputRequest>,
@@ -9255,6 +9340,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const wireAcpRuntimeHandlers = Effect.fnUntraced(function* (
           targetRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"],
           handlerGeneration: number,
+          registration: McpProviderSession.McpProviderSessionConfig | undefined,
           /** Set for a replacement, which wires MCP, terminals and session updates on its own. */
           replacementScope?: Scope.Scope,
         ) {
@@ -9293,7 +9379,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (writeTextFile !== undefined) {
               yield* targetRuntime.handleWriteTextFile((request) =>
                 clientPolicyContext.pipe(
-                  Effect.flatMap(({ policy }) => writeTextFile(request, policy.cwd)),
+                  Effect.flatMap(({ policy }) =>
+                    acpRefusesChanges(policy)
+                      ? denyClientRequest("fs/write_text_file", "deny")
+                      : writeTextFile(request, policy.cwd),
+                  ),
                 ),
               );
             }
@@ -9305,6 +9395,123 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               projectAcpRuntimeSessionUpdate(handlerGeneration, rawNotification),
             );
           }
+          const permissionPolicy = Effect.fnUntraced(function* (context: ActiveAcpTurn | null) {
+            const policy = context?.input.runtimePolicy ?? latestRuntimePolicy;
+            const threadId = context?.input.threadId ?? input.threadId;
+            if (
+              !acpRefusesChanges(policy) ||
+              policy.allowExternalConnectors === false ||
+              threadId === null
+            ) {
+              return policy;
+            }
+            const tools = (yield* mcpSessions.read(threadId))?.tools;
+            const externalMcpServers = new Set(targetRuntime.profileMcpNames);
+            for (const server of tools?.servers ?? []) externalMcpServers.add(server.name);
+            for (const name of tools?.disabledAgentMcpServers ?? [])
+              externalMcpServers.delete(name);
+            return {
+              ...policy,
+              externalMcpServers,
+              disabledAgentMcpServers: tools?.disabledAgentMcpServers ?? [],
+            };
+          });
+          const designApproval = yield* makeDesignMcpApprovals(
+            mcpSessions,
+            options.instanceId,
+            registration,
+            targetRuntime.profileMcpNames,
+          );
+          const designRequest = Effect.fnUntraced(function* (
+            context: ActiveAcpTurn,
+            mcp: AcpMcpToolCallIdentity,
+            transportRequestId: string,
+            source:
+              | { readonly permission: EffectAcpSchema.RequestPermissionRequest }
+              | { readonly elicitation: EffectAcpSchema.CreateElicitationRequest },
+          ) {
+            const approval = yield* designApproval(context.input.threadId, mcp);
+            const permission = "permission" in source ? source.permission : undefined;
+            const request = "permission" in source ? source.permission : source.elicitation;
+            const toolId =
+              permission?.toolCall.toolCallId ??
+              ("toolCallId" in request ? request.toolCallId : undefined);
+            const current = Effect.gen(function* () {
+              if (
+                context.finalized ||
+                context.interrupted ||
+                (yield* Ref.get(activeTurn)) !== context ||
+                (yield* Ref.get(activeSessionId)) !== context.nativeThreadId ||
+                ("sessionId" in request && request.sessionId !== context.nativeThreadId) ||
+                !acpRefusesChanges(context.input.runtimePolicy) ||
+                context.input.runtimePolicy.allowExternalConnectors === false
+              )
+                return false;
+              if (typeof toolId === "string") {
+                const tracked = context.tools.get(toolId);
+                // Presentation can contradict an approval target, but never establish one.
+                const reported = tracked && extractMcpToolCallIdentity(tracked);
+                if (
+                  (tracked && acpTrackedLocalOperation(tracked)) ||
+                  (reported && (reported.server !== mcp.server || reported.tool !== mcp.tool)) ||
+                  unreadToolCalls.has(context.nativeThreadId, toolId)
+                )
+                  return false;
+              }
+              return yield* approval.current;
+            });
+            // A gateway lookup and a human decision may both take time. Neither may hold the
+            // runtime callback permit, which Stop, tool updates and unrelated approvals need.
+            const resolve = Effect.gen(function* () {
+              const allowed = (yield* current) && (yield* approval.inspect);
+              const admitted = yield* runRuntimeCallbackAtGeneration(
+                handlerGeneration,
+                Effect.gen(function* () {
+                  const valid = yield* current;
+                  if (!valid || allowed) {
+                    yield* registerNativeResponseAcknowledgement(
+                      handlerGeneration,
+                      transportRequestId,
+                      yield* Deferred.make<void, EffectAcpErrors.AcpError>(),
+                    );
+                    return valid && allowed;
+                  }
+                  if (permission) yield* applySteerBoundaryPermissionRequest(context, permission);
+                  else yield* applySteerBoundaryUserInputRequest(context);
+                  return yield* beginApprovalRequest(
+                    context,
+                    { mcp, canRemember: approval.canRemember },
+                    handlerGeneration,
+                    transportRequestId,
+                  ).pipe(
+                    Effect.mapError(
+                      (cause) =>
+                        new EffectAcpErrors.AcpTransportError({
+                          detail: "Failed to request approval for an MCP tool",
+                          cause,
+                        }),
+                    ),
+                  );
+                }),
+              );
+              if (Option.isNone(admitted)) return yield* Effect.never;
+              if (typeof admitted.value === "boolean") return admitted.value;
+              const answer = yield* awaitApproval(handlerGeneration, admitted.value);
+              const checked = yield* runRuntimeCallbackAtGeneration(
+                handlerGeneration,
+                Effect.gen(function* () {
+                  if (!(yield* current)) return false;
+                  if (answer === "acceptForSession" && approval.canRemember) {
+                    approval.remember();
+                    return true;
+                  }
+                  return answer === "accept";
+                }),
+              );
+              return Option.isSome(checked) && checked.value;
+            });
+            return { _tag: "DesignMcp" as const, resolve: approval.serialize(resolve) };
+          });
           yield* targetRuntime.handleRequestPermission((nativeParams, requestContext) =>
             Effect.gen(function* () {
               if (
@@ -9375,7 +9582,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   : undefined;
               if (
                 (followsAgentWorkState &&
-                  dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
+                  dispositionFor(
+                    yield* permissionPolicy(trackedTurn),
+                    policyRequest(arrivalTool),
+                  ) === "ask") ||
                 (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
               ) {
                 if (!(yield* awaitRequestTurn(handlerGeneration)))
@@ -9387,28 +9597,53 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const context = followsAgentWorkState
                     ? yield* Ref.get(activeTurn)
                     : yield* activeContext;
-                  const disposition = dispositionFor(
-                    context?.input.runtimePolicy ?? latestRuntimePolicy,
-                    policyRequest(
-                      params.sessionId === (yield* Ref.get(activeSessionId))
-                        ? context?.tools.get(params.toolCall.toolCallId)
-                        : undefined,
-                    ),
-                  );
-                  if (disposition !== "ask") {
+                  const policy = yield* permissionPolicy(context);
+                  const tracked =
+                    params.sessionId === (yield* Ref.get(activeSessionId))
+                      ? context?.tools.get(params.toolCall.toolCallId)
+                      : undefined;
+                  const request = policyRequest(tracked);
+                  const disposition = dispositionFor(policy, request);
+                  const design = acpRefusesChanges(policy);
+                  const mcp =
+                    design &&
+                    disposition === "ask" &&
+                    !tracked?.command &&
+                    !tracked?.approvalCommand
+                      ? (flavor.externalMcpCall ?? acpExternalMcpCall)(policy, request)
+                      : undefined;
+                  if (
+                    design &&
+                    new Set(params.options.map((option) => option.optionId)).size !==
+                      params.options.length
+                  ) {
+                    return { _tag: "Immediate" as const, response: permissionOutcome(undefined) };
+                  }
+                  if (
+                    disposition !== "ask" ||
+                    (design &&
+                      (!mcp || !selectPermissionOptionId(answerableParams, "accept")?.trim()))
+                  ) {
                     const optionId =
                       disposition === "allow"
-                        ? selectAutoApprovedPermissionOption(answerableParams)
+                        ? design
+                          ? selectPermissionOptionId(answerableParams, "accept")
+                          : selectAutoApprovedPermissionOption(answerableParams)
                         : selectPermissionOptionId(answerableParams, "decline");
+                    noteLastingApproval(answerableParams, optionId);
                     return { _tag: "Immediate" as const, response: permissionOutcome(optionId) };
                   }
                   const approvalContext = yield* activeContext;
+                  if (mcp)
+                    return yield* designRequest(approvalContext, mcp, transportRequestId, {
+                      permission: params,
+                    });
                   yield* applySteerBoundaryPermissionRequest(approvalContext, params);
                   return {
                     _tag: "Pending" as const,
                     pending: yield* beginApprovalRequest(
                       approvalContext,
-                      params,
+                      { permission: params },
                       handlerGeneration,
                       transportRequestId,
                     ),
@@ -9437,20 +9672,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 );
                 return Option.isSome(checked) ? checked.value : yield* Effect.never;
               }
-              const { context, decision: pendingDecision, requestId } = admitted.value.pending;
+              // An MCP approval must never populate the terminal grant cache, even for execute.
+              if (admitted.value._tag === "DesignMcp") {
+                return permissionOutcome(
+                  selectPermissionOptionId(
+                    answerableParams,
+                    (yield* admitted.value.resolve) ? "accept" : "decline",
+                  ),
+                );
+              }
+              const { context } = admitted.value.pending;
+              const answered = yield* awaitApproval(handlerGeneration, admitted.value.pending);
               const parsedPermission = parsePermissionRequest(params);
-              const answered = yield* Deferred.await(pendingDecision).pipe(
-                Effect.ensuring(
-                  runRuntimeCallbackAtGeneration(
-                    handlerGeneration,
-                    Ref.update(pendingRuntimeRequests, (current) => {
-                      const updated = new Map(current);
-                      updated.delete(String(requestId));
-                      return updated;
-                    }),
-                  ).pipe(Effect.asVoid),
-                ),
-              );
               // A card that never offered "this session" (Kiro's, whose
               // allow_always saves a workspace rule) cannot be answered with
               // it by a stale client or a hand-made respond call.
@@ -9468,11 +9701,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   turnKey: String(context.providerTurnId),
                 });
               }
-              const response = permissionOutcome(
+              const optionId =
                 decision === "cancel"
                   ? undefined
-                  : selectPermissionOptionId(answerableParams, decision),
-              );
+                  : selectPermissionOptionId(answerableParams, decision);
+              noteLastingApproval(answerableParams, optionId);
+              const response = permissionOutcome(optionId);
               const checked = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
                 Effect.succeed(response),
@@ -9503,11 +9737,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   handlerGeneration,
                   Effect.gen(function* () {
                     const context = yield* activeContext;
+                    const policy = yield* permissionPolicy(context);
                     const disposition = acpMcpToolApprovalElicitationDisposition(
-                      context.input.runtimePolicy,
+                      policy,
                       params,
                       transportRequestId,
                     );
+                    if (disposition === "ask" && acpRefusesChanges(policy)) {
+                      const mcp = acpExternalMcpElicitation(policy, params);
+                      if (!mcp) return "deny" as const;
+                      return yield* designRequest(context, mcp, transportRequestId, {
+                        elicitation: params,
+                      });
+                    }
                     if (disposition === undefined || disposition === "ask") {
                       return disposition;
                     }
@@ -9524,9 +9766,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }),
                 );
                 if (Option.isNone(mcpApprovalDisposition)) return yield* Effect.never;
+                if (typeof mcpApprovalDisposition.value === "object") {
+                  return (yield* mcpApprovalDisposition.value.resolve)
+                    ? ({ action: "accept", content: {} } as const)
+                    : ({ action: "decline" } as const);
+                }
                 if (mcpApprovalDisposition.value === "allow") {
                   return { action: "accept", content: {} } as const;
                 }
+                if (mcpApprovalDisposition.value === "deny") return { action: "decline" } as const;
               }
               if (
                 params.mode === "url" &&
@@ -9690,6 +9938,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Scope.close(runtimeScope, Exit.void);
           }
           runtimeScope = yield* Scope.make();
+          agentHoldsLastingApproval = false;
           runtimeStartedAt = yield* Clock.currentTimeMillis;
           runtimeThreadId = threadId;
           const mcpContext = yield* readSessionMcpContext(threadId);
@@ -9706,6 +9955,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               Effect.provideService(AgentScope, agentScope),
               Effect.provideService(AgentScopeThreadId, threadId ?? undefined),
             );
+          return mcpContext.registration;
         });
 
         const startAcpRuntime = Effect.fnUntraced(function* (
@@ -9714,8 +9964,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           if (resumeSessionId !== undefined) yield* Ref.set(loadingSessionId, resumeSessionId);
           const startup = Effect.gen(function* () {
-            yield* spawnAcpRuntime(threadId, resumeSessionId);
-            yield* wireAcpRuntimeHandlers(runtime, yield* Ref.get(runtimeCallbackGeneration));
+            const registration = yield* spawnAcpRuntime(threadId, resumeSessionId);
+            yield* wireAcpRuntimeHandlers(
+              runtime,
+              yield* Ref.get(runtimeCallbackGeneration),
+              registration,
+            );
             return yield* runtime.start();
           });
           return yield* (flavor.withRuntimeStartup?.(startup) ?? startup).pipe(
@@ -9724,8 +9978,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         const restartAcpRuntime = Effect.fnUntraced(function* (threadId: ThreadId | null) {
-          yield* spawnAcpRuntime(threadId);
-          yield* wireAcpRuntimeHandlers(runtime, yield* Ref.get(runtimeCallbackGeneration));
+          const registration = yield* spawnAcpRuntime(threadId);
+          yield* wireAcpRuntimeHandlers(
+            runtime,
+            yield* Ref.get(runtimeCallbackGeneration),
+            registration,
+          );
         });
 
         const startReplacementAcpRuntime = Effect.fnUntraced(function* (threadId: ThreadId | null) {
@@ -9790,7 +10048,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             yield* wireAcpRuntimeMcpHandlers(replacementRuntime, replacementMcpBridge);
             const started = yield* replacementRuntime.start();
-            return { replacementRuntime, started };
+            return { replacementRuntime, started, registration: mcpContext.registration };
           });
           const replacementExit = yield* Effect.exit(
             (flavor.withRuntimeStartup?.(startup) ?? startup).pipe(
@@ -9815,6 +10073,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   yield* wireAcpRuntimeHandlers(
                     replacementExit.value.replacementRuntime,
                     replacementGeneration,
+                    replacementExit.value.registration,
                     replacementScope,
                   );
                   const lifecycle = yield* Ref.modify(
@@ -10245,7 +10504,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 option.id === id &&
                 (option.category === "mode" || option.category === "collaboration_mode"),
             );
+          const designing = acpRefusesChanges(runtimePolicy);
+          const designModeOf = (modeIds: ReadonlyArray<string>) =>
+            designing ? flavor.designSessionMode?.(modeIds) : undefined;
+          const designModes = new Map<string, string>();
+          const nativeDesignMode = designModeOf(
+            (yield* runtime.getModeState)?.availableModes.map((mode) => mode.id) ?? [],
+          );
+          if (nativeDesignMode !== undefined) {
+            designModes.set(ACP_SESSION_MODE_OPTION_ID, nativeDesignMode);
+          }
+          for (const option of configOptions) {
+            if (option.type !== "select" || option.category !== "mode") continue;
+            const mode = designModeOf(
+              flattenSelectChoices(option.options).map((choice) => choice.value),
+            );
+            if (mode !== undefined) designModes.set(option.id, mode);
+          }
           const withinCeiling = (selection: { readonly id: string; readonly value: unknown }) => {
+            if (designModes.has(selection.id)) return false;
             if (ceiling === undefined || ceiling === "full-access" || !isModeChoice(selection.id)) {
               return true;
             }
@@ -10355,21 +10632,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               option.type === "select" &&
               (option.category === "mode" || option.category === "collaboration_mode"),
           );
+          if (
+            (runtimePolicy.interactionMode === "plan" || designModes.size > 0) &&
+            !nativeBuildConfigurationBySessionId.has(startResult.sessionId)
+          ) {
+            // A session reopened in plan mode has no mode from before the plan to go back to.
+            nativeBuildConfigurationBySessionId.set(startResult.sessionId, {
+              ...(effectiveModeState === undefined ||
+              isAcpPlanModeId(effectiveModeState.currentModeId)
+                ? {}
+                : { modeId: effectiveModeState.currentModeId }),
+              configOptions: planSensitiveOptions.flatMap((option) =>
+                isAcpPlanModeId(option.currentValue)
+                  ? []
+                  : [{ id: option.id, value: option.currentValue }],
+              ),
+            });
+          }
           if (runtimePolicy.interactionMode === "plan") {
-            if (!nativeBuildConfigurationBySessionId.has(startResult.sessionId)) {
-              // A session reopened in plan mode has no mode from before the plan to go back to.
-              nativeBuildConfigurationBySessionId.set(startResult.sessionId, {
-                ...(effectiveModeState === undefined ||
-                isAcpPlanModeId(effectiveModeState.currentModeId)
-                  ? {}
-                  : { modeId: effectiveModeState.currentModeId }),
-                configOptions: planSensitiveOptions.flatMap((option) =>
-                  isAcpPlanModeId(option.currentValue)
-                    ? []
-                    : [{ id: option.id, value: option.currentValue }],
-                ),
-              });
-            }
             const planMode = effectiveModeState?.availableModes.find((mode) =>
               isAcpPlanModeId(mode.id),
             );
@@ -10385,16 +10665,47 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* runtime.setConfigOption(option.id, requested);
               }
             }
+          } else if (designModes.size > 0) {
+            if (
+              nativeDesignMode !== undefined &&
+              effectiveModeState?.currentModeId !== nativeDesignMode
+            ) {
+              yield* runtime.setMode(nativeDesignMode);
+            }
+            for (const { id } of planSensitiveOptions) {
+              const mode = designModes.get(id);
+              // Read again: many agents report the mode just set as this option too.
+              const option = (yield* runtime.getConfigOptions).find((entry) => entry.id === id);
+              if (mode !== undefined && option !== undefined && option.currentValue !== mode) {
+                yield* runtime.setConfigOption(id, mode);
+              }
+            }
           } else {
             const nativeBuild = nativeBuildConfigurationBySessionId.get(startResult.sessionId);
             if (nativeBuild !== undefined) {
-              yield* restoreBuildModes(nativeBuild, policyMode !== undefined);
+              // A mode picked since, which a Design turn kept from the agent, beats the saved one.
+              const picked = (id: string) => {
+                const value = optionSelections.find((selection) => selection.id === id)?.value;
+                return typeof value === "string" ? value : undefined;
+              };
+              const modeId = picked(ACP_SESSION_MODE_OPTION_ID) ?? nativeBuild.modeId;
+              yield* restoreBuildModes(
+                {
+                  ...(modeId === undefined ? {} : { modeId }),
+                  configOptions: nativeBuild.configOptions.map((saved) => ({
+                    id: saved.id,
+                    value: picked(saved.id) ?? saved.value,
+                  })),
+                },
+                policyMode !== undefined,
+              );
               nativeBuildConfigurationBySessionId.delete(startResult.sessionId);
             }
           }
           yield* validateModelSelection(modelSelection);
           yield* Ref.set(configuredModes, yield* readModes);
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
+          yield* Ref.set(configuredForDesign, designing);
           yield* publishSessionConfiguration(runtime);
         });
 
@@ -11617,6 +11928,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             hasT3Mcp: mcpSession !== undefined,
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
+            hasDesignTools: mcpSession?.capabilities?.has("design") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies T3AcpInstructionState;
           const userText =
@@ -12111,8 +12423,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             useProviderThreadIdentity(turnInput.providerThread);
             // load/resume can invoke client methods; install the incoming policy before activation.
+            const connectorsChanged =
+              (latestRuntimePolicy.allowExternalConnectors === false) !==
+              (turnInput.runtimePolicy.allowExternalConnectors === false);
             latestRuntimePolicy = turnInput.runtimePolicy;
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
+            // A new process that reopens the conversation asks again about what was always allowed.
+            if (
+              (connectorsChanged ||
+                (agentHoldsLastingApproval && acpRefusesChanges(turnInput.runtimePolicy))) &&
+              (canLoadSession || canResumeSession)
+            ) {
+              yield* Ref.set(runtimeRestartRequired, true);
+            }
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
             );
@@ -12140,6 +12463,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 !modelSelectionsEqual(configuredSelection, turnInput.modelSelection) ||
                 configuredInteractionMode !== turnInput.runtimePolicy.interactionMode ||
                 (yield* Ref.get(configuredRuntimeMode)) !== turnInput.runtimePolicy.runtimeMode ||
+                (yield* Ref.get(configuredForDesign)) !==
+                  acpRefusesChanges(turnInput.runtimePolicy) ||
                 (yield* agentLeftPlan)
               ) {
                 const currentSessionSetup = yield* Ref.get(activeSessionSetup);
@@ -14104,7 +14429,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     driver,
                     forkInput.sourceProviderThread,
                   );
-                  const mcpContext = yield* readMcpContext(forkInput.targetThreadId);
+                  const mcpContext = yield* readMcpContext(
+                    forkInput.targetThreadId,
+                    (forkInput.runtimePolicy ?? latestRuntimePolicy).allowExternalConnectors,
+                  );
                   const activation = acpMcpActivation(mcpContext);
                   const copyId =
                     flavor.sessionFork === undefined

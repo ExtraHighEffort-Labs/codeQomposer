@@ -804,6 +804,17 @@ it.layer(
         );
       }),
     );
+
+    it.effect("waits for the Codex settings check before offering Design on every platform", () =>
+      Effect.gen(function* () {
+        for (const platform of ["linux", "darwin", "win32"] as const) {
+          const status = yield* makePendingCodexProvider(defaultCodexSettings).pipe(
+            Effect.provideService(HostProcess.Platform, platform),
+          );
+          assert.strictEqual(status.design?.available, false, platform);
+        }
+      }),
+    );
   });
 
   describe("ProviderRegistry.layer", () => {

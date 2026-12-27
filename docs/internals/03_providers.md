@@ -53,6 +53,16 @@ and permission claims match what the protocol can enforce.
   not fake a mode by auto-answering approvals in codeQomposer. Unoffered stored modes fall back to Supervised.
   Pass native approval and question option IDs through unchanged, and ensure every request can be
   declined.
+- **Publish `design` honestly.** `enforced` means the turn has no way to write: tools removed, a sandbox,
+  or a refusal the agent can't skip, including saved approvals, direct MCP servers and work left
+  running from an earlier turn. Anything less is `checked`. Compare the whole runtime policy when you reuse
+  a session, because Supervised and Design share a runtime mode, and prove both directions with the real CLI.
+- **Keep Design registrations separate.** The Labs gateway gives locked adapters a separate
+  [read-only route](../../apps/server/src/mcp/McpGatewayHttp.ts) for HTTP servers. The gateway checks
+  the server's own tool declarations again at execution. A connected server is trusted to honor
+  its annotations and runs outside the agent's sandbox. ACP gets at most a one-time approval for
+  each external call, even when the user has granted a server access for this thread. Keep that
+  grant inside codeQomposer and bind it to the server identity. It must never become a terminal grant.
 - **Hide plan mode unless it produces proposed-plan cards.**
 - **Startup phases come from real signals.** An adapter reports the step a starting turn is on as
   `startupPhase` on its provider session, and only when the protocol says so: a notification or an

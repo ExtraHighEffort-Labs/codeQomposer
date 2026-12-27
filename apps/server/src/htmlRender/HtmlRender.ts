@@ -1,4 +1,8 @@
-import type { ThreadId } from "@t3tools/contracts";
+import {
+  PREVIEW_VERSION_FRAME_MAX_LENGTH,
+  type PreviewVersionFrame,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
@@ -257,6 +261,21 @@ export class HtmlRender extends Context.Service<
       | HtmlRenderFileNotFoundError
       | HtmlRenderFileTooLargeError
       | Exclude<HtmlRenderPrepareError, HtmlRenderImagesNotFoundError>
+      | PreviewBrowser.PreviewBrowserInstallError
+      | PreviewBrowser.PreviewBrowserInstallingError
+      | PreviewBrowser.PreviewBrowserUnsupportedError
+      | PreviewBrowserHost.PreviewBrowserHostError
+      | HeadlessChrome.HtmlRenderBrowserError
+    >;
+    /** Draws a finished page as is: no app theme, no image inlining. */
+    readonly captureFrames: (input: {
+      readonly html: string;
+      readonly csp: string;
+      readonly appearance: ThemeAppearance;
+      readonly views: ReadonlyArray<HeadlessChrome.HtmlFrameView>;
+      readonly hintsExpression?: string;
+    }) => Effect.Effect<
+      ReadonlyArray<{ readonly frame: PreviewVersionFrame; readonly hints: unknown }>,
       | PreviewBrowser.PreviewBrowserInstallError
       | PreviewBrowser.PreviewBrowserInstallingError
       | PreviewBrowser.PreviewBrowserUnsupportedError
@@ -821,7 +840,21 @@ const make = Effect.gen(function* () {
     } satisfies HtmlPreview;
   });
 
-  return HtmlRender.of({ prepare, publish, preview });
+  const captureFrames: HtmlRender["Service"]["captureFrames"] = Effect.fn(
+    "HtmlRender.captureFrames",
+  )(function* (input) {
+    const executable = yield* previewBrowser.executable;
+    return yield* launching(executable, (noSandbox) =>
+      HeadlessChrome.captureHtmlFrames({
+        ...input,
+        executable,
+        noSandbox,
+        maxLength: PREVIEW_VERSION_FRAME_MAX_LENGTH,
+      }).pipe(Effect.provideContext(services)),
+    );
+  });
+
+  return HtmlRender.of({ prepare, publish, preview, captureFrames });
 });
 
 export const layer = Layer.effect(HtmlRender, make);

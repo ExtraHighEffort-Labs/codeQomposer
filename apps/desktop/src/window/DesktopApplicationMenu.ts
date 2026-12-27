@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
+import { displayedVersion } from "@t3tools/shared/releaseResource";
 import type { DesktopUpdateChannel } from "@t3tools/contracts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
@@ -95,7 +96,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       message:
         version === null
           ? m(msg("A new version of codeQomposer is ready to install."))
-          : m(msg`codeQomposer ${{ version }} is ready to install.`),
+          : m(msg`codeQomposer ${{ version: displayedVersion(version) }} is ready to install.`),
       detail: m(
         msg("codeQomposer will restart to install it. Any running tasks will be interrupted."),
       ),
@@ -115,7 +116,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       type: "info",
       title: m(msg("You're up to date!")),
       message: m(
-        msg`codeQomposer ${{ version: updateState.currentVersion }} is currently the newest version available.`,
+        msg`codeQomposer ${{ version: displayedVersion(updateState.currentVersion) }} is currently the newest version available.`,
       ),
       buttons: [m(msg("OK"))],
     });
@@ -123,7 +124,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Manual update required")),
-      message: m(msg`codeQomposer ${{ version: updateState.availableVersion }} is available.`),
+      message: m(
+        msg`codeQomposer ${{ version: displayedVersion(updateState.availableVersion) }} is available.`,
+      ),
       detail: m(
         msg(
           "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
@@ -144,8 +147,12 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       message:
         updateState.availableVersion === null
           ? m(msg("A new version of codeQomposer is available."))
-          : m(msg`codeQomposer ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(msg`You're running codeQomposer ${{ version: updateState.currentVersion }}.`),
+          : m(
+              msg`codeQomposer ${{ version: displayedVersion(updateState.availableVersion) }} is available.`,
+            ),
+      detail: m(
+        msg`You're running codeQomposer ${{ version: displayedVersion(updateState.currentVersion) }}.`,
+      ),
       buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
@@ -159,7 +166,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
         updateState.availableVersion === null
           ? m(msg("A new version of codeQomposer is already downloading."))
           : m(
-              msg`codeQomposer ${{ version: updateState.availableVersion }} is already downloading.`,
+              msg`codeQomposer ${{ version: displayedVersion(updateState.availableVersion) }} is already downloading.`,
             ),
       buttons: [m(msg("OK"))],
     });

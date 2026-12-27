@@ -21,13 +21,35 @@ import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
+import { inspectCatalog } from "./McpGatewayCatalog.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
+import { readDesignCatalog } from "./designMcpCatalog.ts";
 
 /** JSON-RPC requests are small; a body past this is not one an MCP client sends. */
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const SESSION_HEADER = "mcp-session-id";
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+const decodeDesignRequest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      jsonrpc: Schema.Literal("2.0"),
+      id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+      method: Schema.Literals([
+        "initialize",
+        "server/discover",
+        "notifications/initialized",
+        "notifications/cancelled",
+        "ping",
+        "tools/list",
+        "tools/call",
+      ]),
+      params: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+    }),
+  ),
+);
 
 const isForwardedRequestHeader = (name: string) =>
   name === "accept" ||
@@ -98,12 +120,29 @@ const makeHandler = Effect.gen(function* () {
    * recorded when a session is prepared; settings or the thread's switches may have changed since.
    */
   const stillAllowed = Effect.fn("McpGatewayHttp.stillAllowed")(
-    function* (threadId: ThreadId, upstream: Parameters<typeof gatewayStillAllows>[2]) {
-      return gatewayStillAllows(
-        yield* settings.getSettings,
-        yield* projections.getThreadShell(threadId),
-        upstream,
-      );
+    function* (
+      threadId: ThreadId,
+      upstream: Parameters<typeof gatewayStillAllows>[2],
+      design = false,
+    ) {
+      const current = yield* settings.getSettings;
+      const thread = yield* projections.getThreadShell(threadId);
+      if (!thread || !gatewayStillAllows(current, thread, upstream)) return false;
+      if (design)
+        return (
+          current.projectSettingsOverrides[thread.projectId]?.workflow?.allowExternalConnectors !==
+          false
+        );
+      // A provider can still have a normal Code registration while switching to Design.
+      if (thread.activeRunId === null || thread.design === undefined) return true;
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+        runIds: [thread.activeRunId],
+      });
+      const run = runs.find(({ id }) => id === thread.activeRunId);
+      if (!run || run.design?.mode !== "design") return run !== undefined;
+      const driver =
+        current.providerInstances[run.providerInstanceId]?.driver ?? run.providerInstanceId;
+      return !["codex", "claudeAgent", "opencode"].includes(driver);
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );
@@ -116,7 +155,9 @@ const makeHandler = Effect.gen(function* () {
     if (request.headers.origin !== undefined) return HttpServerResponse.empty({ status: 403 });
     const url = requestUrl(request);
     if (Option.isNone(url)) return HttpServerResponse.empty({ status: 400 });
-    const name = url.value.pathname.slice(McpGateway.MCP_GATEWAY_PATH_PREFIX.length);
+    const path = url.value.pathname.slice(McpGateway.MCP_GATEWAY_PATH_PREFIX.length);
+    const design = path.startsWith("!");
+    const name = design ? path.slice(1) : path;
     if (name.length === 0 || name.includes("/")) return HttpServerResponse.empty({ status: 404 });
     const method = request.method;
     if (method !== "POST" && method !== "GET" && method !== "DELETE") {
@@ -144,11 +185,13 @@ const makeHandler = Effect.gen(function* () {
       );
     }
     const { threadId, providerSessionId } = scope.thread;
-    const route = name.startsWith("~")
-      ? (yield* gateway.stdio(threadId, providerSessionId))?.get(name)
-      : yield* gateway.upstream(scope, name);
+    const route =
+      !design && name.startsWith("~")
+        ? (yield* gateway.stdio(threadId, providerSessionId))?.get(name)
+        : yield* gateway.upstream(scope, name, design);
     const allowed =
-      route && (yield* stillAllowed(threadId, "upstream" in route ? route.upstream : route));
+      route &&
+      (yield* stillAllowed(threadId, "upstream" in route ? route.upstream : route, design));
     if (route === undefined || !allowed) {
       yield* Effect.logWarning("mcp-gateway.refused", {
         threadId: scope.thread.threadId,
@@ -189,29 +232,41 @@ const makeHandler = Effect.gen(function* () {
       return yield* route.handle(method, sessionId, body);
     }
     const { upstream } = route;
+    const message =
+      design && body !== undefined
+        ? Option.getOrUndefined(decodeDesignRequest(new TextDecoder().decode(body)))
+        : undefined;
+    const denied = HttpServerResponse.empty({ status: 403 });
+    if (design && method === "POST") {
+      if (!message || (message.method.startsWith("tools/") && message.id === undefined))
+        return denied;
+      // Forward precisely the parsed message, including when the input repeats a JSON key.
+      body = new TextEncoder().encode(yield* encodeJson(message));
+    }
     const forwarded: Record<string, string> = {};
     for (const [header, value] of Object.entries(request.headers)) {
+      if (design && header.startsWith("mcp-") && header !== "mcp-protocol-version") continue;
       if (value !== undefined && isForwardedRequestHeader(header)) forwarded[header] = value;
     }
     if (sessionId !== undefined) forwarded[SESSION_HEADER] = sessionId;
     // Header names are case-insensitive; the configured Authorization must not outlive the token.
     const configured = Object.fromEntries(
       Object.entries(mcpServerVariableRecord(upstream.transport.headers)).filter(
-        ([header]) => header.toLowerCase() !== "authorization",
+        ([header]) => !route.usesOAuth || header.toLowerCase() !== "authorization",
       ),
     );
     // Scoped to this request, so an agent that hangs up cancels the upstream call too.
     const http = HttpClient.withScope(client);
-    const send = (token: string) => {
+    const send = (token: string | undefined, payload = body) => {
       let outgoing = HttpClientRequest.make(method)(upstream.transport.url).pipe(
         HttpClientRequest.setHeaders({ ...configured, ...forwarded }),
-        HttpClientRequest.bearerToken(token),
       );
-      if (body !== undefined) {
+      if (token !== undefined) outgoing = HttpClientRequest.bearerToken(outgoing, token);
+      if (payload !== undefined) {
         outgoing = HttpClientRequest.bodyUint8Array(
           outgoing,
-          body,
-          request.headers["content-type"] ?? "application/json",
+          payload,
+          design ? "application/json" : (request.headers["content-type"] ?? "application/json"),
         );
       }
       return http.execute(outgoing).pipe(
@@ -233,7 +288,7 @@ const makeHandler = Effect.gen(function* () {
         current?.thread.providerSessionId === scope.thread.providerSessionId &&
         current.thread.threadId === scope.thread.threadId &&
         (yield* route.active) &&
-        (yield* stillAllowed(scope.thread.threadId, upstream))
+        (yield* stillAllowed(scope.thread.threadId, upstream, design))
       );
     });
     const revokedResponse = HttpServerResponse.empty({ status: 404 });
@@ -263,22 +318,41 @@ const makeHandler = Effect.gen(function* () {
       }),
     ).pipe(Effect.map((result) => result?.value ?? revokedResponse));
 
-    const token = yield* whileRouted(oauth.accessToken(upstream));
+    const token = yield* whileRouted(
+      route.usesOAuth ? oauth.accessToken(upstream) : Effect.undefined,
+    );
     if (token === undefined) return revokedResponse;
-    if (token.value === undefined) return yield* signInRequired;
-    if (!(yield* authorized)) return revokedResponse;
-    const sent = yield* whileRouted(send(token.value));
-    if (sent === undefined) return revokedResponse;
+    if (route.usesOAuth && token.value === undefined) return yield* signInRequired;
+    const relay = (accessToken: string | undefined) =>
+      whileRouted(
+        Effect.gen(function* () {
+          if (message?.method === "tools/call") {
+            const tool = message.params?.name;
+            if (typeof tool !== "string") return false;
+            const permission = yield* inspectCatalog(tool, authorized, (query) =>
+              send(accessToken, query),
+            );
+            if (permission !== true) return permission;
+          }
+          if (!(yield* authorized)) return undefined;
+          return yield* send(accessToken);
+        }),
+      );
+    const sent = yield* relay(token.value);
+    if (sent?.value === undefined) return revokedResponse;
+    if (sent.value === false) return denied;
     let response = sent.value;
     if (response.status === 401) {
+      if (!route.usesOAuth) return yield* signInRequired;
       // The upstream may have revoked it early: refresh once, then ask for a new sign-in.
       const next = yield* whileRouted(oauth.accessToken(upstream, token.value));
       if (next === undefined) return revokedResponse;
       if (next.value === undefined || next.value === token.value) return yield* signInRequired;
-      // Anything may have changed while the refresh waited.
-      if (!(yield* authorized)) return revokedResponse;
-      const retried = yield* whileRouted(send(next.value));
-      if (retried === undefined) return revokedResponse;
+      // A refreshed grant can have a different set of tools.
+      yield* gateway.grantChanged(upstream);
+      const retried = yield* relay(next.value);
+      if (retried?.value === undefined) return revokedResponse;
+      if (retried.value === false) return denied;
       response = retried.value;
       if (response.status === 401) return yield* signInRequired;
     }
@@ -303,6 +377,14 @@ const makeHandler = Effect.gen(function* () {
     };
     for (const [header, value] of Object.entries(response.headers)) {
       if (value !== undefined && isForwardedResponseHeader(header)) headers[header] = value;
+    }
+    if (message?.method === "tools/list" && message.id !== undefined && response.status < 300) {
+      const catalog = yield* whileRouted(readDesignCatalog(response, message.id));
+      if (!catalog?.value)
+        return refuse(502, "mcp_catalog_unavailable", "Could not read the tool list.");
+      return HttpServerResponse.jsonUnsafe(catalog.value.body, {
+        headers: { ...headers, "content-type": "application/json" },
+      });
     }
     return HttpServerResponse.stream(
       // Revoking the credential or changing settings ends a stream already open.

@@ -203,10 +203,14 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.sourceControlPublishHost]: AuthOrchestrationReadScope,
   [WS_METHODS.sourceControlAppAccess]: AuthOrchestrationReadScope,
   [WS_METHODS.sourceControlStarred]: AuthOrchestrationReadScope,
+  [WS_METHODS.sourceControlReportAccount]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeProjectClones]: AuthOrchestrationReadScope,
   [WS_METHODS.projectsListEntries]: AuthFilesystemReadScope,
   [WS_METHODS.projectsListIgnoredFiles]: AuthFilesystemReadScope,
   [WS_METHODS.projectsReadFile]: AuthFilesystemReadScope,
+  [WS_METHODS.projectAgentSetup]: AuthOrchestrationReadScope,
+  [WS_METHODS.projectProductionFeed]: AuthOrchestrationReadScope,
+  [WS_METHODS.projectProductionInvestigate]: AuthOrchestrationReadScope,
   [WS_METHODS.projectsSearchContents]: AuthFilesystemReadScope,
   [WS_METHODS.projectsSearchEntries]: AuthFilesystemReadScope,
   [WS_METHODS.projectsWriteFile]: AuthFilesystemWriteScope,
@@ -268,6 +272,16 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.previewVersionKeep]: AuthPreviewOperateScope,
   [WS_METHODS.previewVersionHold]: AuthOrchestrationReadScope,
   [WS_METHODS.previewFeedbackHints]: AuthPreviewOperateScope,
+  // A design is part of its thread, so whoever reads the thread may see it.
+  [WS_METHODS.designSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.designReadFile]: AuthOrchestrationReadScope,
+  [WS_METHODS.knowledgeSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.knowledgeBrowse]: AuthSettingsWriteScope,
+  [WS_METHODS.knowledgeLookup]: AuthOrchestrationReadScope,
+  [WS_METHODS.knowledgeRead]: AuthOrchestrationReadScope,
+  [WS_METHODS.knowledgeReceipt]: AuthOrchestrationReadScope,
+  [WS_METHODS.ticketSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.ticketDiff]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribePreviewEvents]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeHtmlPreviewTheme]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeDiscoveredLocalServers]: AuthOrchestrationReadScope,
@@ -355,6 +369,19 @@ const requiredScopesForRpcCall = (
   method: string,
   payload: unknown,
 ): ReadonlyArray<AuthEnvironmentScope> => {
+  if (
+    method === WS_METHODS.projectAgentSetup ||
+    method === WS_METHODS.knowledgeSubscribe ||
+    method === WS_METHODS.knowledgeLookup ||
+    method === WS_METHODS.knowledgeRead ||
+    method === WS_METHODS.knowledgeReceipt ||
+    method === WS_METHODS.ticketDiff
+  ) {
+    return [AuthOrchestrationReadScope, AuthFilesystemReadScope];
+  }
+  if (method === WS_METHODS.knowledgeBrowse) {
+    return [AuthSettingsWriteScope, AuthFilesystemReadScope];
+  }
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
   }

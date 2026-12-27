@@ -9,7 +9,6 @@ import {
   ProviderThreadId,
   RunId,
   ScheduledTaskId,
-  ScheduledTaskUpsertInput,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -18,7 +17,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -40,10 +38,9 @@ import {
 import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
+  prepareScheduledTaskInput as decodeUpsertInput,
 } from "../../testkit/ScheduledTaskHarness.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
-
-const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
 it.effect("keeps one queued occurrence of a recurring task while its bound thread is busy", () =>
   Effect.gen(function* () {
@@ -399,7 +396,7 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
     const launches = yield* Ref.make(0);
     const sql = yield* SqlClient.SqlClient;
     const withServer = <A, E>(
-      effect: Effect.Effect<A, E, ScheduledTaskService.ScheduledTaskService>,
+      effect: Effect.Effect<A, E, ScheduledTaskService.ScheduledTaskService | SqlClient.SqlClient>,
     ) =>
       effect.pipe(
         Effect.provide(

@@ -153,11 +153,11 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 ### Updates
 
-codeQomposer [does not update itself](./updating.md). These keys configure upstream T3 Code's update feed:
+These keys apply to copies that [update from the app](./updating.md#update-from-the-app). Copies installed by hand have no updates to turn off.
 
 - `mode`: `"auto"` or `"off"` (when updates are managed externally).
-- `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `t3-*` archives and `SHA256SUMS` under `v<version>/`).
-- `allowNightly: false`: Disables the nightly channel.
+- `feedUrl`: The folder address the app reads `latest.yml` from instead of GitHub. Copy the published `latest.yml` there unchanged, because the app refuses one whose signature does not match. Holding back a new `latest.yml` holds back that release. The installer itself still downloads from the release on GitHub, so computers need access to it.
+- `allowNightly: false`: Has no effect, because codeQomposer has no nightly channel.
 
 ## What a policy does not cover
 

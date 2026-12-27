@@ -1,3 +1,4 @@
+import type { EditorChange, TextDocument } from "@pierre/diffs/edit";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
 import { translatableError } from "./errors/translatable.ts";
@@ -6,6 +7,54 @@ import {
   FILE_TEXT_PREVIEW_MAX_BYTES,
   isFilePreviewDecodeError,
 } from "@t3tools/shared/filePreview";
+
+// Pierre normalizes the document and its undo records. Only separators removed by an edit
+// need extra history, keyed by the document version that undo restores.
+export function createFileEditReader(original: string, baseline: string) {
+  const removed = new Map<number, string[][]>();
+  let version = -1;
+  return (
+    previous: string,
+    contents: string,
+    changes: readonly EditorChange[],
+    document: Pick<TextDocument, "version" | "history" | "eol">,
+  ) => {
+    if (original === baseline) return contents;
+    const undoing = document.version < version;
+    version = document.version;
+    const restored = removed.get(version);
+    removed.delete(version);
+    const endings = previous.match(/\r\n?|\n/g) ?? [];
+    const deleted: string[][] = [];
+    const next: string[] = [];
+    let cursor = 0;
+    for (const { range, text } of changes) {
+      if (range.start.line === range.end.line && !text.includes("\n")) continue;
+      while (cursor < range.start.line) next.push(endings[cursor++]!);
+      const replaced = endings.slice(range.start.line, range.end.line);
+      const reuse = restored?.[deleted.length] ?? replaced;
+      deleted.push(replaced);
+      const count = text.match(/\n/g)?.length ?? 0;
+      for (let index = 0; index < count; index++) {
+        next.push(reuse[index] ?? document.eol);
+      }
+      cursor = range.end.line;
+    }
+    if (!undoing && deleted.some((lines) => lines.length > 0)) {
+      const { undoStack } = document.history;
+      const entry = undoStack.at(-1);
+      if (entry) {
+        removed.set(entry.versionBefore, deleted);
+        for (const key of removed.keys()) {
+          if (key < undoStack[0]!.versionBefore) removed.delete(key);
+        }
+      }
+    }
+    if (contents === baseline) return original;
+    let line = 0;
+    return contents.replace(/\r\n?|\n/g, (eol) => next[line++] ?? endings[cursor++] ?? eol);
+  };
+}
 
 export function filePreviewResponseSize(
   response: Pick<Response, "ok" | "status" | "headers">,

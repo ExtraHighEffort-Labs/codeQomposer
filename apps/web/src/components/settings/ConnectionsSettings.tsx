@@ -2,6 +2,8 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
 
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
+import { isCodeQomposerServer } from "@t3tools/client-runtime/environment";
+import { isCodeQomposerBuild } from "@t3tools/shared/releaseResource";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { SessionPermissions } from "./SessionPermissions";
@@ -1680,7 +1682,10 @@ function EnvironmentAccess({
     />
   ) : null;
   const serverVersion = accessServerConfig?.environment.serverVersion;
-  const version = serverVersion === undefined ? undefined : versionName(serverVersion);
+  const version =
+    serverVersion === undefined
+      ? undefined
+      : versionName(serverVersion, isCodeQomposerServer(accessServerConfig?.environment));
   const address = isPrimaryAccess ? primaryEnvironment?.displayUrl : accessEnvironment.displayUrl;
 
   if (
@@ -1875,7 +1880,7 @@ function EnvironmentAccess({
                   label={
                     primaryServerUpdateState.status === "failed"
                       ? gt`Retry update`
-                      : gt`Update to ${{ version: versionName(primaryVersionMismatch.clientVersion) }}`
+                      : gt`Update to ${{ version: versionName(primaryVersionMismatch.clientVersion, isCodeQomposerBuild) }}`
                   }
                 />
               ) : primaryServerUpdateState.status === "idle" && primaryServerConfig ? (

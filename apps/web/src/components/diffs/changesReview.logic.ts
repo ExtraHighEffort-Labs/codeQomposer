@@ -9,6 +9,14 @@ export interface ReviewEntry extends ChangeFile {
   diff: FileDiffMetadata;
   version: number;
   unavailable: boolean;
+  /** Why the reader can't be shown this file's changes; null when they can, or are still loading. */
+  unshown: "binary" | "large" | "failed" | "moved" | null;
+  print?: string | undefined;
+  /** Identifies a patch that is too large to show; undefined while it is being read. */
+  patch?: string | undefined;
+  /** When the list this file came from was read. */
+  read?: number | undefined;
+  whitespaceHidden?: boolean | undefined;
 }
 export interface ReviewFilter {
   query: string;
@@ -23,18 +31,17 @@ export function selectedReviewFiles(files: ReviewEntry[], key: string | null, sh
   return [files.find((file) => file.key === key) ?? files[0]!];
 }
 
-export function reconcileReviewMarks(
-  marks: Readonly<Record<string, number>>,
-  files: readonly ReviewEntry[],
-) {
-  const keep = new Set(
-    files
-      .filter((file) => file.pending || file.unavailable || marks[file.key] === file.version)
-      .map((file) => file.key),
+/** A file the reader may mark: its changes are on screen, or never will be. */
+export function canMark(file: ReviewEntry) {
+  return file.unshown !== null || (!file.pending && !file.unavailable);
+}
+
+export function isBinaryChange(diff: FileDiffMetadata) {
+  return (
+    diff.type === "change" &&
+    diff.hunks.length === 0 &&
+    (diff.prevMode === undefined || diff.prevMode === diff.mode)
   );
-  const entries = Object.entries(marks);
-  const current = entries.filter(([key]) => keep.has(key));
-  return current.length === entries.length ? marks : Object.fromEntries(current);
 }
 
 export function matchingFiles(
@@ -152,9 +159,16 @@ export function reviewStop(file: ReviewEntry): Stop | null {
   return file.test ? { ...stop, kind: "test" } : stop;
 }
 
-// Build the route from file metadata so visiting a stop never fetches the entire comparison.
+const SUPPORTING_FILE =
+  /(?:^|[/\\])(?:package-lock\.json|[^/\\]*lock\.yaml|[^/\\]+\.lock(?:b)?)$|\.(?:png|jpe?g|gif|webp|avif|ico|svg|woff2?|ttf|otf|mp4|webm|mp3|wav|pdf|zip|gz|snap|map)$/i;
+
+/**
+ * Every changed file: key stops first, then the rest, then tests, then lock files and assets.
+ * Paths alone decide it, so visiting a stop never fetches the entire comparison and no stop moves
+ * once its patch arrives.
+ */
 export function guideFiles(files: readonly ReviewEntry[]) {
-  const candidates = files.filter((f) => !f.unavailable && (f.pending || f.diff.hunks.length));
+  const candidates = files.filter((f) => !SUPPORTING_FILE.test(f.path));
   const chosen = new Set<ReviewEntry>();
   for (const pattern of [/shortcuts?|keybind/i, /search|index/i, /hooks?[/\\]|logic|state/i]) {
     const next = candidates.find((f) => !chosen.has(f) && !f.test && pattern.test(f.path));
@@ -166,7 +180,11 @@ export function guideFiles(files: readonly ReviewEntry[]) {
     if (!file.test) chosen.add(file);
   }
   if (test) chosen.add(test);
-  return Array.from(chosen);
+  const keyStops = chosen.size;
+  for (const file of candidates) if (!file.test) chosen.add(file);
+  for (const file of candidates) chosen.add(file);
+  for (const file of files) chosen.add(file);
+  return { stops: Array.from(chosen), keyStops };
 }
 
 function hasPatchData(block: string, file: FileDiffMetadata) {

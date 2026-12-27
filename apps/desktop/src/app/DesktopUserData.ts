@@ -1,9 +1,30 @@
-import { isMyHarnessVersion, myHarnessPreview } from "@t3tools/shared/releaseResource";
+import { codeQomposer } from "@t3tools/shared/releaseResource";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
+
+import { m } from "../i18n/messages.ts";
+import type { ProfileRefusal } from "./brandedProfile.ts";
+
+/** An override names no folder, or one of another app's, which must never be opened. */
+export class DesktopProfileRefusedError extends Schema.TaggedError<DesktopProfileRefusedError>()(
+  "DesktopProfileRefusedError",
+  { setting: Schema.String, folder: Schema.String },
+) {
+  override get message(): string {
+    const { setting, folder } = this;
+    return folder === ""
+      ? m(
+          msg`${{ setting }} needs a folder. Add one, or open codeQomposer from the Start menu without it. Nothing was opened or changed.`,
+        )
+      : m(
+          msg`${{ setting }} points to ${{ folder }}, which another app uses, so codeQomposer did not open it. Open codeQomposer from the Start menu, or clear ${{ setting }} and try again. Nothing was changed.`,
+        );
+  }
+}
 
 export class DesktopUserDataInitializationError extends Schema.TaggedError<DesktopUserDataInitializationError>()(
   "DesktopUserDataInitializationError",
@@ -35,18 +56,23 @@ export class DesktopUserDataInitializationError extends Schema.TaggedError<Deskt
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: {
     readonly appDataDirectory: string;
-    readonly appVersion?: string;
+    readonly isCodeQomposerBuild?: boolean;
     readonly userDataDirectoryOverride?: string | undefined;
+    readonly profileRefusal?: ProfileRefusal | undefined;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    if (input.isDevelopment && input.userDataDirectoryOverride !== undefined) {
+    if (input.profileRefusal) return yield* new DesktopProfileRefusedError(input.profileRefusal);
+    if (
+      (input.isDevelopment || input.isCodeQomposerBuild) &&
+      input.userDataDirectoryOverride !== undefined
+    ) {
       return path.resolve(input.userDataDirectoryOverride);
     }
-    if (input.appVersion && isMyHarnessVersion(input.appVersion))
-      return path.join(input.appDataDirectory, myHarnessPreview.packageName);
+    if (input.isCodeQomposerBuild)
+      return path.join(input.appDataDirectory, codeQomposer.packageName);
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
       : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
@@ -104,7 +130,7 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
   },
 );
 
-const GPU_CACHE_DIRECTORIES = [
+export const GPU_CACHE_DIRECTORIES = [
   "GPUCache",
   "GrShaderCache",
   "ShaderCache",

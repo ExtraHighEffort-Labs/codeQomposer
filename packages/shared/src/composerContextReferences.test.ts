@@ -151,6 +151,7 @@ describe("provider projection", () => {
       label: "Checkout",
       annotationId: "ann_1",
       sourceVersionId: "ver-3",
+      design: { number: 2 },
       regions: ["pin-z", "pin-a", "pin-m"].map((id, x) => ({
         id,
         rect: { x, y: 20, width: 1, height: 1 },
@@ -180,6 +181,7 @@ describe("provider projection", () => {
     });
     expect(projected).toContain("element 1:\n  url: http://localhost:3000/checkout");
     expect(projected).toContain("sourceVersionId: ver-3");
+    expect(projected).toContain("design: D2");
     expect(projected).toContain("pins: #1=pin-z, #2=pin-a, #3=pin-m");
     expect(projected).toContain("element 1 pin: pin-m");
     expect(projected).toContain("  selector: #pay");

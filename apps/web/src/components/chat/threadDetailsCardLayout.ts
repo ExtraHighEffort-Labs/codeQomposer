@@ -3,6 +3,24 @@ import { DETAILS_CARD_CLEARANCE } from "./chatCanvasLayout";
 
 export const THREAD_DETAILS_CARD_GAP = 12;
 
+// A tall section can make native column balancing leave a whole column empty.
+// Break near the remaining average while reserving a section for each later column.
+export function threadDetailsColumnStarts(heights: readonly number[], count: number) {
+  const starts = new Set<number>();
+  let remaining = heights.reduce((sum, height) => sum + height, 0);
+  let index = 0;
+  for (let columns = Math.min(count, heights.length); columns > 1; columns--) {
+    const target = remaining / columns;
+    let height = heights[index++]!;
+    while (index <= heights.length - columns && height + heights[index]! / 2 <= target) {
+      height += heights[index++]!;
+    }
+    starts.add(index);
+    remaining -= height;
+  }
+  return starts;
+}
+
 export function resolveThreadDetailsCardLayout({
   container,
   narrowestWidth = container.width,

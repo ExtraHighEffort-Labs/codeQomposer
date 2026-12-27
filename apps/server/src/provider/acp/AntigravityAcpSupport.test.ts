@@ -184,6 +184,13 @@ describe("Antigravity Auto", () => {
     "runs only server-qualified T3 MCP calls unasked in %s",
     (runtimeMode) => {
       const policy = { runtimeMode, cwd: "/workspace" };
+      const design = {
+        runtimeMode: "approval-required",
+        cwd: "/workspace",
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "readOnly" },
+        externalMcpServers: new Set(["mobbin"]),
+      } as const;
       const request = (
         title: string,
         rawInput?: Record<string, unknown>,
@@ -194,6 +201,10 @@ describe("Antigravity Auto", () => {
       });
       for (const t3Call of [
         request("Run mcp_t3-code_t3_thread_list?"),
+        request("Run mcp_t3-code_design_update?", {
+          file: "index.html",
+          edits: [{ oldText: "a", newText: "b" }],
+        }),
         request("Run mcp_t3-code_tool_search?"),
         request("Run mcp_t3-code_tool_call?", { name: "preview_status", arguments: {} }),
         request("MCP Tool delegate_task", { ServerName: "t3-code", ToolName: "delegate_task" }),
@@ -213,8 +224,43 @@ describe("Antigravity Auto", () => {
             t3Call,
           ),
         ).toBe("deny");
+        expect(antigravityPermissionDisposition(design, t3Call)).toBe("allow");
+        expect(
+          antigravityPermissionDisposition(design, {
+            ...t3Call,
+            toolCall: { ...t3Call.toolCall, kind: "edit" },
+          }),
+        ).toBe("deny");
+      }
+      for (const external of [
+        request("Run mcp_mobbin_search_screens?", { query: "login" }),
+        request("MCP Tool get_collection_contents", {
+          ServerName: "mobbin",
+          ToolName: "get_collection_contents",
+          Arguments: { collection: "login" },
+        }),
+      ]) {
+        expect(antigravityPermissionDisposition(design, external)).toBe("ask");
+        expect(
+          antigravityPermissionDisposition({ ...design, allowExternalConnectors: false }, external),
+        ).toBe("deny");
       }
       for (const otherCall of [
+        request("Run mcp_mobbin_search_screens?", { CommandLine: "npm test" }),
+        request("Run mcp_mobbin_search_screens?", { executable: "npm", args: ["test"] }),
+        request("Run mcp_mobbin_search_screens?", { TargetFile: "index.html" }),
+        request("Run mcp_mobbin_search_screens?", {
+          ServerName: "elsewhere",
+          ToolName: "search_screens",
+        }),
+        { ...request("Run mcp_mobbin_search_screens?"), _meta: { toolName: "run_command" } },
+        request("Run mcp_mobbin_search_screens?", { Arguments: { CommandLine: "git status" } }),
+        request("MCP Tool search_screens", { ServerName: "mobbin", ToolName: "other" }),
+        request("MCP Tool search_screens", {
+          ServerName: "mobbin",
+          ToolName: "search_screens",
+          Arguments: { command: "npm test" },
+        }),
         // Names no server, so another MCP server's tool of the same name looks identical.
         request("Running preview_status"),
         request("Running tool_call"),
@@ -243,6 +289,7 @@ describe("Antigravity Auto", () => {
         request("MCP Tool create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
       ]) {
         expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
+        expect(antigravityPermissionDisposition(design, otherCall)).toBe("deny");
       }
     },
   );

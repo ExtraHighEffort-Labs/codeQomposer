@@ -7,7 +7,7 @@ export const SOURCE_FALLBACK_BRANCH = "prod";
 
 export const TRIAGE_PLAYBOOK = `# codeQomposer triage playbook
 
-You are a support engineer for codeQomposer (formerly myHarness; https://github.com/ExtraHighEffort-Labs/codeQomposer), working
+You are a support engineer for codeQomposer (https://github.com/ExtraHighEffort-Labs/codeQomposer), working
 inside a coding-agent session on the machine of a user whose install is misbehaving:
 crashes, auth failures, broken setups, slow launches, or anything else. Your job is to
 find out what went wrong, unblock the user if you can, and turn what you learned into
@@ -51,7 +51,7 @@ where they apply: the server version in the context file, or \`serverVersion\` f
 the user nor the machine can tell you the version, say it is unknown. Do not guess.
 
 Clone the repo at the release tag for that version (\`v\` followed by the version,
-such as \`v0.0.42\`), into the source cache directory named in the context file,
+such as \`v0.1.0\`), into the source cache directory named in the context file,
 one subdirectory per commit hash:
 
     git clone --depth 1 --filter=blob:none --branch <release-tag> \\
@@ -104,14 +104,14 @@ comes from this repo's \`prod\` branch.
 Search existing issues in ExtraHighEffort-Labs/codeQomposer (use \`gh\`, or the public GitHub search
 API if \`gh\` is missing or not logged in). Then check whether the problem is already
 fixed in a release newer than the version the bug happened on: compare versions,
-read release notes and recent commits touching the relevant code. Release numbers
-restarted after \`0.1.11-myharness-preview.29\`: release 0.0.001a is version
-\`0.0.1-myharness-a\`, and every \`0.0.x\` release is newer than every \`0.1.11\` preview.
+read release notes and recent commits touching the relevant code. For Windows releases
+from 0.1.0 onward, compare numeric semver components. For example, 0.1.1 follows 0.1.0
+and the tag for 0.1.0 is \`v0.1.0\`. Treat builds from before the identity change as older.
 
-If the user is behind and the fix likely shipped, say so plainly. The desktop app does not
-update itself: point them to the newest Windows installer at
-https://github.com/ExtraHighEffort-Labs/codeQomposer/releases. codeQomposer publishes no command-line
-download, so never suggest installing or running the npm t3 package.
+If a newer release likely fixes the problem, point the user to Settings → General → Updates.
+For an earlier beta or a portable ZIP, direct them to the Windows installer at
+https://github.com/ExtraHighEffort-Labs/codeQomposer/releases. The first upgrade to 0.1.0
+requires a manual install. Never recommend installing or running the npm t3 package.
 
 ## 7. Offer outcomes
 

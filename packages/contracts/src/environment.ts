@@ -110,6 +110,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   pullRequests: Schema.optionalKey(Schema.Boolean),
   pullRequestChecks: Schema.optionalKey(Schema.Boolean),
   issues: Schema.optionalKey(Schema.Boolean),
+  /** Serves `sourceControl.reportIssue`; link to GitHub's own form where it is absent. */
+  issueReports: Schema.optionalKey(Schema.Boolean),
   /** Side chats: hidden `lineage.sideChat` forks. Older servers ignore the fork flag. */
   sideChats: Schema.optionalKey(Schema.Boolean),
   vcsBranchStatus: Schema.optionalKey(Schema.Boolean),
@@ -151,6 +153,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   worktreeLimit: Schema.optionalKey(Schema.Boolean),
   /** Serves `preview.version.keep` and `preview.version.hold`. */
   previewVersionKeep: Schema.optionalKey(Schema.Boolean),
+  /** Serves the `design.*` methods and `thread.design.set`; hide Design Mode where it is absent. */
+  designMode: Schema.optionalKey(Schema.Boolean),
   worktreesDirectory: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
@@ -317,6 +321,8 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
   label: TrimmedNonEmptyString,
   platform: ExecutionEnvironmentPlatform,
   serverVersion: TrimmedNonEmptyString,
+  /** Independent release lines can share a version number. Older servers omit this. */
+  product: Schema.optionalKey(TrimmedNonEmptyString),
   orchestrationProtocolVersion: Schema.optionalKey(Schema.Int),
   /** Highest migration this server's database holds; absent on older servers. */
   databaseMigration: Schema.optionalKey(Schema.Int),

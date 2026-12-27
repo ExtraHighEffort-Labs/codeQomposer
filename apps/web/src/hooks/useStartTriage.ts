@@ -18,7 +18,7 @@ import { writeTextToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useScratchProject } from "./useScratchProject";
 
-export const TRIAGE_CLI_COMMAND = String.raw`& "$env:USERPROFILE\.myharness-preview\bin\t3.cmd" triage`;
+export const TRIAGE_CLI_COMMAND = String.raw`& "$env:USERPROFILE\.codeqomposer\bin\t3.cmd" triage`;
 
 const copyTriageCliCommand = (m: M) =>
   writeTextToClipboard(TRIAGE_CLI_COMMAND, {

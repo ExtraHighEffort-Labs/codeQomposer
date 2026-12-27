@@ -1,4 +1,4 @@
-import { isMyHarnessVersion } from "@t3tools/shared/releaseResource";
+import { codeQomposer } from "@t3tools/shared/releaseResource";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,10 +8,12 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
+import { LEGACY_PROFILE_DIRECTORY } from "./brandedProfile.ts";
 import { readChromiumLocalStorage } from "./chromiumLocalStorage.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as DesktopLegacyProfileMigration from "./DesktopLegacyProfileMigration.ts";
 
-/** Reads the V1 profile without opening it in Chromium, even while V1 runs. */
+/** Reads an older app's profile without opening it in Chromium, even while that app runs. */
 export class DesktopLegacyLocalStorage extends Context.Service<
   DesktopLegacyLocalStorage,
   {
@@ -21,8 +23,24 @@ export class DesktopLegacyLocalStorage extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopLegacyLocalStorage") {}
 
-const MARKER_FILE_NAME = "v1-local-storage-imported";
-const V1_PROFILE_NAMES = ["T3 Code (Alpha)", "t3code"];
+interface LegacySource {
+  readonly markerFileName: string;
+  readonly profileNames: ReadonlyArray<string>;
+  readonly origin: string;
+}
+
+const V1_SOURCE: LegacySource = {
+  markerFileName: "v1-local-storage-imported",
+  profileNames: ["T3 Code (Alpha)", "t3code"],
+  origin: ElectronProtocol.getDesktopOrigin(false, false),
+};
+
+// Read only the migrated copy. Chromium kept these entries under the old origin.
+const RENAMED_APP_SOURCE: LegacySource = {
+  markerFileName: "renamed-app-local-storage-imported",
+  profileNames: [codeQomposer.packageName],
+  origin: `${LEGACY_PROFILE_DIRECTORY}://${ElectronProtocol.DESKTOP_HOST}`,
+};
 
 const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -49,9 +67,11 @@ const make = Effect.gen(function* () {
     (effect, _directory) => effect.pipe(Effect.option),
   );
 
-  const findV1LocalStorage = Effect.gen(function* () {
+  const findLocalStorage = Effect.fn("DesktopLegacyLocalStorage.findLocalStorage")(function* (
+    profileNames: ReadonlyArray<string>,
+  ) {
     let newest: { readonly directory: string; readonly mtime: number } | null = null;
-    for (const name of V1_PROFILE_NAMES) {
+    for (const name of profileNames) {
       const directory = path.join(environment.appDataDirectory, name, "Local Storage", "leveldb");
       const mtime = yield* newestFileMtime(directory);
       if (Option.isNone(mtime)) continue;
@@ -67,29 +87,37 @@ const make = Effect.gen(function* () {
       .writeFileString(marker.value, "")
       .pipe(
         Effect.catch((error) =>
-          Effect.logWarning("Could not record the V1 Local Storage import", error),
+          Effect.logWarning("Could not record the older app's Local Storage import", error),
         ),
       );
   });
 
   const load = Effect.fn("desktop.legacyLocalStorage.load")(function* (userDataPath: string) {
-    if (environment.isDevelopment || isMyHarnessVersion(environment.appVersion)) return;
-    const marker = path.join(userDataPath, MARKER_FILE_NAME);
+    if (environment.isDevelopment) return;
+    if (
+      environment.isCodeQomposerBuild &&
+      !DesktopLegacyProfileMigration.usesDefaultProfile(environment)
+    )
+      return;
+    const source = environment.isCodeQomposerBuild ? RENAMED_APP_SOURCE : V1_SOURCE;
+    const marker = path.join(userDataPath, source.markerFileName);
     if (yield* fs.exists(marker).pipe(Effect.orElseSucceed(() => true))) return;
     yield* Ref.set(markerPath, Option.some(marker));
-    const directory = yield* findV1LocalStorage;
+    const directory = yield* findLocalStorage(source.profileNames);
     if (directory === null) return yield* writeMarker;
-    const origin = ElectronProtocol.getDesktopUrl(false).replace(/\/$/, "");
-    const read = yield* readChromiumLocalStorage(directory, origin).pipe(
+    const read = yield* readChromiumLocalStorage(directory, source.origin).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.tapError((error) =>
-        Effect.logWarning("Could not read V1 Local Storage; will retry next launch", error),
+        Effect.logWarning(
+          "Could not read the older app's Local Storage; will retry next launch",
+          error,
+        ),
       ),
       Effect.option,
     );
     if (Option.isNone(read)) return;
-    yield* Effect.logInfo("V1 Local Storage ready to import", {
+    yield* Effect.logInfo("The older app's Local Storage is ready to import", {
       directory,
       keys: read.value.size,
     });

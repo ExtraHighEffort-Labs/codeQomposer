@@ -26,6 +26,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-relationships";
 import {
   isPreferredRemoteSubagent,
+  observedStopRunId,
   partitionProjectionSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
@@ -900,12 +901,17 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const stopSubagent = async (
     childThreadId: ThreadId,
     agent: Pick<OrchestrationV2Subagent, "id" | "threadId">,
+    childThread: OrchestrationV2ThreadShell | null,
   ) => {
     if (stoppingId !== null) return;
     setStoppingId(childThreadId);
     const result = await interruptTurn({
       environmentId: props.environmentId,
-      input: { threadId: agent.threadId, subagentId: agent.id },
+      input: {
+        threadId: agent.threadId,
+        subagentId: agent.id,
+        ...(childThread && { expectedLatestRunId: observedStopRunId(childThread) }),
+      },
     });
     setStoppingId(null);
     if (result._tag === "Failure") {
@@ -1174,7 +1180,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                   tone="destructive"
                   aria-label={gt`Stop subagent ${{ threadTitle }}`}
                   disabled={stoppingId !== null}
-                  onClick={() => void stopSubagent(threadId, agent)}
+                  onClick={() => void stopSubagent(threadId, agent, childThread)}
                 />
               }
               label={

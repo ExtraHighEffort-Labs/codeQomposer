@@ -2,7 +2,7 @@ import { cn } from "../lib/utils";
 
 /**
  * The codeQomposer mark: a ring with one yellow point. The ring is the work; the point is where it
- * waits for you. Mirrors assets/myharness/app-icon.svg.
+ * waits for you. Mirrors assets/codeqomposer/app-icon.svg.
  */
 export function HarnessMark({ className }: { className?: string }) {
   return (

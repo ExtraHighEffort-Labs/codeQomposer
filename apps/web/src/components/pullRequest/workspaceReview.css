@@ -61,11 +61,8 @@
     border: 1px solid var(--border);
     background: var(--card);
   }
-  article[data-selected="true"] {
+  article:has([data-cq-review-reply][aria-expanded="true"]) {
     border-color: #f2a26b;
-  }
-  article[data-selected="true"] > span {
-    color: #f2a26b;
   }
   [data-cq-review-comment] {
     padding: 0.65rem;
@@ -88,15 +85,10 @@
 }
 [data-cq-review-draft] {
   display: grid;
+  width: 100%;
   gap: 0.45rem;
   grid-template-columns: minmax(0, 1fr);
   padding: 0.75rem;
-  border: 1px solid #f2a26b;
-  border-radius: 0.8rem;
-  background: var(--background);
-  color: var(--foreground);
   font-size: 0.75rem;
   overflow-wrap: anywhere;
-  max-height: 40dvh;
-  overflow: auto;
 }

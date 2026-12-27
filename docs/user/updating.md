@@ -1,26 +1,59 @@
 # Updating codeQomposer
 
-codeQomposer does not update itself. It has no update feed and no release channels. Each version is a
-separate installer on [Releases](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases), and
-you choose when to install it.
+**Settings → General → Updates** shows how your copy gets newer:
 
-Releases are named like 0.0.034b, and the letter counts up before the number: 0.0.034c follows
-0.0.034b, and 0.0.035a follows 0.0.034z. The files and tag use a longer form of the same number:
-0.0.034b is `v0.0.34-myharness-b`.
+- **App updates**: the app finds and downloads new releases, and installs one when you say so.
+- **Installed by hand**: the app does not update itself. You download and run each new installer.
 
-## Update to a new build
+Earlier betas and portable ZIPs require a manual update. To move to 0.1.0, quit the old
+app and [run the installer once](./install.md#upgrade-from-an-earlier-build).
+After that, Windows x64 installations can receive signed updates. Portable ZIPs stay manual.
 
-1. Download the new installer and `SHA256SUMS.txt` from its release and compare the hash, as
+The app, installer and release notes use the same version. For example, 0.1.0 is tagged
+`v0.1.0` and is followed by 0.1.1, then later by 0.2.0. There is one update track.
+In-app rollback only accepts compatible installers from 0.1.0 onward.
+
+## Update from the app
+
+This applies to copies that show **App updates**. The app checks for a new release shortly after it
+starts and about once an hour. The update button at the foot of the sidebar offers what it finds, and
+Settings has the same controls.
+
+1. Choose **Download**. A computer that is almost always on, on a connection that is not metered, may
+   already have downloaded the release.
+2. Choose **Restart to update** when it suits you. Nothing installs until you do.
+3. If chats are working, the app says how many. Restarting stops them. Choose **Wait** to let them
+   finish or **Restart now** to go ahead. It also says so if a restart would lose unsaved work, such as
+   file edits or answers you have not sent.
+
+Each update is signed. The app checks the signature before it offers a release, and checks the
+downloaded installer again before it runs. If a check fails, the update is not used, Settings says
+so, and your current version keeps working. The signature is codeQomposer's own. The installer still
+has no Windows code signature.
+
+If an update keeps failing, install the release by hand as described next. If your organization
+manages this computer, it may have [turned updates off](./managed-policy.md#updates).
+
+## Update by hand
+
+This works for every copy.
+
+1. Download the new installer and `SHA256SUMS.txt` from its page on
+   [Releases](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases) and compare the hash, as
    described in [Install codeQomposer](./install.md#download-and-verify).
 2. Let running agents finish, answer pending requests, and save any unsent work.
 3. Quit codeQomposer, run the new setup, and open **Start → codeQomposer**. You can also use
    **Settings → About → Review update**, as [Install](./install.md#upgrade-from-an-earlier-build)
    describes.
 
-Your projects and conversations stay in place.
+Either way, your projects and conversations stay in place.
 
-To go back, use the previous build's installer.
-[Roll back](./install.md#roll-back-to-the-previous-build) explains the checks.
+## Go back to the previous build
+
+Use **Settings → About → Roll back**, or run the previous build's installer.
+[Roll back](./install.md#roll-back-to-the-previous-build) explains the checks. An update from the app
+keeps the new installer on this PC, about 200 MB, so the build you came from is available only if its own installer
+was already kept. If it was not, the app tells you before it restarts.
 
 ## Continue conversations after restarts
 

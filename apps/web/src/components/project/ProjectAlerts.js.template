@@ -1,0 +1,68 @@
+function parseAlert(body) {
+  let event;
+  try {
+    event = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!event || typeof event !== "object" || Array.isArray(event)) return null;
+  const deployment = event.deployment === undefined ? {} : event.deployment;
+  if (!deployment || typeof deployment !== "object" || Array.isArray(deployment)) return null;
+
+  const shas = [event.sha, event.deployment_sha, deployment.sha].filter((v) => v !== undefined);
+  if (!shas.length || !shas.every((v) => typeof v === "string" && shaPattern.test(v))) return null;
+  const sha = shas[0].toLowerCase();
+  if (shas.some((v) => v.toLowerCase() !== sha)) return null;
+  const alert = { sha };
+  for (const key of ["environment", "branch"]) {
+    const values = [event[key], deployment[key]].filter((v) => v !== undefined);
+    if (!values.length) continue;
+    if (!values.every((v) => typeof v === "string" && v === values[0] && scopePattern.test(v))) {
+      return null;
+    }
+    alert[key] = values[0];
+  }
+  if (event.alertId !== undefined) {
+    if (typeof event.alertId !== "string" || !idPattern.test(event.alertId)) return null;
+    alert.alertId = event.alertId;
+  }
+  return alert;
+}
+
+T3.workflow(
+  workflowName,
+  {
+    version: 1,
+    payload: T3.WebhookRequest,
+    triggers: [T3.webhook("alert")],
+    asks: { productionAlert: "Production alert" },
+  },
+  Effect.fn(function* (request) {
+    const alert = request.method === "POST" && parseAlert(request.body);
+    if (!alert) return yield* T3.skip("Expected a POST with a deployment SHA and valid alert fields.");
+    const label = project + " · " + (alert.environment || "Deployment") + " · " + alert.sha;
+    yield* T3.title(label);
+    const answer = yield* T3.ask("review", {
+      kind: "productionAlert",
+      title: "Investigate " + label + "?",
+      data: {
+        body: [
+          alert.branch && "Branch " + alert.branch,
+          alert.alertId && "Alert " + alert.alertId,
+          "After approval, open Production in this project to review changes and prepare a draft. No agent starts automatically.",
+        ].filter(Boolean).join("\n\n"),
+      },
+      choices: ["Dismiss", "Approve investigation"],
+    });
+    if (
+      Option.isNone(answer) ||
+      answer.value.choice !== "Approve investigation" ||
+      !answer.value.answeredBySession?.trim() ||
+      !answer.value.answeredBy?.trim() ||
+      !answer.value.answeredAt?.trim()
+    ) {
+      return yield* T3.stop("Investigation declined.");
+    }
+    return { approved: true, ...alert };
+  }),
+);

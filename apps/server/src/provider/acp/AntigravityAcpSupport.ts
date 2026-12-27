@@ -29,14 +29,22 @@ import {
 } from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  acpChangedPathsOfToolCall,
+  acpHasLocalOperation,
+  acpExternalMcpCall,
+  externalMcpCall,
   acpPermissionDisposition,
+  acpRefusesChanges,
   unknownRecord,
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  isT3McpTool,
+  permissionRequestCommands,
+  statedServers,
+} from "@t3tools/provider-acp/server/t3McpRequest";
 import packageJson from "../../../package.json" with { type: "json" };
-import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
 import {
   antigravityModelOptions,
@@ -206,6 +214,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   if (profileMcpNames.size === 0) return runtime;
   return {
     ...runtime,
+    profileMcpNames,
     newSession: (options) => runtime.newSession(options && withoutProfileMcp(options)),
     loadSession: (sessionId, options) =>
       runtime.loadSession(sessionId, options && withoutProfileMcp(options)),
@@ -242,21 +251,6 @@ const ANTIGRAVITY_T3_MCP_TITLE = /^Run mcp_t3-code_(?<tool>[A-Za-z0-9_]+)\??$/;
 // rawInput is the tool's own arguments.
 const ANTIGRAVITY_PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_]+)\??$/;
 
-const isAntigravityT3McpTool = (
-  tool: string,
-  toolArgs: Record<string, unknown> | undefined,
-): boolean => {
-  if (T3_MCP_TOOL_NAMES.has(tool) || tool === TOOL_SEARCH) return true;
-  if (tool !== TOOL_CALL) return false;
-  const target = typeof toolArgs?.name === "string" ? toolArgs.name.trim() : "";
-  return (
-    target.length > 0 &&
-    target !== TOOL_CALL &&
-    target !== TOOL_SEARCH &&
-    T3_MCP_TOOL_NAMES.has(target)
-  );
-};
-
 function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
   const title = request.toolCall.title?.trim() ?? "";
   const rawInput = unknownRecord(request.toolCall.rawInput);
@@ -265,12 +259,52 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
     return (
       rawInput?.ServerName === "t3-code" &&
       rawInput.ToolName === proxiedTool &&
-      isAntigravityT3McpTool(proxiedTool, unknownRecord(rawInput.Arguments))
+      isT3McpTool(proxiedTool, unknownRecord(rawInput.Arguments))
     );
   }
   if (typeof rawInput?.CommandLine === "string") return false;
   const tool = ANTIGRAVITY_T3_MCP_TITLE.exec(title)?.groups?.tool;
-  return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
+  return tool !== undefined && isT3McpTool(tool, rawInput);
+}
+
+export function antigravityExternalMcpCall(
+  policy: AcpRuntimePolicy,
+  request: EffectAcpSchema.RequestPermissionRequest,
+) {
+  const { toolCall } = request;
+  if (
+    toolCall.kind != null &&
+    !["execute", "other", "read", "search", "fetch"].includes(toolCall.kind)
+  ) {
+    return acpExternalMcpCall(policy, request);
+  }
+  if (acpHasLocalOperation(request)) return undefined;
+  const title = toolCall.title?.trim() ?? "";
+  const raw = unknownRecord(toolCall.rawInput);
+  if (toolCall.rawInput != null && !raw) return undefined;
+  if (raw?.args != null || raw?.env != null) return undefined;
+  const proxied = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
+  if (proxied !== undefined) {
+    return raw?.ToolName === proxied &&
+      (!toolCall.name || toolCall.name === "call_mcp_tool") &&
+      statedServers(request).every((server) => server === raw.ServerName)
+      ? externalMcpCall(policy, raw.ServerName, proxied, raw.Arguments, request)
+      : undefined;
+  }
+  // Server names can contain underscores. Reject ambiguous splits of agy's eager tool name.
+  const direct = /^Run (mcp_[\w.-]+)\??$/.exec(title)?.[1];
+  if (!direct) return acpExternalMcpCall(policy, request);
+  if (toolCall.name && toolCall.name !== direct) return undefined;
+  const servers = [
+    ...(policy.externalMcpServers ?? []),
+    ...(policy.disabledAgentMcpServers ?? []),
+  ].filter((name) => direct.startsWith(`mcp_${name}_`));
+  const server = servers[0];
+  return server !== undefined &&
+    servers.length === 1 &&
+    statedServers(request).every((name) => name === server)
+    ? externalMcpCall(policy, server, direct.slice(`mcp_${server}_`.length), raw, request)
+    : undefined;
 }
 
 export function antigravityPermissionDisposition(
@@ -278,6 +312,24 @@ export function antigravityPermissionDisposition(
   request: EffectAcpSchema.RequestPermissionRequest,
 ) {
   const disposition = acpPermissionDisposition(policy, request);
+  if (acpRefusesChanges(policy)) {
+    if (antigravityExternalMcpCall(policy, request)) return "ask";
+    // agy reports MCP calls as execute calls, which the shared policy takes for commands.
+    if (request.toolCall.kind === "execute" && isAntigravityT3McpRequest(request)) {
+      return permissionRequestCommands(request).length === 0 &&
+        acpChangedPathsOfToolCall(request.toolCall).length === 0 &&
+        request.toolCall.content?.every((entry) => entry.type === "content") !== false &&
+        statedServers(request).every((name) => name === "t3-code")
+        ? "allow"
+        : "deny";
+    }
+    if (
+      /^(?:Run mcp_|MCP Tool )/.test(request.toolCall.title?.trim() ?? "") &&
+      !isAntigravityT3McpRequest(request)
+    )
+      return "deny";
+    return disposition;
+  }
   if (disposition === "deny") return "deny";
   // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
   if (

@@ -315,11 +315,13 @@ describe("scheduled task form errors", () => {
   it("finds nothing wrong with a saved task", () => {
     expect(fields(draft)).toEqual([]);
     expect(fields(webhook)).toEqual([]);
+    expect(fields({ ...draft, prompt: " " + "x".repeat(120_000) + " " })).toEqual([]);
   });
 
   it.each<[string, string[], Parameters<typeof fields>]>([
     ["no name", ["title"], [{ ...draft, title: " " }]],
     ["no prompt", ["prompt"], [{ ...draft, prompt: "" }]],
+    ["an oversized prompt", ["prompt"], [{ ...draft, prompt: "x".repeat(120_001) }]],
     ["no project", ["project"], [draft, { projectKnown: false }]],
     ["no model", ["model"], [draft, { modelKnown: false }]],
     [

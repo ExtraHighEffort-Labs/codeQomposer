@@ -12,7 +12,7 @@ it("returns to the chosen page until it closes, even when multiple pages are ope
   expect(defaultTabsVisible([second], second)).toBe(false);
 });
 
-it("keeps the tab strip available for work items outside the four workspace tools", () => {
+it("keeps the tab strip available for work items outside the workspace tools", () => {
   const issue: RightPanelSurface = {
     id: "issue:38",
     kind: "issue",

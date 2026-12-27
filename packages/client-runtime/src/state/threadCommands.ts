@@ -49,6 +49,7 @@ import {
   dismissThreadUserInput,
   decideThreadArtifact,
   revertThreadCheckpoint,
+  setThreadDesign,
   setThreadInteractionMode,
   setThreadRuntimeMode,
   setThreadGroup,
@@ -291,6 +292,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     setGroup: threadCommand("set-group", setThreadGroup),
     setRuntimeMode: threadCommand("set-runtime-mode", setThreadRuntimeMode),
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
+    setDesign: threadCommand("set-design", setThreadDesign),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
     confirmSideChatTurn: threadCommand("confirm-side-chat-turn", confirmSideChatTurn),
     startTurn: threadCommand("start-turn", startThreadTurn),
@@ -475,6 +477,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       optimistic.queueWhenOffline(commands.snooze, (input) => ({
         type: "snooze" as const,
         snoozedUntil: input.snoozedUntil,
+        expectedPlacement: input.expectedPlacement,
       })),
       ThreadShellUpdates.snooze,
     ),

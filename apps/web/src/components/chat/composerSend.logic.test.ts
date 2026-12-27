@@ -1,10 +1,12 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { swarmRequest } from "@t3tools/client-runtime/state/tickets";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
   composerDraftContentChanged,
+  hasTicketRequest,
   multipleModelSendBlock,
   resolveFailedSendRecovery,
   environmentsReadingEveryThread,
@@ -12,6 +14,86 @@ import {
 
 const local = EnvironmentId.make("local");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
+
+it("only promotes an explicit request and respects a pause before dispatch", () => {
+  for (const prompt of [
+    "swarm this",
+    "Please split this across subagents.",
+    "Can you swarm this?",
+    "Swarm this: build the settings page",
+    "split this task across 3 sub-agents",
+    "Swarm this. Please make a dark theme.",
+    "swarm this and redesign the app",
+    "Please split this across three subagents",
+    "Swarm this: build an approval screen",
+  ]) {
+    expect(swarmRequest(prompt)).toEqual({ autoDispatch: true });
+  }
+  for (const prompt of [
+    "Swarm this, pause after spec.",
+    "Swarm this: do not auto-dispatch.",
+    "Swarm this — don’t automatically dispatch anything.",
+    "Swarm this: no agents until I approve.",
+    "Swarm this: wait for my approval before dispatching.",
+    "Please split this across three subagents. Let me review the plan first.",
+    "Swarm this! Pause after the spec.",
+    "Swarm this and wait for my go-ahead.",
+    "Swarm this. Wait to dispatch until approved.",
+    "Swarm this: do not use any agents until I confirm.",
+    "Swarm this: first get confirmation before dispatching.",
+    "Swarm this. Only start after I say go.",
+    "Swarm this: hold all tasks for review.",
+    "Swarm this: pause once the plan is written.",
+    "Swarm this: do not let workers start yet.",
+    "Swarm this: ask me before launching the agents.",
+    "Swarm this: auto-dispatch off.",
+  ]) {
+    expect(swarmRequest(prompt), prompt).toEqual({ autoDispatch: false });
+  }
+  for (const prompt of [
+    "",
+    "don't swarm this",
+    "Explain how to swarm this",
+    "‘swarm this’",
+    "swarm this weekend",
+    "swarm this evening",
+    "swarm this. No, do it yourself.",
+    "swarm this and that",
+    "split this among zero subagents",
+    "/side swarm this",
+    "Swarm this? No, do it yourself.",
+    "Swarm this, but do not dispatch",
+    "split this across subagents? Just explain.",
+    "swarm this code example",
+    "Use a swarm of bees",
+  ]) {
+    expect(swarmRequest(prompt)).toBeUndefined();
+  }
+});
+
+it("recognizes only the lead's own explicitly enrolled user turn", () => {
+  const threadId = ThreadId.make("lead");
+  const other = ThreadId.make("parent");
+  const id = MessageId.make("ticket-request");
+  const message = {
+    id,
+    threadId,
+    role: "user",
+    createdBy: "user",
+    creationSource: "web",
+    context: { version: 1, records: [], tickets: { autoDispatch: false } },
+  } as const;
+  const run = { threadId, userMessageId: id };
+  expect(hasTicketRequest(threadId, [message], [run])).toBe(true);
+  expect(hasTicketRequest(threadId, [{ ...message, context: undefined }], [run])).toBe(false);
+  expect(hasTicketRequest(threadId, [{ ...message, threadId: other }], [run])).toBe(false);
+  expect(hasTicketRequest(threadId, [{ ...message, senderThreadId: other }], [run])).toBe(false);
+  expect(hasTicketRequest(threadId, [{ ...message, creationSource: "mcp" }], [run])).toBe(false);
+  expect(hasTicketRequest(threadId, [message], [{ ...run, design: { mode: "design" } }])).toBe(
+    false,
+  );
+  expect(hasTicketRequest(threadId, [message], [])).toBe(false);
+});
 
 it("detects draft edits during upload preparation without treating upload metadata as an edit", () => {
   const image = {
@@ -52,9 +134,32 @@ it("detects draft edits during upload preparation without treating upload metada
   expect(
     composerDraftContentChanged(draft, {
       ...draft,
+      knowledge: {
+        projectId: ProjectId.make("project"),
+        environmentId: local,
+        selection: { include: [], exclude: ["vault/rules.md"] },
+      },
+    }),
+  ).toBe(true);
+  expect(
+    composerDraftContentChanged(draft, {
+      ...draft,
       files: [{ ...draft.files[0]!, uploadedAttachmentId: "upload", uploadEnvironmentId: local }],
     }),
   ).toBe(false);
+  const tickets = {
+    projectId: ProjectId.make("project"),
+    environmentId: local,
+    autoDispatch: true,
+  };
+  const enabled = { ...draft, tickets };
+  expect(composerDraftContentChanged(enabled, draft)).toBe(true);
+  expect(
+    composerDraftContentChanged(enabled, {
+      ...draft,
+      tickets: { ...tickets, autoDispatch: false },
+    }),
+  ).toBe(true);
   expect(composerDraftContentChanged(draft, { ...draft, prompt: "after" })).toBe(true);
   expect(composerDraftContentChanged(draft, { ...draft, files: [] })).toBe(true);
   expect(composerDraftContentChanged(draft, { ...draft, threadContexts: [localThread] })).toBe(

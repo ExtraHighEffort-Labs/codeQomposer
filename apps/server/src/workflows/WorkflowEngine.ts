@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
@@ -31,6 +32,10 @@ import * as Stream from "effect/Stream";
 import { DurableDeferred, WorkflowEngine } from "effect/workflow";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
+  PROJECT_RELEASE_WORKFLOW,
+  ProjectReleaseStartInput,
+  projectReleaseInitialTitle,
+  projectReleaseTag,
   type PullRequestListCursors,
   type WorkflowRunProgress,
   type WorkflowRunsUpdate,
@@ -126,6 +131,7 @@ const HOOK_RUNS_PER_MINUTE = 60;
 const CANCEL_WAITS = Duration.seconds(30);
 const decodeTurnWatch = Schema.decodeUnknownEffect(Schema.toCodecJson(TurnWatch));
 const encodeTurnEnd = Schema.encodeEffect(Schema.toCodecJson(TurnEnd));
+const isProjectReleaseStart = Schema.is(ProjectReleaseStartInput);
 // Times of day are the server's own, as they are for scheduled tasks.
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
@@ -391,6 +397,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // The row is written first, with who waits for it: the run's own first step writes the same
       // row without that, and whichever write lands first is the one that stays.
       const runId = yield* engine.executionId(payload);
+      // Cancellation can beat the workflow body's first title and tags, including for child runs.
+      const release =
+        name === PROJECT_RELEASE_WORKFLOW && isProjectReleaseStart(payload.input)
+          ? payload.input
+          : undefined;
       yield* store.runStarted({
         runId,
         workflow: definition.name,
@@ -398,15 +409,35 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         engineTag: engineTag(definition),
         idempotencyKey: options.idempotencyKey,
         input: payload.input,
+        initial: release && {
+          title: projectReleaseInitialTitle(release),
+          tags: [projectReleaseTag(release.projectId)],
+        },
         parent: options.parent,
       });
       // The key is unique, so the row holding it is the run, even one another version started.
       const holder = yield* store.runByKey(name, options.idempotencyKey);
-      if (holder !== undefined && holder.run_id !== runId) return yield* other(holder);
+      if (!holder) {
+        return yield* new WorkflowInputError({
+          problem: "The workflow start could not be confirmed.",
+        });
+      }
+      if (holder.run_id !== runId || holder.ended_at !== null) return yield* other(holder);
+      // Concurrent starts can have the same engine ID and different options. A hook retry
+      // can carry new transport headers, but still uses the first delivery's payload.
+      if (
+        !definition.triggers.some((trigger) => trigger.kind === "webhook") &&
+        (holder.input_json === null ||
+          !Equal.equals(WorkflowStore.jsonValue(holder.input_json), payload.input))
+      ) {
+        return yield* new WorkflowInputError({
+          problem: "This workflow key was already used with different input. Start a new run.",
+        });
+      }
       if (earlier === undefined && options.subject !== undefined) {
         yield* subjectSet(store, runId, options.subject);
       }
-      yield* handOver(runId, withEngine(engine.execute(payload, { discard: true })));
+      yield* handOver(runId, dispatch(holder));
       if (options.parent !== undefined) {
         // The key named a run that someone else started: it would never tell this parent.
         const row = yield* store.run(runId);
@@ -1376,9 +1407,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     function* (runId, name, value, answeredBy) {
       const wait = yield* store.waitAt({ runId, wait: name });
       // Answered already, or never asked: kept, it would answer whatever asks there next.
-      if (wait === undefined || wait.request_json === null) return;
+      if (wait === undefined || wait.request_json === null) {
+        return { accepted: false, choice: yield* store.questionChoice(runId, name) };
+      }
       // Named by this asking of the question, so every answer to it is one signal.
-      yield* signalWait(
+      const delivery = yield* signalWait(
         { runId, wait: name },
         value,
         {
@@ -1388,6 +1421,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         },
         { questionToken: wait.token },
       );
+      return {
+        accepted: delivery === "delivered",
+        choice: yield* store.questionChoice(runId, name),
+      };
     },
   );
   const withdraw: Workflows["Service"]["withdraw"] = Effect.fn("Workflows.withdraw")(

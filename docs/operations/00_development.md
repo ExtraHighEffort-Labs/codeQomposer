@@ -81,7 +81,7 @@ Restart `vp run dev --share` with the same isolation flags and open its printed 
 
 ## Branches and releases
 
-`prod` is the default branch. Branch from it and open pull requests against it. Releases are built and tagged from `prod`; see [Windows builds and releases](./myharness-windows-preview.md).
+`prod` is the default branch. Branch from it and open pull requests against it. This repository tracks public source snapshots. See [Windows builds and releases](./codeqomposer-windows.md).
 
 ## Pull requests
 
@@ -104,10 +104,10 @@ The [root rules](../../AGENTS.md#pull-requests) cover permission and scope.
 codeQomposer publishes an unsigned Windows x64 installer. This builds it into `release/`:
 
 ```sh
-vp run dist:desktop:myharness-preview
+vp run dist:desktop:codeqomposer
 ```
 
-The version selects the app's identity, icons and data folder, so the packager refuses any version without `-myharness-`. The macOS and Linux targets come from T3 Code and are untested here. Run `vp run dist:desktop:artifact --help` for `--build-version`, `--platform`, `--arch` and `--keep-stage`.
+The artifact builder sets the codeQomposer brand at compile time. Use a clean release version such as `0.1.0`. Leave the source package versions at the upstream base. The macOS and Linux targets come from T3 Code and are untested here. Run `vp run dist:desktop:artifact --help` for `--build-version`, `--platform`, `--arch` and `--keep-stage`.
 
 ### Linux AppImage prerequisites
 

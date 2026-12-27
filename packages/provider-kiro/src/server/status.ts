@@ -38,6 +38,11 @@ const KIRO_PRESENTATION = {
   displayName: "Kiro",
   showInteractionModeToggle: false,
   supportedRuntimeModes: KIRO_SUPPORTED_RUNTIME_MODES,
+  design: {
+    available: true,
+    protection: "checked",
+    detail: "Kiro asks before it changes files, except where you always allowed it.",
+  },
 } as const;
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const KIRO_DEFAULT_MODEL_SLUG = "default";

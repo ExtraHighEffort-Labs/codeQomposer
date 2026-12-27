@@ -1,9 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Spawns a real process that holds the ownership lock.
 import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -16,6 +18,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
+
+// Windows has no POSIX ps. Report only the command line of this fixture's real child.
+const launched = new Map<number, string>();
 
 const withTempHome = <A, E>(
   run: (
@@ -30,7 +35,14 @@ const withTempHome = <A, E>(
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-home-owner-" });
     yield* fs.makeDirectory(`${home}/userdata`, { recursive: true });
-    return yield* run(`${home}/userdata`).pipe(
+    const test = run(`${home}/userdata`);
+    const local =
+      (yield* HostProcess.Platform) === "win32"
+        ? Effect.provideService(test, DesktopHomeOwner.ProcessCommandLine, (pid) =>
+            Promise.resolve(launched.get(pid) ?? ""),
+          )
+        : test;
+    return yield* local.pipe(
       Effect.provide(
         DesktopEnvironment.layer({
           dirname: "/repo/apps/desktop/src",
@@ -91,12 +103,20 @@ const spawnSshLaunchedOwner = (userdata: string) =>
           "--port",
           "3999",
         ],
-        { stdio: ["ignore", "pipe", "inherit"] },
+        { stdio: ["ignore", "pipe", "inherit"], windowsHide: true },
       );
       await new Promise((resolve) => child.stdout.once("data", resolve));
+      launched.set(child.pid!, child.spawnargs.join(" "));
       return child;
     }),
-    (child) => Effect.sync(() => child.kill("SIGKILL")),
+    (child) =>
+      Effect.promise(async () => {
+        launched.delete(child.pid!);
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        const exited = new Promise((resolve) => child.once("exit", resolve));
+        child.kill("SIGKILL");
+        await exited;
+      }),
   );
 
 describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
@@ -132,16 +152,19 @@ describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
                 .remove(path, options)
                 .pipe(
                   Effect.tap(() =>
-                    path === launchLock ? Deferred.succeed(lockRemoved, undefined) : Effect.void,
+                    NodePath.normalize(path) === NodePath.normalize(launchLock)
+                      ? Deferred.succeed(lockRemoved, undefined)
+                      : Effect.void,
                   ),
                 ),
           }),
         );
         assert.isTrue(reclaimed);
-        if (owner.signalCode === null) {
+        if (owner.exitCode === null && owner.signalCode === null) {
           yield* Effect.promise(() => new Promise((resolve) => owner.once("exit", resolve)));
         }
-        assert.strictEqual(owner.signalCode, "SIGTERM");
+        if ((yield* HostProcess.Platform) === "win32") assert.equal(owner.exitCode, 1);
+        else assert.strictEqual(owner.signalCode, "SIGTERM");
         assert.strictEqual(yield* fs.readFileString(launchLock), `${process.pid}\n`);
 
         const backend = new NodeSqlite.DatabaseSync(`${userdata}/server-owner.sqlite`);
@@ -181,16 +204,19 @@ describe("DesktopHomeOwner.awaitHomeAvailable", () => {
                 .readFileString(file, encoding)
                 .pipe(
                   Effect.tapError(() =>
-                    file === runtimePath ? fs.writeFileString(runtimePath, runtime) : Effect.void,
+                    NodePath.normalize(file) === NodePath.normalize(runtimePath)
+                      ? fs.writeFileString(runtimePath, runtime)
+                      : Effect.void,
                   ),
                 ),
           }),
         );
         assert.isTrue(available);
-        if (owner.signalCode === null) {
+        if (owner.exitCode === null && owner.signalCode === null) {
           yield* Effect.promise(() => new Promise((resolve) => owner.once("exit", resolve)));
         }
-        assert.strictEqual(owner.signalCode, "SIGTERM");
+        if ((yield* HostProcess.Platform) === "win32") assert.equal(owner.exitCode, 1);
+        else assert.strictEqual(owner.signalCode, "SIGTERM");
       }).pipe(Effect.scoped),
     ),
   );

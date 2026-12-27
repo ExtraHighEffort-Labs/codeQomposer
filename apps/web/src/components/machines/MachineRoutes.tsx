@@ -1,4 +1,5 @@
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { isCodeQomposerServer } from "@t3tools/client-runtime/environment";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   ArrowRightIcon,
@@ -441,7 +442,7 @@ export function MachineRoutes(props: MachineRoutesProps) {
   const extraStageCount = Math.max(0, routes.length - visibleStageRoutes.length);
   const serverVersion = machine.environment.serverConfig?.environment.serverVersion;
   const rightEyebrow = serverVersion
-    ? `${machine.platform} · ${versionName(serverVersion)}`
+    ? `${machine.platform} · ${versionName(serverVersion, isCodeQomposerServer(machine.environment.serverConfig?.environment))}`
     : machine.platform;
 
   const focusTroubleshoot = () => {

@@ -3,6 +3,7 @@ import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
+  requestConnectionNotice,
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
@@ -10,6 +11,7 @@ import { Check, Copy, CornerDownRight, File, ShieldCheck, Terminal } from "lucid
 import { memo, use, useRef, useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import type { PendingApproval } from "../../session-logic";
+import { useEnvironmentConnection } from "../../state/presentation";
 import {
   ANCHORED_COPY_TOAST_TIMEOUT_MS,
   showAnchoredCopyErrorToast,
@@ -166,6 +168,11 @@ export function ApprovalRequest({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const restoreFocus = useRef(false);
+  // The timeline checks its own connection. A child can belong to a different host.
+  const checkConnection = !!child || !canOperateThread;
+  const { connection } = useEnvironmentConnection(checkConnection ? environmentId : null);
+  const notice = checkConnection ? requestConnectionNotice(connection, m) : null;
+  const canDecide = notice === null && canOperateThread;
   const { pushHooks } = approval;
   const presentation = pushHooks
     ? { label: PUSH_HOOKS_APPROVAL_LABEL, title: PUSH_HOOKS_APPROVAL_QUESTION }
@@ -244,6 +251,11 @@ export function ApprovalRequest({
             </PopoverPopup>
           </Popover>
         )}
+        {notice && canRespond && !child?.sent && (
+          <p className="cq-rq-copy" role="status">
+            {notice}
+          </p>
+        )}
         {!canRespond ? (
           <p className="cq-rq-copy" role="status">
             {child
@@ -255,7 +267,7 @@ export function ApprovalRequest({
             approval={approval}
             respond={onRespondToApproval}
             pending={pending}
-            canOperate={canOperateThread}
+            canOperate={canDecide}
             draft={draft}
             onDraft={setDraft}
             onBack={() => {
@@ -270,7 +282,7 @@ export function ApprovalRequest({
                 <button
                   type="button"
                   className="cq-rq-secondary cq-rq-redirect"
-                  disabled={pending || !canOperateThread}
+                  disabled={pending || !canDecide}
                   ref={(button) => {
                     if (button && restoreFocus.current) {
                       restoreFocus.current = false;
@@ -288,7 +300,7 @@ export function ApprovalRequest({
                 requestId={approval.requestId}
                 detail={approval.detail}
                 reason={approval.reason}
-                disabled={!canOperateThread}
+                disabled={!canDecide}
                 isResponding={pending}
                 canRespond={canRespond}
                 options={approval.options}

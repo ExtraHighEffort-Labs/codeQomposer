@@ -23,7 +23,7 @@ export function BetaSupport({ environmentId }: { environmentId: EnvironmentId })
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const snapshot = supportSnapshot(
     APP_VERSION,
-    import.meta.env.VITE_MYHARNESS_BUILD_COMMIT,
+    import.meta.env.VITE_CODEQOMPOSER_BUILD_COMMIT,
     providers ?? undefined,
   );
   const off = snapshot.agents.filter((agent) => agent.status === "disabled").length;

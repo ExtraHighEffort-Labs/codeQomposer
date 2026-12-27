@@ -95,6 +95,13 @@ export type T3McpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
+  | "design-read"
+  | "design-write"
+  | "design-save"
+  | "knowledge-read"
+  | "knowledge-write"
+  | "spec"
+  | "ticket"
   | "create-artifact"
   | "update-artifact"
   | "read-artifact"
@@ -521,6 +528,38 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
+  design_open: tool(["Open", "Opening", "Opened", "the design"], "design-read"),
+  design_inspect: tool(["Inspect", "Inspecting", "Inspected", "the workspace"], "design-read"),
+  design_read: tool(["Read", "Reading", "Read", "the design"], "design-read"),
+  design_write_artifact: tool(["Write", "Writing", "Wrote", "the design"], "design-write"),
+  design_update: tool(["Update", "Updating", "Updated", "the design"], "design-write"),
+  design_read_pins: tool(["Read", "Reading", "Read", "design pins"], "design-read"),
+  design_snapshot: tool(["Save", "Saving", "Saved", "a design version"], "design-save"),
+  knowledge_search: tool(["Search", "Searching", "Searched", "project notes"], "knowledge-read"),
+  knowledge_list: tool(["List", "Listing", "Listed", "project notes"], "knowledge-read"),
+  knowledge_read: tool(["Read", "Reading", "Read", "a project note"], "knowledge-read"),
+  knowledge_capture: tool(
+    ["Submit", "Submitting", "Submitted", "a new project note"],
+    "knowledge-write",
+  ),
+  knowledge_propose_edit: tool(
+    ["Submit", "Submitting", "Submitted", "a project note edit"],
+    "knowledge-write",
+  ),
+  spec_write: tool(["Write", "Writing", "Wrote", "the spec"], "spec"),
+  spec_update: tool(["Update", "Updating", "Updated", "the spec"], "spec"),
+  ticket_create: tool(["Create", "Creating", "Created", "a ticket"], "ticket"),
+  ticket_dispatch: tool(["Dispatch", "Dispatching", "Dispatched", "tickets"], "ticket"),
+  ticket_reply: tool(["Reply", "Replying", "Replied", "to a ticket"], "ticket"),
+  ticket_sync_spec: tool(["Sync", "Syncing", "Synced", "the spec"], "spec"),
+  ticket_verify: tool(["Verify", "Verifying", "Verified", "a ticket"], "ticket"),
+  ticket_update: tool(["Update", "Updating", "Updated", "a ticket"], "ticket"),
+  ticket_progress: tool(["Report", "Reporting", "Reported", "ticket progress"], "ticket"),
+  ticket_message_lead: tool(["Message", "Messaging", "Messaged", "the Lead"], "ticket"),
+  ticket_submit_for_review: tool(
+    ["Submit", "Submitting", "Submitted", "a ticket for review"],
+    "ticket",
+  ),
   create_artifact: tool(["Create", "Creating", "Created", "an artifact"], "create-artifact"),
   update_artifact: tool(["Update", "Updating", "Updated", "an artifact"], "update-artifact"),
   read_artifact: tool(["Read", "Reading", "Read", "an artifact"], "read-artifact"),

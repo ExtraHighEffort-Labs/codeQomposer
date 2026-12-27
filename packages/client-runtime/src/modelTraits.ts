@@ -68,6 +68,57 @@ export function selectableProviderOptionChoices(
   );
 }
 
+export interface ProviderOptionGroup {
+  /** The provider's heading, or null for the options it left ungrouped. */
+  readonly group: string | null;
+  readonly options: ReadonlyArray<ProviderOptionDescriptor>;
+}
+
+/** Options by the heading their provider gave them: ungrouped first, then groups as they appear. */
+export function groupProviderOptions(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+): ReadonlyArray<ProviderOptionGroup> {
+  const groups = new Map<string | null, Array<ProviderOptionDescriptor>>([[null, []]]);
+  for (const descriptor of descriptors) {
+    const group = descriptor.group ?? null;
+    const options = groups.get(group);
+    if (options) options.push(descriptor);
+    else groups.set(group, [descriptor]);
+  }
+  return [...groups]
+    .filter(([, options]) => options.length > 0)
+    .map(([group, options]) => ({ group, options }));
+}
+
+/** Label and choice characters that share one line in half of the web picker's width. */
+const INLINE_CHOICES_MAX_LENGTH = 32;
+const INLINE_CHOICE_PADDING = 3;
+
+/** Whether a select's choices can all show beside its label instead of behind a menu. */
+export function fitsInlineChoices(
+  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
+): boolean {
+  const choices = selectableProviderOptionChoices(descriptor);
+  if (descriptor.role === "mode" || choices.length < 2 || choices.length > 3) return false;
+  const length = choices.reduce(
+    (total, choice) => total + choice.label.length + INLINE_CHOICE_PADDING,
+    descriptor.label.length,
+  );
+  return length <= INLINE_CHOICES_MAX_LENGTH;
+}
+
+/**
+ * The sheet height from which a phone keeps the options in view under the model list. Below it
+ * they scroll at the end of the list, so a long set never crowds the models out.
+ */
+export function pinnedOptionsMinHeight(groups: ReadonlyArray<ProviderOptionGroup>): number {
+  const rows = groups.reduce(
+    (height, { group, options }) => height + options.length * 50 + (group === null ? 0 : 32),
+    0,
+  );
+  return Math.max(400, 200 + rows);
+}
+
 export function getPromptControlledTraits(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
   prompt: string,

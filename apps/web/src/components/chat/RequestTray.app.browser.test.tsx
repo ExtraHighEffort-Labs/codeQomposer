@@ -213,7 +213,7 @@ it("opens the capped worker dock and restores focus before opening requests or n
   await expect
     .element(log.getByRole("button", { name: /Checks/ }))
     .toHaveAttribute("aria-pressed", "true");
-  await log.getByRole("button", { name: "Activity" }).click();
+  await log.getByRole("button", { name: /^Activity · \d+/ }).click();
   await details.click();
   await expect.element(tray.getByText("Connect keyboard navigation")).toBeVisible();
   await expect.element(tray).toBeInViewport();

@@ -12,14 +12,8 @@ import { readUsage, type UsageRead } from "../../state/usageReport";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { openWorkTarget } from "../project/openWorkTarget";
 import { ProjectSymbol } from "../sidebar/ProjectSymbol";
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/dialog";
+import { ScrollArea } from "../ui/scroll-area";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { closeUsageDialog, usageDialogAtom, type UsageDialogRequest } from "./usageDialogState";
 import { ThreadUsageSummary, UsageReport } from "./UsageReport";
@@ -88,37 +82,35 @@ function UsageDialog({ request }: { request: UsageDialogRequest }) {
     );
   }
   return (
-    <DialogPopup className="max-w-7xl">
-      <DialogHeader>
-        <div className="mh-page-head mh-usage-dialog-head">
-          <div className="mh-page-title">
-            <DialogTitle>
-              <span className="mh-page-eyebrow">{gt`Usage and timing`}</span>
-            </DialogTitle>
-            <DialogDescription>
-              <span className="mh-page-heading">{wide ? project.title : request.title}</span>
-            </DialogDescription>
-          </div>
-          {scope.kind === "thread" && project !== null ? (
-            <ToggleGroup
-              aria-label={gt`Usage and timing`}
-              value={[wide ? "project" : "thread"]}
-              onValueChange={([next]) => {
-                if (next === undefined) return;
-                if (next === "project" && projectRead === null)
-                  setProjectRead(
-                    readUsage(environmentId, { kind: "project", projectId: project.id }),
-                  );
-                setWidened(next === "project");
-              }}
-            >
-              <ToggleGroupItem value="thread">{gt`Conversation`}</ToggleGroupItem>
-              <ToggleGroupItem value="project">{gt`Project`}</ToggleGroupItem>
-            </ToggleGroup>
-          ) : null}
+    <DialogPopup className="max-w-[50rem]" data-usage-dialog="">
+      <header className="mh-page-head mh-usage-dialog-head">
+        <div className="mh-page-title">
+          <DialogTitle>
+            <span className="mh-page-eyebrow">{gt`Usage and timing`}</span>
+          </DialogTitle>
+          <DialogDescription>
+            <span className="mh-page-heading">{wide ? project.title : request.title}</span>
+          </DialogDescription>
         </div>
-      </DialogHeader>
-      <DialogPanel>
+        {scope.kind === "thread" && project !== null ? (
+          <ToggleGroup
+            aria-label={gt`Usage and timing`}
+            value={[wide ? "project" : "thread"]}
+            onValueChange={([next]) => {
+              if (next === undefined) return;
+              if (next === "project" && projectRead === null)
+                setProjectRead(
+                  readUsage(environmentId, { kind: "project", projectId: project.id }),
+                );
+              setWidened(next === "project");
+            }}
+          >
+            <ToggleGroupItem value="thread">{gt`Conversation`}</ToggleGroupItem>
+            <ToggleGroupItem value="project">{gt`Project`}</ToggleGroupItem>
+          </ToggleGroup>
+        ) : null}
+      </header>
+      <ScrollArea scrollFade>
         <UsageReport
           key={scopeKey(environmentId, shown)}
           environmentId={environmentId}
@@ -135,7 +127,7 @@ function UsageDialog({ request }: { request: UsageDialogRequest }) {
             );
           }}
         />
-      </DialogPanel>
+      </ScrollArea>
     </DialogPopup>
   );
 }

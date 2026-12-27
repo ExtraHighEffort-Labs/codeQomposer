@@ -4,6 +4,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
 import { useGT, useMessages, plural, part, n } from "gt-react";
 import {
+  BugIcon,
   ImagesIcon,
   InboxIcon,
   MoonIcon,
@@ -12,6 +13,7 @@ import {
   SearchIcon,
   Settings2Icon,
   SunIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 
@@ -31,6 +33,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { isUsageLocation, isAppModalPage, useCloseAppModal } from "./mainAppLocation";
 import { usePendingDecisionCount } from "./SidebarAttentionBlock";
 import { useSidebarDestinations } from "./useSidebarDestinations";
+import { useWorkflowNavigation } from "./useWorkflowNavigation";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 import { useWorkspaceExplorerOpen } from "./WorkspaceExplorer";
 import {
@@ -44,11 +47,12 @@ import "./SidebarRailNav.css";
 function RailItem(props: {
   label: string;
   tooltip?: string;
-  count?: number;
+  count?: number | string;
   warning?: boolean;
   sidebarOpen?: boolean;
   conversationTrigger?: boolean;
   current?: boolean;
+  popup?: boolean;
   onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   children: ReactNode;
 }) {
@@ -65,6 +69,7 @@ function RailItem(props: {
             aria-pressed={props.sidebarOpen}
             data-conversations-trigger={props.conversationTrigger ? "" : undefined}
             aria-current={props.current ? "page" : undefined}
+            aria-haspopup={props.popup ? "dialog" : undefined}
             aria-label={props.label}
             aria-description={props.count ? props.tooltip : undefined}
             onClick={props.onClick}
@@ -122,6 +127,8 @@ export function SidebarRailNav(props: {
   const [hiddenEntries] = useHiddenNavigationEntries();
   const showsPullRequests = !hiddenEntries.includes("pullRequests");
   const showsIssues = !hiddenEntries.includes("issues");
+  const showsWorkflows = !hiddenEntries.includes("workflows");
+  const workflows = useWorkflowNavigation(showsWorkflows);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const waiting = usePendingDecisionCount(props.threads);
@@ -199,6 +206,17 @@ export function SidebarRailNav(props: {
           <copy.pull.icon aria-hidden />
         </RailItem>
       )}
+      {showsWorkflows && (
+        <RailItem
+          label={workflows.label}
+          tooltip={workflows.tooltip}
+          count={workflows.badge}
+          current={workflows.current}
+          onClick={workflows.open}
+        >
+          <WorkflowIcon aria-hidden />
+        </RailItem>
+      )}
       <span data-rail-divider="" aria-hidden />
       <RailItem
         label={gt`Projects`}
@@ -219,6 +237,9 @@ export function SidebarRailNav(props: {
           }}
         >
           {dark ? <SunIcon aria-hidden /> : <MoonIcon aria-hidden />}
+        </RailItem>
+        <RailItem label={gt`Report an issue`} popup onClick={destinations.reportIssue}>
+          <BugIcon aria-hidden />
         </RailItem>
         <RailItem
           label={m(copy.settings.title)}

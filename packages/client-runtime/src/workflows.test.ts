@@ -1,5 +1,6 @@
 import {
   applyWorkflowRunsUpdate,
+  EnvironmentId,
   IssueTrackerKind,
   ProjectId,
   type WorkflowQuestion,
@@ -15,7 +16,9 @@ import {
   defaultWorkflowListTab,
   groupWorkflowRuns,
   readWorkflowQuestion,
+  workflowAttention,
   workflowAgentSummary,
+  workflowAnswerReceipt,
   workflowChip,
   workflowFlowFocus,
   workflowPausedBeat,
@@ -236,6 +239,51 @@ describe("applyWorkflowRunsUpdate", () => {
   });
 });
 
+it("counts each waiting or failed run once per machine and follows live gate changes", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const failed = {
+    done: 0,
+    failed: 1,
+    step: step("publish", "step", at(0), at(1), { status: "failed" }),
+  };
+  const snapshot = {
+    workflows: [],
+    runs: [
+      run("shared", { status: "paused", progress: failed }),
+      run("failure", { progress: failed }),
+      run("done", { status: "completed", endedAt: at(2), progress: failed }),
+      run("timer", { status: "waiting" }),
+    ],
+    questions: [],
+    unlisted: { runs: 2, questions: 3 },
+  };
+  const gate = {
+    workflows: [],
+    runs: [run("shared", { status: "paused" })],
+    questions: [question("shared"), { ...question("shared"), name: "review" }],
+  };
+  const first = { environmentId: local, snapshot };
+  expect(workflowAttention([first, { environmentId: remote, snapshot: gate }])).toEqual({
+    count: 5,
+    environmentId: remote,
+    queue: true,
+  });
+  const closed = applyWorkflowRunsUpdate(gate, {
+    _tag: "changed",
+    runs: [run("shared")],
+    removed: [],
+    questions: [],
+    closed: gate.questions.map(({ runId, name }) => ({ runId, name })),
+  });
+  expect(workflowAttention([first, { environmentId: remote, snapshot: closed }])).toEqual({
+    count: 4,
+    environmentId: local,
+    queue: false,
+  });
+  expect(workflowAttention([{ environmentId: remote, snapshot: closed }]).count).toBe(0);
+});
+
 describe("workflowChip", () => {
   it("keeps combining marks and joined emoji whole", () => {
     expect(workflowChip("e\u0301clair build").letters).toBe("E\u0301B");
@@ -299,7 +347,7 @@ describe("buildWorkflowTimeline", () => {
   it("keeps the beats of a run and folds the bookkeeping between them", () => {
     const parent = run("r", { startedAt: at(0), endedAt: at(10) });
     const child = run("c", { parentRunId: "r", parentStep: "check", title: "Check web" });
-    const timeline = buildWorkflowTimeline({
+    const input = {
       run: parent,
       children: [child],
       nowMs: Date.parse(at(10)),
@@ -316,7 +364,20 @@ describe("buildWorkflowTimeline", () => {
         step("build", "step", at(8), at(9)),
         step("publish", "step", at(9), at(9), { status: "failed", detail: "503" }),
       ],
-    });
+    };
+    const timeline = buildWorkflowTimeline(input);
+    const expanded = buildWorkflowTimeline({ ...input, expandQuickSteps: true });
+    expect(expanded.rows.map((row) => (row.kind === "quick" ? "group" : row.name))).toEqual([
+      "load",
+      "switch",
+      "triage",
+      "review-a",
+      "review-b",
+      "record",
+      "check",
+      "build",
+      "publish",
+    ]);
     expect(
       timeline.rows.map((row) =>
         row.kind === "quick"
@@ -391,6 +452,24 @@ describe("workflowRunChildren", () => {
 });
 
 describe("readWorkflowQuestion", () => {
+  it("credits only the accepted vote and keeps the server's choice across competing views", () => {
+    const winner = { accepted: true, choice: "Stop" };
+    expect(workflowAnswerReceipt(winner, "Stop")).toEqual({ ...winner, notice: null });
+    for (const [result, submitted] of [
+      [winner, "Approve build"],
+      [{ accepted: false, choice: "Stop" }, "Stop"],
+      [{ accepted: false, choice: "Stop" }, "Approve build"],
+    ] as const) {
+      const receipt = workflowAnswerReceipt(result, submitted);
+      expect(receipt).toMatchObject({ accepted: false, choice: "Stop" });
+      expect(receipt.notice?.title).toContain("Stop");
+    }
+    expect(workflowAnswerReceipt(undefined, "Approve build")).toMatchObject({
+      accepted: false,
+      choice: null,
+    });
+  });
+
   it("reads the title, the choices and the body, and drops parts of another shape", () => {
     expect(
       readWorkflowQuestion(

@@ -133,7 +133,7 @@ li:last-child > [data-postcard]:last-child {
 [data-postcard][data-art-preview] {
   display: flex;
   align-items: center;
-  height: 84px;
+  height: 76px;
   max-width: 100%;
   width: 320px;
   margin-inline: auto;

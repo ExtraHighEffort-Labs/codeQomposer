@@ -6,9 +6,14 @@ import * as NodePath from "node:path";
 import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
-import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import {
+  distributionDefine,
+  distributionMarker,
+  loadRepoEnv,
+} from "../../scripts/lib/public-config.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
+import openDesign from "../../third_party/open-design/inventory.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 
@@ -28,6 +33,18 @@ const serverAssets = Object.fromEntries(
     .map((file) => [
       file.replaceAll("\\", "/"),
       NodeFS.readFileSync(NodePath.join(sourceDir, file), "utf8"),
+    ]),
+);
+
+const openDesignFiles = Object.fromEntries(
+  openDesign.files
+    .filter((file) => file.embed)
+    .map((file) => [
+      file.path,
+      NodeFS.readFileSync(
+        new URL(`../../third_party/open-design/${file.path}`, import.meta.url),
+        "utf8",
+      ),
     ]),
 );
 
@@ -103,6 +120,7 @@ export default mergeConfig(
     },
     pack: {
       plugins: [
+        distributionMarker,
         {
           // Every server module reads its version from this manifest import.
           name: "t3code:build-version",
@@ -184,7 +202,9 @@ export default mergeConfig(
         js: "#!/usr/bin/env node\n",
       },
       define: {
+        ...distributionDefine,
         __T3CODE_SERVER_ASSETS__: JSON.stringify(serverAssets),
+        __T3CODE_OPEN_DESIGN__: JSON.stringify(openDesignFiles),
         __T3CODE_PI_MCP_EXTENSION__: JSON.stringify(
           NodeFS.readFileSync(
             new URL("../../packages/provider-pi/src/server/mcpExtension.ts", import.meta.url),

@@ -172,6 +172,8 @@ export function shouldRenderPreviewMiniPlayer(
 ): boolean {
   if (source === null) return false;
   if (source.kind === "browser") {
+    // The floating browser would sit on top of the prototype.
+    if (renderedRightPanelSurface?.kind === "design") return false;
     return !(
       renderedRightPanelSurface?.kind === "preview" &&
       renderedRightPanelSurface.resourceId === source.tabId

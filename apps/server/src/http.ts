@@ -33,6 +33,7 @@ import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -63,6 +64,7 @@ import { OtlpTracer, OtlpSerialization } from "effect/observability";
 import * as ServerConfig from "./config.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
+import { buildDesignDocument, designDocumentHeaders } from "./design/designDocument.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
   ATTACHMENT_UPLOAD_ROUTE_PREFIX,
@@ -882,6 +884,15 @@ export const layerAssetRoute = HttpRouter.add(
         headers,
         request.method === "HEAD" ? "HEAD" : "GET",
         asset.mimeType,
+      );
+    }
+    if (asset.kind === "design-document") {
+      const scriptNonce = yield* (yield* SecureRandom.SecureRandom).uuidV4();
+      return bytesOrHeadResponse(
+        new TextEncoder().encode(buildDesignDocument({ ...asset, scriptNonce })),
+        designDocumentHeaders(scriptNonce),
+        request.method === "HEAD" ? "HEAD" : "GET",
+        "text/html; charset=utf-8",
       );
     }
     if (asset.kind === "source-control-media") {

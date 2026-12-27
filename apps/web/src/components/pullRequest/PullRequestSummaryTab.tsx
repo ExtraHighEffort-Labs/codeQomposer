@@ -18,7 +18,6 @@ import {
   ArrowDownUpIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  HammerIcon,
   ListFilterIcon,
   MessageSquarePlusIcon,
   TagIcon,
@@ -50,6 +49,7 @@ import { formatFullTimestamp } from "~/timestampFormat";
 
 import { Button } from "../ui/button";
 import { PullRequestEditButton } from "./PullRequestEditButton";
+import { ReviewFixButton } from "./ReviewFixButton";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import {
   Menu,
@@ -81,12 +81,10 @@ import {
   pagePullRequestConversationItems,
   pullRequestConversationItemComments,
   pullRequestConversationItems,
-  pullRequestFindingKey,
   pullRequestReviewOutcome,
   visibleBody,
   type PullRequestChatSubject,
   type PullRequestConversationItem,
-  type PullRequestFinding,
 } from "./pullRequestDetail.logic";
 import {
   canEditPullRequestChangeRequest,
@@ -360,6 +358,9 @@ function CollapsedComment({
             ) : null}
             {/* Collapsed, the status label already says "Resolved". It goes before the
                 trigger so opening doesn't shift the trigger out from under the cursor. */}
+            {open ? (
+              <ReviewFixButton comment={comment} thread={thread?.path ? thread : undefined} />
+            ) : null}
             {open ? resolveButton : null}
             <CollapsibleTrigger
               ref={statusTriggerRef}
@@ -538,9 +539,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   byline,
   checkout,
   activityError,
-  pendingFinding,
-  fixFindingLabel: requestedFixFindingLabel,
-  onFixFinding,
   onAddToChat,
   onRefresh,
 }: {
@@ -561,16 +559,12 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   byline?: ReactNode;
   checkout?: ReactNode;
   activityError: string | null;
-  pendingFinding?: string | null;
-  fixFindingLabel?: string;
-  onFixFinding?: (finding: PullRequestFinding) => void;
   /** Absent where there is no composer beside the panel to add a remark to. */
   onAddToChat?: (subject: PullRequestChatSubject) => void;
   onRefresh: () => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
-  const fixFindingLabel = requestedFixFindingLabel ?? gt`Fix in a thread`;
   const terminology = sourceControlClients.get(detail.provider).changeRequest;
   const viewKey = `${environmentId}:${detail.url}`;
   const rememberView = (patch: Partial<SummaryView>) => {
@@ -848,16 +842,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   ) => {
     const body = visibleBody(comment.body);
     const outcome = pullRequestReviewOutcome(comment.reviewState);
-    const finding: PullRequestFinding | null =
-      reply ||
-      (comment.kind !== "review" && comment.kind !== "review-comment") ||
-      outcome === "approved"
-        ? null
-        : thread === undefined || thread.path === null
-          ? body === null
-            ? null
-            : { kind: "comment", comment }
-          : { kind: "thread", thread };
     // A reply goes with its conversation, from the card that heads it.
     const chat = reply ? null : chatSubject(comment, thread);
     return (
@@ -874,25 +858,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               <span>{reviewStateLabel(comment.reviewState, resolve)}</span>
             ) : null}
           </div>
-          {onFixFinding && finding ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              className="shrink-0"
-              disabled={pendingFinding !== null && pendingFinding !== undefined}
-              onClick={() => onFixFinding(finding)}
-            >
-              <span className="inline-flex items-baseline gap-1">
-                <HammerIcon className="size-3 self-center" />
-                <span>
-                  {pendingFinding === pullRequestFindingKey(finding)
-                    ? gt`Preparing...`
-                    : fixFindingLabel}
-                </span>
-              </span>
-            </Button>
+          {outcome !== "approved" ? (
+            <ReviewFixButton comment={comment} thread={thread?.path ? thread : undefined} />
           ) : null}
-          {resolveButtonFor(thread)}
+          {reply ? null : resolveButtonFor(thread)}
           {onAddToChat && chat !== null ? (
             <AddToChatButton onClick={() => onAddToChat(chat)} />
           ) : null}
@@ -916,7 +885,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     const replies =
       item.kind === "thread" && item.replies.length > 0 ? (
         <div className="ml-4 space-y-2 border-l-2 border-border/60 pl-3">
-          {item.replies.map((reply) => renderCommentCard(reply, undefined, { reply: true }))}
+          {item.replies.map((reply) => renderCommentCard(reply, thread, { reply: true }))}
         </div>
       ) : null;
     const moreReplies =

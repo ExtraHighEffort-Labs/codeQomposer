@@ -102,6 +102,7 @@ const CLAUDE_PRESENTATION = {
   displayName: "Claude",
   showInteractionModeToggle: true,
   reportsContextWindow: true,
+  design: { available: true, protection: "enforced" },
 } as const;
 function toTitleCaseWords(value: string): string {
   const parts: Array<string> = [];

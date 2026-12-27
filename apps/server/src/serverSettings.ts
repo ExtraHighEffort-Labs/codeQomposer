@@ -57,6 +57,7 @@ import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   applyServerSettingsPatch,
+  knowledgeForLinkedRoots,
   setProjectMcpServer,
   deriveLegacyProjectOverrides,
   fallbackTextGenerationModelSelection,
@@ -181,6 +182,32 @@ const normalizeServerSettings = (
 export interface SettingsClient {
   readonly secretReferences: boolean;
   readonly httpUsageLimitSources?: boolean;
+  readonly knowledgeSettings?: boolean;
+  readonly knowledgeRead?: boolean;
+}
+
+function knowledgeForClient(settings: ServerSettings, client: SettingsClient): ServerSettings {
+  const { knowledgeLinkedRootIds: _ids, knowledgeRoots, ...rest } = settings;
+  if (client.knowledgeSettings) return knowledgeRoots ? { ...rest, knowledgeRoots } : rest;
+  const linked = new Set(knowledgeRoots?.map(({ id }) => id));
+  const mapped = new Set<string>();
+  const entries = { ...rest.projectSettingsOverrides };
+  for (const id of Object.keys(entries) as ProjectId[]) {
+    const entry = entries[id]!;
+    if (!entry.knowledge) continue;
+    const { knowledge, ...other } = entry;
+    const scoped = client.knowledgeRead ? knowledgeForLinkedRoots(knowledge, linked) : undefined;
+    if (scoped) {
+      entries[id] = { ...other, knowledge: scoped };
+      for (const mapping of scoped.mappings) mapped.add(mapping.rootId);
+    } else if (Object.keys(other).length > 0) entries[id] = other;
+    else delete entries[id];
+  }
+  return {
+    ...rest,
+    projectSettingsOverrides: entries,
+    ...(mapped.size > 0 ? { knowledgeLinkedRootIds: [...mapped] } : {}),
+  };
 }
 
 export function redactServerSettingsForClient(
@@ -199,7 +226,7 @@ export function redactServerSettingsForClient(
         isSecretReference(value) ? SECRET_REDACTED : value,
       );
   return redactMcpServerSecrets({
-    ...shaped,
+    ...knowledgeForClient(shaped, client),
     observability: mapObservabilityUrls(shaped.observability, redactConfiguredUrl),
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),
     // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
@@ -357,6 +384,42 @@ function ensureSecretProviderWritesAllowed(
           cause: new Error(problem),
         }),
       );
+    }
+  }
+  return Effect.void;
+}
+
+function ensureKnowledgeCurrent(
+  current: ServerSettings,
+  patch: ServerSettingsPatch,
+  settingsPath: string,
+): Effect.Effect<void, ServerSettingsError> {
+  const stale = () =>
+    Effect.fail(
+      new ServerSettingsError({
+        settingsPath,
+        operation: "normalize",
+        cause: new Error("Knowledge settings changed. Review the current folders before saving."),
+      }),
+    );
+  if (
+    patch.knowledgeRootsBase &&
+    !Equal.equals(patch.knowledgeRootsBase, current.knowledgeRoots ?? [])
+  ) {
+    return stale();
+  }
+  for (const id of Object.keys(patch.projectSettingsOverrides ?? {}) as ProjectId[]) {
+    const before = patch.projectSettingsBase?.[id]?.knowledge;
+    const edited = patch.projectSettingsOverrides?.[id]?.knowledge;
+    if (Equal.equals(before, edited)) continue;
+    const stored = current.projectSettingsOverrides[id]?.knowledge;
+    if (Equal.equals(edited, stored)) continue;
+    // An old whole-entry echo must not re-enable access after a disconnect.
+    if (
+      !Equal.equals(before, stored) ||
+      (edited && !patch.knowledgeRootsBase && !patch.knowledgeRoots)
+    ) {
+      return stale();
     }
   }
   return Effect.void;
@@ -541,7 +604,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     getSettings,
     updateSettings: (patch, guard) =>
       updateTestSettings(
-        (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+        (currentSettings) =>
+          ensureKnowledgeCurrent(currentSettings, patch, "test settings").pipe(
+            Effect.as(applyServerSettingsPatch(currentSettings, patch)),
+          ),
         guard,
       ),
     updateSettingsFrom: (plan) =>
@@ -596,8 +662,9 @@ const PersistedResponseStreamingMode = Schema.Union([
     }),
   ),
 );
+const { knowledgeLinkedRootIds: _wireOnly, ...persistedFields } = ServerSettings.fields;
 const PersistedServerSettings = Schema.Struct({
-  ...ServerSettings.fields,
+  ...persistedFields,
   responseStreamingMode: PersistedResponseStreamingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("paragraph" as const)),
   ),
@@ -1736,6 +1803,7 @@ const make = Effect.gen(function* () {
           if (!guard(snapshot)) return snapshot;
         }
         const patch = plan(current);
+        yield* ensureKnowledgeCurrent(current, patch, settingsPath);
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
         const updated = withoutRedirectedSecrets(

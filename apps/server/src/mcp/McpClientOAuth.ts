@@ -251,6 +251,7 @@ export class McpClientOAuth extends Context.Service<
     readonly complete: (
       server: ResolvedMcpServer,
       callbackUrl: string,
+      onStored?: Effect.Effect<void>,
     ) => Effect.Effect<void, McpClientOAuthError>;
     /**
      * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
@@ -573,6 +574,7 @@ const make = Effect.gen(function* () {
   const complete = Effect.fn("McpClientOAuth.complete")(function* (
     server: ResolvedMcpServer,
     callbackUrl: string,
+    onStored: Effect.Effect<void> = Effect.void,
   ) {
     const key = yield* keyOf(server);
     const attempt = pending.get(key);
@@ -660,6 +662,9 @@ const make = Effect.gen(function* () {
         yield* writeStored(server, grant).pipe(
           Effect.mapError(() => fail(server, `Couldn't save the sign-in to ${server.name}.`)),
         );
+        // Invalidate authorizations for the previous account before releasing the refresh lock,
+        // even when the caller cancelled while the new credential was being written.
+        yield* onStored;
         unsaved.delete(key);
         // A newer sign-in may have started while this one saved; leave its attempt alone.
         if (pending.get(key) === attempt) pending.delete(key);

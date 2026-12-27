@@ -348,7 +348,7 @@ describe("hosted thread links", () => {
   it("gives apps on this machine a desktop link that opens the same thread", () => {
     const thread = ref("env.1", "thread:delegated/mcp%3A1.");
     const link = localAppThreadLink(thread);
-    expect(link).toBe("myharness://threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
+    expect(link).toBe("codeqomposer://threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
     expect(promptLinkAppPath(link)).toBe("/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
   });
 

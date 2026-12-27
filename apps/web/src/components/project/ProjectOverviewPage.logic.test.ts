@@ -11,7 +11,12 @@ import { expect, it } from "vite-plus/test";
 import { makeThreadFixture } from "../../test-fixtures";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
 import type { ThreadPreviewState } from "../../previewStateStore";
-import { activeProjectSite, projectCheckouts, projectHostName } from "./ProjectOverviewPage.logic";
+import {
+  activeProjectSite,
+  projectCheckouts,
+  projectHostName,
+  projectToolTarget,
+} from "./ProjectOverviewPage.logic";
 
 function member(name: string, root = "/work/store"): SidebarProjectGroupMember {
   const project = { environmentId: EnvironmentId.make(name), workspaceRoot: root };
@@ -48,6 +53,14 @@ it("keeps matching ids and paths on different hosts separate even with a replace
   expect(first?.threads).toEqual([threads[1]]);
   expect(second?.threads).toEqual([threads[2]]);
   expect(tree?.threads).toEqual([threads[0]]);
+  const groups = [{ projectKey: "store", memberProjects: [local, remote] }];
+  const target = projectToolTarget(groups, previous);
+  expect(target).toEqual({ projectKey: "store", checkout: second!.key });
+  expect(
+    projectCheckouts([remote, local], projects, threads, target?.checkout).selected?.member,
+  ).toBe(remote);
+  expect(projectToolTarget(groups, member("desktop", "/work/other"))).toBeUndefined();
+  expect(projectCheckouts([local], [local], threads, target?.checkout).selected).toBeUndefined();
   const chosen = projectCheckouts([remote, local], projects, threads.toReversed(), tree!.key);
   expect(chosen.selected?.threads).toEqual([threads[0]]);
   expect(projectCheckouts([local], [local], threads, tree!.key).selected).toBeUndefined();

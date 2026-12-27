@@ -1,4 +1,7 @@
 import type {
+  IssueReportError,
+  IssueReportInput,
+  IssueReportResult,
   SourceControlAppAccess,
   SourceControlProviderKind,
   SourceControlSignInError,
@@ -51,6 +54,13 @@ export interface SourceControlSignIn {
   ) => Effect.Effect<SourceControlAppAccess["status"]>;
 }
 
+export interface SourceControlIssueReports {
+  /** The login a report would be posted as; null without one that can post there. */
+  readonly account: Effect.Effect<string | null, IssueReportError>;
+  /** Opens one issue per `reportId`, however often it is asked. */
+  readonly submit: (input: IssueReportInput) => Effect.Effect<IssueReportResult, IssueReportError>;
+}
+
 export interface SourceControlDriverInstance {
   readonly sourceControl: SourceControlProvider.SourceControlProvider["Service"];
   readonly discovery: SourceControlProviderDiscoverySpec;
@@ -75,6 +85,8 @@ export interface SourceControlDriverInstance {
   readonly isRepositoryStarred?: (host: string, repository: string) => Effect.Effect<boolean>;
   /** Stars `repository` as the server's account on `host`; false when the forge refused. */
   readonly starRepository?: (host: string, repository: string) => Effect.Effect<boolean>;
+  /** Posts reports about codeQomposer to its own repository, wherever the project lives. */
+  readonly issueReports?: SourceControlIssueReports;
   /**
    * Variables an agent working in the checkout at `cwd` gets, so the host's CLI acts as the
    * account Settings chose for the repository there. Empty when nothing was chosen.

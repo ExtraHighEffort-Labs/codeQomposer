@@ -18,11 +18,13 @@ import { ThreadTurnRepositoryDiff } from "./checkpointDiff.ts";
 import {
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
+  OrchestrationV2AppThreadJson,
   OrchestrationV2CheckpointScopeJson,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
+  OrchestrationV2RunJson,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2SubscribeThreadInput,
   OrchestrationV2ThreadHistoryPage,
@@ -255,6 +257,86 @@ describe("orchestration V2 contracts", () => {
           { kind: "snapshot", snapshotSequence: 1, projection: { ...projection, ...rows } },
         ]),
       ).toThrow();
+    }
+  });
+
+  it("reads stored threads, runs and messages from before Design Mode, and drops unknown modes", () => {
+    const at = DateTime.formatIso(now);
+    const thread = {
+      createdBy: "user",
+      creationSource: "web",
+      id: "thread-1",
+      projectId: "project-1",
+      title: "Thread",
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "gpt-5-codex" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "thread-1" },
+      forkedFrom: null,
+      createdAt: at,
+      updatedAt: at,
+      archivedAt: null,
+      deletedAt: null,
+    };
+    const run = {
+      id: "run-1",
+      threadId: "thread-1",
+      ordinal: 1,
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "gpt-5-codex" },
+      providerThreadId: null,
+      userMessageId: "message-1",
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "completed",
+      requestedAt: at,
+      startedAt: at,
+      completedAt: at,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+    const message = {
+      id: "item-1",
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      threadId: "thread-1",
+      runId: "run-1",
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: null,
+      completedAt: null,
+      updatedAt: at,
+      messageId: "message-1",
+      inputIntent: "turn_start",
+      text: "Hello",
+      attachments: [],
+    };
+    const implementing = {
+      mode: "code",
+      referenceSnapshotId: "2b0f6c62-3c5e-4f7e-9a0e-6f1d2c3b4a59",
+    };
+    for (const [schema, record, design] of [
+      [OrchestrationV2AppThreadJson, thread, { mode: "design" }],
+      [OrchestrationV2RunJson, run, implementing],
+      [OrchestrationV2TurnItemJson, message, implementing],
+    ] as const) {
+      const decode = Schema.decodeUnknownSync(schema as Schema.Codec<object, object>);
+      const encode = Schema.encodeSync(schema as Schema.Codec<object, object>);
+      const old = decode(record);
+      expect(old).not.toHaveProperty("design");
+      expect(decode({ ...record, design: { mode: "sketch" } })).toEqual(old);
+      expect(encode(decode({ ...record, design }))).toMatchObject({ design });
     }
   });
 

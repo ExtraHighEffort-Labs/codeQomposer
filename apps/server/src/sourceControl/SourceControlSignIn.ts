@@ -1,4 +1,8 @@
 import {
+  IssueReportError,
+  type IssueReportAccount,
+  type IssueReportInput,
+  type IssueReportResult,
   type SourceControlAppAccess,
   type SourceControlAppAccessInput,
   SourceControlSignInError,
@@ -6,6 +10,7 @@ import {
   type SourceControlSignInPrompt,
   type SourceControlSignInResult,
   type SourceControlStarredInput,
+  SourceControlProviderKind,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -13,7 +18,7 @@ import * as Layer from "effect/Layer";
 
 import * as SourceControlBuiltInDrivers from "./builtInDrivers.ts";
 
-/** Signs the server in to a forge through the forge's own app, and reads what its account did. */
+/** Signs the server in to a forge through the forge's own app, and acts as its account. */
 export class SourceControlSignIn extends Context.Service<
   SourceControlSignIn,
   {
@@ -29,6 +34,10 @@ export class SourceControlSignIn extends Context.Service<
     readonly access: (input: SourceControlAppAccessInput) => Effect.Effect<SourceControlAppAccess>;
     readonly starred: (input: SourceControlStarredInput) => Effect.Effect<boolean>;
     readonly star: (input: SourceControlStarredInput) => Effect.Effect<boolean>;
+    readonly reportAccount: Effect.Effect<IssueReportAccount, IssueReportError>;
+    readonly reportIssue: (
+      input: IssueReportInput,
+    ) => Effect.Effect<IssueReportResult, IssueReportError>;
   }
 >()("t3/sourceControl/SourceControlSignIn") {}
 
@@ -50,6 +59,11 @@ const make = Effect.gen(function* () {
         )
       : Effect.succeed(signIn);
   });
+
+  // Reports about codeQomposer live on GitHub, whatever forge a project uses.
+  const issueReports = drivers
+    .get(SourceControlProviderKind.make("github"))
+    .pipe(Effect.map((driver) => driver?.issueReports));
 
   return SourceControlSignIn.of({
     start: Effect.fn("SourceControlSignIn.start")(function* (input) {
@@ -75,6 +89,21 @@ const make = Effect.gen(function* () {
     star: Effect.fn("SourceControlSignIn.star")(function* (input) {
       const star = (yield* drivers.get(input.provider))?.starRepository;
       return star === undefined ? false : yield* star(input.host, input.repository);
+    }),
+    reportAccount: Effect.gen(function* () {
+      const reports = yield* issueReports;
+      return { account: reports === undefined ? null : yield* reports.account };
+    }).pipe(Effect.withSpan("SourceControlSignIn.reportAccount")),
+    reportIssue: Effect.fn("SourceControlSignIn.reportIssue")(function* (input) {
+      const reports = yield* issueReports;
+      return yield* reports === undefined
+        ? Effect.fail(
+            new IssueReportError({
+              reason: "signed-out",
+              detail: "This server cannot post to GitHub.",
+            }),
+          )
+        : reports.submit(input);
     }),
   });
 });

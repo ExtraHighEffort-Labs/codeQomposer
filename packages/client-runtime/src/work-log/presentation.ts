@@ -7,6 +7,7 @@ import {
   type ToolActivitySource,
   type ToolActivitySurface,
   type ToolActivityIcon,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type ThreadId,
   type RunId,
@@ -41,6 +42,7 @@ import {
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
 import { msg, plural, part, mSource } from "gt-i18n";
+import * as DateTime from "effect/DateTime";
 import { commandProgramName } from "./commandLabel.ts";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
@@ -59,6 +61,21 @@ export function workLogMessageResolver(translate: M): M {
     }
     return value;
   }) as M;
+}
+
+export type TimelineRunTiming = Pick<OrchestrationV2Run, "id" | "startedAt" | "completedAt">;
+
+// Visible entries can end before their run settles. Ignore unrelated run changes during streaming.
+export function timelineRunDurations(runs: ReadonlyArray<TimelineRunTiming>) {
+  const elapsedByRun = new Map<RunId, number>();
+  for (const run of runs) {
+    if (run.startedAt && run.completedAt) {
+      const elapsed =
+        DateTime.toEpochMillis(run.completedAt) - DateTime.toEpochMillis(run.startedAt);
+      elapsedByRun.set(run.id, Math.max(0, elapsed));
+    }
+  }
+  return elapsedByRun;
 }
 
 export function computeElapsedMs(startIso: string, endIso: string): number | null {

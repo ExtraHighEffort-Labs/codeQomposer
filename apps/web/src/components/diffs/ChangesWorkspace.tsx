@@ -50,7 +50,7 @@ import { ChangesDialogs } from "./ChangesDialogs";
 import { ChangesWalkthrough } from "./ChangesWalkthrough";
 import { Tool } from "./ChangesShared";
 import type { ChangesReview } from "./useChangesReview";
-import type { ReviewEntry, reviewChecks } from "./changesReview.logic";
+import { canMark, type ReviewEntry, type reviewChecks } from "./changesReview.logic";
 
 interface Props {
   loading: boolean;
@@ -76,7 +76,7 @@ function Progress({ c, scope, title, refresh, refreshing }: Props) {
       <div className="cr-row">
         <span>
           {c.options.incomplete
-            ? gt`Partial diff preview`
+            ? gt`${{ read }} of ${{ total: all.length }} listed reviewed`
             : gt`${{ read }} of ${{ total: all.length }} reviewed`}
         </span>
         <DropdownMenu>
@@ -359,7 +359,7 @@ export function ChangesFileActions({
       <button
         type="button"
         className={"cr-done" + (file.reviewed ? " is-done" : "")}
-        disabled={file.pending || file.unavailable}
+        disabled={!file.reviewed && !canMark(file)}
         onClick={() => c.mark(file)}
         aria-label={file.reviewed ? gt`Unmark ${{ path }}` : gt`Mark ${{ path }} reviewed`}
         aria-pressed={file.reviewed}

@@ -11,9 +11,22 @@ import {
   type OrchestrationV2Subagent,
   type ProviderInstanceId,
   type ScopedThreadRef,
+  type TicketRecord,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type { AgentActions, AgentFamily, AgentRun } from "./AgentRuns";
+
+export function runsOutsideTickets(
+  runs: readonly AgentRun[],
+  lead: ScopedThreadRef,
+  tickets: readonly Pick<TicketRecord, "childThreadId">[],
+) {
+  const children = new Set(tickets.map((ticket) => ticket.childThreadId));
+  return runs.filter(
+    ({ needs, ref }) =>
+      needs !== null || ref?.environmentId !== lead.environmentId || !children.has(ref.threadId),
+  );
+}
 
 export function sideQuestionAction(
   family: Pick<AgentActions, "selected" | "onSideQuestion"> | null,

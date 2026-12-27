@@ -1,5 +1,6 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
+import { DesignTurnBadge } from "../design/DesignTurnBadge";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -508,6 +509,7 @@ function AutomationMessageRow({
   return (
     <div className="group flex flex-col items-end gap-1" data-user-message-attribution="automation">
       <UserMessageDeliveryMarker row={row} />
+      <UserMessageDesignBadge row={row} />
       <div
         className={cn(
           "mh-bubble bg-message text-message-foreground",
@@ -1211,6 +1213,7 @@ function UserTimelineRow({
         </div>
       ) : null}
       <UserMessageDeliveryMarker row={row} />
+      <UserMessageDesignBadge row={row} />
       {aboveText ? (
         <div
           className={cn(
@@ -1460,6 +1463,11 @@ function UserTimelineRow({
 
 const ACTIONS_REVEAL_CLASS_NAME =
   "items-center text-xs tabular-nums opacity-0 transition-opacity duration-(--motion-base) pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
+
+function UserMessageDesignBadge({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+  const item = row.projectedItem?.item;
+  return item?.type === "user_message" ? <DesignTurnBadge design={item.design} /> : null;
+}
 
 function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const gt = useGT();

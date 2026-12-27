@@ -1,4 +1,9 @@
-import type { PullRequestDetailView, PullRequestRef, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  PullRequestDetailView,
+  PullRequestRef,
+  PullRequestReviewThread,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { canStartThreadPullRequestWatch } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import {
@@ -6,8 +11,8 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useMessages, T, useGT } from "gt-react";
+import { XIcon } from "lucide-react";
 import { useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useServerConfigs, useThreadShell } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -16,10 +21,14 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { RelativeTime } from "../RelativeTime";
 import { useWorkspaceToolDrafts } from "../chat/WorkspaceToolDrafts";
 import { Button } from "../ui/button";
+import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { PortalContainerContext } from "../ui/portal-container";
 import { Textarea } from "../ui/textarea";
 import { PullRequestCheckStatusIcon, pullRequestCheckStatusLabel } from "./pullRequestPresentation";
-import { buildPullRequestTimeline } from "./pullRequestDetail.logic";
+import { buildPullRequestTimeline, trimCommentBody } from "./pullRequestDetail.logic";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
+import { pullRequestReviewKey } from "./pullRequestReviewStore";
+import { ReviewFixButton } from "./ReviewFixButton";
 import "./workspaceReview.css";
 
 export function WorkspaceReview({
@@ -60,117 +69,36 @@ export function WorkspaceReview({
   const watching = linked?.watch !== undefined;
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const [updating, setUpdating] = useState(false);
-  const reply = useAtomCommand(pullRequestEnvironment.replyToThread, { reportFailure: true });
-  const [draft, setDraft] = useState<{
-    id: string;
-    host: HTMLElement | null;
-    trigger: HTMLElement;
-  } | null>(null);
-  const { replies, writeReply } = useWorkspaceToolDrafts();
-  const replyKey = (id: string) =>
-    JSON.stringify([
-      environmentId,
-      reference.projectId,
-      reference.expectedAccountId,
-      detail.url,
-      id,
-    ]);
-  const entry = draft && replies.get(replyKey(draft.id));
-  const body = entry?.body ?? "";
-  const pending = entry?.pending ?? false;
-  const sending = useRef(false);
+  const [panel, setPanel] = useState<HTMLElement | null>(null);
+  const drafts = useWorkspaceToolDrafts();
+  const reviewKey = pullRequestReviewKey(reference, environmentId);
+  const replyKey = (id: string) => JSON.stringify([reviewKey, threadId, detail.url, id]);
   const [showAll, setShowAll] = useState(false);
   const openReviews = detail.reviewThreads.filter(
-    (item) => !item.isResolved || item.id === draft?.id || replies.has(replyKey(item.id)),
+    (item) => !item.isResolved || drafts.replies.has(replyKey(item.id)),
   );
   const reviews = showAll
     ? openReviews
-    : openReviews.filter(
-        (item, index) => index < 5 || item.id === draft?.id || replies.has(replyKey(item.id)),
-      );
-  const selected = openReviews.find((item) => item.id === draft?.id);
+    : openReviews.filter((item, index) => index < 5 || drafts.replies.has(replyKey(item.id)));
   const canReply =
     canWrite &&
     activityReady &&
+    detail.projectId === reference.projectId &&
+    detail.number === reference.number &&
+    detail.repository.toLowerCase() === reference.repository.toLowerCase() &&
+    (!reference.host || !target || target.host.toLowerCase() === reference.host.toLowerCase()) &&
     detail.capabilities.review.reply &&
     detail.viewerPermissions.comment;
   const timeline = activityReady
     ? buildPullRequestTimeline(detail, resolve).slice(0, 4).reverse()
     : [];
-  const dismiss = () => {
-    if (draft) writeReply(replyKey(draft.id), null);
-    setDraft(null);
-    if (draft?.trigger.checkVisibility({ visibilityProperty: true })) draft.trigger.focus();
-  };
-  const post = async () => {
-    if (!active || !canReply || !selected || pending || sending.current || !body.trim()) return;
-    sending.current = true;
-    writeReply(replyKey(selected.id), { body, pending: true });
-    const result = await reply({
-      environmentId,
-      input: { ...reference, threadId: selected.id, body: body.trim() },
-    }).finally(() => {
-      sending.current = false;
-      writeReply(replyKey(selected.id), { body, pending: false });
-    });
-    if (result._tag === "Success") {
-      dismiss();
-      onRefresh();
-    }
-  };
-  const host = active && draft?.host?.isConnected ? draft.host : null;
-  const editor =
-    draft && active ? (
-      <div data-cq-review-draft="">
-        <strong>
-          {gt`Reply to ${{ repository: reference.repository }} #${{ number: reference.number }}`}
-        </strong>
-        <div>
-          {selected
-            ? [selected.comments[0]?.author?.login, selected.path, selected.line]
-                .filter(Boolean)
-                .join(" · ")
-            : gt`Review thread unavailable`}
-        </div>
-        <Textarea
-          size="sm"
-          rows={3}
-          ref={focusReply}
-          aria-label={gt`Review reply`}
-          value={body}
-          readOnly={pending}
-          onChange={(event) => {
-            const text = event.target.value;
-            writeReply(replyKey(draft.id), text ? { body: text, pending: false } : null);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && !event.nativeEvent.isComposing && !pending) {
-              event.preventDefault();
-              event.stopPropagation();
-              dismiss();
-            }
-          }}
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="mr-auto">
-            <T>Unsent</T>
-          </span>
-          <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={dismiss}>
-            <T>Cancel</T>
-          </Button>
-          <Button
-            size="sm"
-            type="button"
-            disabled={!selected || !canReply || pending || !body.trim()}
-            onClick={() => void post()}
-          >
-            <T>Post reply</T>
-          </Button>
-        </div>
-      </div>
-    ) : null;
   return (
-    <section data-cq-workspace-review="" aria-label={gt`Review overview`}>
+    <section
+      ref={setPanel}
+      className="relative"
+      data-cq-workspace-review=""
+      aria-label={gt`Review overview`}
+    >
       <div data-cq-review-links="">
         <Button
           variant="outline"
@@ -252,8 +180,8 @@ export function WorkspaceReview({
             </p>
           ) : null}
           {reviews.map((item) => (
-            <article key={item.id} data-selected={draft?.id === item.id}>
-              <div data-cq-review-row="">
+            <article key={item.id}>
+              <div data-cq-review-row="" className="flex-wrap">
                 <code>
                   {item.path}
                   {item.line !== null ? " : " + item.line : null}
@@ -268,41 +196,36 @@ export function WorkspaceReview({
                     <T>Resolved</T>
                   </span>
                 ) : null}
-                {canReply && active && (draft === null || draft.id === item.id) ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={replies.get(replyKey(item.id))?.pending}
-                    onClick={(event) => {
-                      if (draft) {
-                        (host ?? event.currentTarget.closest("article"))
-                          ?.querySelector("textarea")
-                          ?.focus();
-                        return;
-                      }
-                      const trigger = event.currentTarget;
-                      setDraft({
-                        id: item.id,
-                        trigger,
-                        host:
-                          trigger
-                            .closest("[data-mh-workspace]")
-                            ?.querySelector<HTMLElement>("[data-workspace-reply-host]") ?? null,
-                      });
-                    }}
-                  >
-                    {draft
-                      ? gt`Draft open`
-                      : replies.has(replyKey(item.id))
-                        ? gt`Resume reply`
-                        : gt`Reply`}
-                  </Button>
+                {active && activityReady ? (
+                  <div className="ml-auto">
+                    <ReviewFixButton comment={item.comments[0]} thread={item} />
+                  </div>
+                ) : null}
+                {canReply && active && panel ? (
+                  <PortalContainerContext value={panel}>
+                    <ReviewReply
+                      key={replyKey(item.id)}
+                      draftKey={replyKey(item.id)}
+                      drafts={drafts}
+                      environmentId={environmentId}
+                      reference={reference}
+                      item={item}
+                      onRefresh={onRefresh}
+                    />
+                  </PortalContainerContext>
                 ) : null}
               </div>
-              {item.comments.map((comment) => (
+              {item.comments.map((comment, index) => (
                 <div key={comment.id} data-cq-review-comment="">
-                  <strong>{comment.author?.login}</strong>{" "}
-                  <RelativeTime timestamp={comment.createdAt} />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <strong>{comment.author?.login}</strong>
+                    <RelativeTime timestamp={comment.createdAt} />
+                    {active && activityReady && index > 0 ? (
+                      <div className="ml-auto">
+                        <ReviewFixButton comment={comment} thread={item} />
+                      </div>
+                    ) : null}
+                  </div>
                   <PullRequestMarkdown
                     text={comment.body}
                     cwd={detail.workspaceRoot}
@@ -316,23 +239,13 @@ export function WorkspaceReview({
                   <T>See more in timeline</T>
                 </Button>
               ) : null}
-              {draft?.id === item.id ? (
-                host ? (
-                  <span>
-                    <T>Draft in chat · not posted</T>
-                  </span>
-                ) : (
-                  editor
-                )
-              ) : null}
             </article>
           ))}
           {!showAll && openReviews.length > 5 ? (
             <Button variant="ghost" size="sm" onClick={() => setShowAll(true)}>
               <T>Show all review threads</T>
             </Button>
-          ) : null}{" "}
-          {host ? createPortal(editor, host) : !selected ? editor : null}
+          ) : null}
           {detail.reviewThreadsTruncated ? (
             <p>
               <T>Some review threads are missing from this summary.</T>
@@ -343,6 +256,134 @@ export function WorkspaceReview({
     </section>
   );
 }
-function focusReply(node: HTMLTextAreaElement | null) {
-  node?.focus();
+
+function ReviewReply({
+  draftKey,
+  drafts,
+  environmentId,
+  reference,
+  item,
+  onRefresh,
+}: {
+  draftKey: string;
+  drafts: ReturnType<typeof useWorkspaceToolDrafts>;
+  environmentId: ScopedThreadRef["environmentId"];
+  reference: PullRequestRef;
+  item: PullRequestReviewThread;
+  onRefresh: () => void;
+}) {
+  const gt = useGT();
+  const reply = useAtomCommand(pullRequestEnvironment.replyToThread, { reportFailure: true });
+  const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const sending = useRef(false);
+  const entry = drafts.replies.get(draftKey);
+  const body = entry?.body ?? "";
+  const pending = entry?.pending ?? false;
+
+  const post = async () => {
+    if (!open || pending || sending.current || !body.trim()) return;
+    sending.current = true;
+    setFailed(false);
+    drafts.writeReply(draftKey, { body, pending: true });
+    const result = await reply({
+      environmentId,
+      input: { ...reference, threadId: item.id, body: trimCommentBody(body) },
+    }).catch(() => null);
+    sending.current = false;
+    if (result?._tag === "Success") {
+      drafts.writeReply(draftKey, null);
+      setOpen(false);
+      if (trigger.current?.isConnected) onRefresh();
+    } else {
+      drafts.writeReply(draftKey, { body, pending: false });
+      setFailed(true);
+    }
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        ref={trigger}
+        data-cq-review-reply=""
+        render={<Button size="xs" variant="outline" />}
+      >
+        {pending ? gt`Posting…` : open ? gt`Draft open` : entry ? gt`Resume reply` : gt`Reply`}
+      </PopoverTrigger>
+      <PopoverPopup
+        align="end"
+        width="md"
+        padding="none"
+        initialFocus={textarea}
+        finalFocus={() => trigger.current ?? false}
+        collisionAvoidance={{ align: "shift", fallbackAxisSide: "none" }}
+      >
+        <div data-cq-review-draft="">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <PopoverTitle>
+                {gt`Reply to ${{ repository: reference.repository }} #${{ number: reference.number }}`}
+              </PopoverTitle>
+              <div className="mt-1 truncate text-muted-foreground" dir="ltr">
+                {[item.comments[0]?.author?.login, item.path, item.line]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </div>
+            </div>
+            <PopoverClose
+              aria-label={gt`Close reply`}
+              render={<Button size="icon-xs" variant="ghost" />}
+            >
+              <XIcon aria-hidden />
+            </PopoverClose>
+          </div>
+          <Textarea
+            size="sm"
+            rows={3}
+            ref={textarea}
+            aria-label={gt`Review reply`}
+            value={body}
+            readOnly={pending}
+            onChange={(event) => {
+              const text = event.target.value;
+              setFailed(false);
+              drafts.writeReply(draftKey, text ? { body: text, pending: false } : null);
+            }}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-auto" role="status">
+              {pending
+                ? gt`Posting…`
+                : failed
+                  ? gt`Draft kept. Check the thread before retrying.`
+                  : gt`Unsent`}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={pending}
+              onClick={() => {
+                drafts.writeReply(draftKey, null);
+                setFailed(false);
+                setOpen(false);
+              }}
+            >
+              <T>Cancel</T>
+            </Button>
+            <Button
+              size="sm"
+              type="button"
+              disabled={pending || !body.trim()}
+              onClick={() => void post()}
+            >
+              <T>Post reply</T>
+            </Button>
+          </div>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
 }

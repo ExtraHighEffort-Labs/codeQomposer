@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { desktopProviderAuthReturnUrl, providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
 
 describe("provider auth return destinations", () => {
-  it.each(["t3code", "myharness-preview"])(
+  it.each(["t3code", "codeqomposer"])(
     "returns to %s Welcome and the selected settings instance",
     (scheme) => {
       expect(providerAuthReturnUrl(`${scheme}://app/welcome?code=secret#agents:machine-id`)).toBe(
@@ -38,12 +38,14 @@ describe("provider auth return destinations", () => {
     expect(desktopProviderAuthReturnUrl(href, "t3code:")).toBeUndefined();
   });
   it.each([
-    "myharness-preview://app.example/welcome",
-    "myharness-preview://app:1234/settings",
-    "myharness-preview://user:pass@app/welcome",
-    "myharness-preview://app/settings/../elsewhere",
-    "myharness-preview://app/settings-other",
-    "myharness-preview://app/#/welcome",
+    "codeqomposer://app.example/welcome",
+    "codeqomposer://app:1234/settings",
+    "codeqomposer://user:pass@app/welcome",
+    "codeqomposer://app/settings/../elsewhere",
+    "codeqomposer://app/settings-other",
+    "codeqomposer://app/#/welcome",
+    "codeqomposer://threads/env-1/welcome",
+    "myharness-preview://app/welcome",
     "another-preview://app/settings",
     "t3code://attacker/welcome",
     "t3code://app/welcome/../evil",

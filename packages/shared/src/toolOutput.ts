@@ -398,6 +398,24 @@ export function toolOutputIndicatesFailure(text: string): boolean {
   );
 }
 
+/** Preserve an explicit refusal when the wire projection omits the tool result. */
+export function toolOutputIndicatesDenial(output: unknown): boolean {
+  const inspect = (value: unknown, depth: number): boolean => {
+    if (depth > 4) return false;
+    if (typeof value === "string") {
+      return /\b(?:read[- ]only|approval[_ ]?policy|(?:blocked|rejected) by policy|sandbox (?:denied|restriction)|permission denied|operation not permitted|denied by (?:the )?(?:sandbox|policy)|(?:off|disabled|unavailable|not (?:allowed|available)|blocked) (?:in|during) (?:a )?design (?:mode|turn))\b/i.test(
+        value.slice(0, 4096),
+      );
+    }
+    if (Array.isArray(value)) return value.slice(0, 8).some((part) => inspect(part, depth + 1));
+    if (!value || typeof value !== "object") return false;
+    return ["message", "content", "text", "error", "reason", "stderr", "output"].some(
+      (key) => Object.hasOwn(value, key) && inspect(Reflect.get(value, key), depth + 1),
+    );
+  };
+  return inspect(output, 0);
+}
+
 /** Whether a command failed. A reported exit code outranks text in its output. */
 export function commandIndicatesFailure(command: {
   readonly exitCode?: number | undefined;

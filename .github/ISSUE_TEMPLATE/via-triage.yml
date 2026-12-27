@@ -38,7 +38,7 @@ body:
     attributes:
       label: Version
       description: codeQomposer version the bug happened on, or unknown.
-      placeholder: 0.0.34-myharness-c
+      placeholder: 0.1.0
     validations:
       required: true
 

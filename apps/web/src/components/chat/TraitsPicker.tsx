@@ -2,6 +2,7 @@ import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
   getTraitSelectChange,
+  groupProviderOptions,
   replaceDescriptorCurrentValue,
   selectableProviderOptionChoices,
   isReasoningSelect,
@@ -28,6 +29,7 @@ import { GaugeIcon } from "lucide-react";
 import {
   Menu,
   MenuGroup,
+  MenuGroupLabel,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
@@ -402,8 +404,6 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl({
   const resolve = useMessages();
   const {
     descriptors,
-    selectDescriptors,
-    booleanDescriptors,
     primarySelectDescriptor,
     ultrathinkInBodyText,
     hasAnyControls,
@@ -438,74 +438,83 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl({
 
   return (
     <>
-      {selectDescriptors.map((descriptor, index) => (
-        <div key={descriptor.id}>
-          {index > 0 ? <MenuDivider /> : null}
-          <MenuGroup>
-            <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">
-              {descriptor.label}
-            </div>
-            {ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id ? (
-              <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
-                {resolve(ULTRATHINK_IN_BODY_NOTE)}
-              </div>
-            ) : null}
-            <MenuRadioGroup
-              value={traits.selectValue(descriptor)}
-              onValueChange={(value) => traits.changeSelect(descriptor, value)}
-            >
-              {selectableProviderOptionChoices(descriptor).map((option) => (
-                <MenuRadioItem
-                  key={option.id}
-                  value={option.id}
-                  hideIndicator
-                  closeOnClick={closeOnClick}
-                  disabled={ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id}
+      {groupProviderOptions(descriptors).map(({ group, options }, groupIndex) => (
+        <MenuGroup key={group ?? ""}>
+          {groupIndex > 0 ? <MenuDivider /> : null}
+          {group === null ? null : <MenuGroupLabel>{group}</MenuGroupLabel>}
+          {options.map((descriptor, index) => (
+            <div key={descriptor.id}>
+              {index > 0 ? <MenuDivider /> : null}
+              <MenuGroup>
+                <div
+                  className={cn(
+                    "px-2 pt-1.5 pb-1 font-medium text-xs",
+                    group === null ? "text-muted-foreground" : "text-foreground",
+                  )}
                 >
-                  <span className="flex w-full min-w-0 flex-col">
-                    <span className="flex min-w-0 items-center gap-1">
-                      <span className="min-w-0 truncate">{option.label}</span>
-                      {option.isDefault ? <DefaultBadge /> : null}
-                    </span>
-                    {option.description ? (
-                      <span className="max-w-56 text-pretty text-muted-foreground/80 text-xs">
-                        {option.description}
-                      </span>
+                  {descriptor.label}
+                </div>
+                {descriptor.type === "select" ? (
+                  <>
+                    {ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id ? (
+                      <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
+                        {resolve(ULTRATHINK_IN_BODY_NOTE)}
+                      </div>
                     ) : null}
-                  </span>
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuGroup>
-        </div>
-      ))}
-      {booleanDescriptors.map((descriptor, index) => (
-        <div key={descriptor.id}>
-          {index > 0 || selectDescriptors.length > 0 ? <MenuDivider /> : null}
-          <MenuGroup>
-            <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">
-              {descriptor.label}
+                    <MenuRadioGroup
+                      value={traits.selectValue(descriptor)}
+                      onValueChange={(value) => traits.changeSelect(descriptor, value)}
+                    >
+                      {selectableProviderOptionChoices(descriptor).map((option) => (
+                        <MenuRadioItem
+                          key={option.id}
+                          value={option.id}
+                          hideIndicator
+                          closeOnClick={closeOnClick}
+                          disabled={
+                            ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id
+                          }
+                        >
+                          <span className="flex w-full min-w-0 flex-col">
+                            <span className="flex min-w-0 items-center gap-1">
+                              <span className="min-w-0 truncate">{option.label}</span>
+                              {option.isDefault ? <DefaultBadge /> : null}
+                            </span>
+                            {option.description ? (
+                              <span className="max-w-56 text-pretty text-muted-foreground/80 text-xs">
+                                {option.description}
+                              </span>
+                            ) : null}
+                          </span>
+                        </MenuRadioItem>
+                      ))}
+                    </MenuRadioGroup>
+                  </>
+                ) : (
+                  <MenuRadioGroup
+                    value={descriptor.currentValue === true ? "on" : "off"}
+                    onValueChange={(value) => traits.changeBoolean(descriptor.id, value === "on")}
+                  >
+                    {(["on", "off"] as const).map((value) => (
+                      <MenuRadioItem
+                        key={value}
+                        value={value}
+                        hideIndicator
+                        closeOnClick={closeOnClick}
+                      >
+                        {value === "on" ? (
+                          <T context="toggle state">On</T>
+                        ) : (
+                          <T context="toggle state">Off</T>
+                        )}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                )}
+              </MenuGroup>
             </div>
-            <MenuRadioGroup
-              value={descriptor.currentValue === true ? "on" : "off"}
-              onValueChange={(value) => traits.changeBoolean(descriptor.id, value === "on")}
-            >
-              {(["on", "off"] as const).map((value) => (
-                <MenuRadioItem key={value} value={value} hideIndicator closeOnClick={closeOnClick}>
-                  <span className="flex w-full min-w-0 items-center justify-between gap-3">
-                    <span>
-                      {value === "on" ? (
-                        <T context="toggle state">On</T>
-                      ) : (
-                        <T context="toggle state">Off</T>
-                      )}
-                    </span>
-                  </span>
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuGroup>
-        </div>
+          ))}
+        </MenuGroup>
       ))}
     </>
   );
@@ -560,7 +569,7 @@ export const TraitsPicker = memo(function TraitsPicker({
                 className={cn(
                   isCodexStyle
                     ? "min-w-0 max-w-40 shrink justify-start overflow-hidden whitespace-nowrap sm:max-w-48"
-                    : "shrink-0 whitespace-nowrap",
+                    : "min-w-0 max-w-72 shrink overflow-hidden whitespace-nowrap",
                   props.triggerClassName,
                 )}
               />
@@ -581,7 +590,9 @@ export const TraitsPicker = memo(function TraitsPicker({
         ) : (
           <>
             <ComposerControlIcon icon={GaugeIcon} size={size} />
-            <span data-composer-control-label>{triggerLabel}</span>
+            <span data-composer-control-label className="min-w-0 truncate">
+              {triggerLabel}
+            </span>
           </>
         )}
       </SharedTooltipTrigger>

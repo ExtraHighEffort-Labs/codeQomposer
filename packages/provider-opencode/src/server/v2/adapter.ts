@@ -69,6 +69,7 @@ import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
+import { isFreeGatewayModel } from "../usage.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { makeOutputTimer, type OutputTimer } from "@t3tools/provider-core/server/outputTiming";
@@ -109,7 +110,13 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
+import {
+  OPENCODE_BACKGROUND_BLOCKS_DESIGN,
+  OPENCODE_PROVIDER,
+  openCodeDesigning,
+  openCodeMcpAliasOverlaps,
+  openCodePermissionRequestKind,
+} from "../adapter.ts";
 import {
   openCodeCodeModeHtmlRenders,
   openCodeCodeModeSentMessages,
@@ -333,6 +340,7 @@ interface ThreadState {
   userMcp: Array<{
     readonly name: string;
     readonly directory: string;
+    designRoute?: string;
     start?: {
       readonly fiber: Fiber.Fiber<void>;
       /** Ends with the start, or before it when that takes too long. */
@@ -349,7 +357,7 @@ type TurnTerminal =
 type Rule = Permission.Rule;
 type RulesPolicy = Pick<
   ProviderAdapter.ProviderAdapterRuntimePolicy,
-  "runtimeMode" | "interactionMode" | "workspace"
+  "runtimeMode" | "interactionMode" | "workspace" | "sandboxPolicy" | "allowExternalConnectors"
 >;
 type NativeForm = EventOf<"form.created">["data"]["form"];
 
@@ -386,15 +394,18 @@ export const t3McpServerName = Effect.fn("t3McpServerName")(function* (threadId:
 
 /**
  * The user's servers are registered per directory like T3's own, so each
- * thread registers its own copies under `t3u-<thread digest>-<name>` (at most
- * 61 characters, under OpenCode's 64) and its rules allow only those.
+ * thread registers its own copies under `t3u-<thread digest>-<name>` and its rules allow only those.
  */
-const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId: string) {
+const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (
+  threadId: string,
+  design: boolean,
+) {
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
     .digest(Digest.sha256, new TextEncoder().encode(threadId))
     .pipe(Effect.orDie);
-  return `t3u-${Hex.encode(digest).slice(0, 8)}`;
+  // The extra character separates filtered routes even if a direct server can't be removed.
+  return `t3u-${design ? "d" : ""}${Hex.encode(digest).slice(0, 8)}`;
 });
 
 /**
@@ -435,7 +446,59 @@ interface UserToolRules {
   readonly disabledSkills: ReadonlyArray<string>;
 }
 
+const readableFolders = (policy: RulesPolicy) =>
+  // A glob character in the path would allow sibling folders, so such a root keeps asking.
+  (policy.workspace?.extraRoots ?? [])
+    .filter((root) => !/[*?]/.test(root))
+    .map((root): Rule => ({
+      action: "external_directory",
+      resource: `${root.replace(/\/$/, "")}/*`,
+      effect: "allow",
+    }));
+
+/**
+ * A Design turn. OpenCode refuses a denied action before it looks at saved approvals, and leaves
+ * out a tool denied everywhere. That includes Code Mode, so this thread's MCP tools are offered
+ * directly. Shell stays denied everywhere, although free models can refuse that: once offered, it
+ * runs a script without a command name (a redirection, a .NET call) and asks for no permission.
+ */
+const designRules = (
+  policy: RulesPolicy,
+  paths: ReadonlyArray<Rule>,
+  mcpServerName: string | null,
+  userTools: UserToolRules,
+): ReadonlyArray<Rule> => [
+  rule("*", "deny"),
+  ...["read", "glob", "grep", "skill", "question", "todowrite"].map((action) =>
+    rule(action, "allow"),
+  ),
+  { action: "read", resource: "*.env", effect: "deny" },
+  { action: "read", resource: "*.env.*", effect: "deny" },
+  { action: "read", resource: "*.env.example", effect: "allow" },
+  ...readableFolders(policy),
+  ...paths.filter((path) => path.action === "external_directory"),
+  ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
+];
+
 const sessionRules = (
+  policy: RulesPolicy,
+  paths: ReadonlyArray<Rule>,
+  grants: ReadonlyArray<Rule>,
+  mcpServerName: string | null,
+  userTools: UserToolRules,
+): ReadonlyArray<Rule> => [
+  ...(openCodeDesigning(policy)
+    ? designRules(policy, paths, mcpServerName, userTools)
+    : workRules(policy, paths, grants, mcpServerName, userTools)),
+  // Skills the user switched off follow every allow, including saved grants.
+  ...userTools.disabledSkills.map((name): Rule => ({
+    action: "skill",
+    resource: name,
+    effect: "deny",
+  })),
+];
+
+const workRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
   grants: ReadonlyArray<Rule>,
@@ -449,26 +512,13 @@ const sessionRules = (
         rule("edit", policy.runtimeMode === "auto-accept-edits" ? "allow" : "ask"),
         rule("external_directory", "ask"),
         // The thread's other folders count as workspace; `edit` still decides whether writes ask.
-        // A glob character in the path would allow sibling folders, so such a root keeps asking.
-        ...(policy.workspace?.extraRoots ?? [])
-          .filter((root) => !/[*?]/.test(root))
-          .map((root): Rule => ({
-            action: "external_directory",
-            resource: `${root.replace(/\/$/, "")}/*`,
-            effect: "allow",
-          })),
+        ...readableFolders(policy),
       ]),
   ...grants,
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
   ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
-  // Skills the user switched off follow every allow, including saved grants.
-  ...userTools.disabledSkills.map((name): Rule => ({
-    action: "skill",
-    resource: name,
-    effect: "deny",
-  })),
 ];
 
 const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<Rule>) =>
@@ -622,6 +672,9 @@ const claudeUsageLimit = (message: string | undefined) =>
 
 // OpenCode types an empty balance as provider.quota too, but it answers
 // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
+const OPENCODE_2_FREE_MODEL_DESIGN =
+  "OpenCode's free models can refuse to work while the command tool is off, as it is in Design. Pick another model, or switch to Code.";
+
 const isUsageLimit = (error: {
   readonly type: string;
   readonly status?: number | undefined;
@@ -841,8 +894,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   let nativeGoalSupport: boolean | undefined;
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
-  const userMcpPrefixFor = (threadId: string) =>
-    userMcpServerPrefix(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
+  const userMcpPrefixFor = (threadId: string, design: boolean) =>
+    userMcpServerPrefix(threadId, design).pipe(Effect.provideService(Digest.Digest, crypto));
 
   const borrow = Effect.gen(function* () {
     const lent = yield* Deferred.make<
@@ -1188,6 +1241,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       [...state.calls.values()].some((call) => call.background);
 
     const hasBackground = (thread: ThreadState) => sessionsOf(thread).some(owesWork);
+
+    /** Work the next turn's rules may not reach: a command keeps the rights it started with. */
+    const runsInBackground = (thread: ThreadState) =>
+      sessionsOf(thread).some(
+        (state) =>
+          state.scriptJobs.size > 0 ||
+          [...shells.values()].some((shell) => shell.state === state && shell.running) ||
+          [...state.imageJobs.values()].some((job) => job.status === "running") ||
+          [...state.calls.values()].some((call) => call.background),
+      );
 
     const emitProviderThread = Effect.fnUntraced(function* (state: ThreadState) {
       const pendingBackgroundWork = hasBackground(state);
@@ -3083,6 +3146,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (state === undefined) return;
       const target = requestTurn(asking);
       if (target !== undefined && !target.turn.awaitingStart) {
+        if (asked.type === "permission" && openCodeDesigning(rootOf(target.state).policy)) {
+          return yield* stopStaleRequest(asking, { type: "permission", id: asked.request.id });
+        }
         if (asked.type === "permission") return yield* onPermissionAsked(asked.request);
         return yield* onFormCreated(asked.form);
       }
@@ -3375,10 +3441,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* endExecution(state, turn, { status: "interrupted" });
         case "session.execution.failed": {
           const { type, message, status, response } = event.data.error;
+          const usageLimit = isUsageLimit(event.data.error) || type === "provider.free-limit";
+          const readable = readableProviderErrorMessage(message, status, response?.body);
           return yield* endExecution(state, turn, {
             status: "failed",
             failure: makeProviderFailure({
-              message: readableProviderErrorMessage(message, status, response?.body),
+              message:
+                !usageLimit &&
+                openCodeDesigning(state.policy) &&
+                state.model !== undefined &&
+                isFreeGatewayModel(state.model.providerID, state.model.id)
+                  ? `${readable} ${OPENCODE_2_FREE_MODEL_DESIGN}`
+                  : readable,
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
               resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
@@ -4537,28 +4611,49 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return [...paths.values()];
     });
 
+    const userServers = (
+      session: McpProviderSession.McpProviderSessionConfig | undefined,
+      policy: RulesPolicy,
+    ) => {
+      if (!openCodeDesigning(policy)) return session?.tools?.servers ?? [];
+      if (connection.external || policy.allowExternalConnectors === false) return [];
+      return McpProviderSession.designMcpServers(session);
+    };
+
     const rulesFor = Effect.fnUntraced(function* (
       thread: Pick<ThreadState, "directory" | "agent" | "grants">,
       policy: RulesPolicy,
       appThreadId: string | null,
-      registered: ReadonlyArray<{ readonly name: string }> = [],
+      registered: ThreadState["userMcp"] = [],
     ) {
       const plan = policy.interactionMode === "plan";
       const paths =
-        policy.runtimeMode === "full-access" && !plan
+        policy.runtimeMode === "full-access" && !plan && !openCodeDesigning(policy)
           ? []
           : yield* pathsFor(thread.directory, plan ? [thread.agent, "plan"] : [thread.agent]);
-      const tools =
-        appThreadId === null
-          ? undefined
-          : (yield* mcpSessions.read(ThreadId.make(appThreadId)))?.tools;
-      const servers = tools?.servers ?? [];
+      const session =
+        appThreadId === null ? undefined : yield* mcpSessions.read(ThreadId.make(appThreadId));
+      const design = openCodeDesigning(policy);
+      const servers = userServers(session, policy);
       const prefix =
         appThreadId === null || servers.length === 0
           ? undefined
-          : yield* userMcpPrefixFor(appThreadId);
+          : yield* userMcpPrefixFor(appThreadId, design);
       const mcpServers =
-        prefix === undefined ? [] : servers.map((server) => `${prefix}-${server.name}`);
+        prefix === undefined
+          ? []
+          : servers
+              .map((server) => `${prefix}-${server.name}`)
+              .filter(
+                (name) =>
+                  !design ||
+                  registered.some(
+                    (mcp) =>
+                      mcp.name === name &&
+                      mcp.directory === thread.directory &&
+                      mcp.designRoute === session?.authorizationHeader,
+                  ),
+              );
       return sessionRules(
         policy,
         paths,
@@ -4569,7 +4664,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           staleMcpServers: registered
             .map((mcp) => mcp.name)
             .filter((name) => !mcpServers.includes(name)),
-          disabledSkills: tools?.disabledSkills ?? [],
+          disabledSkills: session?.tools?.disabledSkills ?? [],
         },
       );
     });
@@ -4936,11 +5031,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       directory: string,
       mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
     ) {
-      // Unlike T3's own endpoint, the user's servers do not depend on reaching
-      // T3, so an external OpenCode server gets them too.
-      const servers = mcpSession?.tools?.servers ?? [];
+      const design = openCodeDesigning(state.policy);
+      const servers = userServers(mcpSession, state.policy);
       if (servers.length === 0 && state.userMcp.length === 0) return;
-      const prefix = yield* userMcpPrefixFor(threadId);
+      const prefix = yield* userMcpPrefixFor(threadId, design);
       const wanted = new Set(servers.map((server) => `${prefix}-${server.name}`));
       // One whose removal fails stays tracked, so the next turn or Stop retries it.
       state.userMcp = yield* Effect.filter(
@@ -4985,21 +5079,39 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     type: "remote",
                     url: server.transport.url,
                     headers: mcpServerVariableRecord(server.transport.headers),
+                    ...(design ? { oauth: false, codemode: false } : {}),
                     disabled: true,
                   });
             const target = { server: mcp.name, location: { directory } };
+            if (design) delete mcp.designRoute;
             const fiber = yield* client.mcp.add({ ...target, config }).pipe(
               Effect.andThen(client.mcp.list({ location: { directory } })),
               // The answer can get lost, and asking again changes nothing.
               Effect.retry({ times: 2 }),
-              Effect.flatMap(({ data }) =>
+              Effect.flatMap(({ data }) => {
+                if (
+                  design &&
+                  data.some(
+                    ({ name }) => !wanted.has(name) && openCodeMcpAliasOverlaps(mcp.name, name),
+                  )
+                ) {
+                  return Effect.succeed(false);
+                }
                 // Re-adding an unchanged config keeps its connection. Connecting would restart it.
-                data.some(({ name, status }) => name === mcp.name && status.status === "disabled")
-                  ? client.mcp.connect(target)
-                  : Effect.void,
-              ),
+                const status = data.find(({ name }) => name === mcp.name)?.status.status;
+                return status === "disabled"
+                  ? client.mcp.connect(target).pipe(Effect.as(true))
+                  : Effect.succeed(status === "connected");
+              }),
               // Longer than OpenCode tries: a connect cut short can leave the server pending.
               Effect.timeout("1 minute"),
+              Effect.tap((connected) =>
+                Effect.sync(() => {
+                  if (design && connected && mcpSession)
+                    mcp.designRoute = mcpSession.authorizationHeader;
+                }),
+              ),
+              Effect.asVoid,
               Effect.catchCause((cause) =>
                 Effect.logWarning("Could not start an MCP server in OpenCode.", {
                   server: server.name,
@@ -5086,6 +5198,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       yield* prepareUserMcp(state, turnInput.threadId, directory, mcpSession);
+      if (openCodeDesigning(state.policy) && state.userMcp.length > 0)
+        yield* writeRules(state, state.policy);
       const instructions = [
         buildRuntimeInstructions({
           agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
@@ -5098,6 +5212,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           mcpAvailable,
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("preview") === true,
+          mcpSession?.capabilities?.has("design") === true,
         ),
         mcpAvailable
           ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
@@ -5703,7 +5818,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   reason: "previous_turn_active",
                 });
               }
-              if (isContinuation(turnInput)) return yield* runWake(state, turnInput);
+              if (isContinuation(turnInput)) {
+                // OpenCode reads the rules for each action, so a run already going follows these.
+                if (openCodeDesigning(turnInput.runtimePolicy) !== openCodeDesigning(state.policy))
+                  yield* writeRules(state, turnInput.runtimePolicy);
+                return yield* runWake(state, turnInput);
+              }
               const afterUnsettled = state.unsettled;
               let stillStopping = false;
               if (state.unsettled) {
@@ -5726,6 +5846,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   status: "failed",
                   failure: makeProviderFailure({
                     message: OPENCODE_2_STILL_STOPPING,
+                    class: "provider_error",
+                  }),
+                });
+              }
+              if (openCodeDesigning(turnInput.runtimePolicy) && runsInBackground(state)) {
+                yield* begin;
+                return yield* finishTurn(state, {
+                  status: "failed",
+                  failure: makeProviderFailure({
+                    message: OPENCODE_BACKGROUND_BLOCKS_DESIGN,
                     class: "provider_error",
                   }),
                 });

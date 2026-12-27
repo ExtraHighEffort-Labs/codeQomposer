@@ -1662,6 +1662,7 @@ export function PreviewView({
         tabId={tabId ?? null}
         privateTab={activeProfileId === INCOGNITO_BROWSER_PROFILE_ID}
         viewportDisabled={serverInputDisabled || controller === "agent"}
+        onReload={serverInputDisabled ? null : handleRefresh}
         threadRef={threadRef}
         runtimeTabId={runtimeTabId}
         visible={visible}

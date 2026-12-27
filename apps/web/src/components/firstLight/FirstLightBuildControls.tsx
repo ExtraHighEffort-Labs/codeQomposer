@@ -35,7 +35,7 @@ export default function FirstLightBuildControls({
     } catch {
       setProblem(
         mode === "update"
-          ? gt`Choose a newer Windows preview installer beside its SHA256SUMS.txt file.`
+          ? gt`Choose a newer codeQomposer Setup beside its SHA256SUMS.txt file.`
           : gt`No previous verified installer is available on this PC.`,
       );
     }
@@ -44,8 +44,8 @@ export default function FirstLightBuildControls({
   return (
     <>
       <SettingsRow
-        title={gt`Windows preview ${{ version: info.current }}`}
-        description={gt`Review a download or return to an earlier build kept on this PC.`}
+        title={gt`codeQomposer Setup ${{ version: info.current }}`}
+        description={gt`Install a build you downloaded yourself, or return to an earlier build kept on this PC.`}
         control={
           <div className="mh-set-general-actions">
             <Button

@@ -1978,6 +1978,108 @@ export const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<
     },
   ],
   [
+    "Open\nOpening\nOpened\nthe design",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Opening the design",
+            completed: "Opened the design",
+            failed: "Failed to open the design",
+            declined: "Declined to open the design",
+            stopped: "Stopped opening the design",
+            other: "Opening the design",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\nthe design",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading the design",
+            completed: "Read the design",
+            failed: "Failed to read the design",
+            declined: "Declined to read the design",
+            stopped: "Stopped reading the design",
+            other: "Reading the design",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Write\nWriting\nWrote\nthe design",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Writing the design",
+            completed: "Wrote the design",
+            failed: "Failed to write the design",
+            declined: "Declined to write the design",
+            stopped: "Stopped writing the design",
+            other: "Writing the design",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\nthe design",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Updating the design",
+            completed: "Updated the design",
+            failed: "Failed to update the design",
+            declined: "Declined to update the design",
+            stopped: "Stopped updating the design",
+            other: "Updating the design",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\ndesign pins",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading design pins",
+            completed: "Read design pins",
+            failed: "Failed to read design pins",
+            declined: "Declined to read design pins",
+            stopped: "Stopped reading design pins",
+            other: "Reading design pins",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Save\nSaving\nSaved\na design version",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Saving a design version",
+            completed: "Saved a design version",
+            failed: "Failed to save a design version",
+            declined: "Declined to save a design version",
+            stopped: "Stopped saving a design version",
+            other: "Saving a design version",
+          },
+        )}`,
+    },
+  ],
+  [
     "Send\nSending\nSent\na message",
     {
       detail: ({ status }: { status: string }) =>

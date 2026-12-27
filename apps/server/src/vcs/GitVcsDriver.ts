@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -390,6 +391,9 @@ export interface GitWriteConfigValueInput {
   readonly value: string;
 }
 
+/** A caller's last check before a worktree is deleted. What it acquires is held until then. */
+export type ConfirmWorktreeRemoval = Effect.Effect<void, GitCommandError, Scope.Scope>;
+
 export interface GitWorktreeBaseRemote {
   remoteName: string;
   branchName: string;
@@ -644,7 +648,10 @@ export class GitVcsDriver extends Context.Service<
       input: GitWriteConfigValueInput,
     ) => Effect.Effect<void, GitCommandError>;
     readonly removeWorktree: (
-      input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
+      input: VcsRemoveWorktreeInput & {
+        readonly allowUntracked?: boolean;
+        readonly confirm?: ConfirmWorktreeRemoval;
+      },
     ) => Effect.Effect<void, GitCommandError>;
     readonly pruneWorktrees: (input: {
       readonly cwd: string;

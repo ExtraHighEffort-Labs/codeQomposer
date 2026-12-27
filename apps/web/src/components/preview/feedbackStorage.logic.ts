@@ -1,8 +1,11 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
+  DesignElementId,
+  DesignPinSource,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 import {
   sharedPins,
@@ -125,6 +128,13 @@ function list<A>(value: unknown, max: number, read: (item: unknown) => A | null)
   return items;
 }
 
+const isDesignPinSource = Schema.is(DesignPinSource);
+const isDesignElementId = Schema.is(DesignElementId);
+
+function readDesign(value: unknown): { design?: DesignPinSource } {
+  return isDesignPinSource(value) ? { design: { number: value.number } } : {};
+}
+
 function readRect(value: unknown): FeedbackRect | null {
   if (!isRecord(value)) return null;
   const { x, y, width, height } = value;
@@ -143,7 +153,14 @@ function readElement(value: unknown): FeedbackElement | null {
     if (key.length > 64 || !text(style, 512)) return null;
     styles[key] = style;
   }
-  return { tag: value.tag, label: value.label, rect, styles };
+  const { designId } = value;
+  return {
+    tag: value.tag,
+    label: value.label,
+    rect,
+    styles,
+    ...(isDesignElementId(designId) ? { designId } : {}),
+  };
 }
 
 function readPin(value: unknown): FeedbackPin | null {
@@ -151,7 +168,16 @@ function readPin(value: unknown): FeedbackPin | null {
   if (!text(value.note, FEEDBACK_LIMITS.note) || typeof value.hidden !== "boolean") return null;
   const element = value.element === null ? null : readElement(value.element);
   if (value.element !== null && !element) return null;
-  return { id: value.id, x: value.x, y: value.y, note: value.note, hidden: value.hidden, element };
+  const area = readRect(value.area);
+  return {
+    id: value.id,
+    x: value.x,
+    y: value.y,
+    note: value.note,
+    hidden: value.hidden,
+    element,
+    ...(area ? { area } : {}),
+  };
 }
 
 function readAttempt(value: unknown): FeedbackAttempt | null {
@@ -238,6 +264,7 @@ function readDraftFields(value: unknown): Omit<StoredDraft, "frame" | "srcLength
     ...readAttempts(value.attempts),
     versionId: value.versionId,
     versionNumber: value.versionNumber,
+    ...readDesign(value.design),
     tabId: value.tabId,
     capturedAt: value.capturedAt,
     hints,
@@ -282,6 +309,7 @@ function readFeedbackReceipt(value: unknown): FeedbackReceipt | null {
     ...readAttempts(value.attempts),
     versionId: value.versionId,
     versionNumber: value.versionNumber,
+    ...readDesign(value.design),
     pins,
     sentAt: value.sentAt,
     runId: value.runId,
@@ -310,6 +338,7 @@ export function feedbackReceipt(
     ...(uncertain ? { attempts } : {}),
     versionId: draft.versionId,
     versionNumber: draft.versionNumber,
+    ...(draft.design ? { design: draft.design } : {}),
     pins,
     sentAt: delivery.sentAt,
     runId: delivery.runId,

@@ -44,6 +44,12 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
 
 const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
 
+/**
+ * The permanent release whose only file is the signed `latest.yml` Windows builds read. Publishing
+ * a version and offering it stay separate steps, and it works while every release is a prerelease.
+ */
+export const DESKTOP_UPDATE_FEED_URL = `${CLI_RELEASE_DEFAULT_BASE_URL}/update-feed`;
+
 export function cliReleaseDownloadBaseUrl(
   version: string,
   baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,

@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
 import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
+import { displayedVersion } from "@t3tools/shared/releaseResource";
 import * as Schema from "effect/Schema";
 import { ArrowUpCircleIcon, TriangleAlertIcon } from "lucide-react";
 import { getMessages, msg, T, useGT, useMessages } from "gt-react";
@@ -26,6 +27,7 @@ import {
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateIdleTooltip,
   getDesktopUpdateInstallConfirmationMessage,
+  lostRollbackWarning,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
   manualUpdateGuidance,
@@ -54,7 +56,15 @@ import {
 import { SidebarUpdateReleaseNotes } from "./SidebarUpdateReleaseNotes";
 import { SidebarUpdateCapsule } from "./SidebarUpdateCapsule";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog";
-import type { UpdateEverythingRun, UpdateRunLocalState } from "./updateEverything.logic";
+import { unsavedWorkWarning } from "../firstLight/useRestartReadiness";
+import { useRestartedChats } from "./restartedChats";
+import {
+  collectRestartingMachines,
+  type RestartedChats,
+  restartedChatsWarning,
+  type UpdateEverythingRun,
+  type UpdateRunLocalState,
+} from "./updateEverything.logic";
 import {
   clearSavedUpdateEverythingResult,
   saveUpdateEverythingResult,
@@ -207,26 +217,37 @@ export async function installLocalUpdate(
   }
 }
 
-export async function confirmAndInstallLocalUpdate(
-  bridge: DesktopBridge,
+async function confirmLocalRestart(
   state: DesktopUpdateState,
-) {
-  const version = state.downloadedVersion;
-  if (!version) return;
+  chats: RestartedChats,
+): Promise<boolean> {
   const m = await getMessages();
   try {
-    const confirmed = await ensureLocalApi().dialogs.confirm(
-      getDesktopUpdateInstallConfirmationMessage(state, m),
-      { initialFocus: "confirm" },
+    const losses = [unsavedWorkWarning(m), restartedChatsWarning(chats, m)].filter(
+      (loss) => loss !== null,
     );
-    if (!confirmed) return;
+    return await ensureLocalApi().dialogs.confirm(
+      getDesktopUpdateInstallConfirmationMessage(state, losses, m),
+      losses.length === 0
+        ? { initialFocus: "confirm" }
+        : { cancelLabel: m(msg("Wait")), confirmLabel: m(msg("Restart now")) },
+    );
   } catch (error) {
     toastUpdateError(
       m(msg("Could not confirm update")),
       thrownErrorMessage(error, m) ?? m(msg("Update confirmation failed.")),
     );
-    return;
+    return false;
   }
+}
+
+export async function confirmAndInstallLocalUpdate(
+  bridge: DesktopBridge,
+  state: DesktopUpdateState,
+  chats: RestartedChats,
+) {
+  const version = state.downloadedVersion;
+  if (!version || !(await confirmLocalRestart(state, chats))) return;
   await installLocalUpdate(bridge, version);
 }
 
@@ -241,7 +262,7 @@ function ManualUpdateNotice({
   const messages = useMessages();
   const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
   if (dismissed === version) return null;
-  const title = gt`Update ${{ version }} available`;
+  const title = gt`Update ${{ version: displayedVersion(version) }} available`;
   return (
     <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
       <Popover>
@@ -290,6 +311,7 @@ function SidebarUpdateControl() {
   const [providerCheck, setProviderCheck] = useState<"button" | "dialog" | null>(null);
   const isCheckingProviders = providerCheck === "button";
   const [isConfirmingEverything, setIsConfirmingEverything] = useState(false);
+  const [unsavedWork, setUnsavedWork] = useState<string | null>(null);
   const [checkAnimationKey, setCheckAnimationKey] = useState(0);
   const [releaseNotesPopoverHandle] = useState(() => PopoverCreateHandle());
   const suppressReleaseNotesFocusOpen = useRef(false);
@@ -323,6 +345,9 @@ function SidebarUpdateControl() {
     localUpdateVersion,
     undefined,
     isConfirmingEverything && action === "download",
+  );
+  const restartedChats = useRestartedChats(
+    action === "install" ? collectRestartingMachines(everything.machines, [], true) : [],
   );
   const checkProviderUpdates = useCheckProviderUpdates();
   const providerCheckFailed = useAtomValue(providerUpdateCheckFailedAtom);
@@ -386,6 +411,7 @@ function SidebarUpdateControl() {
     if (isInteractionDisabled) return;
 
     if (confirmsEverything) {
+      setUnsavedWork(unsavedWorkWarning(messages));
       setIsConfirmingEverything(true);
       // Machines that still cache an older latest version add their rows while the dialog is open.
       setProviderCheck("dialog");
@@ -411,7 +437,9 @@ function SidebarUpdateControl() {
     }
 
     if (action === "install") {
-      void confirmAndInstallLocalUpdate(bridge, state).finally(() => setIsActionPending(false));
+      void confirmAndInstallLocalUpdate(bridge, state, restartedChats).finally(() =>
+        setIsActionPending(false),
+      );
       return;
     }
 
@@ -501,11 +529,14 @@ function SidebarUpdateControl() {
       serversOnly={localUpdateVersion === null}
       providerCount={everything.providerCount}
       rows={everything.rows}
-      notes={
+      notes={[
         manualVersion
-          ? [gt`Update codeQomposer to ${{ version: manualVersion }} manually on this machine.`]
-          : []
-      }
+          ? gt`Update codeQomposer to ${{ version: manualVersion }} manually on this machine.`
+          : null,
+        ...(state && localUpdateVersion !== null
+          ? [unsavedWork, lostRollbackWarning(state, messages)]
+          : []),
+      ].filter((note) => note !== null)}
       restarts={everything.restarts}
       checking={providerCheck === "dialog"}
       onConfirm={() => void runEverything()}
@@ -553,6 +584,9 @@ function SidebarUpdateControl() {
             window.desktopBridge
               ? {
                   onRestart: async () => {
+                    if (state === null || !(await confirmLocalRestart(state, restartedChats))) {
+                      return;
+                    }
                     saveUpdateEverythingResult({
                       localVersion: localUpdateVersion,
                       updatedServers: 0,

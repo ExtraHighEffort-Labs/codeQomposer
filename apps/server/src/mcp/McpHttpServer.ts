@@ -25,6 +25,10 @@ import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "eff
 import {
   AuthSessionId,
   DeviceToolError,
+  hasKnowledgeMapping,
+  hasKnowledgeWriteMapping,
+  internalKnowledgeEnabled,
+  linkOriginIsFenced,
   managedCapabilityDenial,
   OrchestratorMcpFailure,
   PreviewAutomationError,
@@ -42,6 +46,8 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
+import { DesignPictures } from "../design/DesignPictures.ts";
+import { DesignSandbox } from "../design/DesignSandbox.ts";
 import { PreviewVersions } from "../preview/PreviewVersions.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
@@ -93,6 +99,13 @@ import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
 import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
+import { KnowledgeToolkit } from "./toolkits/knowledge/tools.ts";
+import * as KnowledgeHandlers from "./toolkits/knowledge/handlers.ts";
+import { TicketsToolkit } from "./toolkits/tickets/tools.ts";
+import * as TicketsHandlers from "./toolkits/tickets/handlers.ts";
+import * as TicketOrchestrationService from "../tickets/TicketOrchestrationService.ts";
+import { TicketStore } from "../workflows/TicketStore.ts";
+import { ticketAccess } from "./ticketAccess.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
@@ -114,6 +127,12 @@ import {
   PreviewSnapshotToolkit,
   PreviewStandardToolkit,
 } from "./toolkits/preview/tools.ts";
+import * as DesignHandlers from "./toolkits/design/handlers.ts";
+import {
+  DesignSnapshotTool,
+  DesignSnapshotToolkit,
+  DesignStandardToolkit,
+} from "./toolkits/design/tools.ts";
 import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
@@ -343,20 +362,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     { error: "linked_environments_off", message: linksDisabled },
     { status: 403, headers: { "cache-control": "no-store" } },
   );
-  const settingsFlags = serverSettings.getSettings.pipe(
-    Effect.map((settings) => ({
-      agentFeedback: settings.agentFeedback.mode,
-      workflows: settings.workflowsEnabled,
-      threadGroups: settings.threadGroupsEnabled,
-    })),
-    Effect.orElseSucceed(() => ({
-      agentFeedback: "off" as const,
-      workflows: false,
-      threadGroups: false,
-    })),
-  );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const tickets = yield* Effect.serviceOption(TicketStore);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
@@ -477,7 +485,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, threadGroups } = yield* settingsFlags;
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }
@@ -485,16 +493,82 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const forge =
       limited.thread === undefined ? undefined : yield* lookupForge(limited.thread.threadId);
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    // A provider may retain its credential across a project settings change.
+    const capabilities = new Set(limited.capabilities);
+    let ticketDesignChild = false;
+    if (capabilities.has("tickets") || capabilities.has("ticket-child")) {
+      const caller = limited.thread;
+      const role =
+        caller && Option.isSome(projections) && Option.isSome(tickets)
+          ? yield* ticketAccess(
+              projections.value,
+              tickets.value,
+              caller.threadId,
+              caller.providerInstanceId,
+              false,
+            )
+          : undefined;
+      if (role !== "tickets" || caller?.subagent) capabilities.delete("tickets");
+      ticketDesignChild = role === "design-child" && capabilities.has("design");
+      if (!caller?.subagent || (role !== "ticket-child" && !ticketDesignChild)) {
+        capabilities.delete("ticket-child");
+      }
+    }
+    let knowledgeWrite: McpInvocationContext.McpInvocationScope["knowledgeWrite"];
+    if (capabilities.has("knowledge")) {
+      const thread =
+        limited.thread && Option.isSome(projections)
+          ? yield* projections.value
+              .getThreadShell(limited.thread.threadId)
+              .pipe(Effect.orElseSucceed(() => null))
+          : null;
+      if (
+        !thread ||
+        thread.deletedAt !== null ||
+        thread.archivedAt !== null ||
+        !settings ||
+        !hasKnowledgeMapping(settings, thread.projectId)
+      ) {
+        capabilities.delete("knowledge");
+      } else if (
+        !limited.thread?.subagent &&
+        thread.lineage.relationshipToParent !== "subagent" &&
+        thread.interactionMode !== "plan" &&
+        (!thread.linkOrigin || !linkOriginIsFenced(thread.linkOrigin)) &&
+        hasKnowledgeWriteMapping(settings, thread.projectId)
+      ) {
+        // Discovery can precede a run. Once running, the turn owns the mode even if the pill moves.
+        let mode = thread.design?.mode;
+        if (thread.design && thread.activeRunId !== null && Option.isSome(projections)) {
+          const run = yield* projections.value
+            .getThreadRecords(thread.id, ["runs"], { runIds: [thread.activeRunId] })
+            .pipe(
+              Effect.map(({ runs }) => runs.find(({ id }) => id === thread.activeRunId)),
+              Effect.orElseSucceed(() => undefined),
+            );
+          mode = run === undefined ? undefined : (run.design?.mode ?? "code");
+        }
+        if (mode === "design") {
+          const project = settings.projectSettingsOverrides[thread.projectId]?.knowledge;
+          if (internalKnowledgeEnabled(project)) knowledgeWrite = "capture";
+        } else if (mode === "code" || !thread.design) {
+          knowledgeWrite = "all";
+        }
+      }
+    }
     return {
       ...limited,
+      capabilities,
+      knowledgeWrite,
+      ticketDesignChild,
       questionCursor:
         limited.client?.linked === true
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]
           : undefined,
       linkedEnvironments: linksDisabled === undefined,
-      agentFeedback,
-      workflows,
-      threadGroups,
+      agentFeedback: settings?.agentFeedback.mode ?? "off",
+      workflows: settings?.workflowsEnabled ?? false,
+      threadGroups: settings?.threadGroupsEnabled ?? false,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -938,7 +1012,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
 });
 
 interface ImageToolResult {
-  readonly screenshot: {
+  readonly screenshot?: {
     readonly mimeType: "image/png" | "image/jpeg";
     readonly data: string;
     readonly width: number;
@@ -1044,14 +1118,18 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
             onFailure: imageToolFailure(tool.name, operation, failureText),
             onSuccess: ({ encodedResult }) => {
               const { screenshot, afterScreenshot, ...rest } = encodedResult as ImageToolResult;
-              const images = afterScreenshot ? [screenshot, afterScreenshot] : [screenshot];
+              const images = [screenshot, afterScreenshot].filter((image) => image !== undefined);
               const metadata = {
                 ...rest,
-                screenshot: {
-                  mimeType: screenshot.mimeType,
-                  width: screenshot.width,
-                  height: screenshot.height,
-                },
+                ...(screenshot === undefined
+                  ? {}
+                  : {
+                      screenshot: {
+                        mimeType: screenshot.mimeType,
+                        width: screenshot.width,
+                        height: screenshot.height,
+                      },
+                    }),
               };
               return Effect.succeed(
                 new McpSchema.CallToolResult({
@@ -1093,6 +1171,30 @@ const registerPreviewCompare = Effect.fn("McpHttpServer.registerPreviewCompare")
       ),
     "compare",
     (error) => (isOrchestratorMcpFailure(error) ? error.message : "Preview comparison failed."),
+  );
+});
+
+const registerDesignSnapshot = Effect.fn("McpHttpServer.registerDesignSnapshot")(function* () {
+  const sandbox = yield* DesignSandbox;
+  const pictures = yield* DesignPictures;
+  const versions = yield* PreviewVersions;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(DesignSnapshotToolkit);
+  yield* registerImageTool(
+    DesignSnapshotTool,
+    (payload) =>
+      built
+        .handle("design_snapshot", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(DesignSandbox, sandbox),
+        Effect.provideService(DesignPictures, pictures),
+        Effect.provideService(PreviewVersions, versions),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "snapshot",
+    (error) => (isOrchestratorMcpFailure(error) ? error.message : "The design wasn't saved."),
   );
 });
 
@@ -1404,10 +1506,15 @@ const toolGuideDecisionError = (
               _tag: "ToolGuideUnavailable",
               message: "Tool Guide rules could not be loaded for this project.",
             }
-          : {
-              _tag: "ToolGuideDenied",
-              message: `Approval for ${toolName} was denied in Tool Guide.`,
-            };
+          : reason === "designing"
+            ? {
+                _tag: "DesignReadOnly",
+                message: ToolGuide.designTurnRefusal(toolName),
+              }
+            : {
+                _tag: "ToolGuideDenied",
+                message: `Approval for ${toolName} was denied in Tool Guide.`,
+              };
   return new McpSchema.CallToolResult({
     isError: true,
     structuredContent: {
@@ -1421,7 +1528,10 @@ const toolGuideDecisionError = (
   });
 };
 
-/** Enforces Tool Guide off/ask policy before handlers run; allow proceeds to existing guards. */
+/**
+ * Enforces a Design turn's limit and Tool Guide off/ask policy before handlers run; allow proceeds
+ * to existing guards.
+ */
 const withToolGuidePolicy =
   /* ToolGuide spans and the enclosing mcp.tool.<name> span already cover calls. */
   Effect.fnUntraced(function* <A, E, R>(registration: Effect.Effect<A, E, R>) {
@@ -1445,6 +1555,7 @@ const withToolGuidePolicy =
                 const decision = yield* toolGuide.value.authorizeCall({
                   threadId,
                   tool: options.tool.name,
+                  readOnly: Context.get(options.annotations, Tool.Readonly),
                 });
                 if (!decision.allowed) {
                   return toolGuideDecisionError(options.tool.name, decision.reason);
@@ -1462,6 +1573,7 @@ const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
   "device_screenshot",
   "html_preview",
+  "design_snapshot",
 ]);
 
 /** A screenshot tool's images and details, in the shape an MCP result takes on a tool item. */
@@ -1733,12 +1845,28 @@ export const layerPreviewToolkit = Layer.mergeAll(
   imageToolRegistration(registerPreviewCompare(), PreviewHandlers.layerCompare),
 );
 
+export const layerDesignToolkit = Layer.mergeAll(
+  servedToolkitRegistration(DesignStandardToolkit, DesignHandlers.layerStandard),
+  imageToolRegistration(registerDesignSnapshot(), DesignHandlers.layerSnapshot),
+);
+
 export const layerOrchestratorToolkit = servedToolkitRegistration(
   OrchestratorToolkit,
   OrchestratorHandlers.layer,
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(ThreadMetadataMcpService.layer));
 
 export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
+export const layerKnowledgeToolkit = servedToolkitRegistration(
+  KnowledgeToolkit,
+  KnowledgeHandlers.layer,
+);
+export const layerTicketsToolkit = servedToolkitRegistration(TicketsToolkit, TicketsHandlers.layer);
+const layerTicketOperations = layerTicketsToolkit.pipe(
+  Layer.provide(TicketOrchestrationService.layer),
+  Layer.provide(ThreadWorkService.layer),
+  Layer.provide(OrchestratorMcpService.layer),
+  Layer.provide(ThreadMetadataMcpService.layer),
+);
 const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 export const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHandlers.layer);
@@ -1853,6 +1981,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
+  layerDesignToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,
   layerWorkflowToolkit,
@@ -1870,6 +1999,8 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerMessageToolkit,
   layerThreadWorkToolkit,
+  layerKnowledgeToolkit,
+  layerTicketOperations,
 );
 
 const enabledWhenFallbackClient = {
@@ -2228,8 +2359,12 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
+// Registration reads ToolGuide only when it is there, and without it a Design turn could write to
+// the project. Requiring it here makes a server that leaves it out fail to compile.
+const layerRequiresToolGuide = Layer.effectDiscard(ToolGuide.ToolGuide);
+
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerRequiresToolGuide).pipe(
     Layer.provide(ToolFailures.layer),
   ),
 );

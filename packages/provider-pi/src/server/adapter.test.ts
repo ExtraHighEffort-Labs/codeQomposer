@@ -924,6 +924,40 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "restarts Pi on the same session when a turn enters or leaves Design",
+    Effect.gen(function* () {
+      const fakes = yield* Effect.forEach([0, 1, 2], () => makeFakePi({ killExitsProcess: true }));
+      let spawns = 0;
+      const spawner = ChildProcessSpawner.make((cmd) => fakes[spawns++]!.spawner.spawn(cmd));
+      const { thread } = yield* openPi({ fake: fakes[0]!, spawner });
+      const session = thread.currentProviderThread().nativeThreadRef?.nativeId;
+      const design = {
+        runtimeMode: "approval-required" as const,
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+      };
+      const accessOf = (fake: FakePi) => fake.lastSpawn().env.T3_PI_RUNTIME_MODE;
+      const turn = Effect.fn("PiTest.designTurn")(function* (
+        fake: FakePi,
+        runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>,
+      ) {
+        fake.queueState({ sessionFile: "/fake/just-started.jsonl" });
+        if (session !== undefined && session !== null) fake.queueState({ sessionFile: session });
+        const terminal = yield* finishTurn(thread, fake, "hi", runtimePolicy && { runtimePolicy });
+        assert.equal(terminal.status, "completed");
+        assert.equal(fake.requestsOf("switch_session").at(-1)?.sessionPath, session);
+      });
+
+      assert.equal(accessOf(fakes[0]!), "full-access");
+      yield* turn(fakes[1]!, design);
+      assert.equal(accessOf(fakes[1]!), "read-only");
+      yield* turn(fakes[2]!);
+      assert.equal(accessOf(fakes[2]!), "full-access");
+      assert.equal(spawns, 3);
+    }),
+  );
+
+  piTest(
     "creates a distinct native session after a failed resume",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();

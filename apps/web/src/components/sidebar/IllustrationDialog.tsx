@@ -10,16 +10,9 @@ import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { ScrollArea } from "../ui/scroll-area";
 import { IllustrationModel, useIllustrationModels } from "./IllustrationModel";
 import { groupPostcard } from "./Postcard.logic";
 import { PostcardPreview } from "./PostcardArt";
@@ -132,137 +125,139 @@ export default function IllustrationDialog({
       }}
     >
       <DialogPopup>
-        <DialogHeader>
+        <header className="flex flex-wrap items-baseline gap-x-2 px-4 pt-3 pe-12 pb-2">
           <DialogTitle>{gt`Project illustration`}</DialogTitle>
-          <DialogDescription>
-            {group.memberProjects.length > 1
-              ? gt`Group cover for ${{ name: displayName }}. Saved on the primary checkout only.`
-              : displayName}
+          <DialogDescription className="min-w-0">
+            <span className="wrap-anywhere">
+              {group.memberProjects.length > 1
+                ? gt`Group cover for ${{ name: displayName }}. Saved on the primary checkout only.`
+                : displayName}
+            </span>
           </DialogDescription>
-        </DialogHeader>
-        <DialogPanel>
-          <div className="space-y-2">
-            <PostcardPreview artwork={choice} projectKey={projectKey} name={displayName} />
-            <div role="status" className="text-center text-xs text-muted-foreground">
-              {busy === "drawing"
-                ? gt`Drawing a preview…`
-                : busy === "saving"
-                  ? gt`Saving…`
-                  : changed
-                    ? choice
-                      ? gt`Preview · not saved`
-                      : gt`Reset to the starter scene. Automatic artwork can replace it.`
-                    : undo
-                      ? gt`Illustration saved`
-                      : gt`Current illustration`}
+        </header>
+        <ScrollArea scrollFade>
+          <div className="space-y-2.5 px-4 pt-1 pb-3 pointer-coarse:space-y-4">
+            <div className="space-y-1">
+              <PostcardPreview artwork={choice} projectKey={projectKey} name={displayName} />
+              <div role="status" className="text-center text-xs text-muted-foreground">
+                {busy === "drawing"
+                  ? gt`Drawing a preview…`
+                  : busy === "saving"
+                    ? gt`Saving…`
+                    : changed
+                      ? choice
+                        ? gt`Preview · not saved`
+                        : gt`Reset to the starter scene. Automatic artwork can replace it.`
+                      : undo
+                        ? gt`Illustration saved`
+                        : gt`Current illustration`}
+              </div>
             </div>
-          </div>
-          <div className="flex flex-wrap justify-center gap-1.5">
-            {(["shop", "glasshouse", "pottery", "fjord"] as const).map((scene) => (
-              <Button
-                key={scene}
-                size="sm"
-                variant={
-                  choice?.kind === "preset" && choice.scene === scene ? "secondary" : "outline"
-                }
-                disabled={disabled}
-                aria-pressed={choice?.kind === "preset" && choice.scene === scene}
-                onClick={() =>
-                  preview(
-                    base.artwork?.kind === "preset" && base.artwork.scene === scene
-                      ? base.artwork
-                      : { kind: "preset", scene },
-                  )
-                }
-              >
-                {choice?.kind === "preset" && choice.scene === scene && <CheckIcon aria-hidden />}
-                {scenes[scene]}
-              </Button>
-            ))}
-            {generated && choice !== generated && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={disabled}
-                onClick={() => preview(generated)}
-              >
-                {gt`Your preview`}
-              </Button>
-            )}
-          </div>
-          <div className="space-y-2 border-t border-border pt-4">
-            <label className="flex flex-col gap-2 text-sm font-medium">
-              {gt`Draw a custom scene`}
-              <Input
-                maxLength={500}
-                value={direction}
-                disabled={disabled}
-                onChange={(e) => setDirection(e.currentTarget.value)}
-                placeholder={gt`Optional, e.g. a red car outside a repair shop`}
-              />
-            </label>
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-              <IllustrationModel source={models} onPick={setModel} />
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={disabled || !model || !models.usable}
-                onClick={() => void generate()}
-              >
-                <PaintbrushIcon aria-hidden />
-                {generated ? gt`Draw again` : gt`Draw preview`}
-              </Button>
-            </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {model && !models.usable
-                ? gt`This model is unavailable. Choose another model to draw.`
-                : gt`Each preview sends the project name and your direction to the selected model. Usage may be billed.`}
-            </p>
-          </div>
-          {(stale || !canEdit || error) && (
-            <p role="alert" className="text-sm text-destructive-foreground">
-              {stale
-                ? gt`The illustration changed elsewhere. Reopen to see the latest version.`
-                : !canEdit
-                  ? gt`This connection cannot change threads or projects.`
-                  : error}
-            </p>
-          )}
-        </DialogPanel>
-        <DialogFooter>
-          <div className="flex flex-1 flex-wrap items-center justify-between gap-2">
-            {undo && !changed ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={disabled}
-                onClick={() => void apply(undo.artwork, true)}
-              >
-                <ArrowLeftIcon aria-hidden />
-                {gt`Undo`}
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={disabled || !choice}
-                onClick={() => preview(null)}
-              >
-                {gt`Reset`}
-              </Button>
-            )}
-            <div className="flex gap-2">
-              <Button size="sm" variant="outline" onClick={onClose}>
-                {changed ? gt`Cancel` : gt`Done`}
-              </Button>
-              {changed && (
-                <Button size="sm" disabled={disabled} onClick={() => void apply(choice)}>
-                  {gt`Use illustration`}
+            <div className="flex flex-wrap justify-center gap-1.5 pointer-coarse:gap-y-4">
+              {(["shop", "glasshouse", "pottery", "fjord"] as const).map((scene) => (
+                <Button
+                  key={scene}
+                  size="sm"
+                  variant={
+                    choice?.kind === "preset" && choice.scene === scene ? "secondary" : "outline"
+                  }
+                  disabled={disabled}
+                  aria-pressed={choice?.kind === "preset" && choice.scene === scene}
+                  onClick={() =>
+                    preview(
+                      base.artwork?.kind === "preset" && base.artwork.scene === scene
+                        ? base.artwork
+                        : { kind: "preset", scene },
+                    )
+                  }
+                >
+                  {choice?.kind === "preset" && choice.scene === scene && <CheckIcon aria-hidden />}
+                  {scenes[scene]}
+                </Button>
+              ))}
+              {generated && choice !== generated && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={disabled}
+                  onClick={() => preview(generated)}
+                >
+                  {gt`Your preview`}
                 </Button>
               )}
             </div>
+            <div className="space-y-1.5 border-t border-border pt-2.5 pointer-coarse:space-y-3">
+              <label className="flex flex-col gap-1 text-sm font-medium">
+                {gt`Draw a custom scene`}
+                <Input
+                  maxLength={500}
+                  value={direction}
+                  disabled={disabled}
+                  onChange={(e) => setDirection(e.currentTarget.value)}
+                  placeholder={gt`Optional, e.g. a red car outside a repair shop`}
+                />
+              </label>
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5 text-sm pointer-coarse:gap-y-4">
+                <IllustrationModel source={models} onPick={setModel} />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={disabled || !model || !models.usable}
+                  onClick={() => void generate()}
+                >
+                  <PaintbrushIcon aria-hidden />
+                  {generated ? gt`Draw again` : gt`Draw preview`}
+                </Button>
+              </div>
+              <p className="text-xs leading-snug text-muted-foreground">
+                {model && !models.usable
+                  ? gt`This model is unavailable. Choose another model to draw.`
+                  : gt`Each preview sends the project name and your direction to the selected model. Usage may be billed.`}
+              </p>
+            </div>
+            {(stale || !canEdit || error) && (
+              <p role="alert" className="text-sm text-destructive-foreground">
+                {stale
+                  ? gt`The illustration changed elsewhere. Reopen to see the latest version.`
+                  : !canEdit
+                    ? gt`This connection cannot change threads or projects.`
+                    : error}
+              </p>
+            )}
           </div>
-        </DialogFooter>
+        </ScrollArea>
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 pointer-coarse:gap-y-4">
+          {undo && !changed ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => void apply(undo.artwork, true)}
+            >
+              <ArrowLeftIcon aria-hidden />
+              {gt`Undo`}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={disabled || !choice}
+              onClick={() => preview(null)}
+            >
+              {gt`Reset`}
+            </Button>
+          )}
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={onClose}>
+              {changed ? gt`Cancel` : gt`Done`}
+            </Button>
+            {changed && (
+              <Button size="sm" disabled={disabled} onClick={() => void apply(choice)}>
+                {gt`Use illustration`}
+              </Button>
+            )}
+          </div>
+        </footer>
       </DialogPopup>
     </Dialog>
   );

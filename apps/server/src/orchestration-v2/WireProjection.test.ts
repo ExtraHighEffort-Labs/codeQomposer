@@ -146,6 +146,16 @@ describe("orchestration V2 wire projection", () => {
   it("omits even small dynamic tool results while retaining input", () => {
     const item = { ...base, output: { ok: true } } satisfies OrchestrationV2TurnItem;
     expect(projectTurnItemForWire(item)).toEqual({ ...base, outputOmitted: true });
+    expect(
+      projectTurnItemForWire({
+        ...item,
+        status: "failed",
+        output: { error: { message: "blocked by policy" } },
+      }),
+    ).toMatchObject({
+      outputOmitted: true,
+      outputIndicatesDenial: true,
+    });
     expect(item.output).toEqual({ ok: true });
   });
 
@@ -309,6 +319,16 @@ describe("orchestration V2 wire projection", () => {
     const projected = projectTurnItemForWire(item);
     expect(projected).not.toHaveProperty("output");
     expect(projected).toMatchObject({ outputIndicatesFailure: true });
+    expect(projected).not.toHaveProperty("outputIndicatesDenial");
+    const denial = projectTurnItemForWire({
+      ...item,
+      status: "failed",
+      output: "read-only file system",
+      exitCode: 1,
+    });
+    expect(denial).toMatchObject({ outputOmitted: true, outputIndicatesDenial: true });
+    expect(denial).not.toHaveProperty("output");
+    expect(projectTurnItemForWire(denial)).toEqual(denial);
     expect(projectTurnItemForWire(projected)).toEqual(projected);
     expect(projectTurnItemForWire({ ...item, output: "", exitCode: 2 })).toMatchObject({
       outputIndicatesFailure: true,

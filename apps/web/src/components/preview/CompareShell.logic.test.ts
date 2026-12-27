@@ -33,6 +33,20 @@ describe("compare room chrome", () => {
     expect(chips("b", "c", true)).toEqual(["1:-", "2:before", "3:after:live"]);
     expect(chips("c", "a", true)).toEqual(["1:after", "2:-", "3:before:live"]);
     expect(chips("a", "c", false)).toEqual(["1:before", "2:-", "3:after"]);
+
+    const design: PreviewVersion = {
+      ...version("d", 2),
+      siteKey: "design",
+      source: { kind: "design", snapshotId: "d", number: 2 },
+    };
+    const against = (versions: PreviewVersion[]) =>
+      railChips(versions, "d", "c", true).map(({ version, live }) => [version.id, live]);
+    expect(against([version("c", 3), version("a", 1), design])).toEqual([
+      ["d", false],
+      ["a", false],
+      ["c", true],
+    ]);
+    expect(against([design])).toEqual([["d", false]]);
   });
 
   it("moves roving focus with wrapping, mirrored arrows in RTL, and Home and End", () => {

@@ -7,6 +7,7 @@ import { Button } from "../ui/button";
 import { PreviewVersionBadge, PreviewVersionViewer } from "./PreviewVersionViewer";
 import { DockedVersionHistory, PreviewVersionsContext } from "./PreviewVersions";
 import { usePreviewVersionProgress } from "./previewVersionState";
+import { designName } from "./designName";
 import { versionTabMatches } from "./previewVersionIndex";
 import { FeedbackPicture, usePreviewFeedback } from "./FeedbackWorkspace";
 import { savedFeedbackSource } from "./VersionFeedback";
@@ -70,6 +71,7 @@ export function PreviewVersionSurface({
     else onClose();
   };
   const missing = !version || !scope;
+  const { design, compareDesign } = scope ?? {};
   const historyOpen = visible && !pinning && scope?.history?.surfaceId === surface.id;
   return (
     <div data-version-surface="">
@@ -140,6 +142,14 @@ export function PreviewVersionSurface({
                   onCompare={
                     versions && versions.length > 1
                       ? () => scope.showVersion(version, "compare")
+                      : undefined
+                  }
+                  designCompare={
+                    design && compareDesign && mode === "view"
+                      ? {
+                          name: designName(gt, design),
+                          open: () => compareDesign(design.snapshotId, version),
+                        }
                       : undefined
                   }
                   hasLive={Boolean(live && tabId)}

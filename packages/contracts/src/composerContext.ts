@@ -2,6 +2,7 @@ import { CompletionCheck } from "./plannedTasks.ts";
 import * as Schema from "effect/Schema";
 
 import { SnapShotSource } from "./chatAttachment.ts";
+import { KnowledgeSelection } from "./knowledge.ts";
 
 import { AssistantCitation } from "./assistantCitations.ts";
 import {
@@ -15,6 +16,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { DesignPinSource } from "./design.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
@@ -172,6 +174,7 @@ export const PreviewAnnotationContextRecord = Schema.Struct({
   kind: Schema.Literal("preview-annotation"),
   annotationId: ShortString,
   sourceVersionId: Schema.optionalKey(Schema.NullOr(BoundedString(128))),
+  design: Schema.optionalKey(DesignPinSource),
   pageUrl: PageUrl,
   pageTitle: PageTitle,
   comment: BoundedString(COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS),
@@ -349,6 +352,8 @@ export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
+  knowledge: Schema.optionalKey(KnowledgeSelection),
+  tickets: Schema.optionalKey(Schema.Struct({ autoDispatch: Schema.Boolean })),
   guest: Schema.optional(GuestMessageAttribution),
   planBasis: Schema.optionalKey(
     Schema.Struct({

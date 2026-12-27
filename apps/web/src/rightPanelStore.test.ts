@@ -454,6 +454,24 @@ describe("rightPanelStore", () => {
     expect(activePanel()).toBeNull();
   });
 
+  it("shows a design once per request, also after the tab closes and the app reloads", async () => {
+    const store = useRightPanelStore.getState();
+    const activePanel = () =>
+      selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA);
+
+    store.openRequestedDesign(refA, "request-1");
+    await reloadRightPanelStore();
+    expect(activePanel()).toBe("design");
+
+    store.closeSurface(refA, "design");
+    await reloadRightPanelStore();
+    store.openRequestedDesign(refA, "request-1");
+    expect(activePanel()).toBeNull();
+
+    store.openRequestedDesign(refA, "request-2");
+    expect(activePanel()).toBe("design");
+  });
+
   it("keeps saved linked threads it can show and drops surfaces it cannot", () => {
     const linked = {
       id: "linked-thread:stale-id",
@@ -674,7 +692,7 @@ describe("rightPanelStore", () => {
 
   it("opens and closes thread details for both presentations, and remembers a close across reloads", async () => {
     const visibility = (ref: typeof refA) => {
-      const byKey = useRightPanelStore.getState().threadPanelVisibilityByThreadKey;
+      const byKey = useRightPanelStore.getState();
       return {
         pinned: selectThreadPanelOpen(byKey, ref, "inline"),
         floating: selectThreadPanelOpen(byKey, ref, "popover"),
@@ -703,14 +721,9 @@ describe("rightPanelStore", () => {
     expect(visibility(refA)).toEqual({ pinned: true, floating: false });
   });
 
-  it("moves floating thread details aside for the right panel and brings them back", () => {
+  it("hides floating thread details for the right panel and brings them back", () => {
     const store = useRightPanelStore.getState();
-    const floating = () =>
-      selectThreadPanelOpen(
-        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
-        refA,
-        "popover",
-      );
+    const floating = () => selectThreadPanelOpen(useRightPanelStore.getState(), refA, "popover");
     store.toggleThreadPanel(refA, "popover");
     store.open(refA, "diff");
     expect(floating()).toBe(false);
@@ -722,9 +735,32 @@ describe("rightPanelStore", () => {
     store.toggleThreadPanel(refA, "popover");
     store.openThread(refA, ThreadId.make("child-1"));
     expect(floating()).toBe(true);
+    // Hiding it beside the panel is not a close; the close button is.
     store.toggleThreadPanel(refA, "popover");
+    expect(floating()).toBe(false);
+    store.close(refA);
+    expect(floating()).toBe(true);
+    store.open(refA, "diff");
+    store.setThreadPanelOpen(refA, false);
     store.close(refA);
     expect(floating()).toBe(false);
+  });
+
+  it("hides a pinned card beside the right panel until it is asked for", () => {
+    const store = useRightPanelStore.getState();
+    const pinned = (ref = refA) =>
+      selectThreadPanelOpen(useRightPanelStore.getState(), ref, "inline");
+    expect(pinned()).toBe(true);
+    store.open(refA, "diff");
+    expect(pinned()).toBe(false);
+    expect(pinned(refB)).toBe(true);
+    store.toggleThreadPanel(refA, "inline");
+    expect(pinned()).toBe(true);
+    store.close(refA);
+    expect(pinned()).toBe(true);
+    // The next panel starts without it again.
+    store.open(refA, "diff");
+    expect(pinned()).toBe(false);
   });
 
   it("walks a folder browser up and back down in one tab", () => {
@@ -1345,11 +1381,7 @@ describe("rightPanelStore persistence reliability", () => {
       expect(persistedAfterDisjoint.state.byThreadKey[scopedThreadKey(threadA)]).toBeDefined();
       expect(persistedAfterDisjoint.state.byThreadKey[scopedThreadKey(threadB)]).toBeDefined();
       expect(
-        tabB.mod.selectThreadPanelOpen(
-          tabB.mod.useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
-          threadB,
-          "popover",
-        ),
+        tabB.mod.selectThreadPanelOpen(tabB.mod.useRightPanelStore.getState(), threadB, "popover"),
       ).toBe(true);
 
       // Storage event refreshes tabB with threadA while preserving tabB's ephemeral popover state.
@@ -1361,20 +1393,12 @@ describe("rightPanelStore persistence reliability", () => {
         )?.id,
       ).toBe("file:src/a.ts");
       expect(
-        tabB.mod.selectThreadPanelOpen(
-          tabB.mod.useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
-          threadB,
-          "popover",
-        ),
+        tabB.mod.selectThreadPanelOpen(tabB.mod.useRightPanelStore.getState(), threadB, "popover"),
       ).toBe(true);
 
       // The right panel opening and closing in the other window moves the card aside and back.
       const floating = () =>
-        tabB.mod.selectThreadPanelOpen(
-          tabB.mod.useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
-          threadB,
-          "popover",
-        );
+        tabB.mod.selectThreadPanelOpen(tabB.mod.useRightPanelStore.getState(), threadB, "popover");
       dispatchWindowStorageEvent(tabA.windowTarget, storageKey);
       tabA.mod.useRightPanelStore.getState().close(threadB);
       dispatchWindowStorageEvent(tabB.windowTarget, storageKey);
@@ -1387,14 +1411,10 @@ describe("rightPanelStore persistence reliability", () => {
       tabA.mod.useRightPanelStore.getState().show(threadB);
 
       // A close in the other window closes this window's floating card too.
-      tabA.mod.useRightPanelStore.getState().toggleThreadPanel(threadB, "inline");
+      tabA.mod.useRightPanelStore.getState().setThreadPanelOpen(threadB, false);
       dispatchWindowStorageEvent(tabB.windowTarget, storageKey);
       expect(
-        tabB.mod.selectThreadPanelOpen(
-          tabB.mod.useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
-          threadB,
-          "popover",
-        ),
+        tabB.mod.selectThreadPanelOpen(tabB.mod.useRightPanelStore.getState(), threadB, "popover"),
       ).toBe(false);
 
       // TabA intentionally discards threadA; tabB edits disjoint threadC without a storage event.

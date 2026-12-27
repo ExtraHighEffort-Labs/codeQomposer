@@ -41,6 +41,8 @@ import {
   liveActivityToolStatus,
   liveToolLabel,
   toolGroupAppearance,
+  timelineRunDurations,
+  type TimelineRunTiming,
   turnFoldLabel,
   workLogMessageResolver,
   toolGroupAction,
@@ -1686,6 +1688,7 @@ function isTerminalFeedMessage(entry: ThreadFeedEntry): boolean {
 function deriveThreadFeedRunFolds(
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
+  elapsedByRun: ReadonlyMap<RunId, number>,
   runlessWorkActive: boolean,
   resolve: M,
   retainedAnswerIds: ReadonlySet<string>,
@@ -1778,7 +1781,8 @@ function deriveThreadFeedRunFolds(
       const spanMs =
         latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt
           ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
-          : computeElapsedMs(
+          : (elapsedByRun.get(span.runId) ??
+            computeElapsedMs(
               span.start,
               nextStartIndex === undefined
                 ? runEnd
@@ -1786,7 +1790,7 @@ function deriveThreadFeedRunFolds(
                     .slice(span.startIndex, nextStartIndex)
                     .map(feedEntryEnd)
                     .reduce<string | null>(maxIsoTimestamp, null) ?? span.start),
-            );
+            ));
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
     const interrupted =
@@ -1908,6 +1912,7 @@ function settleSupersededReasoning(
 interface ThreadFeedPresentationBuild {
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   readonly latestRun: ThreadFeedLatestRun | null;
+  readonly elapsedByRun: ReadonlyMap<RunId, number>;
   readonly expandedRunIds: ReadonlySet<RunId>;
   readonly expandedWorkGroupIds: ReadonlySet<string>;
   readonly activeWorkStartedAt: string | null;
@@ -1977,6 +1982,7 @@ function presentationRestart(
   previous: ThreadFeedPresentationBuild | null,
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
+  elapsedByRun: ReadonlyMap<RunId, number>,
   expandedRunIds: ReadonlySet<RunId>,
   expandedWorkGroupIds: ReadonlySet<string>,
   activeWorkStartedAt: string | null,
@@ -1988,6 +1994,7 @@ function presentationRestart(
     previous === null ||
     previous.locale !== locale ||
     !latestRunsEqual(previous.latestRun, latestRun) ||
+    (previous.elapsedByRun !== elapsedByRun && !mapsEqual(previous.elapsedByRun, elapsedByRun)) ||
     previous.activeWorkStartedAt !== activeWorkStartedAt ||
     previous.runlessWorkActive !== runlessWorkActive ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
@@ -2242,6 +2249,7 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
 }
 
 export interface ThreadFeedDisplay {
+  readonly runs?: ReadonlyArray<TimelineRunTiming> | undefined;
   readonly hasSubagents?: boolean;
   readonly environmentId?: EnvironmentId;
   readonly childThreadInputs?:
@@ -2332,10 +2340,15 @@ export function deriveThreadFeedPresentation(
   const pendingSteers = pendingStart < feed.length ? feed.slice(pendingStart) : [];
   if (pendingSteers.length > 0) feed = feed.slice(0, pendingStart);
   const previous = cache?.presentation ?? null;
+  const elapsedByRun =
+    previous && previous.display.runs === display.runs
+      ? previous.elapsedByRun
+      : timelineRunDurations(display.runs ?? []);
   const restart = presentationRestart(
     previous,
     feed,
     latestRun,
+    elapsedByRun,
     expandedRunIds,
     expandedWorkGroupIds,
     activeWorkStartedAt,
@@ -2482,6 +2495,7 @@ export function deriveThreadFeedPresentation(
     : deriveThreadFeedRunFolds(
         sourceFeed,
         latestRun,
+        elapsedByRun,
         isWorking && runlessWorkActive,
         resolve,
         new Set([...finalAnswerIds(sourceFeed), ...foldRetainedAssistantIds]),
@@ -2794,6 +2808,7 @@ export function deriveThreadFeedPresentation(
     cache.presentation = {
       feed,
       latestRun,
+      elapsedByRun,
       expandedRunIds,
       expandedWorkGroupIds,
       activeWorkStartedAt,

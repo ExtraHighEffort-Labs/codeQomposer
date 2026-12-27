@@ -207,7 +207,11 @@ describe("unpin Undo", () => {
     await currentUndo()();
     expect(commands.pin).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, orderKey: "a0" },
+      input: {
+        threadId: target.threadId,
+        orderKey: "a0",
+        expectedPlacement: expect.objectContaining({ settledOverride: null, pinned: false }),
+      },
     });
     expect(announce).toHaveBeenCalledExactlyOnceWith("Undid unpin of 1 thread");
   });
@@ -231,11 +235,19 @@ describe("unpin Undo", () => {
     expect(announce).not.toHaveBeenCalledWith("Pinned 1 thread");
     expect(commands.pin).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, orderKey: "a0" },
+      input: {
+        threadId: target.threadId,
+        orderKey: "a0",
+        expectedPlacement: expect.objectContaining({ snoozedUntil, pinned: false }),
+      },
     });
     expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil },
+      input: {
+        threadId: target.threadId,
+        snoozedUntil,
+        expectedPlacement: expect.objectContaining({ snoozedUntil: null }),
+      },
     });
     expect(commands.pin.mock.invocationCallOrder[0]).toBeLessThan(
       commands.snooze.mock.invocationCallOrder[0]!,
@@ -362,7 +374,11 @@ describe("settle and snooze Undo", () => {
     await currentUndo()();
     expect(commands.snooze).toHaveBeenLastCalledWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil: original },
+      input: {
+        threadId: target.threadId,
+        snoozedUntil: original,
+        expectedPlacement: expect.objectContaining({ snoozedUntil: "2099-01-02T09:00:00.000Z" }),
+      },
     });
     expect(commands.unsnooze).not.toHaveBeenCalled();
   });
@@ -392,6 +408,11 @@ describe("settle and snooze Undo", () => {
 
   it("re-pins and re-snoozes a thread that settling had cleared", async () => {
     const snoozedUntil = "2030-01-01T09:00:00.000Z";
+    threadShell.activeOrderKey = "b5";
+    commands.reorderActive.mockImplementation(async (ref) => {
+      readShell(ref).activeOrderKey = ref.input.orderKey;
+      return { _tag: "Success" };
+    });
     threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
     threadShell.snoozedUntil = snoozedUntil;
     const actions = useThreadActions();
@@ -400,11 +421,22 @@ describe("settle and snooze Undo", () => {
     expect(commands.unsettle).toHaveBeenCalledOnce();
     expect(commands.pin).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, orderKey: "a0" },
+      input: {
+        threadId: target.threadId,
+        orderKey: "a0",
+        expectedPlacement: expect.objectContaining({
+          settledOverride: "active",
+          activeOrderKey: "b5",
+        }),
+      },
     });
     expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil },
+      input: {
+        threadId: target.threadId,
+        snoozedUntil,
+        expectedPlacement: expect.objectContaining({ snoozedUntil: null, activeOrderKey: "b5" }),
+      },
     });
   });
 
@@ -436,6 +468,7 @@ describe("settle and snooze Undo", () => {
 
   it("reports both failures if active placement and snooze cannot be restored", async () => {
     threadShell.activeOrderKey = "b5";
+    threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
     threadShell.snoozedUntil = "2099-01-01T09:00:00.000Z";
     commands.reorderActive.mockResolvedValue({
       _tag: "Failure",
@@ -474,7 +507,11 @@ describe("settle and snooze Undo", () => {
     await currentUndo()();
     expect(commands.unsnooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, reason: "user" },
+      input: {
+        threadId: target.threadId,
+        reason: "user",
+        expectedPlacement: expect.objectContaining({ snoozedUntil: "2100-01-01T00:00:00.000Z" }),
+      },
     });
   });
 });
@@ -496,11 +533,19 @@ describe("Undo of a snooze that replaced an earlier wake time", () => {
     await currentUndo()();
     expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil: earlierWake },
+      input: {
+        threadId: target.threadId,
+        snoozedUntil: earlierWake,
+        expectedPlacement: expect.objectContaining({ snoozedUntil: newWake }),
+      },
     });
     expect(commands.unsnooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: awake.environmentId,
-      input: { threadId: awake.threadId, reason: "user" },
+      input: {
+        threadId: awake.threadId,
+        reason: "user",
+        expectedPlacement: expect.objectContaining({ snoozedUntil: newWake }),
+      },
     });
   });
 
@@ -518,7 +563,11 @@ describe("Undo of a snooze that replaced an earlier wake time", () => {
     await currentUndo()();
     expect(commands.unsnooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, reason: "user" },
+      input: {
+        threadId: target.threadId,
+        reason: "user",
+        expectedPlacement: expect.objectContaining({ snoozedUntil: newWake }),
+      },
     });
     expect(add).not.toHaveBeenCalled();
   });
