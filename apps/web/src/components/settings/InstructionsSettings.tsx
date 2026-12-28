@@ -28,6 +28,7 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { PreferenceSection } from "./AdvancedSettings";
+import { HeadroomSettingsSection } from "./HeadroomSettings";
 import { AgentDefaultsSection } from "./InstructionsSettingsDefaults";
 import { AgentProfilesSection } from "./InstructionsSettingsProfiles";
 import "./InstructionsSettings.css";
@@ -48,6 +49,7 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { useSettingsFeatures } from "./useSettingsFeatures";
 
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 
@@ -55,6 +57,7 @@ export function InstructionsSettingsPanel() {
   const gt = useGT();
   const m = useMessages();
   const setting = useSearchableSetting();
+  const { features } = useSettingsFeatures();
   return (
     <SettingsPageContainer
       title={gt`Agents`}
@@ -77,6 +80,8 @@ export function InstructionsSettingsPanel() {
             </T>
           </p>
         </PreferenceSection>
+
+        {features.swarm ? <HeadroomSettingsSection /> : null}
 
         <PreferenceSection
           id="agent-instructions"

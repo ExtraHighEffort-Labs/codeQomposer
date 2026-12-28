@@ -10,7 +10,9 @@ import {
   type RepositoryIdentity,
   type SourceControlProviderKind,
 } from "@t3tools/contracts";
+import { codeQomposerFork, isCodeQomposerUpstream } from "@t3tools/shared/sourceControl";
 
+import { pullRequestInboxRepositoryKey } from "./pullRequestProjectFilter.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import { toSortableTimestamp } from "./state/threadSort.ts";
 
@@ -72,6 +74,7 @@ export interface MergedPullRequestList {
  */
 export function mergePullRequestLists(
   answers: ReadonlyArray<readonly [EnvironmentId, PullRequestListResult]>,
+  options?: { readonly inbox?: boolean },
 ): MergedPullRequestList | null {
   if (answers.length === 0) return null;
   const viewers: Record<string, string> = {};
@@ -103,6 +106,8 @@ export function mergePullRequestLists(
       );
     }
     for (const entry of answer.entries) {
+      // A restored page or an older server can still include upstream rows.
+      if (options?.inbox && isCodeQomposerUpstream(`${entry.host}/${entry.repository}`)) continue;
       const held = entries.get(entry.url);
       if (
         held === undefined ||
@@ -146,7 +151,7 @@ export interface AssignableProject {
   readonly id: ProjectId;
   readonly environmentId: EnvironmentId;
   readonly repositoryIdentity?:
-    | Partial<Pick<RepositoryIdentity, "canonicalKey" | "provider" | "locator">>
+    | Partial<Pick<RepositoryIdentity, "canonicalKey" | "provider" | "locator" | "origin">>
     | null
     | undefined;
 }
@@ -251,8 +256,19 @@ export function rememberPullRequestHosts(
   return next;
 }
 
-export const pullRequestRepositoryKey = (project: AssignableProject): string | undefined =>
-  project.repositoryIdentity?.canonicalKey?.toLowerCase();
+export function pullRequestRepositoryKey(
+  project: AssignableProject,
+  reference?: { readonly host?: string | undefined; readonly repository: string },
+) {
+  const primary = project.repositoryIdentity?.canonicalKey?.toLowerCase();
+  const fork = codeQomposerFork(project.repositoryIdentity);
+  if (!reference) return fork?.canonicalKey ?? primary;
+  const host = reference.host ?? primary?.split("/")[0];
+  const key = `${host}/${reference.repository}`.toLowerCase();
+  if (fork?.canonicalKey === key) return key;
+  if (host?.toLowerCase() === "github.com" && key !== primary) return undefined;
+  return primary;
+}
 
 /**
  * A repository checked out on several environments is
@@ -281,7 +297,7 @@ export function assignProjectsToEnvironments(
   const cost = (project: AssignableProject) =>
     (unreachableEnvironmentIds.has(project.environmentId) ? 2 : 0) + (unreadable(project) ? 1 : 0);
   for (const project of projects) {
-    const key = pullRequestRepositoryKey(project);
+    const key = pullRequestInboxRepositoryKey(project);
     if (!key) continue;
     const environmentRank = rank.get(project.environmentId);
     if (environmentRank === undefined) continue;
@@ -307,7 +323,7 @@ export function assignProjectsToEnvironments(
   const assignment = new Map<EnvironmentId, ProjectId[]>();
   for (const project of projects) {
     if (!rank.has(project.environmentId)) continue;
-    const key = pullRequestRepositoryKey(project);
+    const key = pullRequestInboxRepositoryKey(project);
     if (key && owner.get(key)?.environmentId !== project.environmentId) continue;
     const listed = assignment.get(project.environmentId);
     if (listed === undefined) assignment.set(project.environmentId, [project.id]);

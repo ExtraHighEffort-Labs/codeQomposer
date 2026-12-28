@@ -2018,6 +2018,13 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         Effect.gen(function* () {
           const fx = yield* openWakeFixture();
           yield* fx.push(
+            ev.tool(
+              "held-bash",
+              "bash",
+              { status: "pending", input: { command: "pwd", workdir: "../other" }, raw: "" },
+              "root",
+              "msg_wake_assistant",
+            ),
             ev.created("ses_held_child"),
             ev.task("held-task", "completed", "ses_held_child", {
               bg: true,
@@ -2056,6 +2063,11 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           yield* fx.harness.awaitRequest((r) => r.kind === "user_input");
           const contTurnId = yield* turn.providerTurnId;
           assert.isDefined(contTurnId);
+          const held = fx.harness
+            .eventsOf("turn_item.updated")
+            .find((event) => event.turnItem.type === "command_execution");
+          assert.isTrue(held?.commandOutcomeUnconfirmed);
+          assert.equal(held?.commandCwd, "/other");
           assert.include(asstTexts(fx.harness, contTurnId), "HELD_DELTA");
           assert.include(asstTexts(fx.harness), "HELD_CHILD_OK");
           assert.isTrue(fx.harness.eventsOf("plan.updated").length > 0);

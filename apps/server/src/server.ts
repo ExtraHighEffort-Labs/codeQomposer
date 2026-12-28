@@ -138,6 +138,9 @@ import * as PreviewVersions from "./preview/PreviewVersions.ts";
 import * as DesignPictures from "./design/DesignPictures.ts";
 import * as DesignPromptComposer from "./design/DesignPromptComposer.ts";
 import * as DesignSandbox from "./design/DesignSandbox.ts";
+import * as RoleFiles from "./roles/RoleFiles.ts";
+import * as RoleStore from "./roles/RoleStore.ts";
+import * as RoleService from "./roles/RoleService.ts";
 import * as KnowledgeIndex from "./knowledge/KnowledgeIndex.ts";
 import * as ProjectAgentSetup from "./project/ProjectAgentSetup.ts";
 import * as ProjectProduction from "./project/ProjectProductionService.ts";
@@ -247,6 +250,9 @@ import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as HistoryReads from "./diagnostics/HistoryReads.ts";
+import * as HeadroomService from "./headroom/HeadroomService.ts";
+import * as HostSlots from "./headroom/HostSlots.ts";
+import * as HeavyLeaseHost from "./headroom/HeavyLeaseHost.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
@@ -866,6 +872,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       MilestoneHub.layer,
       DesignPromptComposer.layer.pipe(Layer.provideMerge(DesignSandbox.layer)),
       KnowledgeVaultService.layer.pipe(Layer.provide(KnowledgeIndex.layer)),
+      RoleStore.layer.pipe(Layer.provide(RoleFiles.layer), Layer.provide(KnowledgeIndex.layer)),
       ProjectAgentSetup.layer.pipe(Layer.provide(KnowledgeIndex.layer)),
       ProjectProduction.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
       TicketStore.layer,
@@ -958,11 +965,18 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
+// Provider processes, delegated starts and every WS connection must share one host queue.
+const layerHeadroom = HeavyLeaseHost.layer.pipe(
+  Layer.provideMerge(HeadroomService.layer.pipe(Layer.provide(HostSlots.layer))),
+  Layer.provide(layerServerSettings),
+);
+
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
   Layer.provideMerge(ThreadViewers.layer),
+  Layer.provideMerge(layerHeadroom),
   Layer.provideMerge(layerResourceDiagnostics),
   Layer.provideMerge(TraceDiagnostics.layer),
   Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
@@ -1069,7 +1083,13 @@ const layerMakeRoutes = Layer.mergeAll(
   ProviderAutoUpdate.layer,
 ).pipe(
   Layer.provide(
-    PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
+    Layer.merge(
+      RoleService.layer.pipe(
+        Layer.provide(GitVcsDriver.layer),
+        Layer.provide(ProjectionStoreV2.layer),
+      ),
+      PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
+    ),
   ),
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),

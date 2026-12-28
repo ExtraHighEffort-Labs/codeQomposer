@@ -283,7 +283,11 @@ import * as DesignPictures from "./design/DesignPictures.ts";
 import * as DesignSandbox from "./design/DesignSandbox.ts";
 import { makeKnowledgeRpc } from "./knowledge/KnowledgeRpc.ts";
 import * as KnowledgeVaultService from "./knowledge/KnowledgeVaultService.ts";
+import { RoleStore } from "./roles/RoleStore.ts";
+import { RoleService } from "./roles/RoleService.ts";
+import { makeRoleRpc } from "./roles/RoleRpc.ts";
 import { makeTicketControl } from "./tickets/TicketControl.ts";
+import * as HeadroomService from "./headroom/HeadroomService.ts";
 import { TicketStore } from "./workflows/TicketStore.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
 import {
@@ -2483,6 +2487,7 @@ export const layerServerConfigWsRpc = (options: {
           shellOlderSettled: true,
           threadResumeCompletionMarker: true,
           threadSnapshotPagination: true,
+          headroom: true,
           threadFind: true,
           threadFindProgressive: true,
           threadFindServerSkills: true,
@@ -3542,6 +3547,7 @@ const layerWsRpc = (
         const previewVersions = yield* PreviewVersions.PreviewVersions;
         const designSandbox = yield* DesignSandbox.DesignSandbox;
         const designPictures = yield* DesignPictures.DesignPictures;
+        const headroom = yield* HeadroomService.HeadroomService;
         const tickets = yield* makeTicketControl;
         const knowledge = makeKnowledgeRpc(
           yield* KnowledgeVaultService.KnowledgeVaultService,
@@ -3565,6 +3571,13 @@ const layerWsRpc = (
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const roles = makeRoleRpc(
+          yield* RoleStore,
+          yield* RoleService,
+          projectStore,
+          threadManagement,
+          serverSettings,
+        );
         const peerLinks = yield* PeerLinks.PeerLinks;
         const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
         const toolGuide = yield* ToolGuide.ToolGuide;
@@ -5224,11 +5237,26 @@ const layerWsRpc = (
           [WS_METHODS.knowledgeReceipt]: (input) => knowledge.receipt(input),
           [WS_METHODS.knowledgeWrite]: (input) => knowledge.write(input),
           [WS_METHODS.knowledgeDecide]: (input) => knowledge.decide(input),
+          [WS_METHODS.headroomSubscribe]: ({ threadId }) => headroom.changes(threadId),
+          [WS_METHODS.headroomRunNow]: (input) => headroom.runNow(input),
+          [WS_METHODS.headroomFocus]: ({ projectId }) => headroom.focus(projectId),
+          [WS_METHODS.roleSubscribe]: (input) => roles.changes(input),
+          [WS_METHODS.roleSave]: (input) => roles.save(input),
+          [WS_METHODS.roleArchive]: (input) => roles.archive(input),
+          [WS_METHODS.roleOpen]: (input) => roles.open(input),
+          [WS_METHODS.rolePropose]: (input) => roles.propose(input),
+          [WS_METHODS.roleDecide]: (input) => roles.decide(input),
+          [WS_METHODS.roleRead]: (input) => roles.read(input),
+          [WS_METHODS.roleRefresh]: (input) => roles.refresh(input),
           [WS_METHODS.ticketSubscribe]: (input) => tickets.changes(input),
           [WS_METHODS.ticketDiff]: (input) => tickets.diff(input),
+          [WS_METHODS.ticketWalkthrough]: (input) => tickets.walkthrough(input),
           [WS_METHODS.ticketEdit]: (input) => tickets.edit(input),
           [WS_METHODS.ticketResume]: (input) => tickets.resume(input),
           [WS_METHODS.ticketSteer]: (input) => tickets.steer(input),
+          [WS_METHODS.ticketTaskEdit]: (input) => tickets.taskEdit(input),
+          [WS_METHODS.ticketTaskCancel]: (input) => tickets.taskCancel(input),
+          [WS_METHODS.ticketReviewer]: (input) => tickets.reviewer(input),
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),
           [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
@@ -5455,6 +5483,9 @@ export const layer = Layer.unwrap(
     const designSandbox = yield* DesignSandbox.DesignSandbox;
     const designPictures = yield* DesignPictures.DesignPictures;
     const knowledgeVault = yield* KnowledgeVaultService.KnowledgeVaultService;
+    const headroom = yield* HeadroomService.HeadroomService;
+    const roleStore = yield* RoleStore;
+    const roleService = yield* RoleService;
     const ticketStore = yield* TicketStore;
     const storageCleanup = yield* StorageCleanup.StorageCleanup;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
@@ -5524,6 +5555,9 @@ export const layer = Layer.unwrap(
                   Layer.succeed(DesignSandbox.DesignSandbox, designSandbox),
                   Layer.succeed(DesignPictures.DesignPictures, designPictures),
                   Layer.succeed(KnowledgeVaultService.KnowledgeVaultService, knowledgeVault),
+                  Layer.succeed(HeadroomService.HeadroomService, headroom),
+                  Layer.succeed(RoleStore, roleStore),
+                  Layer.succeed(RoleService, roleService),
                   Layer.succeed(TicketStore, ticketStore),
                   Layer.succeed(StorageCleanup.StorageCleanup, storageCleanup),
                 ),

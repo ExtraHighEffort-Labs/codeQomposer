@@ -11,7 +11,12 @@ import {
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/models";
 import { expect, it } from "vite-plus/test";
 
-import { designActivity, designBuildState, designDraftProgress } from "./designDraft.logic";
+import {
+  designActivity,
+  designAvailable,
+  designBuildState,
+  designDraftProgress,
+} from "./designDraft.logic";
 
 const runId = RunId.make("run:1");
 const providerTurnId = ProviderTurnId.make("turn:1");
@@ -47,6 +52,19 @@ const wake = {
   userMessageId: MessageId.make("message:2"),
 };
 const later = { id: wake.id, status: "completed" } as OrchestrationV2Run;
+
+it("hides Design when it is off, except in a chat that already designs or has a design", () => {
+  const off = { enabled: false, stored: undefined, runs: [{}], state: null };
+  const page = { file: "index.html", bytes: 1 } as const;
+  expect(designAvailable({ ...off, enabled: true })).toBe(true);
+  expect(designAvailable(off)).toBe(false);
+  // Swarm tasks are created with a mode of their own and no design.
+  const task = { ...off, stored: { mode: "code" }, state: { files: [], snapshots: [] } } as const;
+  expect(designAvailable(task)).toBe(false);
+  expect(designAvailable({ ...off, stored: { mode: "design" } })).toBe(true);
+  expect(designAvailable({ ...off, runs: [{ design: { mode: "design" } }, {}] })).toBe(true);
+  expect(designAvailable({ ...task, state: { files: [page], snapshots: [] } })).toBe(true);
+});
 
 it("keeps review and the built marker on hold only for the implementation's awaited work", () => {
   const projection = { runs: [built, implement], messages: [], turnItems: [] };

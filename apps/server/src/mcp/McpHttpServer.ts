@@ -101,10 +101,14 @@ import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
 import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
 import { KnowledgeToolkit } from "./toolkits/knowledge/tools.ts";
 import * as KnowledgeHandlers from "./toolkits/knowledge/handlers.ts";
+import { RolesToolkit } from "./toolkits/roles/tools.ts";
+import * as RolesHandlers from "./toolkits/roles/handlers.ts";
 import { TicketsToolkit } from "./toolkits/tickets/tools.ts";
 import * as TicketsHandlers from "./toolkits/tickets/handlers.ts";
 import * as TicketOrchestrationService from "../tickets/TicketOrchestrationService.ts";
 import { TicketStore } from "../workflows/TicketStore.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
+import { roleAccess } from "./roleAccess.ts";
 import { ticketAccess } from "./ticketAccess.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
@@ -132,6 +136,7 @@ import {
   DesignSnapshotTool,
   DesignSnapshotToolkit,
   DesignStandardToolkit,
+  DesignToolkit,
 } from "./toolkits/design/tools.ts";
 import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
@@ -365,6 +370,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const tickets = yield* Effect.serviceOption(TicketStore);
+  const roleStore = yield* Effect.serviceOption(RoleStore);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
@@ -514,14 +520,21 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         capabilities.delete("ticket-child");
       }
     }
+    const thread =
+      limited.thread &&
+      Option.isSome(projections) &&
+      (capabilities.has("knowledge") || Option.isSome(roleStore))
+        ? yield* projections.value
+            .getThreadShell(limited.thread.threadId)
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
+    const role =
+      limited.thread && Option.isSome(roleStore) && Option.isSome(projections)
+        ? yield* roleAccess(roleStore.value, thread, limited.thread)
+        : undefined;
+    const readOnly = role?.readOnly === true;
     let knowledgeWrite: McpInvocationContext.McpInvocationScope["knowledgeWrite"];
     if (capabilities.has("knowledge")) {
-      const thread =
-        limited.thread && Option.isSome(projections)
-          ? yield* projections.value
-              .getThreadShell(limited.thread.threadId)
-              .pipe(Effect.orElseSucceed(() => null))
-          : null;
       if (
         !thread ||
         thread.deletedAt !== null ||
@@ -531,6 +544,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       ) {
         capabilities.delete("knowledge");
       } else if (
+        !readOnly &&
         !limited.thread?.subagent &&
         thread.lineage.relationshipToParent !== "subagent" &&
         thread.interactionMode !== "plan" &&
@@ -556,9 +570,25 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         }
       }
     }
+    const readTools = [
+      "role_list",
+      "knowledge_search",
+      "knowledge_read",
+      "tool_search",
+      ...(thread?.design?.mode === "design" ? Object.keys(DesignToolkit.tools) : []),
+    ];
     return {
       ...limited,
+      ...(readOnly
+        ? {
+            toolNames: readTools.filter(
+              (name) => !limited.toolNames || limited.toolNames.includes(name),
+            ),
+          }
+        : {}),
       capabilities,
+      roles:
+        settings?.features.roles && capabilities.has("orchestration") ? role?.access : undefined,
       knowledgeWrite,
       ticketDesignChild,
       questionCursor:
@@ -1860,6 +1890,8 @@ export const layerKnowledgeToolkit = servedToolkitRegistration(
   KnowledgeToolkit,
   KnowledgeHandlers.layer,
 );
+/** Agent Team tools stay hidden unless `RoleStore` is provided here and to the transport. */
+export const layerRolesToolkit = servedToolkitRegistration(RolesToolkit, RolesHandlers.layer);
 export const layerTicketsToolkit = servedToolkitRegistration(TicketsToolkit, TicketsHandlers.layer);
 const layerTicketOperations = layerTicketsToolkit.pipe(
   Layer.provide(TicketOrchestrationService.layer),
@@ -2000,6 +2032,7 @@ export const layerTools = Layer.mergeAll(
   layerMessageToolkit,
   layerThreadWorkToolkit,
   layerKnowledgeToolkit,
+  layerRolesToolkit,
   layerTicketOperations,
 );
 

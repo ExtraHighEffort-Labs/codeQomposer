@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
+import { SourceControlProviderKind } from "@t3tools/contracts";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
-import { parsePullRequestReference, resolveLinkPullRequestInput } from "./pullRequestLinkInput.ts";
+import {
+  parsePullRequestCheckoutReference,
+  parsePullRequestReference,
+  pullRequestLinkProject,
+  resolveLinkPullRequestInput,
+} from "./pullRequestLinkInput.ts";
 
 const changeRequestWebUrl = (kind: string, host: string, repository: string, number: number) =>
   sourceControlClients.get(kind).changeRequestUrl({ host, repository, number });
@@ -86,6 +92,31 @@ describe("resolveLinkPullRequestInput", () => {
         url: "https://github.com/acme/web/pull/42",
       },
     });
+
+    const upstream = "https://github.com/pingdotgg/t3code";
+    const identity = {
+      canonicalKey: "github.com/pingdotgg/t3code",
+      provider: SourceControlProviderKind.make("github"),
+      displayName: "pingdotgg/t3code",
+      locator: { source: "git-remote" as const, remoteName: "upstream", remoteUrl: upstream },
+      webUrl: upstream,
+      origin: { canonicalKey: "github.com/acme/studio" },
+    };
+    const fork = "https://github.com/acme/studio/pull/7";
+    const direct = `${upstream}/pull/7`;
+    const link = (reference: string) =>
+      resolveLinkPullRequestInput({
+        reference,
+        project: pullRequestLinkProject(identity),
+        hasProject: () => true,
+      });
+    expect(link("#7")).toMatchObject({ link: { repository: "acme/studio", url: fork } });
+    expect(link(direct)).toMatchObject({ link: { repository: "pingdotgg/t3code", url: direct } });
+    for (const reference of ["7", "#7", "gh pr checkout 7"]) {
+      expect(parsePullRequestCheckoutReference(reference, identity)).toBe(fork);
+    }
+    expect(parsePullRequestCheckoutReference(direct, identity)).toBe(direct);
+    expect(parsePullRequestCheckoutReference("7", null)).toBe("7");
   });
 
   it("links a URL from another repository on a host with a project", () => {

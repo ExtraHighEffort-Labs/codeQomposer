@@ -120,7 +120,7 @@ export function PullRequestActionsMenu({
   guideWritten,
   writeGuide,
   pickableEnvironments,
-  actingEnvironmentId,
+  actingCheckoutKey,
   onActingEnvironmentChange,
   can,
   autoMergeArmed,
@@ -175,8 +175,8 @@ export function PullRequestActionsMenu({
   guideWritten: boolean;
   writeGuide: () => void;
   pickableEnvironments: ReadonlyArray<PickableEnvironment>;
-  actingEnvironmentId: EnvironmentId;
-  onActingEnvironmentChange: (environmentId: EnvironmentId) => void;
+  actingCheckoutKey: string;
+  onActingEnvironmentChange: (key: string) => void;
   can: (action: PullRequestAction) => boolean;
   autoMergeArmed: boolean;
   showsDraftToggle: boolean;
@@ -376,7 +376,7 @@ export function PullRequestActionsMenu({
         {pickableEnvironments.length > 0 ? (
           <ActOnEnvironmentPicker
             environments={pickableEnvironments}
-            value={actingEnvironmentId}
+            value={actingCheckoutKey}
             onChange={onActingEnvironmentChange}
             disabled={handoff !== null}
           />

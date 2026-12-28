@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type RepositoryIdentity,
   type ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -21,7 +22,7 @@ import {
 } from "~/state/sourceControlActions";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
+import { parsePullRequestCheckoutReference } from "@t3tools/client-runtime/pull-request-link-input";
 import {
   getSourceControlPresentation,
   getSourceControlPresentationForKind,
@@ -50,6 +51,7 @@ interface PullRequestThreadDialogProps {
   environmentId: EnvironmentId;
   threadId: ThreadId;
   cwd: string | null;
+  repositoryIdentity?: RepositoryIdentity | null | undefined;
   initialReference: string | null;
   onOpenChange: (open: boolean) => void;
   onPrepared: (input: {
@@ -77,6 +79,7 @@ export function PullRequestThreadDialog({
   environmentId,
   threadId,
   cwd,
+  repositoryIdentity,
   initialReference,
   onOpenChange,
   onPrepared,
@@ -105,9 +108,8 @@ export function PullRequestThreadDialog({
   );
   // A pasted URL on another forge's public host (a TanStack Source PR in a GitHub checkout) is
   // resolved by that forge, as the server does.
-  const referenceForge = sourceControlClients.parseChangeRequestUrl(
-    parsePullRequestReference(reference) ?? "",
-  );
+  const parsedReference = parsePullRequestCheckoutReference(reference, repositoryIdentity);
+  const referenceForge = sourceControlClients.parseChangeRequestUrl(parsedReference ?? "");
   const sourceControlPresentation =
     referenceForge !== null &&
     referenceForge.definition.publicHost === referenceForge.link.host &&
@@ -118,8 +120,10 @@ export function PullRequestThreadDialog({
   const term = changeRequestTermKind(terminology);
   const SourceControlIcon = sourceControlPresentation.Icon;
 
-  const parsedReference = parsePullRequestReference(reference);
-  const parsedDebouncedReference = parsePullRequestReference(debouncedReference);
+  const parsedDebouncedReference = parsePullRequestCheckoutReference(
+    debouncedReference,
+    repositoryIdentity,
+  );
   const pullRequestResolution = usePullRequestResolutionState({
     environmentId,
     cwd,

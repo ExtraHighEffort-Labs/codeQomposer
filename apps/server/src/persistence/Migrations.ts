@@ -651,7 +651,7 @@ export function checkMigrationHistory(
   };
 }
 
-/** Read-only. `pending` also covers the columns `forkSchema.ts` keeps outside the numbered ledger. */
+/** Read-only. `pending` also covers what `forkSchema.ts` keeps outside the numbered ledger. */
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql`

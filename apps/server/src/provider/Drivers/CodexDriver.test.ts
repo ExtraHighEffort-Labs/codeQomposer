@@ -169,6 +169,12 @@ const fromTimer = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 const silentParentWatcher = (_path: string, ready: Deferred.Deferred<void>) =>
   Stream.unwrap(Deferred.succeed(ready, undefined).pipe(Effect.as(Stream.never)));
 
+const launchesAppServer = (command: ChildProcess.Command) =>
+  ChildProcess.isStandardCommand(command) &&
+  (command.args.includes("app-server") ||
+    // Windows runs a `codex.cmd` found on PATH as one escaped cmd.exe line with no args.
+    (command.options.shell === true && command.command.includes('^"app-server^"')));
+
 it.layer(layerTest)("CodexDriver", (it) => {
   const checkManagedAccount = (
     scenario: "unchanged" | "during-probe" | "denied" | "timeout" | "conflict",
@@ -865,10 +871,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) =>
-            (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")
-              ? Queue.offer(probes, undefined)
-              : Effect.void
-            ).pipe(
+            (launchesAppServer(command) ? Queue.offer(probes, undefined) : Effect.void).pipe(
               Effect.andThen(
                 PlatformError.badArgument({
                   module: "ChildProcessSpawner",
@@ -924,10 +927,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) =>
-            (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")
-              ? Queue.offer(probes, undefined)
-              : Effect.void
-            ).pipe(
+            (launchesAppServer(command) ? Queue.offer(probes, undefined) : Effect.void).pipe(
               Effect.andThen(
                 PlatformError.badArgument({
                   module: "ChildProcessSpawner",
@@ -1015,10 +1015,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) =>
-            (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")
-              ? Queue.offer(probes, registered)
-              : Effect.void
-            ).pipe(
+            (launchesAppServer(command) ? Queue.offer(probes, registered) : Effect.void).pipe(
               Effect.andThen(
                 PlatformError.badArgument({
                   module: "ChildProcessSpawner",

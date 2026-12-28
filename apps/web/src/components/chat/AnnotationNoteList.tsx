@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { PencilLineIcon, Trash2Icon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { PreviewAnnotationNote } from "../../lib/previewAnnotationNotes";
 import { textDirection } from "../../textDirection";
@@ -25,7 +25,10 @@ export function AnnotationNoteList({
   );
   const [refocusId, setRefocusId] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
-  const [removed, setRemoved] = useState<{ id: string; undo: () => void } | null>(null);
+  const status = useRef<HTMLDivElement>(null);
+  const [removed, setRemoved] = useState<{ id: string; undo: () => void; focus: boolean } | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
 
   const attempt = (change: () => void) => {
@@ -45,15 +48,21 @@ export function AnnotationNoteList({
     setEditing(null);
     setRefocusId(id);
   };
-  const remove = async (id: string) => {
+  const remove = async (id: string, button: HTMLButtonElement) => {
     if (!actions || removing) return;
+    // The draft removes the focused row before Undo mounts. Keep focus inside the popover
+    // so its delayed focus restoration cannot take focus back from Undo.
+    const anchor = status.current;
+    if (button === button.ownerDocument.activeElement) anchor?.focus({ preventScroll: true });
+    const stillHere = () => anchor !== null && anchor.ownerDocument.activeElement === anchor;
     setRemoving(true);
     setRemoved(null);
     try {
       const undo = await actions.remove(annotationId, id);
       setError(null);
-      if (undo) setRemoved({ id, undo });
+      if (undo) setRemoved({ id, undo, focus: stillHere() });
     } catch (cause) {
+      if (stillHere()) button.focus({ preventScroll: true });
       setError(cause instanceof Error ? cause.message : String(cause));
     }
     setRemoving(false);
@@ -161,7 +170,7 @@ export function AnnotationNoteList({
                       size="icon-xs"
                       disabled={actions.disabled}
                       aria-label={gt`Remove note ${{ number: note.number }}`}
-                      onClick={() => void remove(note.id)}
+                      onClick={(event) => void remove(note.id, event.currentTarget)}
                     >
                       <Trash2Icon />
                     </Button>
@@ -172,12 +181,12 @@ export function AnnotationNoteList({
           </li>
         ))}
       </ol>
-      <div role="status" className="text-xs text-secondary-label">
+      <div ref={status} role="status" tabIndex={-1} className="text-xs text-secondary-label">
         {removed && (
           <p className="flex items-center justify-between gap-2 border-t border-border/70 px-3 py-1.5">
             {gt`Note removed`}
             <Button
-              autoFocus
+              autoFocus={removed.focus}
               variant="ghost"
               size="xs"
               onClick={() => {

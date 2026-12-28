@@ -10,6 +10,7 @@ import { fromYaml } from "@t3tools/shared/schemaYaml";
 import {
   desktopInstallerFileName,
   hashInstaller,
+  LOCAL_BUILD_MARK,
   MOCK_UPDATE_BUILD_MARK,
   isUpdatePublicKey,
   mockUpdateTrust,
@@ -49,6 +50,8 @@ const PROBLEMS = {
   "bad-public-key": "The public key is not an Ed25519 key from the public-key command.",
   "file-name":
     "The installer must be named codeQomposer-Setup-X.Y.Z-x64.exe, for version 0.1.0 or later.",
+  "local-installer":
+    "This installer is a --local-fast-compression build for one computer. Never sign or publish it. Build the release without that flag.",
   "mock-installer":
     "This installer is a --mock-updates test build. Sign or verify it with --mock-update-server-port, and never publish it.",
   "release-installer":
@@ -178,14 +181,16 @@ const readVersionResource = Effect.fn("updateSigning.readVersionResource")(funct
       .stream(installer, { bytesToRead: 4 * 1024 * 1024 })
       .pipe(Stream.runCollect, Effect.map(Array.from<Uint8Array>)),
   );
+  const local = head.includes(utf16(LOCAL_BUILD_MARK));
   const mock = head.includes(utf16(MOCK_UPDATE_BUILD_MARK));
   const label = utf16("ProductVersion\0");
   const found = head.indexOf(label);
-  if (found < 0) return { mock, versionMatches: false };
+  if (found < 0) return { local, mock, versionMatches: false };
   let start = found + label.length;
   while (head[start] === 0) start += 1;
   const expected = utf16(`${version}\0`);
   return {
+    local,
     mock,
     versionMatches: head.subarray(start, start + expected.length).equals(expected),
   };
@@ -215,7 +220,8 @@ export const inspectInstaller = Effect.fn("updateSigning.inspectInstaller")(func
   if (parseChecksums(checksums).get(fileName) !== hashes.sha256) {
     return yield* new UpdateSigningError({ problem: "checksum-mismatch" });
   }
-  const { mock, versionMatches } = yield* readVersionResource(installer, version);
+  const { local, mock, versionMatches } = yield* readVersionResource(installer, version);
+  if (local) return yield* new UpdateSigningError({ problem: "local-installer" });
   if (!versionMatches) return yield* new UpdateSigningError({ problem: "embedded-version" });
   if (mock !== (target === "mock")) {
     return yield* new UpdateSigningError({

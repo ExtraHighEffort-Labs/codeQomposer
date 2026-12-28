@@ -57,6 +57,9 @@ const KnowledgePanel = lazyPanel(async () => ({
 const TicketsPanel = lazyPanel(async () => ({
   default: (await import("../tickets/TicketsPanel")).TicketsPanel,
 }));
+const RolePanel = lazyPanel(async () => ({
+  default: (await import("../roles/RolePanel")).RolePanel,
+}));
 const DiffPanel = lazyPanel(() => import("../DiffPanel"));
 const WorkspaceGit = lazyPanel(async () => ({
   default: (await import("./WorkspaceGit")).WorkspaceGit,
@@ -305,6 +308,16 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             key={scopedThreadKey(threadRef)}
             threadRef={threadRef}
             draft={props.serverThreadRef === null}
+            projectId={props.files.projectId}
+          />
+        </Suspense>
+      ) : null;
+    case "role":
+      return props.files.projectId ? (
+        <Suspense fallback={null}>
+          <RolePanel
+            key={scopedThreadKey(threadRef)}
+            threadRef={threadRef}
             projectId={props.files.projectId}
           />
         </Suspense>

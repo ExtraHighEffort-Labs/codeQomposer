@@ -22,6 +22,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
+import { FEATURE_OPTIONS } from "../features/featureOptions";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { SidebarContent, SidebarFooter } from "../ui/sidebar";
@@ -38,10 +39,12 @@ import {
 import {
   activeSettingsNavEntry,
   countSettingsNavResults,
+  isSettingsPageListed,
   revealSettingsSearchTarget,
   searchSettings,
   SETTINGS_NAV_GROUPS,
   SETTINGS_SECTION_LABELS,
+  settingsItemFeature,
   settingsResultPage,
   settingsShownPage,
   settingsSubPages,
@@ -52,6 +55,7 @@ import {
 import { SETTINGS_SECTION_ICONS } from "./settingsSectionIcons";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";
+import { useSettingsFeatures } from "./useSettingsFeatures";
 import { useSettingsSectionPrefetch } from "./useSettingsSectionPrefetch";
 import "./SettingsSidebarNav.css";
 
@@ -202,6 +206,7 @@ export function SettingsSidebarNav({
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
   const searchableItems = useAvailableSettingsSearchItems();
+  const { features, canChange: canChangeFeature, save: saveFeatures } = useSettingsFeatures();
   const changedPages = useChangedSettingsPages();
   const changedNoteId = useId();
   const groupIdPrefix = useId();
@@ -216,6 +221,12 @@ export function SettingsSidebarNav({
   const changedDestinations = new Set(
     [...changedPages].map((to) => activeSettingsNavEntry(to)?.to),
   );
+  // Options cannot hold a button, so the sheet offers the best matches above its list.
+  const offeredFeatures = [...new Set(results.map(settingsItemFeature))]
+    .flatMap((feature) =>
+      feature === null || features[feature] || !canChangeFeature(feature) ? [] : [feature],
+    )
+    .slice(0, 2);
   const maxResultIndex = Math.max(results.length - 1, 0);
   // Persist the clamp so a shrink-then-recover of results keeps the clamped highlight.
   if (activeResultIndex > maxResultIndex) {
@@ -485,7 +496,11 @@ export function SettingsSidebarNav({
 
   const renderEntry = (entry: SettingsNavEntry) => {
     const isActive = entry === activeEntry;
-    const subPages = isActive ? settingsSubPages(entry, searchableItems, shownPage) : [];
+    const subPages = isActive
+      ? settingsSubPages(entry, searchableItems, shownPage).filter((page) =>
+          isSettingsPageListed(page, features, shownPage),
+        )
+      : [];
     const within = subPages.some((page) => page === shownPage);
     return (
       <li key={entry.to} ref={isActive && !within ? scrollRowIntoView : undefined}>
@@ -567,6 +582,26 @@ export function SettingsSidebarNav({
       <SidebarContent className="overflow-x-hidden">
         {isSearching && !pageResultsHost ? (
           <>
+            {offeredFeatures.map((feature) => {
+              const name = m(FEATURE_OPTIONS[feature].label);
+              return (
+                <div key={feature} data-settings-nav-feature="">
+                  <span>{gt`${{ feature: name }} is off.`}</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={gt`Enable ${{ feature: name }}`}
+                    onClick={() => {
+                      // This button leaves once the feature is on.
+                      searchInputRef.current?.focus();
+                      saveFeatures({ [feature]: true });
+                    }}
+                  >
+                    {gt`Enable`}
+                  </Button>
+                </div>
+              );
+            })}
             {hasResults ? (
               <ul
                 id={SETTINGS_RESULTS_ID}
@@ -633,7 +668,11 @@ export function SettingsSidebarNav({
                 <h3 id={`${groupIdPrefix}-${index}`}>{m(group.heading)}</h3>
                 {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
                 <div role="group" aria-labelledby={`${groupIdPrefix}-${index}`}>
-                  <ul>{group.entries.map(renderEntry)}</ul>
+                  <ul>
+                    {group.entries
+                      .filter((entry) => isSettingsPageListed(entry.to, features, shownPage))
+                      .map(renderEntry)}
+                  </ul>
                 </div>
               </div>
             ))}

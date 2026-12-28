@@ -37,6 +37,7 @@ import {
 } from "../telemetry/ProviderUsageAnalytics.ts";
 import { TOOL_COUNT_FIELDS, type ToolCountField } from "../telemetry/eventProjection.ts";
 import { countToolNames, toolNameKey } from "../telemetry/toolNames.ts";
+import { makeTicketCommandCapture } from "../tickets/TicketCommandCapture.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
@@ -220,6 +221,7 @@ function runsOffNativeBranch(input: {
 }
 
 export interface ProviderEventIngestInput {
+  readonly ticketCwd?: string;
   readonly providerSessionId: ProviderSessionId;
   readonly providerInstanceId: ProviderInstanceId;
   readonly commandId?: CommandId;
@@ -301,6 +303,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const git = yield* GitVcsDriver.GitVcsDriver;
+    const captureTicketCommand = makeTicketCommandCapture(git);
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -840,14 +843,25 @@ export const layer: Layer.Layer<
                 toolItems.set(outputKey, items);
                 if (toolItems.size > 4096) toolItems.delete(toolItems.keys().next().value!);
               }
+              const item = input.event.turnItem;
+              const recorded =
+                item.type === "command_execution"
+                  ? yield* captureTicketCommand(
+                      item,
+                      item.threadId === input.threadId && item.runId === input.runId
+                        ? input.ticketCwd
+                        : undefined,
+                      input.event.commandCwd,
+                      input.event.commandOutcomeUnconfirmed,
+                      input.event.driver === "claudeAgent" ? input.event.commandSuccess : undefined,
+                    )
+                  : item;
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
                   payload: capToolItemForStorage(
-                    boundFileChangeForStorage(
-                      stripUnservedToolOutputImageBytes(input.event.turnItem),
-                    ),
+                    boundFileChangeForStorage(stripUnservedToolOutputImageBytes(recorded)),
                   ),
                   runId: input.event.turnItem.runId,
                   nodeId: input.event.turnItem.nodeId,

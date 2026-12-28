@@ -36,12 +36,14 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
+import { useSettingsFeatures } from "./useSettingsFeatures";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 
 /** Features still settling in. Each row says what it does, then what it costs or needs. */
 export function LabsSettingsPanel() {
   const gt = useGT();
+  const { features } = useSettingsFeatures();
   return (
     <SettingsPageContainer banner={<LabsNotice />}>
       <SettingsSection id="beta" title={gt`Features being tried out`} hideTitle>
@@ -53,8 +55,12 @@ export function LabsSettingsPanel() {
         <BackgroundCompactionRow />
         {/* Guests arrive through T3 Connect; builds without it offer no guest links. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : null}
-        <WorkflowsRow />
-        <WorkflowSkippedRunsRow />
+        {features.workflows ? (
+          <>
+            <WorkflowsRow />
+            <WorkflowSkippedRunsRow />
+          </>
+        ) : null}
         <FastWorktreeCheckoutRow />
         <DeleteOldToolCallsRow />
       </SettingsSection>

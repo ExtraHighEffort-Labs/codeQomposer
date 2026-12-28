@@ -1,17 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import { hasKnowledgeMapping, type ScopedThreadRef } from "@t3tools/contracts";
+import { hasKnowledgeMapping, type ScopedThreadRef, type TicketState } from "@t3tools/contracts";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import { useGT } from "gt-react";
 import { CheckIcon, PauseIcon } from "lucide-react";
 import { lazy, Suspense } from "react";
+import { useFeatures } from "~/state/features";
 import { serverEnvironment } from "~/state/server";
 import type { Thread } from "~/types";
 import { useTickets } from "../tickets/useTickets";
 import { ProductionFixReview } from "../project/ProductionFixReview";
 
-const TicketRelay = lazy(async () => ({
-  default: (await import("../tickets/TicketsPanel")).TicketRelay,
-}));
 const KnowledgeReceipts = lazy(async () => ({
   default: (await import("../knowledge/KnowledgePanel")).KnowledgeReceipts,
 }));
@@ -19,7 +17,15 @@ const SaveToKnowledge = lazy(async () => ({
   default: (await import("../knowledge/KnowledgePanel")).SaveToKnowledge,
 }));
 
-function KnowledgeUpdates({ threadRef, thread }: { threadRef: ScopedThreadRef; thread: Thread }) {
+function KnowledgeUpdates({
+  threadRef,
+  thread,
+  board,
+}: {
+  threadRef: ScopedThreadRef;
+  thread: Thread;
+  board: TicketState | null;
+}) {
   const { projectId } = thread;
   const linked = useAtomValue(
     serverEnvironment.configValueAtom(threadRef.environmentId),
@@ -34,7 +40,12 @@ function KnowledgeUpdates({ threadRef, thread }: { threadRef: ScopedThreadRef; t
     <Suspense fallback={null}>
       <KnowledgeReceipts threadRef={threadRef} projectId={projectId} />
       {source ? (
-        <SaveToKnowledge threadRef={threadRef} projectId={projectId} source={source} />
+        <SaveToKnowledge
+          threadRef={threadRef}
+          projectId={projectId}
+          source={source}
+          board={board}
+        />
       ) : null}
     </Suspense>
   );
@@ -49,17 +60,11 @@ export function ComposerRunUpdates({
   thread: Thread;
   ticketLead: boolean;
 }) {
+  const { knowledge } = useFeatures(threadRef.environmentId);
   const { board } = useTickets(ticketLead ? { threadRef, projectId: thread.projectId } : null);
   return (
     <>
-      {board?.spec && (
-        <Suspense fallback={null}>
-          <div data-ticket-dock="" className="pb-1.5">
-            <TicketRelay board={board} threadRef={threadRef} projectId={thread.projectId} />
-          </div>
-        </Suspense>
-      )}
-      <KnowledgeUpdates threadRef={threadRef} thread={thread} />
+      {knowledge && <KnowledgeUpdates threadRef={threadRef} thread={thread} board={board} />}
       {thread.worktreePath && thread.latestRun?.status === "completed" && !thread.settledAt && (
         <ProductionFixReview threadRef={threadRef} projectId={thread.projectId} />
       )}

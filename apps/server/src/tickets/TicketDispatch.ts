@@ -1,23 +1,39 @@
 import {
   isLiveSubagentShell,
+  isTicketSettled,
   type OrchestrationV2ThreadShell,
+  type ThreadId,
   TicketError,
   type TicketRecord,
-  type TicketSpec,
   type TicketState,
 } from "@t3tools/contracts";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { Caller } from "../mcp/threadAccess.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isLocalTicketTarget } from "../workflows/ticketState.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
+import { admitTickets } from "./TicketAdmission.ts";
+import { dispatchPrompt, reworkPrompt } from "./TicketContext.ts";
+import { leadCheckout, leadHead } from "./TicketIntegration.ts";
+
+export const reconcileFirst = (version: number) =>
+  new TicketError({
+    message: `Spec v${version} is not reconciled yet. Call ticket_reconcile first.`,
+  });
 
 // Match the dedicated delegateTask namespace even when a provider session has been replaced.
+const boardScope = (context: Caller, board: TicketState) => ({
+  ...context.scope,
+  requestNamespace: board.threadId,
+});
+
 function launchIdentity(context: Caller, board: TicketState, ticket: TicketRecord) {
   const clientRequestId = `${board.runId}:${ticket.id}`;
   const commandId = OrchestratorMcpService.stableCommandId({
-    scope: { ...context.scope, requestNamespace: board.threadId },
+    scope: boardScope(context, board),
     operation: `delegate-ticket-${ticket.id}`,
     requestKey: clientRequestId,
   });
@@ -25,6 +41,26 @@ function launchIdentity(context: Caller, board: TicketState, ticket: TicketRecor
     clientRequestId,
     taskId: derive.delegatedTaskNode({ commandId }),
     childThreadId: derive.delegatedTaskThread({ commandId }),
+  };
+}
+
+/** Names one change to one task. Every later change moves its spec, plan or latest message. */
+function changeRequest(context: Caller, board: TicketState, ticket: TicketRecord) {
+  const latest = board.messages.findLast((message) => message.ticketId === ticket.id);
+  const clientRequestId = [
+    "ticket:change",
+    ticket.id,
+    board.spec?.version ?? 0,
+    ticket.planVersion ?? 1,
+    latest?.id ?? "start",
+  ].join(":");
+  return {
+    clientRequestId,
+    commandId: OrchestratorMcpService.stableCommandId({
+      scope: boardScope(context, board),
+      operation: "thread-send",
+      requestKey: clientRequestId,
+    }),
   };
 }
 
@@ -84,20 +120,110 @@ export function recoveryIssue(ticket: TicketRecord, child: OrchestrationV2Thread
   return undefined;
 }
 
-function prompt(ticket: TicketRecord, spec: TicketSpec) {
-  return [
-    `${ticket.id} · ${ticket.title} · Spec v${spec.version}`,
-    ticket.task,
-    "Acceptance checklist",
-    ...ticket.checklist.map(({ text }, index) => `[${index}] ${text}`),
-    "Use the spec for context. Work only on this ticket.",
-    spec.content,
-  ].join("\n");
+/** A launch can create the child just before the board records it, so ask the Lead's threads. */
+const hasLaunchedChild = Effect.fn("TicketDispatch.hasLaunchedChild")(function* (
+  threads: Pick<Caller["threads"], "getThreadShell" | "listAppOwnedChildThreadIds">,
+  leadId: ThreadId,
+  ticketId: string,
+) {
+  const ids = yield* threads.listAppOwnedChildThreadIds(leadId);
+  const shells = yield* Effect.forEach(ids, (id) => threads.getThreadShell(id), {
+    concurrency: 4,
+  });
+  return shells.some(
+    (shell) =>
+      shell !== null && shell.deletedAt === null && shell.lineage.ticket?.ticketId === ticketId,
+  );
+});
+
+/** Refuses a change that would miss a worker the board has not recorded yet. */
+export const assertNotLaunched = Effect.fn("TicketDispatch.assertNotLaunched")(function* (
+  threads: Parameters<typeof hasLaunchedChild>[0],
+  board: TicketState,
+  ticketId: string,
+) {
+  const ticket = board.tickets.find((item) => item.id === ticketId);
+  if (!ticket || ticket.childThreadId) return;
+  const started = yield* hasLaunchedChild(threads, board.threadId, ticketId).pipe(
+    Effect.tapError((error) => Effect.logWarning("Ticket launch lookup failed", error._tag)),
+    Effect.mapError(
+      () => new TicketError({ message: "Could not check whether this task has started. Retry." }),
+    ),
+  );
+  if (started) {
+    return yield* new TicketError({
+      message: `A worker for ${ticketId} is already starting. Retry once the Lead has dispatched it.`,
+    });
+  }
+});
+
+const readChild = Effect.fn("TicketDispatch.readChild")(function* (
+  context: Caller,
+  childThreadId: ThreadId,
+) {
+  return yield* context.threads.getThreadShell(childThreadId).pipe(
+    Effect.tapError((error) => Effect.logWarning("Ticket child lookup failed", error._tag)),
+    Effect.mapError(() => new TicketError({ message: "Could not check the ticket thread." })),
+  );
+});
+
+/** Unstarted tasks, and started ones with an undelivered change, whose dependencies are settled. */
+function readyTickets(board: TicketState, ticketId: string | undefined) {
+  const version = board.spec?.version ?? 0;
+  return board.tickets.filter((ticket) => {
+    if (ticketId !== undefined && ticket.id !== ticketId) return false;
+    const waiting = ticket.childThreadId
+      ? ticket.rework?.sent === false && ticket.status !== "blocked"
+      : ticket.status === "queued" || (ticketId === ticket.id && ticket.status === "blocked");
+    return (
+      waiting &&
+      ticket.dependsOn.every((id) =>
+        board.tickets.some((item) => item.id === id && isTicketSettled(version, item)),
+      )
+    );
+  });
 }
 
 export const makeDispatch = Effect.gen(function* () {
   const store = yield* TicketStore.TicketStore;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const projects = yield* ProjectService.ProjectService;
   const orchestrator = yield* OrchestratorMcpService.OrchestratorMcpService;
+
+  const sendChange = Effect.fn("TicketDispatch.sendChange")(function* (
+    context: Caller,
+    board: TicketState,
+    ticket: TicketRecord,
+    child: OrchestrationV2ThreadShell,
+  ) {
+    const { clientRequestId, commandId } = changeRequest(context, board, ticket);
+    // A retry can word the same change differently, and a replay with other text is refused.
+    if (yield* context.threads.hasAcceptedReceipt(commandId)) return;
+    const message = yield* reworkPrompt({
+      store,
+      board,
+      ticket,
+      designing: child.design?.mode === "design",
+      ...(ticket.dispatchedSpecVersion !== undefined && {
+        fromVersion: ticket.dispatchedSpecVersion,
+      }),
+    });
+    yield* orchestrator
+      .sendToThread(boardScope(context, board), {
+        threadId: child.id,
+        mode: child.status === "preparing" ? "queue" : "auto",
+        clientRequestId,
+        message,
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new TicketError({
+              message: `Could not deliver the change to this task (${error.code}). Check its thread.`,
+            }),
+        ),
+      );
+  });
 
   const bind = Effect.fn("TicketDispatch.bind")(function* (
     context: Caller,
@@ -109,39 +235,25 @@ export const makeDispatch = Effect.gen(function* () {
     if (!ownsChild(board, { ...ticket, taskId, childThreadId }, child)) {
       return yield* new TicketError({ message: "The delegated thread does not own this ticket." });
     }
-    const spec = board.spec;
+    const { spec, reconciliation } = board;
     if (!spec) return yield* new TicketError({ message: "Write the spec first." });
-    if (!ticket.childThreadId && ticket.dispatchedSpecVersion !== spec.version) {
+    // Reconciliation decides what a child launched before the spec edit has to change.
+    if (!reconciliation && !ticket.childThreadId && ticket.dispatchedSpecVersion !== spec.version) {
       if (context.caller?.id !== board.threadId) {
         return yield* new TicketError({
           message: "Ask the Lead to retry ticket_dispatch to sync the current spec.",
         });
       }
-      yield* orchestrator
-        .sendToThread(
-          { ...context.scope, requestNamespace: board.threadId },
-          {
-            threadId: childThreadId,
-            mode: child.status === "preparing" ? "queue" : "auto",
-            clientRequestId: `ticket:bind:${ticket.id}:${spec.version}`,
-            message: `[${ticket.id} · Spec v${spec.version} · Lead] Check your scope against the current spec.\n${spec.content}`,
-          },
-        )
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new TicketError({
-                message: `Could not sync the current spec (${error.code}). Retry dispatch.`,
-              }),
-          ),
-        );
+      yield* sendChange(context, board, ticket, child);
     }
     return yield* store.apply(
       board.threadId,
       {
         type: "bind",
         ticketId: ticket.id,
-        specVersion: spec.version,
+        specVersion: reconciliation
+          ? (ticket.dispatchedSpecVersion ?? reconciliation.fromVersion)
+          : spec.version,
         taskId,
         childThreadId,
         ...(child.worktreePath ? { worktree: child.worktreePath } : {}),
@@ -150,32 +262,62 @@ export const makeDispatch = Effect.gen(function* () {
     );
   });
 
+  /** Binds children whose launch was cut short, so the next change reaches them as rework. */
+  const adopt = Effect.fn("TicketDispatch.adopt")(function* (context: Caller, board: TicketState) {
+    let state = board;
+    for (const ticket of board.tickets) {
+      if (ticket.status !== "queued" || ticket.dispatchedSpecVersion === undefined) continue;
+      const unchanged = state;
+      state = yield* readChild(context, launchIdentity(context, board, ticket).childThreadId).pipe(
+        Effect.flatMap((child) =>
+          child ? bind(context, unchanged, ticket, child) : Effect.succeed(unchanged),
+        ),
+        // Dispatch meets the same problem later and blocks the task with its reason.
+        Effect.orElseSucceed(() => unchanged),
+      );
+    }
+    return state;
+  });
+
   const launch = Effect.fn("TicketDispatch.launch")(function* (
     context: Caller,
     board: TicketState,
     ticket: TicketRecord,
-    spec: TicketSpec,
   ) {
+    const { spec } = board;
     const { target } = ticket;
+    if (!spec) return yield* new TicketError({ message: "Write the spec first." });
     if (!isLocalTicketTarget(board, target)) {
       return yield* new TicketError({
         message: "Tickets must run in this project and environment.",
       });
     }
     const { clientRequestId, childThreadId } = launchIdentity(context, board, ticket);
-    const readChild = context.threads.getThreadShell(childThreadId).pipe(
-      Effect.tapError((error) => Effect.logWarning("Ticket child lookup failed", error._tag)),
-      Effect.mapError(() => new TicketError({ message: "Could not check the ticket thread." })),
-    );
     // Recover a committed delegation if its caller disconnected before the bind.
-    let child = yield* readChild;
+    let child = yield* readChild(context, childThreadId);
     if (!child) {
-      // Remember the prompt version even if delegation commits but binding is interrupted.
+      const task = yield* dispatchPrompt({ store, threads: context.threads, board, ticket });
+      // Persist before delegation: the worker can commit before we get a chance to bind it.
+      const lead = yield* readChild(context, board.threadId);
+      const reviewBaseSha =
+        lead && !ticket.reviewBaseSha && ticket.dispatchedSpecVersion === undefined
+          ? yield* leadCheckout({ projects, lead }).pipe(
+              Effect.flatMap((cwd) => leadHead(git, cwd)),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : undefined;
       yield* store.apply(
         board.threadId,
-        { type: "prepare", ticketId: ticket.id, specVersion: spec.version },
+        {
+          type: "prepare",
+          ticketId: ticket.id,
+          specVersion: spec.version,
+          ...(reviewBaseSha && { reviewBaseSha }),
+        },
         board.revision,
       );
+      // Bind the task immediately. Provider start queues it by this ticket identity alongside
+      // direct delegates, so a full machine never blocks the board lock or hides cancellation.
       const result = yield* orchestrator
         .delegateTask(
           context.scope,
@@ -184,14 +326,14 @@ export const makeDispatch = Effect.gen(function* () {
             clientRequestId,
             isolation: ticket.isolation,
             title: `${ticket.id} · ${ticket.title}`,
-            task: prompt(ticket, spec),
+            task,
             role: ticket.mode === "design" ? "design" : "implementation",
             ...(target ? { target } : {}),
           },
           { ticket: { ticketId: ticket.id, mode: ticket.mode } },
         )
         .pipe(Effect.result);
-      child = yield* readChild;
+      child = yield* readChild(context, childThreadId);
       if (!child) {
         return yield* new TicketError({
           message:
@@ -218,6 +360,56 @@ export const makeDispatch = Effect.gen(function* () {
     return bound;
   });
 
+  const deliver = Effect.fn("TicketDispatch.deliver")(function* (
+    context: Caller,
+    board: TicketState,
+    ticket: TicketRecord,
+    childThreadId: ThreadId,
+  ) {
+    const child = yield* readChild(context, childThreadId);
+    if (!board.spec || !child || !ownsChild(board, ticket, child)) {
+      return yield* new TicketError({ message: "The ticket thread is unavailable." });
+    }
+    const issue = recoveryIssue(ticket, child);
+    if (issue) {
+      return yield* store.apply(
+        board.threadId,
+        { type: "recover", ticketId: ticket.id, issue },
+        board.revision,
+      );
+    }
+    yield* sendChange(context, board, ticket, child);
+    return yield* store.apply(
+      board.threadId,
+      { type: "reworked", ticketId: ticket.id, specVersion: board.spec.version },
+      board.revision,
+    );
+  });
+
+  /** Records deliveries a crash hid, before a new message on the task gives them another id. */
+  const settleDelivered = Effect.fn("TicketDispatch.settleDelivered")(function* (
+    context: Caller,
+    board: TicketState,
+  ) {
+    const { spec } = board;
+    if (!spec || board.paused || board.reconciliation) return board;
+    let state = board;
+    for (const ticket of board.tickets) {
+      if (ticket.rework?.sent !== false || ticket.status === "blocked") continue;
+      const { commandId } = changeRequest(context, board, ticket);
+      if (!(yield* context.threads.hasAcceptedReceipt(commandId))) continue;
+      const unchanged = state;
+      state = yield* store
+        .apply(
+          board.threadId,
+          { type: "reworked", ticketId: ticket.id, specVersion: spec.version },
+          state.revision,
+        )
+        .pipe(Effect.orElseSucceed(() => unchanged));
+    }
+    return state;
+  });
+
   const dispatch = Effect.fn("TicketDispatch.dispatch")(function* (
     context: Caller,
     board: TicketState,
@@ -225,42 +417,42 @@ export const makeDispatch = Effect.gen(function* () {
   ) {
     if (board.paused) return yield* new TicketError({ message: "Waiting for the user to resume." });
     if (!board.spec) return yield* new TicketError({ message: "Write the spec first." });
+    if (board.reconciliation) return yield* reconcileFirst(board.spec.version);
     if (ticketId && !board.tickets.some((t) => t.id === ticketId)) {
       return yield* new TicketError({ message: "Unknown ticket." });
     }
-    let state = board;
-    for (const { id } of board.tickets) {
-      if (ticketId && id !== ticketId) continue;
-      const ticket = state.tickets.find((t) => t.id === id);
-      if (!ticket || ticket.childThreadId) continue;
-      if (ticket.status !== "queued" && !(ticketId === id && ticket.status === "blocked")) continue;
-      if (
-        !ticket.dependsOn.every((dependency) =>
-          state.tickets.some(
-            (t) =>
-              t.id === dependency &&
-              t.status === "verified" &&
-              t.specVersion === board.spec?.version,
-          ),
-        )
-      )
-        continue;
-      if (state.spec?.version !== board.spec.version) {
-        return yield* new TicketError({
-          message: "The spec changed during dispatch. Sync and retry.",
-        });
-      }
-      state = yield* launch(context, state, ticket, board.spec).pipe(
+    const start = (state: TicketState, ticket: TicketRecord) =>
+      (ticket.childThreadId
+        ? deliver(context, state, ticket, ticket.childThreadId)
+        : launch(context, state, ticket)
+      ).pipe(
         Effect.catch((error) =>
-          store.apply(board.threadId, {
+          store.apply(state.threadId, {
             type: "block",
-            ticketId: id,
+            ticketId: ticket.id,
             issue: error.message,
           }),
         ),
       );
+    let state = board;
+    const attempted = new Set<string>();
+    // A running child keeps changing files, so it hears first and holds back overlapping starts.
+    for (const ticket of readyTickets(state, ticketId)) {
+      if (!ticket.childThreadId) continue;
+      const child = yield* readChild(context, ticket.childThreadId).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (!child || !childBusy(child)) continue;
+      attempted.add(ticket.id);
+      state = yield* start(state, ticket);
     }
-    return state;
+    for (;;) {
+      const waiting = readyTickets(state, ticketId).filter(({ id }) => !attempted.has(id));
+      const [next] = admitTickets(state, waiting);
+      if (!next) return state;
+      attempted.add(next.id);
+      state = yield* start(state, next);
+    }
   });
-  return { bind, dispatch };
+  return { adopt, bind, dispatch, settleDelivered };
 });

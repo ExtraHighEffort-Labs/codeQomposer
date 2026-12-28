@@ -1,6 +1,10 @@
 import {
   KnowledgeError,
   KnowledgeReceiptInfo,
+  KnowledgeTurnReceipt,
+  knowledgeRoleNoteId,
+  type KnowledgeCitationRecord,
+  type RunId,
   type KnowledgeReceipt,
   type KnowledgeReceiptInput,
 } from "@t3tools/contracts";
@@ -12,7 +16,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as Config from "../config.ts";
-import { hash } from "./KnowledgeScope.ts";
+import { hash, type ReceiptScopes } from "./KnowledgeScope.ts";
 import { makeWriter } from "./KnowledgeWrite.ts";
 
 const Body = Schema.Struct({ before: Schema.NullOr(Schema.String), after: Schema.String });
@@ -34,6 +38,29 @@ export type Entry = typeof Entry.Type;
 type Thread = Pick<KnowledgeReceiptInput, "projectId" | "threadId">;
 const HistoryJson = Schema.fromJsonString(Schema.Array(Entry));
 const BodyJson = Schema.fromJsonString(Body);
+const TurnJson = Schema.fromJsonString(
+  Schema.Struct({ receipt: KnowledgeTurnReceipt, scopes: Schema.Array(Schema.String) }),
+);
+const decodeTurn = Schema.decodeUnknownEffect(TurnJson);
+const encodeTurn = Schema.encodeEffect(TurnJson);
+
+// A turn's own standing guidance is scoped to its project role, independent of vault mappings.
+function citationScope(
+  visible: ReceiptScopes,
+  roleId: string | undefined,
+  { noteId, via }: KnowledgeCitationRecord,
+) {
+  if (
+    via === "pinned" &&
+    roleId &&
+    noteId === knowledgeRoleNoteId(roleId) &&
+    visible.roleNotes.has(noteId)
+  ) {
+    return "role:" + roleId;
+  }
+  return visible.indexed.get(noteId);
+}
+
 const decodeHistory = Schema.decodeUnknownEffect(HistoryJson);
 const decodeBody = Schema.decodeUnknownEffect(BodyJson);
 const encodeHistory = Schema.encodeEffect(HistoryJson);
@@ -177,6 +204,74 @@ export const makeReceipts = Effect.gen(function* () {
     Effect.mapError(unavailable),
   );
 
+  const turnFile = (dir: string, runId: RunId) => path.join(dir, "turn-" + hash(runId) + ".json");
+
+  const readTurn = Effect.fn("KnowledgeReceipts.readTurn")(
+    function* (dir: string, runId: RunId, visible: ReceiptScopes) {
+      const { receipt, scopes } = yield* decodeTurn(yield* read(turnFile(dir, runId)));
+      if (receipt.runId !== runId) return yield* unavailable();
+      return {
+        ...receipt,
+        notes: receipt.notes.filter(
+          (note, i) =>
+            scopes[i] !== undefined &&
+            (scopes[i] === visible.indexed.get(note.noteId) ||
+              scopes[i] === citationScope(visible, receipt.roleId, note)),
+        ),
+      };
+    },
+    Effect.catchIf(
+      (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+      () => Effect.undefined,
+    ),
+    Effect.mapError(unavailable),
+  );
+
+  const turns = Effect.fn("KnowledgeReceipts.turns")(
+    function* (thread: Thread, ids: readonly RunId[], visible: ReceiptScopes) {
+      const dir = yield* directory(thread, false);
+      const rows = yield* Effect.forEach(
+        new Set(ids),
+        (id) => readTurn(dir, id, visible).pipe(Effect.orElseSucceed(() => undefined)),
+        { concurrency: 4 },
+      );
+      return rows.filter((row) => row !== undefined);
+    },
+    Effect.orElseSucceed(() => []),
+  );
+
+  // A synchronous tool read may finish before the adapter acknowledges the initial context.
+  const saveTurn = Effect.fn("KnowledgeReceipts.saveTurn")(
+    function* (thread: Thread, update: KnowledgeTurnReceipt, visible: ReceiptScopes) {
+      const dir = yield* directory(thread, true);
+      const prior = yield* readTurn(dir, update.runId, visible);
+      const roleId = update.roleId ?? prior?.roleId;
+      const notes = new Map<string, KnowledgeCitationRecord>();
+      for (const note of [...(prior?.notes ?? []), ...update.notes]) {
+        if (citationScope(visible, roleId, note) !== undefined)
+          notes.set(note.via + ":" + note.noteId, note);
+      }
+      const receipt = {
+        ...prior,
+        ...update,
+        mapTokens: (prior?.mapTokens ?? 0) + update.mapTokens,
+        deliveredTokens: (prior?.deliveredTokens ?? 0) + update.deliveredTokens,
+        notes: [...notes.values()].toSorted(
+          (a, b) => Number(a.via === "tool") - Number(b.via === "tool"),
+        ),
+      };
+      const file = turnFile(dir, receipt.runId);
+      const text = yield* encodeTurn({
+        receipt,
+        scopes: receipt.notes.map((note) => citationScope(visible, roleId, note)!),
+      });
+      const staged = yield* writer.stage(file, text);
+      yield* fs.rename(staged.temporary, file);
+    },
+    Effect.scoped,
+    Effect.mapError(unavailable),
+  );
+
   const discardOrphan = Effect.fn("KnowledgeReceipts.discardOrphan")(
     function* (entry: Entry) {
       const { info } = entry;
@@ -188,5 +283,5 @@ export const makeReceipts = Effect.gen(function* () {
     Effect.ignore({ log: false }),
   );
 
-  return { history, load, save, store, discardOrphan, lookupVersion, linkVersion };
+  return { history, load, save, store, discardOrphan, lookupVersion, linkVersion, turns, saveTurn };
 });

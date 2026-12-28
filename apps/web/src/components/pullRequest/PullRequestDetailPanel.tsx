@@ -10,7 +10,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
+import {
+  pullRequestCheckoutProject,
+  pullRequestReferenceHostTarget,
+  resolvePullRequestCheckout,
+} from "@t3tools/client-runtime/change-request-links";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -176,7 +180,7 @@ import {
   allowedPullRequestMergeMethods,
   canPerformPullRequestAction,
 } from "@t3tools/client-runtime/pull-request-actions";
-import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
+import { checkoutKey, resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import {
   PullRequestActorLabel,
@@ -352,24 +356,26 @@ export function PullRequestDetailPanel({
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const environmentConfigs = useServerConfigs();
   const projects = useProjects();
-  const project = projects.find(
-    (project) =>
-      project.id === requestedReference.projectId && project.environmentId === environmentId,
-  );
+  const project = pullRequestCheckoutProject(projects, environmentId, requestedReference);
   const repositoryIdentity = project?.repositoryIdentity;
   const supportsThreadPullRequests = environmentConfigs.get(environmentId) !== undefined;
-  const reference = internPullRequestReference(
-    resolvePullRequestReference(requestedReference, repositoryIdentity, supportsThreadPullRequests),
+  const request = internPullRequestReference(
+    resolvePullRequestReference(
+      project && project.id !== requestedReference.projectId
+        ? { ...requestedReference, projectId: project.id }
+        : requestedReference,
+      repositoryIdentity,
+      supportsThreadPullRequests,
+    ),
   );
-  const loadingCheckoutCommand = loadingPullRequestCheckoutCommand(reference, repositoryIdentity);
-  const referenceHost = pullRequestReferenceHostTarget(reference, repositoryIdentity);
+  const loadingCheckoutCommand = loadingPullRequestCheckoutCommand(request, repositoryIdentity);
+  const referenceHost = pullRequestReferenceHostTarget(request, repositoryIdentity);
   const unavailableHostUrl = referenceHost.url;
   const matchingListEntry =
-    listEntry?.projectId === reference.projectId &&
-    listEntry.repository.toLowerCase() === reference.repository.toLowerCase() &&
-    (reference.host === undefined ||
-      listEntry.host.toLowerCase() === reference.host.toLowerCase()) &&
-    listEntry.number === reference.number
+    listEntry?.projectId === request.projectId &&
+    listEntry.repository.toLowerCase() === request.repository.toLowerCase() &&
+    (request.host === undefined || listEntry.host.toLowerCase() === request.host.toLowerCase()) &&
+    listEntry.number === request.number
       ? listEntry
       : null;
   const linkedReference = sourceControlClients.parseChangeRequestUrl(
@@ -379,15 +385,15 @@ export function PullRequestDetailPanel({
     context === "page" &&
       supportsThreadPullRequests &&
       linkedReference &&
-      (reference.host === undefined ||
-        reference.host.toLowerCase() === linkedReference.host.toLowerCase())
+      (request.host === undefined ||
+        request.host.toLowerCase() === linkedReference.host.toLowerCase())
       ? pullRequestEnvironment.linkedThreads({
           environmentId,
-          input: { ...reference, ...normalizeThreadPullRequestKey(linkedReference) },
+          input: { ...request, ...normalizeThreadPullRequestKey(linkedReference) },
         })
       : null,
   );
-  useEnvironmentQuery(pullRequestEnvironment.changeBreakdown({ environmentId, input: reference }));
+  useEnvironmentQuery(pullRequestEnvironment.changeBreakdown({ environmentId, input: request }));
   const [threadPickerOpen, setThreadPickerOpen] = useState(false);
   const [openReviewRequest, setOpenReviewRequest] = useState(0);
   const backgroundThread = use(BackgroundThreadContext);
@@ -401,9 +407,9 @@ export function PullRequestDetailPanel({
     environmentId,
     (settings) => settings.reviewGuidesEnabled,
   );
-  const guideKey = guideRunKey(environmentId, reference);
+  const guideKey = guideRunKey(environmentId, request);
   // Derived after the query hooks so React Compiler caches closures keyed on it.
-  const pullRequestKey = pullRequestRefKey(reference);
+  const pullRequestKey = pullRequestRefKey(request);
   const pageTab = useGuideRunStore((state) =>
     tabOnPage ? (state.pageDetailTabs[guideKey] ?? null) : null,
   );
@@ -432,7 +438,12 @@ export function PullRequestDetailPanel({
     coreDetail,
     detail,
     observedAt,
-  } = usePullRequestDetail(environmentId, reference, matchingListEntry, { loadActivity });
+  } = usePullRequestDetail(environmentId, request, matchingListEntry, { loadActivity });
+  const checkout = resolvePullRequestCheckout(projects, environmentId, detail);
+  const reference =
+    checkout && checkout.projectId !== request.projectId
+      ? internPullRequestReference({ ...request, projectId: checkout.projectId })
+      : request;
   const codeTabAvailable = detail === null || detail.capabilities.diff;
   const hostClient = sourceControlClients.get(detail?.provider);
   const artifactsUrl = detail?.capabilities.artifacts
@@ -875,35 +886,43 @@ export function PullRequestDetailPanel({
   const actionPending = pendingAction !== null;
   const { environments } = useEnvironments();
   const pickableEnvironments =
-    context === "page"
+    context === "page" && checkout !== null
       ? resolvePickableEnvironments(
-          { environmentId, projectId: reference.projectId },
+          { environmentId, ...checkout },
           projects,
           environments.map((environment) => ({
             environmentId: environment.environmentId,
             label: environment.label,
             machine: resolveEnvironmentMachineKind(environment.serverConfig),
           })),
+          reference,
         )
       : [];
   const [actingScope, setActingScope] = useState<{
     readonly pullRequestKey: string;
-    readonly environmentId: EnvironmentId;
+    readonly checkoutKey: string;
   } | null>(null);
-  const chosenEnvironmentId =
-    actingScope?.pullRequestKey === pullRequestKey ? actingScope.environmentId : environmentId;
+  const ownCheckoutKey = checkoutKey({ environmentId, projectId: reference.projectId });
+  const selectedKey =
+    actingScope?.pullRequestKey === tabScopeKey ? actingScope.checkoutKey : ownCheckoutKey;
   const acting =
-    pickableEnvironments.find((entry) => entry.environmentId === chosenEnvironmentId) ?? null;
+    selectedKey === ownCheckoutKey
+      ? null
+      : (pickableEnvironments.find((entry) => checkoutKey(entry) === selectedKey) ?? null);
+  const actingCheckoutKey = acting ? checkoutKey(acting) : ownCheckoutKey;
   const actingEnvironmentId = acting?.environmentId ?? environmentId;
+  const actingProjectId = acting?.projectId ?? reference.projectId;
   const checkoutRoot =
-    acting?.workspaceRoot ?? detail?.workspaceRoot ?? project?.workspaceRoot ?? null;
+    selectedKey === ownCheckoutKey
+      ? (checkout?.workspaceRoot ?? null)
+      : (acting?.workspaceRoot ?? null);
   const canOperateThread = useEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope);
   const attachTarget = composerDraftTarget ?? null;
   const { handoff, setHandoff, startAsk, startHandoff, prepareThread, canCheckoutHere } =
     usePullRequestHandoffs({
       environmentId: actingEnvironmentId,
       detail: handoffSummary,
-      panel: { projectId: acting?.projectId, checkoutRoot, terminology, attachTarget },
+      panel: { projectId: actingProjectId, checkoutRoot, terminology, attachTarget },
     });
 
   const finishAction = async (
@@ -989,8 +1008,8 @@ export function PullRequestDetailPanel({
       useRightPanelStore
         .getState()
         .openPullRequest(scopeThreadRef(draft.environmentId, draft.threadId), {
-          environmentId,
-          projectId: reference.projectId,
+          environmentId: actingEnvironmentId,
+          projectId: actingProjectId,
           ...(reference.host === undefined ? {} : { host: reference.host }),
           repository: reference.repository,
           number: reference.number,
@@ -1173,8 +1192,8 @@ export function PullRequestDetailPanel({
     setMergeMethod(method);
     setLastSelectedMergeMethod(method);
   };
-  const selectActingEnvironment = (next: EnvironmentId) =>
-    setActingScope({ pullRequestKey, environmentId: next });
+  const selectActingEnvironment = (next: string) =>
+    setActingScope({ pullRequestKey: tabScopeKey, checkoutKey: next });
   const allowedMergeMethods = detail ? allowedPullRequestMergeMethods(detail) : [];
   const currentMergeMethod =
     mergeMethodSelection?.pullRequestKey === pullRequestKey ? mergeMethodSelection.method : null;
@@ -1299,7 +1318,7 @@ export function PullRequestDetailPanel({
         canCheckoutHere={canCheckoutHere}
         onCheckout={startCheckout}
         pickableEnvironments={pickableEnvironments}
-        actingEnvironmentId={actingEnvironmentId}
+        actingCheckoutKey={actingCheckoutKey}
         onActingEnvironmentChange={selectActingEnvironment}
       />
     ) : null;
@@ -1317,7 +1336,7 @@ export function PullRequestDetailPanel({
   const settleRevealStable = useStableCallback(settleReveal);
   const reviewFix = useReviewFix({
     environmentId: actingEnvironmentId,
-    projectId: acting?.projectId ?? reference.projectId,
+    projectId: actingProjectId,
     reference,
     detail,
     headSha: shownHeadSha,
@@ -1511,7 +1530,7 @@ export function PullRequestDetailPanel({
                 guideWritten={guideWriter.data?.guide != null}
                 writeGuide={writeGuide}
                 pickableEnvironments={pickableEnvironments}
-                actingEnvironmentId={actingEnvironmentId}
+                actingCheckoutKey={actingCheckoutKey}
                 onActingEnvironmentChange={selectActingEnvironment}
                 can={can}
                 autoMergeArmed={autoMergeArmed}

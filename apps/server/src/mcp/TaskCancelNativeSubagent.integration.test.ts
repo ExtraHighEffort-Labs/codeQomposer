@@ -1,7 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CALM_HOST_PRESSURE,
   CommandId,
+  DEFAULT_HEADROOM_SETTINGS,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -11,6 +13,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
+  type HeadroomEntry,
   type OrchestrationV2DomainEvent,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -21,11 +24,13 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as HeadroomService from "../headroom/HeadroomService.ts";
 import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -34,6 +39,8 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 
@@ -524,4 +531,184 @@ it.effect("task_cancel stops a remote descendant without reacquiring its parent 
 
 it.effect("a native background subagent delegates after its parent's run completes", () =>
   cancelBackgroundOnlyTask("subagent", { cancelAt: "delegate" }),
+);
+
+/** The real service on an idle host that allows one agent at a time. */
+const layerSingleAgentHeadroom = HeadroomService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ServerSettings.layerTest({
+        headroom: { ...DEFAULT_HEADROOM_SETTINGS, preset: "custom", maxAgents: 1 },
+      }),
+      Layer.succeed(HostResources.HostResources, {
+        read: Effect.succeed({
+          sampledAt: 1,
+          cpuCount: 8,
+          cpuUtilization: 0.1,
+          availableMemoryBytes: 26 * 1024 ** 3,
+          totalMemoryBytes: 32 * 1024 ** 3,
+        }),
+        pressure: Stream.never,
+        readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+      }),
+    ),
+  ),
+);
+
+it.effect("a full machine queues delegated runs, drops cancelled ones and never deadlocks", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("task-headroom");
+    const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+    const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+      instanceId,
+      driver,
+      model: modelSelection.model,
+      cwd,
+      capabilities: ClaudeProviderCapabilities,
+      turns,
+    });
+    const layerTest = OrchestratorMcpService.layer.pipe(
+      Layer.provideMerge(
+        McpToolkitSupport.makeMcpTestBaseLayer({
+          prefix: "t3-task-headroom-",
+          name: "task-headroom",
+          runEffectWorker: true,
+          adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
+          providerRegistry: ProviderRegistryMock.layer([provider]),
+        }),
+      ),
+      Layer.provideMerge(layerSingleAgentHeadroom),
+      Layer.fresh,
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const parentThreadId = ThreadId.make("thread:headroom-parent");
+      const headroom = yield* HeadroomService.HeadroomService;
+      const waitingUntil = (matches: (entries: ReadonlyArray<HeadroomEntry>) => boolean) =>
+        headroom.changes(parentThreadId).pipe(
+          Stream.map(({ entries }) => entries),
+          Stream.filter(matches),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+      const firstEvent = (matches: (event: OrchestrationV2DomainEvent) => boolean) =>
+        eventSink.stream({ afterSequence: 0 }).pipe(
+          Stream.filter(({ event }) => matches(event)),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+      const turnStarted = (threadId: ThreadId | null) =>
+        firstEvent(
+          (event) =>
+            event.type === "provider-turn.updated" &&
+            event.threadId === threadId &&
+            event.payload.status === "running",
+        );
+      const finish = Effect.fnUntraced(function* (threadId: ThreadId | null) {
+        yield* turnStarted(threadId);
+        const { events, turn } = turns.find((entry) => entry.turn.threadId === threadId)!;
+        const providerTurn = (yield* orchestrator.getThreadProjection(turn.threadId))
+          .providerTurns[0]!;
+        const now = yield* DateTime.now;
+        yield* Queue.offer(events, {
+          type: "provider_turn.updated",
+          driver,
+          providerTurn: { ...providerTurn, status: "completed", completedAt: now },
+        });
+        yield* Queue.offer(events, {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: providerTurn.providerThreadId,
+          providerTurnId: providerTurn.id,
+          runOrdinal: turn.runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+      });
+      const scopeFor = (threadId: ThreadId): McpInvocationScope => ({
+        environmentId: EnvironmentId.make("environment:headroom"),
+        requestNamespace: "provider-session:headroom",
+        thread: {
+          threadId,
+          providerSessionId: "provider-session:headroom",
+          providerInstanceId: instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      });
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-parent"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:headroom"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-parent"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("message:start-parent"),
+        text: "Delegate two reviews",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* turnStarted(parentThreadId);
+
+      // The parent is an ordinary chat, so its running turn leaves the only slot free.
+      const scope = scopeFor(parentThreadId);
+      const first = yield* service.delegateTask(scope, { task: "Review the server." });
+      yield* turnStarted(first.childThreadId);
+
+      const second = yield* service.delegateTask(scope, { task: "Review the web app." });
+      assert.equal(second.status, "starting");
+      const [queued] = yield* waitingUntil((entries) => entries.length === 1);
+      assert.equal(queued?.threadId, second.childThreadId);
+      assert.equal(queued?.parentThreadId, parentThreadId);
+      assert.equal(queued?.taskId, second.taskId);
+      yield* service.cancelTask(scope, { taskId: second.taskId });
+      yield* waitingUntil((entries) => entries.length === 0);
+
+      // The first task holds the only slot, so its own child runs only if the wait lends it.
+      const nested = yield* service
+        .delegateTask(scopeFor(first.childThreadId!), { task: "Run the tests.", mode: "wait" })
+        .pipe(Effect.forkScoped);
+      const { event: created } = yield* firstEvent(
+        (event) =>
+          event.type === "thread.created" &&
+          event.payload.lineage.parentThreadId === first.childThreadId,
+      );
+      yield* finish(created.threadId);
+      assert.equal((yield* Fiber.join(nested)).status, "completed");
+
+      // The resumed first task counts again, so new work waits until it ends.
+      const third = yield* service.delegateTask(scope, { task: "Review the docs." });
+      yield* waitingUntil((entries) =>
+        entries.some((entry) => entry.threadId === third.childThreadId),
+      );
+      yield* finish(first.childThreadId);
+      const thirdStarted = yield* turnStarted(third.childThreadId);
+      const firstEnded = yield* firstEvent(
+        (event) =>
+          event.type === "run.updated" &&
+          event.threadId === first.childThreadId &&
+          event.payload.status === "completed",
+      );
+      assert.isAbove(thirdStarted.sequence, firstEnded.sequence);
+      assert.isFalse(turns.some(({ turn }) => turn.threadId === second.childThreadId));
+    }).pipe(Effect.scoped, Effect.provide(layerTest));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

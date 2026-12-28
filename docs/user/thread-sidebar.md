@@ -4,7 +4,7 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 On web and desktop, **Projects** shows or hides the project list. Open Preview, Files, Terminal or Changes beside the same conversation, and drag a divider to resize it (double-click or press Enter to reset). Save an arrangement on this device in **Settings → Workspace → Customize layout**.
 
-Use **Library** for finished work and links back to the source chat, and **Automations** for scheduled tasks and webhooks. **Settings → Connections** lists the machines that run work and the clients that can reach them.
+Use **Library** for finished work and links back to the source chat. For scheduled tasks and webhooks, turn on **Automations & Devices** in **Settings → Features**, then open **Automations**. **Settings → Connections** lists the machines that run work and the clients that can reach them.
 
 ## Triage work across projects
 

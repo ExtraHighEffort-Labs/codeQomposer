@@ -418,19 +418,31 @@
 /* B11 · What Send does: the "Send details" disclosure under the composer, the explicit send to
    several models, and what the chosen agent reports. Product tokens only. */
 
-/* Reserve room for the compact picker, voice and send controls before wrapping the shared footer. */
-.mh-composer-footer > [data-chat-composer-actions="right"] {
-  flex-basis: 11rem;
-}
-.mh-composer-form[data-mode="plan"] .mh-composer-footer > [data-chat-composer-actions="right"] {
-  flex-basis: 14.5rem;
-}
-@media (pointer: coarse) {
-  .mh-composer-footer > [data-chat-composer-actions="right"] {
-    flex-basis: 13.5rem;
+/* The footer is always one row. A narrow composer gives up what has another way in: @ can be typed,
+   the mode menu spells its mode out, and the picker names the model and permissions. */
+@container composer-surface (width < 27rem) {
+  .mh-composer-footer > [data-composer-mention] {
+    display: none;
   }
-  .mh-composer-form[data-mode="plan"] .mh-composer-footer > [data-chat-composer-actions="right"] {
-    flex-basis: 16rem;
+  .mh-composer-footer [data-composer-mode-label] {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .mh-composer-footer [data-composer-design-mode] .mh-mode-chevron {
+    display: none;
+  }
+  .mh-composer-footer [data-chat-provider-model-picker] {
+    min-width: 2.25rem;
+  }
+  .mh-composer-footer:has([data-chat-composer-compact-send]) > .mh-delivery-info,
+  [data-chat-composer-compact-send] > button:first-child > span {
+    display: none;
+  }
+  [data-chat-composer-compact-send] {
+    gap: 2px;
   }
 }
 .mh-delivery-info {

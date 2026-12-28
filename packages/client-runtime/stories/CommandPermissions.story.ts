@@ -114,6 +114,7 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
       const target = Commands.host("target", { label: "Target Host" });
       const threadId = ThreadId.make("thread");
       const prepareInput = { cwd: "/repo", reference: "123", mode: "worktree", threadId };
+      const featureUpdate = { patch: { features: { swarm: true } } };
       const stackedActions = [
         "commit",
         "push",
@@ -125,6 +126,14 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
       return Story.make({ name: "permissions-dynamic-and-legacy-grants", hosts: [target] })(
         Commands.connect(target),
 
+        Commands.grant(target, [AuthOrchestrationOperateScope]),
+        Commands.expectDenied(target, WS_METHODS.serverUpdateSettings, {
+          input: featureUpdate,
+          requiredPermission: AuthSettingsWriteScope,
+          requiredScope: AuthOrchestrationOperateScope,
+        }),
+        Commands.grant(target, [AuthSettingsWriteScope]),
+        Commands.expectAllowed(target, WS_METHODS.serverUpdateSettings, { input: featureUpdate }),
         Commands.grant(target, [AuthOrchestrationOperateScope]),
         Commands.expectDenied(target, WS_METHODS.vcsInit, {
           requiredPermission: AuthSourceControlWriteScope,
@@ -370,12 +379,55 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         },
         { method: WS_METHODS.machineHandoffInbox, required: [AuthOrchestrationReadScope] },
         { method: WS_METHODS.machineHandoffDismiss, required: [AuthOrchestrationReadScope] },
-        ...([WS_METHODS.ticketEdit, WS_METHODS.ticketResume, WS_METHODS.ticketSteer] as const).map(
-          (method) => ({
-            method,
-            required: [AuthOrchestrationOperateScope, AuthOrchestrationReadScope] as const,
-          }),
-        ),
+        ...(
+          [
+            WS_METHODS.headroomRunNow,
+            WS_METHODS.headroomFocus,
+            WS_METHODS.ticketEdit,
+            WS_METHODS.ticketResume,
+            WS_METHODS.ticketSteer,
+            WS_METHODS.ticketTaskEdit,
+            WS_METHODS.ticketTaskCancel,
+            WS_METHODS.ticketReviewer,
+          ] as const
+        ).map((method) => ({
+          method,
+          required: [AuthOrchestrationOperateScope, AuthOrchestrationReadScope] as const,
+        })),
+        ...([WS_METHODS.roleSave, WS_METHODS.roleArchive] as const).map((method) => ({
+          method,
+          required: [
+            AuthSettingsWriteScope,
+            AuthOrchestrationOperateScope,
+            AuthOrchestrationReadScope,
+            AuthFilesystemWriteScope,
+            AuthFilesystemReadScope,
+          ] as const,
+        })),
+        ...(
+          [
+            WS_METHODS.roleOpen,
+            WS_METHODS.rolePropose,
+            WS_METHODS.roleDecide,
+            WS_METHODS.roleRead,
+            WS_METHODS.roleRefresh,
+          ] as const
+        ).map((method) => ({
+          method,
+          required: [
+            AuthOrchestrationOperateScope,
+            AuthOrchestrationReadScope,
+            AuthFilesystemReadScope,
+          ] as const,
+        })),
+        {
+          method: WS_METHODS.ticketWalkthrough,
+          required: [
+            AuthOrchestrationOperateScope,
+            AuthOrchestrationReadScope,
+            AuthFilesystemReadScope,
+          ],
+        },
         {
           method: WS_METHODS.knowledgeImport,
           required: [

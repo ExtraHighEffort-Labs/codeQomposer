@@ -396,12 +396,29 @@ describe("pull request list answers across a reload", () => {
     rememberPullRequestListAnswer(
       storage,
       { environmentId: local, input },
-      answer([listEntry(1, "2026-07-01T00:00:00Z")]),
+      answer([
+        {
+          ...listEntry(1, "2026-07-01T00:00:00Z"),
+          repository: "ExampleOrg/CodeQomposer",
+          url: "https://github.com/ExampleOrg/CodeQomposer/pull/1",
+        },
+        listEntry(3),
+      ]),
     );
     rememberPullRequestListAnswer(
       storage,
       { environmentId: remote, input },
-      answer([listEntry(2, "2026-07-03T00:00:00Z")], "gitlab.com"),
+      answer(
+        [
+          {
+            ...listEntry(2, "2026-07-03T00:00:00Z"),
+            provider: SourceControlProviderKind.make("gitlab"),
+            host: "gitlab.com",
+            url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/2",
+          },
+        ],
+        "gitlab.com",
+      ),
     );
     const restored = restorePullRequestList(storage, [
       { environmentId: local, input },

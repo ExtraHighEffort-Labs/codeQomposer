@@ -44,6 +44,11 @@ export async function runCliCommand() {
     enableCliCompileCache();
     const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");
     await runAcpMcpCliFastPath(command, process.argv.slice(3));
+  } else if (command === "heavy" && !["--help", "-h", undefined].includes(process.argv[3])) {
+    // Skips the CLI parser, which would claim flags meant for the command.
+    enableCliCompileCache();
+    const { runHeavyCommand } = await import("./headroom/HeavyLeaseClient.ts");
+    process.exitCode = await runHeavyCommand(process.argv.slice(3));
   } else if (command === "__shell-open") {
     const { runWindowsShellOpenWorker } = await import("./process/windowsShellOpenWorker.ts");
     runWindowsShellOpenWorker();

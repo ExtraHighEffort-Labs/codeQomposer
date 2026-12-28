@@ -92,8 +92,10 @@ class SelectionNode {
   contains(node: SelectionNode): boolean {
     return node === this || this.childNodes.some((child) => child.contains(node));
   }
-  matches(selector: string) {
+  matches(selector: string): boolean {
     return selector.split(", ").some((part) => {
+      const except = /^(\w+):not\(([^)]+)\)$/.exec(part);
+      if (except) return this.matches(except[1]!) && !this.matches(except[2]!);
       if (part.startsWith(".")) return this.attributes.class?.split(" ").includes(part.slice(1));
       if (!part.startsWith("[")) return part === this.tagName.toLowerCase();
       const [attribute, value] = part.slice(1, -1).split("=");
@@ -253,6 +255,15 @@ describe("captureAssistantTextSelection", () => {
       selector(quote.data),
     );
     expect(capture(source, nativeSelection([quote, 0], [control, 1]))).toBeNull();
+
+    const label = textNode("Setup");
+    const reply = assistantSource(
+      textNode("See "),
+      new SelectionNode("BUTTON", "", { "data-note-link": "" }).append(label),
+    );
+    expect(capture(reply, nativeSelection([reply, 0], [label, label.length]))?.selector).toEqual(
+      selector("See Setup"),
+    );
   });
 
   it("keeps exact multiline Unicode text and omits interior controls and hidden text", () => {

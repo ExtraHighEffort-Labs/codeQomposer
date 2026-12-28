@@ -5,11 +5,14 @@ import {
   MessageId,
   type ModelSelection,
   type NodeId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
+  type RunId,
   ThreadId,
   TurnItemId,
   withMessageSenderNote,
@@ -24,13 +27,68 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  explicitKnowledgeNotes,
+  knowledgeQuery,
+  knowledgeSteerContext,
+} from "../knowledge/KnowledgeDelivery.ts";
+import * as KnowledgeVaultService from "../knowledge/KnowledgeVaultService.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import { isSlashCommandMessage, withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
+
+// Even adapters without reportsSteerAcceptance may emit pending after the call succeeds.
+// Only a steer that never went pending can rely on successful run completion alone.
+export const awaitSteerAcceptance = Effect.fn("ProviderTurnControlService.awaitSteerAcceptance")(
+  function* (
+    events: ReturnType<EventSink.EventSinkV2Shape["stream"]>,
+    target: {
+      runId: RunId;
+      attemptId: RunAttemptId | null;
+      messageId: MessageId;
+      pending: boolean;
+    },
+  ) {
+    let pending = target.pending;
+    const outcome = yield* events.pipe(
+      Stream.map(({ event }) => {
+        if (event.type === "thread.deleted") return false;
+        if (event.type === "run.updated" && event.payload.id === target.runId) {
+          if (event.payload.activeAttemptId !== target.attemptId) return false;
+          if (event.payload.completedAt !== null) {
+            return !pending && event.payload.status === "completed";
+          }
+        }
+        if (
+          event.type === "turn-item.updated" &&
+          event.payload.type === "user_message" &&
+          event.payload.messageId === target.messageId
+        ) {
+          if (event.payload.runId !== target.runId) return false;
+          if (event.payload.status !== "pending") return event.payload.status === "completed";
+          pending = true;
+        }
+        return undefined;
+      }),
+      Stream.filter((result) => result !== undefined),
+      Stream.runHead,
+    );
+    return Option.contains(outcome, true);
+  },
+  (effect, _events, { runId }) =>
+    effect.pipe(
+      Effect.catch(() =>
+        Effect.logWarning("Could not confirm Knowledge steer delivery.", { runId }).pipe(
+          Effect.as(false),
+        ),
+      ),
+    ),
+);
 
 export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnControlError>()(
   "ProviderTurnControlError",
@@ -124,6 +182,52 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    const knowledge = yield* Effect.serviceOption(KnowledgeVaultService.KnowledgeVaultService);
+    const scope = yield* Effect.scope;
+
+    const steerKnowledge = Effect.fn("ProviderTurnControlService.steerKnowledge")(function* (
+      message: OrchestrationV2ConversationMessage,
+      run: OrchestrationV2Run,
+      reportsAcceptance: boolean,
+    ) {
+      const selection = message.context?.knowledge;
+      if (
+        !selection ||
+        Option.isNone(knowledge) ||
+        message.context?.guest ||
+        isSlashCommandMessage(message)
+      )
+        return;
+      const include = explicitKnowledgeNotes(selection);
+      if (!include.length) return;
+      const { threadId, id: runId } = run;
+      const { projectId, lineage } = yield* projections.getThread(threadId);
+      if (lineage.swarmReview) return;
+      const lookup = yield* knowledge.value.lookup({
+        projectId,
+        query: knowledgeQuery(message.text),
+        selection: { include, exclude: selection.exclude },
+      });
+      const delivery = knowledgeSteerContext(lookup, include);
+      if (!delivery) return;
+      const save = knowledge.value.recordTurn(
+        { projectId, threadId },
+        { ...delivery.receipt, runId },
+      );
+      // A receipt can race the call. Replay from before submission without blocking Stop or another steer.
+      const afterSequence = yield* eventSink.latestSequence({ threadId });
+      const submitted = awaitSteerAcceptance(eventSink.stream({ threadId, afterSequence }), {
+        runId,
+        attemptId: run.activeAttemptId,
+        messageId: message.id,
+        pending: reportsAcceptance,
+      }).pipe(
+        Effect.flatMap((accepted) => (accepted ? save : Effect.void)),
+        Effect.forkIn(scope),
+        Effect.asVoid,
+      );
+      return { text: delivery.text, submitted };
+    });
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -438,11 +542,23 @@ export const layer: Layer.Layer<
             });
           }
           const message = withMessageReferences(storedMessage, loaded.session.value, false);
+          const delivery = yield* steerKnowledge(
+            storedMessage,
+            run,
+            loaded.session.value.reportsSteerAcceptance === true,
+          );
+          const text = withMessageSenderNote(
+            message,
+            projectComposerContextForProvider({
+              text: message.text,
+              records: message.context?.records ?? [],
+            }),
+          );
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,
             input.threadId,
           );
-          yield* loaded.session.value
+          const submitted = yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
               runId: run.id,
@@ -455,13 +571,7 @@ export const layer: Layer.Layer<
               ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
               message: {
                 messageId: message.id,
-                text: withMessageSenderNote(
-                  message,
-                  projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                  }),
-                ),
+                text: withInlineContext(delivery?.text ?? "", text),
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
@@ -474,6 +584,7 @@ export const layer: Layer.Layer<
               },
             })
             .pipe(
+              Effect.as(true),
               Effect.catchTags({
                 ProviderAdapterSteerDeclinedError: (cause) =>
                   Effect.fail(
@@ -603,6 +714,7 @@ export const layer: Layer.Layer<
                   }),
               ),
             );
+          if (submitted && delivery) yield* delivery.submitted;
         },
         (effect, input) =>
           effect.pipe(

@@ -1,0 +1,82 @@
+@media (prefers-reduced-motion: no-preference) {
+  [data-role-handoff] {
+    animation: role-handoff-in var(--motion-base) var(--ease-out) backwards;
+  }
+}
+
+@keyframes role-handoff-in {
+  from {
+    opacity: 0;
+    translate: 0 var(--motion-shift);
+  }
+}
+
+[data-role-header] {
+  display: contents;
+}
+
+[data-role-actions] {
+  min-block-size: 42px;
+}
+
+[data-role-cadence] {
+  padding-inline-end: 4px;
+  border-inline-end: 1px solid var(--border);
+}
+
+/* Span both lines so the role controls and workspace tools share one centerline. */
+@container cq-conversation (width >= 52rem) {
+  [data-conversation-bar-identity]:has([data-role-header]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 0.86rem;
+    align-items: center;
+  }
+  [data-role-header] > [data-role-actions] {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+}
+
+/* Give the title and role actions the full second row beside an open panel. */
+@container cq-conversation (width < 52rem) {
+  [data-conversation-bar]:has([data-role-header]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0.42rem;
+    padding-block: 0.5rem;
+  }
+
+  [data-conversation-bar-identity]:has([data-role-header]) {
+    display: contents;
+  }
+
+  [data-conversation-bar-meta]:has(+ [data-role-header]) {
+    container: conversation-identity / inline-size;
+  }
+
+  [data-conversation-bar] [data-role-header] {
+    grid-area: 2 / 1 / 3 / -1;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-inline-size: 0;
+    container: role-heading / inline-size;
+  }
+
+  [data-role-actions] {
+    min-block-size: 0;
+    padding-block: 2px;
+  }
+}
+
+@container role-heading (width < 27rem) {
+  [data-role-cadence] {
+    display: none;
+  }
+}
+
+@container role-heading (width < 24rem) {
+  [data-role-header-name] {
+    max-inline-size: 5rem;
+  }
+}

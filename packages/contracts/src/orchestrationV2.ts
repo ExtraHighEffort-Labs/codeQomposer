@@ -272,6 +272,8 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   workflowStep: Schema.optional(Schema.Boolean),
   /** Server-assigned before a ticket's first run, even while its board is still binding. */
   ticket: Schema.optional(DelegatedTicket),
+  /** Server-only launch origin. A reviewer never inherits write access on a later turn. */
+  swarmReview: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
@@ -2427,6 +2429,14 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       outputIndicatesFailure: Schema.optional(Schema.Boolean),
       outputIndicatesDenial: Schema.optional(Schema.Literal(true)),
       exitCode: Schema.optional(Schema.Int),
+      /** Observed by the server at both ends of a Swarm Lead command. */
+      swarmCheck: Schema.optionalKey(
+        Schema.Struct({
+          headSha: TrimmedNonEmptyString,
+          observedAt: IsoDateTime,
+          confirmedBy: Schema.optionalKey(Schema.Literal("claude")),
+        }),
+      ),
       /** Set when the command is a monitor, so background work lists it as a monitor. */
       monitor: Schema.optional(Schema.Boolean),
       /** The provider wakes the agent when this command finishes after its turn. */
@@ -4355,6 +4365,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
   Schema.Struct({
     ...DelegatedTaskRequest.fields,
     ticket: DelegatedTicket,
+  }),
+  Schema.Struct({
+    ...DelegatedTaskRequest.fields,
+    swarmReview: Schema.Literal(true),
   }),
   Schema.Struct({
     type: Schema.Literal("work.publish"),

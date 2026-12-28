@@ -181,11 +181,20 @@ export function useReviewFix({
           return;
         }
 
-        const matchingProject = () => {
+        const matchingRoot = () => {
           const candidate = project();
-          return candidate && findProjectForRepository([candidate], link);
+          if (!candidate || !checkoutRoot) return null;
+          if (
+            detail.checkoutAvailable &&
+            candidate.id === detail.projectId &&
+            detail.workspaceRoot === checkoutRoot &&
+            candidate.trackedFolders?.some((folder) => folder.path === checkoutRoot)
+          ) {
+            return checkoutRoot;
+          }
+          return findProjectForRepository([candidate], link)?.workspaceRoot;
         };
-        const cwd = matchingProject()?.workspaceRoot;
+        const cwd = matchingRoot();
         if (!cwd || cwd !== checkoutRoot) return error(wrongProject);
         const mismatch = gt`Refresh the review and check that the branch is clean and at the reviewed commit, then try again.`;
         if (!headSha || headSha !== detail.headSha) return error(mismatch);
@@ -198,7 +207,7 @@ export function useReviewFix({
         };
         const local = await statusAt(cwd);
         if (!current()) return;
-        if (!local?.isRepo || matchingProject()?.workspaceRoot !== cwd) return error(wrongProject);
+        if (!local?.isRepo || matchingRoot() !== cwd) return error(wrongProject);
         let branch = detail.headBranch;
         let worktreePath: string | null = null;
         const fork =
@@ -228,11 +237,7 @@ export function useReviewFix({
         }
         const status = worktreePath ? await statusAt(worktreePath) : local;
         if (!current()) return;
-        if (
-          !status ||
-          !matchesReviewCheckout(status, branch, headSha) ||
-          matchingProject()?.workspaceRoot !== cwd
-        )
+        if (!status || !matchesReviewCheckout(status, branch, headSha) || matchingRoot() !== cwd)
           return error(mismatch);
         const opened = await newThread(projectRef, {
           fresh: true,

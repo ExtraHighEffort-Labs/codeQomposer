@@ -138,7 +138,8 @@ export function isT3McpPermissionRequest(
       tool === "design_inspect" ||
       tool === "knowledge_read" ||
       tool === "knowledge_search" ||
-      tool === "knowledge_list";
+      tool === "knowledge_list" ||
+      tool === "ticket_read";
     return (
       names.length > 0 &&
       names.every(

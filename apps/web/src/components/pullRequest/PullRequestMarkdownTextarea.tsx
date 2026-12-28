@@ -16,6 +16,7 @@ import {
   type PullRequestComposerTrigger,
 } from "@t3tools/shared/pullRequestComposerTrigger";
 import { msg, useMessages } from "gt-react";
+import { pullRequestCompletionInput } from "@t3tools/client-runtime/pull-request-references";
 import { CircleCheckIcon, CircleDotIcon } from "lucide-react";
 import { useId, useState, type Ref } from "react";
 import { flushSync } from "react-dom";
@@ -34,18 +35,26 @@ import { PullRequestActorAvatar, resolvePullRequestState } from "./pullRequestPr
 export interface PullRequestCompletionScope {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly repository: string;
+  readonly host?: string | undefined;
   readonly support: PullRequestCompletionSupport;
 }
 
 /** Null on hosts that complete nothing, so no sigil opens a list that cannot fill. */
 export function pullRequestCompletionScope(
-  detail: Pick<PullRequestDetailView, "capabilities">,
+  detail: Pick<PullRequestDetailView, "capabilities" | "projectId" | "repository">,
   environmentId: EnvironmentId,
   reference: PullRequestRef,
 ): PullRequestCompletionScope | null {
   const { mentions, referenceSigils } = detail.capabilities;
   return mentions === true || (referenceSigils?.length ?? 0) > 0
-    ? { environmentId, projectId: reference.projectId, support: { mentions, referenceSigils } }
+    ? {
+        environmentId,
+        projectId: detail.projectId,
+        repository: detail.repository,
+        host: reference.host,
+        support: { mentions, referenceSigils },
+      }
     : null;
 }
 // About a full list of suggestions. The popup fits itself to the space it opens into, so it never
@@ -75,15 +84,7 @@ function useCompletions(
       : [
           {
             environmentId: scope.environmentId,
-            input:
-              trigger.kind === "mention"
-                ? { kind: "authors", projectId: scope.projectId, ...(sent ? { query: sent } : {}) }
-                : {
-                    kind: "references",
-                    projectId: scope.projectId,
-                    sigil: trigger.sigil,
-                    ...(sent ? { query: sent } : {}),
-                  },
+            input: pullRequestCompletionInput(scope, scope.host, trigger, sent),
           },
         ],
   );

@@ -87,6 +87,15 @@ and permission claims match what the protocol can enforce.
   read-only installs (such as Nix) manual-only.
 - **Attachments stay outside the project workspace.** Never copy uploads into the project tree to
   bypass a provider's sandbox or approval rules.
+- **Heavy command leases.** The session manager adds each thread's lease access to its runtime policy
+  environment, and ends it when the thread leaves the session. Adapters pass that environment to the
+  agent's processes and need nothing else. Rewrite a command to use the helper only after its
+  permission check, or where no rule could name it. Permission rules match the command text, so an
+  earlier rewrite slips past a deny rule. That is why OpenCode's `tool.execute.before` is not used.
+  Two providers run many threads in one process. Codex takes the environment only when a thread
+  loads, so a turn whose environment changed reloads an idle thread first. OpenCode 2 takes it per
+  session, where it replaces the server's own environment, so codeQomposer sends both together.
+  It cannot do that for a server you started, whose environment it does not know.
 - **codeQomposer MCP tools.** Inject the thread's authenticated MCP server so agents can reach
   codeQomposer's tools, and keep turns working if that server is unreachable.
 

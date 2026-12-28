@@ -6,6 +6,7 @@ import {
 import { useGT, plural, part, n } from "gt-react";
 import { ArrowLeftIcon, ListTreeIcon, PlusIcon, PencilIcon, SquareIcon } from "lucide-react";
 import { useContext, useState } from "react";
+import { createPortal } from "react-dom";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
@@ -70,15 +71,42 @@ function MainDraft({ family }: { family: AgentActions }) {
 export function AgentRunActions({
   sideOpen,
   onMainSideQuestion,
+  strip,
 }: {
   sideOpen: boolean;
   onMainSideQuestion: (() => void) | null;
+  /** Where Side question goes while the live strip shows, so it takes no row of its own. */
+  strip: HTMLElement | null;
 }) {
   const family = useContext(AgentRunsContext);
   const gt = useGT();
   const onSideQuestion = sideQuestionAction(family, onMainSideQuestion, sideOpen);
   const selected = family?.selected;
   if (!selected && !onSideQuestion) return null;
+  const sideQuestion = onSideQuestion && (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            size={strip ? "xs" : "sm-pill"}
+            variant={strip ? "ghost-muted" : "outline"}
+            onClick={onSideQuestion}
+          />
+        }
+      >
+        <PlusIcon aria-hidden />
+        <span data-label="">{gt`Side question`}</span>
+      </TooltipTrigger>
+      <TooltipPopup>
+        {selected
+          ? gt`Start a separate chat from Main with a link to this run.`
+          : gt`Ask a side question in a new side chat`}
+      </TooltipPopup>
+    </Tooltip>
+  );
+  const docked = sideQuestion && strip && createPortal(sideQuestion, strip);
+  if (!selected && docked) return docked;
   return (
     <div data-run-actions="">
       {selected && (
@@ -94,23 +122,7 @@ export function AgentRunActions({
           <StopNativeRun family={family} />
         </>
       )}
-      {onSideQuestion && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button type="button" size="sm-pill" variant="outline" onClick={onSideQuestion} />
-            }
-          >
-            <PlusIcon aria-hidden />
-            {gt`Side question`}
-          </TooltipTrigger>
-          <TooltipPopup>
-            {selected
-              ? gt`Start a separate chat from Main with a link to this run.`
-              : gt`Ask a side question in a new side chat`}
-          </TooltipPopup>
-        </Tooltip>
-      )}
+      {docked || sideQuestion}
       {selected && <MainDraft family={family} />}
     </div>
   );

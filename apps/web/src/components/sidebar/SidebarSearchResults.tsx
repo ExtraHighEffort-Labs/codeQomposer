@@ -102,6 +102,7 @@ export function SidebarThreadSearchResults({
 }: {
   listRef: RefObject<HTMLUListElement | null>;
   results: ReadonlyArray<EnvironmentThreadShell>;
+  rolesByThread: (thread: EnvironmentThreadShell) => RowProps["roleIdentity"];
   resultKeys: ReadonlyArray<string>;
   highlight: SearchHighlight;
   /** A highlight that left the results, which scrolls into view if it comes back. */
@@ -149,6 +150,7 @@ export function SidebarThreadSearchResults({
         return (
           <SidebarSearchResultRow
             key={threadKey}
+            roleIdentity={props.rolesByThread(thread)}
             isSettled={props.settledThreadKeys.has(threadKey)}
             thread={thread}
             project={props.projectByKey.get(projectKey) ?? null}

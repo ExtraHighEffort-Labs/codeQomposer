@@ -1,5 +1,9 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  FEATURE_KEYS,
+  type FeatureKey,
+  type FeatureSettings,
+  FOCUSED_FEATURES,
   type McpServerName,
   type McpServerProjectOverride,
   ModelSelection,
@@ -846,6 +850,21 @@ const unreadableSettings = (
   telemetryTier: "off",
 });
 
+/** The features a new profile shows: none, except where the policy sets its own default. */
+const firstRunFeatures = (
+  managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
+): FeatureSettings => {
+  const policyDefaults = managed.withDefaults({});
+  const chosen = Predicate.hasProperty(policyDefaults, "features")
+    ? policyDefaults.features
+    : undefined;
+  const features: Record<FeatureKey, boolean> = { ...FOCUSED_FEATURES };
+  for (const key of FEATURE_KEYS) {
+    if (Predicate.hasProperty(chosen, key)) features[key] = managed.defaults.features[key];
+  }
+  return features;
+};
+
 /**
  * A settings file as the server reads it: its settings, or the defaults when the file or its
  * legacy fields are rejected, with the cause. Pure, so the CLI reads files as the server does.
@@ -1338,8 +1357,23 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // Deleted projects keep their row, so an emptied install still counts as used.
+  const readProfileUsed = sql<{ readonly used: number }>`
+    SELECT
+      EXISTS (SELECT 1 FROM projection_projects)
+      OR EXISTS (SELECT 1 FROM orchestration_events) AS "used"
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => rows[0]?.used !== 0),
+    Effect.mapError(
+      (cause) =>
+        new ServerSettingsError({ settingsPath, operation: "read-project-settings", cause }),
+    ),
+  );
+
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
+    let firstRun = false;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
@@ -1363,6 +1397,9 @@ const make = Effect.gen(function* () {
           cause: file.failure,
         });
       }
+    } else if (keptConnectors.value === null && !(yield* readProfileUsed)) {
+      firstRun = true;
+      settings = { ...settings, features: firstRunFeatures(managed) };
     }
     // Settings saved by a server that kept the mode in `compactIdleThreads` move
     // it to `idleCompaction`, so that switch goes to clients as a boolean. The
@@ -1470,7 +1507,7 @@ const make = Effect.gen(function* () {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
-    return { settings: migrated, parseFailure, keptConnectors };
+    return { settings: migrated, parseFailure, keptConnectors, firstRun };
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
@@ -1871,6 +1908,7 @@ const make = Effect.gen(function* () {
               settings: next,
               parseFailure: Option.none(),
               keptConnectors: writeExit.value,
+              firstRun: false,
             });
             materialized = { source: next, value: toEffective(materializedExit.value) };
             return materialized.value;
@@ -1898,6 +1936,13 @@ const make = Effect.gen(function* () {
     }
     return settings;
   });
+
+  // Only under writeSemaphore. Saved before the first project, which would make a later load take
+  // this profile for an existing install and show every feature.
+  const keepFirstRunFeatures = Effect.gen(function* () {
+    const loaded = yield* Cache.get(settingsCache, cacheKey);
+    if (loaded.firstRun) yield* writeSettingsAtomically(loaded.settings, loaded.keptConnectors);
+  }).pipe(Effect.ignore({ log: true }));
 
   // Changes carry secrets read under the lock, so a late consumer can't pair them with a later save.
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
@@ -2036,7 +2081,9 @@ const make = Effect.gen(function* () {
 
     const startup = Effect.gen(function* () {
       yield* startWatcher;
-      yield* writeSemaphore.withPermits(1)(reloadAndKeepConnectorChoice);
+      yield* writeSemaphore.withPermits(1)(
+        reloadAndKeepConnectorChoice.pipe(Effect.andThen(keepFirstRunFeatures)),
+      );
     });
 
     const startupExit = yield* Effect.exit(startup);

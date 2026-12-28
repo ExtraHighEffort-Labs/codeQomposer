@@ -115,6 +115,7 @@ const operationOf = (
     if (method === "GET" && rest === "") return { type: "session.get", input };
     if (method === "DELETE" && rest === "") return { type: "session.remove", input };
     if (method === "PATCH" && rest === "") return { type: "session.update", input };
+    if (method === "PUT" && rest === "/environment") return { type: "session.environment", input };
     if (method === "POST" && rest === "/prompt") return { type: "session.prompt", input };
     if (method === "POST" && rest === "/background") return { type: "session.background", input };
     if (method === "POST" && rest === "/command") return { type: "session.command", input };
@@ -239,6 +240,7 @@ export const replayServer = (
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
+    readonly shellEnvironment?: Readonly<Record<string, string>>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
@@ -270,6 +272,9 @@ export const replayServer = (
       version: transcript.version,
       external: options?.external ?? false,
       ...(options?.external ? {} : { processExit: options?.processExit ?? Effect.never }),
+      ...(options?.shellEnvironment === undefined
+        ? {}
+        : { shellEnvironment: options.shellEnvironment }),
     };
     const borrowers = options?.borrowers;
     return OpenCode2Server.OpenCode2Server.of({
@@ -298,6 +303,7 @@ const makeReplayAdapter = (
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
+    readonly shellEnvironment?: Readonly<Record<string, string>>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
@@ -355,6 +361,7 @@ export const openCode2ReplayAdapter = (
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
+    readonly shellEnvironment?: Readonly<Record<string, string>>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly version?: string;
     readonly onPrompt?: (input: unknown) => void;

@@ -1,0 +1,52 @@
+import { RoleError, type ProposeRoleHandoffInput, type RoleTeamInput } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import type { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
+import type { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import type { ServerSettingsService } from "../serverSettings.ts";
+import type { RoleStore } from "./RoleStore.ts";
+import type { RoleService } from "./RoleService.ts";
+
+const unavailable = () =>
+  new RoleError({ message: "Agent Team is unavailable for this project or chat." });
+
+export function makeRoleRpc(
+  store: RoleStore["Service"],
+  service: RoleService["Service"],
+  projects: Pick<ProjectStoreV2["Service"], "get">,
+  threads: Pick<ThreadManagementService["Service"], "getThreadShell">,
+  settings: Pick<ServerSettingsService["Service"], "getSettings">,
+) {
+  const check = Effect.fn("RoleRpc.check")(function* ({ projectId, threadId }: RoleTeamInput) {
+    const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+    if (!current.features.roles) return yield* unavailable();
+    const project = yield* projects.get(projectId).pipe(Effect.mapError(unavailable));
+    if (Option.isNone(project)) return yield* unavailable();
+    if (threadId !== undefined) {
+      const thread = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+      if (thread?.projectId !== projectId || thread.deletedAt !== null) return yield* unavailable();
+    }
+  });
+
+  const command =
+    <A extends RoleTeamInput, B>(execute: (input: A) => Effect.Effect<B, RoleError>) =>
+    (input: A) =>
+      check(input).pipe(Effect.andThen(() => execute(input)));
+  return {
+    changes: (input: RoleTeamInput) =>
+      Stream.unwrap(
+        check(input).pipe(
+          Effect.map(() => store.changes(input).pipe(Stream.tap(() => check(input)))),
+        ),
+      ),
+    save: command(service.save),
+    archive: command(service.archive),
+    open: command(service.open),
+    propose: command((input: ProposeRoleHandoffInput) => service.propose(input, "human")),
+    decide: command(service.decide),
+    read: command(store.markRead),
+    refresh: command(service.refresh),
+  };
+}

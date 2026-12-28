@@ -70,6 +70,7 @@ async function openEditor(options?: { value?: string; allowEmpty?: boolean }) {
       completionScope={{
         environmentId: secondary,
         projectId: ProjectId.make("project"),
+        repository: "acme/studio",
         support: { mentions: true, referenceSigils: ["#", "!"] },
       }}
       label="Pull request description"

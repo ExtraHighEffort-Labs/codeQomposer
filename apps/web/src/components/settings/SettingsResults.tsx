@@ -30,6 +30,7 @@ import { useId, type ReactNode } from "react";
 
 import { isElectron } from "../../env";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { FEATURE_OPTIONS } from "../features/featureOptions";
 import { Button } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -58,6 +59,7 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
 import {
   type SettingsPath,
   SETTINGS_SECTION_LABELS,
+  settingsItemFeature,
   type SettingsSearchItem,
 } from "./settingsSearch";
 import {
@@ -66,6 +68,7 @@ import {
   useScopedSettingsWriteAllowed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
+import { useSettingsFeatures } from "./useSettingsFeatures";
 import { useShortcutScope } from "./useShortcutScope";
 
 import { SETTINGS_SECTION_ICONS } from "./settingsSectionIcons";
@@ -402,6 +405,7 @@ interface ResultRowProps {
   readonly active: boolean;
   readonly query: string;
   readonly shortcuts: ShortcutRows;
+  readonly featureSettings: ReturnType<typeof useSettingsFeatures>;
   readonly onChoose: (item: SettingsSearchItem, showAll?: SettingsPath) => void;
   readonly onActivate: (index: number) => void;
 }
@@ -412,6 +416,7 @@ function ResultRow({
   active,
   query,
   shortcuts,
+  featureSettings,
   onChoose,
   onActivate,
 }: ResultRowProps) {
@@ -476,6 +481,42 @@ function ResultRow({
         />
       );
     }
+  }
+
+  const feature = settingsItemFeature(item);
+  const featureOn = feature === null || featureSettings.features[feature];
+  if (feature && item.to === "/settings/features") {
+    note = m(FEATURE_OPTIONS[feature].description);
+    value = (
+      <ValueText>
+        <OnOff on={featureOn} />
+      </ValueText>
+    );
+  }
+  if (feature && !featureOn) {
+    const name = m(FEATURE_OPTIONS[feature].label);
+    if (item.to !== "/settings/features") note = gt`Part of ${{ feature: name }}, which is off.`;
+    value = featureSettings.canChange(feature) ? (
+      <Button
+        size="sm"
+        variant="outline"
+        aria-label={gt`Enable ${{ feature: name }}`}
+        onClick={(event) => {
+          // This button leaves once the feature is on, so the row's name takes the focus.
+          event.currentTarget
+            .closest("[data-settings-result]")
+            ?.querySelector<HTMLElement>("[data-settings-result-open]")
+            ?.focus();
+          featureSettings.save({ [feature]: true });
+        }}
+      >
+        {gt`Enable`}
+      </Button>
+    ) : (
+      <ValueText>
+        <OnOff on={false} />
+      </ValueText>
+    );
   }
 
   return (
@@ -624,6 +665,7 @@ export function SettingsResults({
   const gt = useGT();
   const m = useMessages();
   const shortcutScope = useShortcutScope();
+  const featureSettings = useSettingsFeatures();
   const shown = query.trim();
   const hasShortcuts = results.some((item) => shortcutResultCommand(item) !== null);
   const shortcuts: ShortcutRows = {
@@ -668,6 +710,7 @@ export function SettingsResults({
                 activeIndex={activeIndex}
                 query={shown}
                 shortcuts={shortcuts}
+                featureSettings={featureSettings}
                 onChoose={onChoose}
                 onActivate={onActivate}
               />

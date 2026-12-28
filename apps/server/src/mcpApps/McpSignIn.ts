@@ -40,11 +40,12 @@ import {
   environmentReferenceNames,
   expandEnvironmentReferences,
 } from "../mcp/mcpEnvironmentReferences.ts";
-import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
+import { gatewayCandidate, gatewayStillAllows, readRoleMcpScope } from "../mcp/mcpGatewayPolicy.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
 import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
@@ -143,6 +144,7 @@ const make = Effect.gen(function* () {
     );
   });
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const roles = yield* Effect.serviceOption(RoleStore);
   const notices = yield* McpSignInNotices.McpSignInNotices;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const signedIn = Effect.fn("McpSignIn.signedIn")(
@@ -211,14 +213,15 @@ const make = Effect.gen(function* () {
     ]).pipe(Effect.option);
     if (Option.isNone(read)) return undefined;
     const [current, thread] = read.value;
+    const role = yield* readRoleMcpScope(roles, thread);
     // A route was recorded when the session was prepared; the server must still be configured the
     // same way now. One added since isn't routed yet: signed in, its session reopens with it.
     // Configured differently since, the route gives way to the server as it is now.
     const candidate =
-      routed !== undefined && gatewayStillAllows(current, thread, routed)
+      routed !== undefined && gatewayStillAllows(current, thread, routed, role)
         ? routed
-        : gatewayCandidate(current, thread, input.server);
-    if (candidate === undefined || !gatewayStillAllows(current, thread, candidate)) {
+        : gatewayCandidate(current, thread, input.server, role);
+    if (candidate === undefined || !gatewayStillAllows(current, thread, candidate, role)) {
       return undefined;
     }
     const [server] = routed === candidate ? [candidate] : yield* expanded([candidate]);
@@ -390,7 +393,7 @@ const make = Effect.gen(function* () {
         settings.value.getSettings,
         projections.getThreadShell(input.threadId),
       ]);
-      return gatewayStillAllows(current, thread, routed);
+      return gatewayStillAllows(current, thread, routed, yield* readRoleMcpScope(roles, thread));
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );
@@ -829,7 +832,8 @@ const make = Effect.gen(function* () {
     ]).pipe(Effect.option);
     if (Option.isNone(read)) return;
     const [current, thread] = read.value;
-    const candidate = gatewayCandidate(current, thread, input.name);
+    const role = yield* readRoleMcpScope(roles, thread);
+    const candidate = gatewayCandidate(current, thread, input.name, role);
     if (candidate?.transport.type !== "http" || candidate.transport.url !== after.url) return;
     const [server] = yield* expanded([candidate]);
     if (

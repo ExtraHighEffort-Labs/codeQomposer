@@ -4,7 +4,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 type MigrationRow = { readonly id: number; readonly name: string };
 
-// T3 Code owns the numbered ledger. codeQomposer's own columns live here, so upstream ids never collide.
+// T3 Code owns the numbered ledger. codeQomposer's own columns and tables live here, so upstream ids never collide.
 // Builds through 0.0.032 recorded the illustration column as id 103, which upstream then used.
 const isForkRow = (row: MigrationRow) => row.id === 103 && row.name === "ProjectIllustration";
 
@@ -43,16 +43,187 @@ export const reconcileForkMigration = Effect.fn("reconcileForkMigration")(functi
   );
 });
 
-export const forkSchemaPending = Effect.fn("forkSchemaPending")(function* () {
+const missingForkSchema = Effect.fn("missingForkSchema")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(projection_projects)`;
-  return columns.length > 0 && !columns.some((column) => column.name === "illustration_json");
+  if (columns.length === 0) return { illustration: false, roles: false, lifecycle: false };
+  const lifecycle = [
+    "cq_roles_create_request_idx",
+    "cq_roles_deleted_project_insert",
+    "cq_roles_project_deleted",
+    "cq_roles_project_removed",
+    "cq_roles_thread_detached",
+    "cq_roles_thread_removed",
+  ];
+  const objects = yield* sql<{ name: string }>`
+    SELECT name FROM sqlite_master
+    WHERE ${sql.in("name", ["cq_roles", "orchestration_v2_projection_threads", ...lifecycle])}
+  `;
+  const names = new Set(objects.map(({ name }) => name));
+  return {
+    illustration: !columns.some((column) => column.name === "illustration_json"),
+    roles: !names.has("cq_roles"),
+    lifecycle:
+      names.has("orchestration_v2_projection_threads") &&
+      lifecycle.some((name) => !names.has(name)),
+  };
+});
+
+export const forkSchemaPending = Effect.fn("forkSchemaPending")(function* () {
+  const missing = yield* missingForkSchema();
+  return missing.illustration || missing.roles || missing.lifecycle;
+});
+
+const createRoleTables = Effect.fn("createRoleTables")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`
+        CREATE TABLE cq_roles (
+          project_id TEXT NOT NULL,
+          role_id TEXT NOT NULL,
+          card_json TEXT NOT NULL,
+          revision INTEGER NOT NULL,
+          primary_thread_id TEXT,
+          archived INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (project_id, role_id)
+        )
+      `;
+      yield* sql`
+        CREATE TABLE cq_role_threads (
+          thread_id TEXT PRIMARY KEY NOT NULL,
+          project_id TEXT NOT NULL,
+          role_id TEXT NOT NULL
+        )
+      `;
+      yield* sql`CREATE INDEX cq_role_threads_project_idx ON cq_role_threads(project_id)`;
+      yield* sql`
+        CREATE TABLE cq_role_handoffs (
+          id TEXT PRIMARY KEY NOT NULL,
+          project_id TEXT NOT NULL,
+          thread_id TEXT NOT NULL,
+          source_role_id TEXT NOT NULL,
+          target_role_id TEXT NOT NULL,
+          request_json TEXT NOT NULL,
+          origin TEXT NOT NULL CHECK (origin IN ('agent', 'human')),
+          status TEXT NOT NULL CHECK (status IN ('pending', 'sent', 'dismissed')),
+          target_thread_id TEXT,
+          read INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          CHECK ((status = 'sent') = (target_thread_id IS NOT NULL))
+        )
+      `;
+      yield* sql`CREATE INDEX cq_role_handoffs_source_idx ON cq_role_handoffs(thread_id)`;
+      yield* sql`
+        CREATE INDEX cq_role_handoffs_target_idx ON cq_role_handoffs(target_thread_id)
+        WHERE target_thread_id IS NOT NULL
+      `;
+      yield* sql`
+        CREATE INDEX cq_role_handoffs_unread_idx ON cq_role_handoffs(project_id, target_role_id)
+        WHERE status = 'sent' AND read = 0
+      `;
+    }),
+  );
+});
+
+const upgradeRoles = Effect.fn("upgradeRoles")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const columns = yield* sql<{ name: string }>`PRAGMA table_info(cq_roles)`;
+      if (!columns.some(({ name }) => name === "create_request_id")) {
+        yield* sql`ALTER TABLE cq_roles ADD COLUMN create_request_id TEXT`;
+      }
+      yield* sql`
+        CREATE UNIQUE INDEX IF NOT EXISTS cq_roles_create_request_idx
+        ON cq_roles(project_id, create_request_id) WHERE create_request_id IS NOT NULL
+      `;
+      for (const table of ["cq_role_handoffs", "cq_role_threads", "cq_roles"]) {
+        yield* sql`
+          DELETE FROM ${sql(table)} WHERE NOT EXISTS (
+            SELECT 1 FROM projection_projects p
+            WHERE p.project_id = ${sql(table)}.project_id AND p.deleted_at IS NULL
+          )
+        `;
+      }
+      yield* sql`
+        DELETE FROM cq_role_threads WHERE NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads t
+          WHERE t.thread_id = cq_role_threads.thread_id AND t.project_id = cq_role_threads.project_id
+            AND t.deleted_at IS NULL
+        )
+      `;
+      yield* sql`
+        UPDATE cq_roles SET primary_thread_id = NULL
+        WHERE primary_thread_id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM cq_role_threads b WHERE b.thread_id = cq_roles.primary_thread_id
+            AND b.project_id = cq_roles.project_id AND b.role_id = cq_roles.role_id
+        )
+      `;
+
+      // Projection updates and their role changes commit together, including deletes during replay.
+      yield* sql`
+        CREATE TRIGGER IF NOT EXISTS cq_roles_deleted_project_insert
+        BEFORE INSERT ON cq_roles WHEN EXISTS (
+          SELECT 1 FROM projection_projects WHERE project_id = NEW.project_id AND deleted_at IS NOT NULL
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'Project deleted during role creation');
+        END
+      `;
+      const removeProject = sql`
+        BEGIN
+          DELETE FROM cq_role_handoffs WHERE project_id = OLD.project_id;
+          DELETE FROM cq_role_threads WHERE project_id = OLD.project_id;
+          DELETE FROM cq_roles WHERE project_id = OLD.project_id;
+        END
+      `;
+      yield* sql`
+        CREATE TRIGGER IF NOT EXISTS cq_roles_project_deleted
+        AFTER UPDATE OF deleted_at ON projection_projects WHEN NEW.deleted_at IS NOT NULL
+        ${removeProject}
+      `;
+      yield* sql`
+        CREATE TRIGGER IF NOT EXISTS cq_roles_project_removed
+        AFTER DELETE ON projection_projects ${removeProject}
+      `;
+      const detach = sql`
+        BEGIN
+          DELETE FROM cq_role_threads WHERE thread_id = OLD.thread_id;
+          UPDATE cq_roles SET primary_thread_id = NULL
+          WHERE project_id = OLD.project_id AND primary_thread_id = OLD.thread_id;
+        END
+      `;
+      yield* sql`
+        CREATE TRIGGER IF NOT EXISTS cq_roles_thread_detached
+        AFTER UPDATE OF project_id, deleted_at ON orchestration_v2_projection_threads
+        WHEN NEW.project_id <> OLD.project_id OR NEW.deleted_at IS NOT NULL
+        ${detach}
+      `;
+      yield* sql`
+        CREATE TRIGGER IF NOT EXISTS cq_roles_thread_removed
+        AFTER DELETE ON orchestration_v2_projection_threads ${detach}
+      `;
+    }),
+  );
 });
 
 /** Adds what this fork stores beside T3's schema, and names what it added. */
 export const applyForkSchema = Effect.fn("applyForkSchema")(function* () {
-  if (!(yield* forkSchemaPending())) return [];
+  const missing = yield* missingForkSchema();
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`ALTER TABLE projection_projects ADD COLUMN illustration_json TEXT`;
-  return ["codeQomposer_ProjectIllustration"];
+  const added: Array<string> = [];
+  if (missing.illustration) {
+    yield* sql`ALTER TABLE projection_projects ADD COLUMN illustration_json TEXT`;
+    added.push("codeQomposer_ProjectIllustration");
+  }
+  if (missing.roles) {
+    yield* createRoleTables();
+    added.push("codeQomposer_Roles");
+  }
+  if (missing.lifecycle) {
+    yield* upgradeRoles();
+    added.push("codeQomposer_RoleLifecycle");
+  }
+  return added;
 });

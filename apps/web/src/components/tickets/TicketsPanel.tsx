@@ -1,36 +1,58 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
-import type { TicketRecord, TicketState } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import type { TicketState } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { ChevronRightIcon, FileDiffIcon, FileTextIcon, OrbitIcon } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
+
+import { useFeatures } from "~/state/features";
 
 import { ApproveButton } from "../GitApprove";
 import { SaveToKnowledge } from "../knowledge/KnowledgePanel";
 import { useTerminalActions } from "../terminal/TerminalCommand";
 import { Button } from "../ui/button";
 import { openTickets } from "./openTickets";
-import { useTicketActivity } from "./TicketActivity";
+import { TicketCard } from "./TicketCard";
 import { TicketDetail } from "./TicketDetail";
+import { TicketReviewerSetting } from "./TicketReviewerSetting";
 import {
   type BoardProps,
+  type TaskTab,
   type TicketTarget,
   isVerified,
+  liveTickets,
   readyForReview,
 } from "./TicketsPanel.logic";
 import { ResumeTickets, TicketSpecView, useSpecDraft } from "./TicketSpecView";
-import { MessageAuthor, TicketSummary, ticketTone } from "./TicketSummary";
+import { MessageAuthor } from "./TicketSummary";
+import { TicketWalkthrough, TicketWalkthroughButton } from "./TicketWalkthrough";
+import {
+  showWalkthrough,
+  walkthroughsAtom,
+  walkthroughBoardKey,
+} from "@t3tools/client-runtime/state/ticket-walkthrough";
 import { useTickets } from "./useTickets";
 
 function boardKey({ threadRef, board }: BoardProps) {
-  return JSON.stringify([scopedThreadKey(threadRef), board.runId]);
+  return walkthroughBoardKey(threadRef, board.runId);
 }
 
-const useSelection = create(() => ({ key: "", id: "", revision: 0 }));
+const useSelection = create<{
+  readonly key: string;
+  readonly id: string;
+  readonly tab: TaskTab;
+  readonly revision: number;
+}>(() => ({ key: "", id: "", tab: "chat", revision: 0 }));
 
-function selectTicket(props: BoardProps, id: string) {
-  useSelection.setState(({ revision }) => ({ key: boardKey(props), id, revision: revision + 1 }));
+function selectTicket(props: BoardProps, id: string, tab: TaskTab = "chat") {
+  showWalkthrough(appAtomRegistry, boardKey(props), null);
+  useSelection.setState(({ revision }) => ({
+    key: boardKey(props),
+    id,
+    tab,
+    revision: revision + 1,
+  }));
 }
 
 function verifiedCount(board: TicketState) {
@@ -44,9 +66,11 @@ export function TicketRelay(props: BoardProps) {
   const blocked = board.tickets.find((ticket) => ticket.status === "blocked");
   const last = board.messages.at(-1);
   const version = board.spec?.version ?? 0;
-  const ready = !draft && !board.paused && readyForReview(version, board.tickets);
+  const total = liveTickets(board.tickets).length;
+  const checking = !!board.reconciliation;
+  const ready = !draft && !board.paused && readyForReview(board);
   const id = blocked?.id ?? last?.ticketId;
-  const showMessage = !!id && !board.paused && !ready;
+  const showMessage = !!id && !board.paused && !ready && !checking;
   const tone =
     blocked || board.paused
       ? "bg-warning/10 text-warning-foreground"
@@ -71,15 +95,20 @@ export function TicketRelay(props: BoardProps) {
           {(showMessage || blocked) && <span className="font-mono">{id}</span>}
         </span>
         <span className="min-w-0 truncate text-muted-foreground" dir="auto" role="status">
-          {blocked ? (
+          {blocked && (
             <>
-              <strong className="font-medium text-warning-foreground">{gt`Needs you`}</strong> ·{" "}
-              {blocked.issue || blocked.title}
+              <strong className="font-medium text-warning-foreground">{gt`Needs you`}</strong>{" "}
+              ·{" "}
             </>
+          )}
+          {checking ? (
+            gt`Checking tasks against Spec v${{ version }}`
+          ) : blocked ? (
+            blocked.issue || blocked.title
           ) : board.paused ? (
             gt`Dispatch paused`
           ) : ready ? (
-            gt`${{ total: board.tickets.length }} verified · Review changes`
+            gt`${{ total }} verified · Review changes`
           ) : last ? (
             <>
               <strong className="font-medium text-foreground">
@@ -88,7 +117,7 @@ export function TicketRelay(props: BoardProps) {
               · {last.text}
             </>
           ) : (
-            gt`· ${{ verified: verifiedCount(board) }}/${{ total: board.tickets.length }} verified`
+            gt`· ${{ verified: verifiedCount(board) }}/${{ total }} verified`
           )}
         </span>
         <ChevronRightIcon
@@ -108,11 +137,11 @@ function TicketReview(props: BoardProps) {
   const { threadRef, projectId, board } = props;
   const review = useTerminalActions(threadRef)?.review;
   const draft = useSpecDraft(props);
-  if (draft || board.paused || !board.spec || !readyForReview(board.spec.version, board.tickets))
-    return null;
+  const features = useFeatures(threadRef.environmentId);
+  if (draft || board.paused || !board.spec || !readyForReview(board)) return null;
   return (
-    <section className="grid grid-cols-1 gap-2 rounded-lg border border-success/30 bg-success/5 p-3">
-      <h3 className="font-semibold text-success-foreground">{gt`All tasks verified against Spec v${{ version: board.spec.version }}`}</h3>
+    <section className="grid grid-cols-1 gap-2 rounded-lg border border-success/30 bg-success/5 px-3 py-2">
+      <h3 className="text-xs font-semibold text-success-foreground">{gt`All tasks verified against Spec v${{ version: board.spec.version }}`}</h3>
       <div className="flex flex-wrap items-center gap-2">
         {review && (
           <Button size="xs" variant="outline" onClick={review}>
@@ -121,45 +150,17 @@ function TicketReview(props: BoardProps) {
           </Button>
         )}
         <ApproveButton showReason onReview={review ?? null} />
-        <SaveToKnowledge threadRef={threadRef} projectId={projectId} source="tickets" />
+        <TicketWalkthroughButton threadRef={threadRef} projectId={projectId} board={board} />
+        {features.knowledge && (
+          <SaveToKnowledge
+            threadRef={threadRef}
+            projectId={projectId}
+            source="tickets"
+            board={board}
+          />
+        )}
       </div>
     </section>
-  );
-}
-
-function TicketCard({ ticket, ...props }: BoardProps & { readonly ticket: TicketRecord }) {
-  const gt = useGT();
-  const { board, threadRef } = props;
-  const version = board.spec?.version ?? 0;
-  const tone = ticketTone(ticket, version);
-  const latest = board.messages.findLast((message) => message.ticketId === ticket.id);
-  const activity = useTicketActivity({ threadRef, ticket }, latest?.createdAt);
-  const preview = ticket.issue || activity || latest?.text || ticket.summary || ticket.task;
-  const author = activity ? "child" : (latest?.from ?? (ticket.summary ? "child" : "lead"));
-  return (
-    <li className="min-w-0">
-      <button
-        type="button"
-        data-ticket={ticket.id}
-        onClick={() => selectTicket(props, ticket.id)}
-        className={`group flex h-full w-full min-w-0 cursor-pointer flex-col gap-3 rounded-xl border border-s-2 bg-card p-4 text-start text-card-foreground shadow-xs transition-colors hover:border-primary/55 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${tone.border}`}
-      >
-        <TicketSummary ticket={ticket} threadRef={threadRef} version={version} />
-        <span className="mt-auto flex min-w-0 items-center gap-2 rounded-lg bg-muted/80 px-3 py-2.5 text-sm leading-relaxed text-muted-foreground">
-          <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">
-            <strong className="font-medium text-foreground">
-              {ticket.issue ? gt`Blocked` : <MessageAuthor from={author} />}
-            </strong>
-            {" · "}
-            <bdi>{subagentCardDetail(preview)?.slice(0, 280) || preview.slice(0, 280)}</bdi>
-          </span>
-          <ChevronRightIcon
-            aria-hidden="true"
-            className="size-4 shrink-0 group-hover:text-foreground"
-          />
-        </span>
-      </button>
-    </li>
   );
 }
 
@@ -170,8 +171,11 @@ function TicketBoard(props: BoardProps) {
     selection.key === boardKey(props) ? selection : null,
   );
   const selected = board.tickets.find((ticket) => ticket.id === current?.id);
+  const walkthrough = useAtomValue(walkthroughsAtom, (state) => state.open.get(boardKey(props)));
   const focus = useRef<HTMLDivElement>(null);
   const backTo = useRef<string | null>(null);
+  // Held here so a card is still unfolded after its task or a walkthrough took the board's place.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Move keyboard focus between the ticket card and the detail back button.
   useLayoutEffect(() => {
     if (current?.id) focus.current?.querySelector("button")?.focus();
@@ -180,6 +184,9 @@ function TicketBoard(props: BoardProps) {
       backTo.current = null;
     }
   }, [current]);
+  if (walkthrough) {
+    return <TicketWalkthrough {...props} ticketId={walkthrough.ticketId} />;
+  }
   if (selected) {
     return (
       <div ref={focus} className="flex h-full min-h-0 min-w-0 flex-col gap-3">
@@ -187,6 +194,7 @@ function TicketBoard(props: BoardProps) {
           {...props}
           key={current?.revision}
           ticket={selected}
+          initialTab={current?.tab ?? "chat"}
           onBack={() => {
             backTo.current = selected.id;
             selectTicket(props, "");
@@ -195,15 +203,25 @@ function TicketBoard(props: BoardProps) {
       </div>
     );
   }
+  const live = liveTickets(board.tickets);
+  const cancelled = board.tickets.filter((ticket) => ticket.status === "cancelled");
+  function fold(id: string, open: boolean) {
+    setUnfolded((ids) => {
+      const next = new Set(ids);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
   return (
-    <div ref={focus} className="mx-auto grid w-full max-w-5xl grid-cols-1 content-start gap-4">
-      <header className="flex flex-wrap items-center gap-2.5">
-        <h2 className="text-lg font-semibold">{gt`Swarm`}</h2>
+    <div ref={focus} className="mx-auto grid w-full max-w-5xl grid-cols-1 content-start gap-2.5">
+      <header className="flex flex-wrap items-center gap-2">
+        <h2 className="text-base font-semibold">{gt`Swarm`}</h2>
         <span
-          className="me-auto rounded-full bg-muted px-2.5 py-1 text-sm font-medium text-muted-foreground tabular-nums"
+          className="me-auto text-xs font-medium text-muted-foreground tabular-nums"
           role="status"
         >
-          {gt`${{ verified: verifiedCount(board) }}/${{ total: board.tickets.length }} verified`}
+          {gt`${{ verified: verifiedCount(board) }}/${{ total: live.length }} verified`}
         </span>
         <Button size="compact" variant="outline" onClick={() => openTickets(threadRef, "spec")}>
           <FileTextIcon aria-hidden="true" />
@@ -211,11 +229,29 @@ function TicketBoard(props: BoardProps) {
         </Button>
       </header>
       <ResumeTickets {...props} />
+      {board.reconciliation && (
+        <p role="status" className="rounded-lg border border-info/30 bg-info/5 px-3 py-2 text-xs">
+          <strong className="font-medium">
+            {gt`Checking tasks against Spec v${{ version: board.spec?.version }}`}
+          </strong>{" "}
+          <span className="text-muted-foreground">
+            {gt`New work and verification wait until the Lead has checked every task.`}
+          </span>
+        </p>
+      )}
       <TicketReview {...props} />
+      <TicketReviewerSetting {...props} />
       {board.tickets.length ? (
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,26rem),1fr))] gap-3.5">
-          {board.tickets.map((ticket) => (
-            <TicketCard key={ticket.id} {...props} ticket={ticket} />
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,26rem),1fr))] items-start gap-2">
+          {[...live, ...cancelled].map((ticket) => (
+            <TicketCard
+              key={ticket.id}
+              {...props}
+              ticket={ticket}
+              open={unfolded.has(ticket.id)}
+              onOpenChange={(open) => fold(ticket.id, open)}
+              onView={(tab) => selectTicket(props, ticket.id, tab)}
+            />
           ))}
         </ul>
       ) : (

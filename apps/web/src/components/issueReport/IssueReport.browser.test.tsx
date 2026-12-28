@@ -20,7 +20,7 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
-import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { IssueReportDialogHost } from "../LazyRootDialogs";
 import { AboutHelp } from "../settings/AboutReleases";
 import { SidebarRailNav } from "../sidebar/SidebarRailNav";
@@ -69,6 +69,8 @@ function setup(options: {
   ) => Effect.Effect<{ readonly url: string }, ReportFailure>;
 }) {
   const stack = new DisposableStack();
+  // Each case connects with its own scopes and report capability, including when shuffled.
+  stack.defer(() => appAtomRegistry.reset());
   writeIssueReportDraft(null);
   closeIssueReport();
   stack.defer(() => {

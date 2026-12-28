@@ -644,6 +644,8 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
       nested: [
         "agentFeedback",
         "cloudSpeechCredentials",
+        "features",
+        "headroom",
         "observability",
         "sourceControlWritingStyle",
         "storageCleanup",
@@ -689,6 +691,8 @@ describe("sparse ServerSettings wire encoding", () => {
       defaultThreadEnvMode: "worktree" as const,
       idleCompaction: "beforeCacheExpires" as const,
       compactIdleThreads: true,
+      features: { ...DEFAULT_SERVER_SETTINGS.features, design: false },
+      headroom: { ...DEFAULT_SERVER_SETTINGS.headroom, preset: "custom" as const, maxAgents: 2 },
       storageCleanup: {
         ...DEFAULT_SERVER_SETTINGS.storageCleanup,
         worktreeOnMerge: true,
@@ -756,6 +760,8 @@ describe("sparse ServerSettings wire encoding", () => {
     expect(sparseCustom).not.toHaveProperty("projectAutoPullOverrides");
     expect(sparseCustom).not.toHaveProperty("projectAgentBrowserAccessOverrides");
     expect(sparseCustom).not.toHaveProperty("projectScriptOverrides");
+    expect(sparseCustom.features).toEqual({ design: false });
+    expect(sparseCustom.headroom).toEqual({ preset: "custom", maxAgents: 2 });
     expect(sparseCustom.storageCleanup).toEqual({ worktreeOnMerge: true, logsAfterDays: 14 });
     expect(sparseCustom.observability).toEqual({
       otlpTracesUrl: "https://collector.example.test/v1/traces",

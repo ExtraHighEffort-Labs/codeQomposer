@@ -39,6 +39,10 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
 vi.mock(import("~/hooks/useHandleNewThread"), () => ({
   useNewThreadHandler: (() => newThread) as never,
 }));
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  useProjects: () => [checkoutProject],
+}));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
@@ -102,6 +106,7 @@ import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
+  checkoutAvailable: true,
   projectId: ProjectId.make("project"),
   projectTitle: "Project",
   workspaceRoot: "/workspace",
@@ -153,6 +158,17 @@ const detail: PullRequestDetailView = {
 };
 
 const environmentId = EnvironmentId.make("environment");
+const checkoutProject = {
+  id: detail.projectId,
+  environmentId,
+  title: detail.projectTitle,
+  workspaceRoot: detail.workspaceRoot,
+  repositoryIdentity: null,
+  defaultModelSelection: null,
+  createdAt: "2026-03-01T00:00:00.000Z",
+  updatedAt: "2026-03-01T00:00:00.000Z",
+  scripts: [],
+};
 const draftId = DraftId.make("conflicts-draft");
 const panel = (
   attach = false,

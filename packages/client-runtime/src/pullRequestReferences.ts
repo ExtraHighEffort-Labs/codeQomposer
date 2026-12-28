@@ -1,6 +1,25 @@
 import { parseUrl } from "@t3tools/shared/url";
+import type { PullRequestDetail, PullRequestFilterOptionsInput } from "@t3tools/contracts";
+import type { PullRequestComposerTrigger } from "@t3tools/shared/pullRequestComposerTrigger";
 
 import { sourceControlClients, type ReferenceAutolink } from "./sourceControlClients.ts";
+
+export function pullRequestCompletionInput(
+  detail: Pick<PullRequestDetail, "projectId" | "repository">,
+  host: string | undefined,
+  trigger: PullRequestComposerTrigger,
+  query: string | undefined,
+): PullRequestFilterOptionsInput {
+  return {
+    projectId: detail.projectId,
+    repository: detail.repository,
+    ...(host ? { host } : {}),
+    ...(query ? { query } : {}),
+    ...(trigger.kind === "mention"
+      ? { kind: "authors" as const }
+      : { kind: "references" as const, sigil: trigger.sigil }),
+  };
+}
 
 export interface ReferenceAutolinker {
   (text: string): ReadonlyArray<ReferenceAutolink>;

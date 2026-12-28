@@ -82,7 +82,7 @@ Enable **Settings → Source Control → Automatically pull** to fast-forward cl
 
 ## Automations
 
-Create and manage scheduled tasks in **Automations** in the sidebar (mobile: **Settings → Scheduled tasks**). Press `/` to find a task across connected machines.
+Show **Automations & Devices** in **Settings → Features**. Create and manage scheduled tasks in **Automations** in the sidebar (mobile: **Settings → Scheduled tasks**). Press `/` to find a task across connected machines.
 
 - **Schedules**: Recurring fixed-time schedules use the target environment's time zone unless you choose one. **Once** uses your local time zone (runs on reconnect if offline). **Preview run** shows the next start and destination without running the agent.
 - **Destination**: Choose a new thread for each run, one thread that continues, or one thread that starts a fresh session each run. Deleting a target thread deletes tasks bound to it; archiving a target thread causes runs to fail (settle it instead).

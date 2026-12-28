@@ -1,4 +1,5 @@
 import "~/index.css";
+import { BLANK_ROLE } from "@t3tools/client-runtime/state/role-cards";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   PreviewStreamEvents,
@@ -7,6 +8,11 @@ import type {
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   DEFAULT_SERVER_SETTINGS,
+  FOCUSED_FEATURES,
+  type KnowledgeNote,
+  type KnowledgeReadInput,
+  type KnowledgeState,
+  type KnowledgeSubscribeInput,
   ProjectId,
   ProviderInstanceId,
   type ModelComparisonApplyInput,
@@ -27,16 +33,28 @@ import {
   type ReviewDiffPreviewInput,
   type VcsSetStagedInput,
   type VcsStatusStreamEvent,
+  type DecideRoleHandoffInput,
+  type ProposeRoleHandoffInput,
+  type ProjectRole,
+  type RoleOpenInput,
+  type RoleTeam,
+  type RoleTeamInput,
+  type RoleHandoff,
   type ServerSettingsPatch,
+  type TicketState,
+  type TicketWalkthrough,
+  type TicketWalkthroughInput,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as Stream from "effect/Stream";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { conversationNavigator } from "./sidebar/conversationNavigatorState";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -61,13 +79,18 @@ import {
   installFakeEnvironment,
   emitVcsStatus,
   answerRpc,
+  assistantItem,
   dispatchedCommands,
   emitProject,
   emitProjectRemoved,
   emitThreadDeleted,
+  emitThreadEvent,
   emitThreadShell,
+  isThreadSubscribed,
+  runningRun,
   threadWithHistory,
   threadWithQuestion,
+  userItem,
   type FakeDriver,
   type FakeThread,
 } from "../../test/fakeEnvironment";
@@ -117,6 +140,7 @@ vi.mock(import("~/state/previewStream"), async (original) => {
   return { ...(await original()), usePreviewStreamAccess: () => access as never };
 });
 
+const NORTHWIND_ID = ProjectId.make("northwind");
 const comparisonThreads = ["layout-variant", "header-variant"] as const;
 
 async function openApp(
@@ -126,6 +150,8 @@ async function openApp(
   receipts: FakeThread = threadWithHistory("receipts", 2),
   retired: FakeThread = threadWithHistory("retired", 1),
   others: ReadonlyArray<FakeThread> = [],
+  settings: Record<string, unknown> = {},
+  agentRoles = false,
 ) {
   const previous = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(width, 800);
@@ -153,9 +179,11 @@ async function openApp(
         planProposals: true,
         plannedConnectorPolicy: true,
         previewVersionKeep: true,
+        featureSettings: true,
+        agentRoles,
       },
-      settings: { defaultThreadEnvMode: "local" },
-      extraProjects: [{ id: ProjectId.make("northwind"), title: "Northwind" }],
+      settings: { defaultThreadEnvMode: "local", ...settings },
+      extraProjects: [{ id: NORTHWIND_ID, title: "Northwind" }],
       acceptCommands,
       threadFind: true,
       ...(http && { http }),
@@ -177,6 +205,7 @@ async function openApp(
       useRightPanelStore.getState().removeThread(home);
       useComposerDraftStore.getState().clearComposerContent(home);
       environment[Symbol.dispose]();
+      appAtomRegistry.reset();
       removeLocalStorageItem("chat_thread_sidebar_open");
       removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
       await page.viewport(previous.width, previous.height);
@@ -804,7 +833,10 @@ it("focuses local thread search with slash and returns to workspace search on Es
   const search = page.getByRole("combobox", { name: "Search threads" });
   await expect.element(search).toBeVisible();
   await expect.element(search).toHaveAttribute("aria-expanded", "false");
+  // Thread entry restores focus on mount. Start the shortcut from the loaded workspace.
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
   button.element().focus();
+  await expect.element(button).toHaveFocus();
   await userEvent.keyboard("/");
   await expect.element(search).toHaveFocus();
   await userEvent.fill(search, "home");
@@ -1798,4 +1830,649 @@ it("restores Projects and both manual widths after a narrow window and phone she
   await page.getByRole("button", { name: "Reset workspace panel width" }).click();
   await expect.element(tool).toHaveAttribute("aria-valuenow", String(initial));
   expect(localStorage.getItem(toolKey)).toBeNull();
+});
+
+/** A Swarm whose one task is verified, and the walkthrough the server builds for it. */
+function serveWalkthrough(runId: string) {
+  const threadId = ThreadId.make("home");
+  const board = (version: number) =>
+    ({
+      threadId,
+      projectId: PROJECT_ID,
+      runId: RunId.make(runId),
+      revision: version,
+      autoDispatch: true,
+      paused: false,
+      spec: { version, content: "Keep the draft." },
+      tickets: [
+        {
+          id: "T-1",
+          title: "Save drafts",
+          task: "Keep the draft.",
+          status: "verified",
+          checklist: [],
+          dependsOn: [],
+          mode: "code",
+          isolation: "worktree",
+          specVersion: version,
+          fixes: 0,
+          evidence: "Checked.",
+        },
+      ],
+      messages: [],
+      createdAt: "2026-01-02T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    }) as unknown as TicketState;
+  const walkthrough = (specVersion: number) =>
+    ({
+      threadId,
+      runId: RunId.make(runId),
+      specVersion,
+      generatedAt: "2026-01-02T00:00:00.000Z",
+      stale: false,
+      steps: [
+        {
+          id: "r1",
+          kind: "requirement",
+          title: "Keep the draft",
+          why: "The first reason.",
+          link: "none",
+          ticketIds: [],
+          targets: [],
+        },
+        {
+          id: "c1",
+          kind: "criterion",
+          title: "Saves on Enter",
+          why: "The second reason.",
+          link: "named",
+          ticketIds: ["T-1"],
+          targets: [{ ticketId: "T-1", path: "src/save.ts", hunkId: "h2" }],
+        },
+      ],
+      tasks: [
+        {
+          ticketId: "T-1",
+          title: "Save drafts",
+          checks: [],
+          files: [
+            {
+              path: "src/save.ts",
+              additions: 2,
+              deletions: 0,
+              hunks: [
+                { id: "h1", oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, patch: "@@\n+one" },
+                {
+                  id: "h2",
+                  oldStart: 40,
+                  oldLines: 0,
+                  newStart: 42,
+                  newLines: 1,
+                  patch: "@@\n+two",
+                },
+              ],
+            },
+          ],
+          snapshots: [],
+          gaps: [],
+        },
+      ],
+      snapshots: [],
+      omissions: [],
+    }) as unknown as TicketWalkthrough;
+  const revision = Deferred.makeUnsafe<TicketState>();
+  const boards = Stream.make(board(1)).pipe(
+    Stream.concat(Stream.fromEffect(Deferred.await(revision))),
+    Stream.concat(Stream.never),
+  );
+  const requests: TicketWalkthroughInput[] = [];
+  const answers = new DisposableStack();
+  answers.use(answerRpc(WS_METHODS.ticketSubscribe, () => boards));
+  answers.use(
+    answerRpc(WS_METHODS.ticketWalkthrough, (input: TicketWalkthroughInput) => {
+      requests.push(input);
+      return Effect.succeed(walkthrough(input.expectedVersion));
+    }),
+  );
+  return {
+    requests,
+    editSpec: () => Deferred.doneUnsafe(revision, Effect.succeed(board(2))),
+    [Symbol.dispose]: () => answers.dispose(),
+  };
+}
+
+const openSwarm = async () => {
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await act(() =>
+    useRightPanelStore
+      .getState()
+      .open(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("home")), "tickets"),
+  );
+};
+
+it("steps to a walkthrough criterion, jumps to its hunk and opens the file there", async () => {
+  using swarm = serveWalkthrough("walkthrough-jump");
+  await using _app = await openApp(1280);
+  await openSwarm();
+
+  const start = page.getByRole("button", { name: "Walk through changes" });
+  await expect.element(start).toBeVisible();
+  expect(swarm.requests).toEqual([]);
+  await userEvent.click(start);
+  await expect.element(page.getByRole("heading", { name: "Keep the draft" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Next", exact: true }));
+  await expect.element(page.getByRole("heading", { name: "Saves on Enter" })).toHaveFocus();
+
+  await userEvent.click(page.getByRole("button", { name: "src/save.ts:42", exact: true }));
+  await expect
+    .element(page.getByRole("group", { name: "src/save.ts, changed lines from 42" }))
+    .toHaveFocus();
+
+  await userEvent.click(page.getByRole("button", { name: "Open src/save.ts at line 42" }).first());
+  const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("home"));
+  expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(ref)]?.surfaces).toContainEqual(
+    expect.objectContaining({ kind: "file", relativePath: "src/save.ts", revealLine: 42 }),
+  );
+  expect(swarm.requests).toHaveLength(1);
+});
+
+it("keeps the old walkthrough on a newer spec until a refresh is asked for", async () => {
+  using swarm = serveWalkthrough("walkthrough-stale");
+  await using _app = await openApp(1280);
+  await openSwarm();
+  await userEvent.click(page.getByRole("button", { name: "Walk through changes" }));
+  await expect.element(page.getByRole("heading", { name: "Keep the draft" })).toBeVisible();
+
+  swarm.editSpec();
+  await expect.element(page.getByText(/This describes Spec v1/)).toBeVisible();
+  expect(swarm.requests).toHaveLength(1);
+
+  await userEvent.click(page.getByRole("button", { name: "Refresh walkthrough" }));
+  await expect.element(page.getByText(/This describes Spec v1/)).not.toBeInTheDocument();
+  expect(swarm.requests.at(-1)).toEqual({
+    threadId: ThreadId.make("home"),
+    expectedVersion: 2,
+    refresh: true,
+  });
+});
+
+function serveRoleTeams(handoffs: RoleTeam["handoffs"] = []) {
+  const home = ThreadId.make("home");
+  const primary = {
+    ...threadWithHistory("lead-main", 1),
+    projectId: NORTHWIND_ID,
+    title: "Add chat",
+  };
+  const fresh = {
+    ...threadWithHistory("lead-task", 0),
+    projectId: NORTHWIND_ID,
+    title: "New thread",
+  };
+  const role = (
+    projectId: ProjectId,
+    id: string,
+    name: string,
+    shortLabel: string,
+    primaryThreadId: ThreadId | null,
+  ): ProjectRole => ({
+    ...BLANK_ROLE,
+    id,
+    slug: id,
+    projectId,
+    revision: 1,
+    primaryThreadId,
+    name,
+    shortLabel,
+    instructions: "Check the work.",
+    rolePath: `cq-internal/roles/${id}.md`,
+    archived: false,
+    unread: 0,
+  });
+  const teams: RoleTeam[] = [
+    {
+      projectId: PROJECT_ID,
+      roles: [
+        role(PROJECT_ID, "lead", "Project Lead", "PL", home),
+        role(PROJECT_ID, "reviewer", "Reviewer", "RV", null),
+      ],
+      bindings: [{ threadId: home, roleId: "lead" }],
+      handoffs,
+    },
+    {
+      projectId: NORTHWIND_ID,
+      roles: [role(NORTHWIND_ID, "lead", "Lead Dev", "LD", primary.id)],
+      bindings: [primary, fresh].map(({ id }) => ({ threadId: id, roleId: "lead" })),
+      handoffs: [],
+    },
+  ];
+  const proposed = Deferred.makeUnsafe<RoleHandoff>();
+  const subscription = answerRpc(
+    WS_METHODS.roleSubscribe,
+    ({ projectId, threadId }: RoleTeamInput) => {
+      const team = teams.find((candidate) => candidate.projectId === projectId)!;
+      const relevant = team.handoffs.filter((item) => item.threadId === threadId);
+      const initial = Stream.make({ ...team, handoffs: relevant });
+      if (threadId !== home) return Stream.concat(initial, Stream.never);
+      const update = Deferred.await(proposed).pipe(
+        Effect.map((draft) => ({ ...team, handoffs: [draft, ...relevant] })),
+      );
+      return initial.pipe(Stream.concat(Stream.fromEffect(update)), Stream.concat(Stream.never));
+    },
+  );
+  return {
+    primary,
+    fresh,
+    addDraft: (draft: RoleHandoff) => Deferred.doneUnsafe(proposed, Effect.succeed(draft)),
+    [Symbol.dispose]: () => subscription[Symbol.dispose](),
+  };
+}
+
+function openRoleApp(others: ReadonlyArray<FakeThread> = []) {
+  return openApp(
+    1280,
+    true,
+    undefined,
+    undefined,
+    undefined,
+    others,
+    { features: { ...FOCUSED_FEATURES, roles: true } },
+    true,
+  );
+}
+
+it("gives the mobile sidebar focus and taps over the Role panel until Escape", async () => {
+  using _team = serveRoleTeams();
+  await using _app = await openRoleApp();
+  await page.viewport(390, 844);
+  const toggle = page.getByRole("button", { name: "Toggle main sidebar" });
+  await expect.element(toggle).toBeVisible();
+  const trigger = toggle.element();
+  await page.getByRole("button", { name: /^Role: Project Lead\./ }).click();
+  const workspace = page.getByRole("dialog", { name: "Workspace panel" });
+  const role = workspace.getByRole("region", { name: "Role", exact: true });
+  await expect.element(role).toBeVisible();
+
+  await userEvent.click(trigger);
+  const drawer = page.getByRole("dialog", { name: "Threads" });
+  const actions = drawer.getByRole("button", { name: "More actions for Project Lead" });
+  await vi.waitFor(() => {
+    expect(drawer.element().contains(document.activeElement)).toBe(true);
+    const button = actions.element();
+    const { x, y, width, height } = button.getBoundingClientRect();
+    expect(button.contains(document.elementFromPoint(x + width / 2, y + height / 2))).toBe(true);
+  });
+  await actions.click();
+  await expect.element(page.getByRole("menuitem", { name: "Continue chat" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(actions).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(role).toBeVisible();
+  await vi.waitFor(() => expect(workspace.element().contains(document.activeElement)).toBe(true));
+});
+
+it("keeps each project's Team and its continuous and fresh chats distinct", async () => {
+  using team = serveRoleTeams();
+  using _open = answerRpc(WS_METHODS.roleOpen, ({ projectId, roleId, fresh }: RoleOpenInput) => {
+    if (projectId !== NORTHWIND_ID || roleId !== "lead") return Effect.die("Unexpected role");
+    return Effect.succeed(fresh ? team.fresh.id : team.primary.id);
+  });
+  await using app = await openRoleApp([team.primary, team.fresh]);
+  const rosters = list().getByRole("region", { name: "Team", exact: true });
+  const homeLead = rosters.getByRole("button", { name: /^Project Lead\b/ });
+  const lead = rosters.getByRole("button", { name: /^Lead Dev\b/ });
+  const folder = list().getByRole("button", { name: "Northwind conversations" });
+  await expect.element(homeLead).toHaveAttribute("aria-current", "true");
+  await expect.element(lead).toBeVisible();
+  await expect.element(lead).not.toHaveAttribute("aria-current");
+  // The sidebar ignores pointer presses on rows moved by the first team loading above them.
+  await expect.element(folder).toHaveAttribute("aria-expanded", "true");
+  folder.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(folder).toHaveAttribute("aria-expanded", "false");
+  await expect.element(lead).not.toBeInTheDocument();
+  await expect.element(homeLead).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(folder).toHaveAttribute("aria-expanded", "true");
+  await expect.element(lead).toBeVisible();
+  lead.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(lead).toHaveAttribute("aria-current", "true");
+  await expect.element(homeLead).not.toHaveAttribute("aria-current");
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${team.primary.id}`);
+
+  const primaryKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, team.primary.id));
+  expect(list().element().querySelector(`[data-thread-item="${primaryKey}"]`)).toBeNull();
+  const task = list().getByRole("button", { name: /^Lead Dev · New chat\b/ });
+  await expect.element(task.getByText("Lead Dev · New chat", { exact: true })).toBeVisible();
+  await expect.element(task.getByText("LD", { exact: true })).toBeVisible();
+  await expect.element(task).not.toHaveAttribute("aria-current");
+  await task.click();
+  await expect.element(task).toHaveAttribute("aria-current", "page");
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${team.fresh.id}`);
+  await expect.element(lead).not.toHaveAttribute("aria-current");
+
+  await list().getByRole("combobox", { name: "Search threads" }).fill(team.primary.title);
+  await expect.element(lead).not.toBeInTheDocument();
+  await list()
+    .getByRole("option", { name: /Add chat/ })
+    .click();
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${team.primary.id}`),
+  );
+});
+
+it.each(["split", "maximized", "mobile"])(
+  "reveals and focuses a new handoff from the %s Role panel",
+  async (layout) => {
+    using team = serveRoleTeams();
+    using _propose = answerRpc(WS_METHODS.rolePropose, (input: ProposeRoleHandoffInput) => {
+      const draft: RoleHandoff = {
+        ...input,
+        id: "new-draft",
+        sourceRoleId: "lead",
+        origin: "human",
+        status: "pending",
+        targetThreadId: null,
+        createdAt: "2026-12-28T10:00:00.000Z",
+        read: false,
+      };
+      team.addDraft(draft);
+      return Effect.succeed(draft);
+    });
+    await using _app = await openRoleApp();
+    if (layout === "mobile") {
+      await page.viewport(390, 844);
+      await expect.element(page.getByRole("button", { name: "Toggle main sidebar" })).toBeVisible();
+    }
+    await page.getByRole("button", { name: /^Role: Project Lead\./ }).click();
+    const role = page.getByRole("region", { name: "Role", exact: true });
+    await expect.element(role).toBeVisible();
+    if (layout === "maximized") {
+      await page.getByRole("button", { name: "Maximize panel", exact: true }).click();
+      await expect.element(page.getByRole("button", { name: "Return to chat" })).toBeVisible();
+    }
+    await role.getByRole("button", { name: "Hand off", exact: true }).click();
+    const form = page.getByRole("dialog", { name: "Hand off from @Project Lead" });
+    await form.getByRole("textbox", { name: "Summary" }).fill("Check the migration.");
+    form.getByRole("button", { name: "Add draft to chat" }).element().focus();
+    await userEvent.keyboard("{Enter}");
+    const card = page.getByRole("article", { name: "Hand off to @Reviewer?" });
+    await expect.element(card).toBeVisible();
+    await expect.element(card).toHaveFocus();
+    if (layout === "mobile") {
+      await expect
+        .element(page.getByRole("dialog", { name: "Workspace panel" }))
+        .not.toBeInTheDocument();
+      await expect.element(card).toHaveFocus();
+    } else await expect.element(role).toBeVisible();
+  },
+);
+
+it("keeps an agent handoff pending until a person approves the edited summary", async () => {
+  const threadId = ThreadId.make("home");
+  const projectId = PROJECT_ID;
+  const proposal: RoleHandoff = {
+    projectId,
+    threadId,
+    id: "pending-review",
+    sourceRoleId: "lead",
+    targetRoleId: "reviewer",
+    origin: "agent",
+    status: "pending",
+    summary: "Check both changes.",
+    targetThreadId: null,
+    createdAt: "2026-12-28T10:00:00.000Z",
+    read: false,
+  };
+  using _team = serveRoleTeams([proposal]);
+  const approvals: DecideRoleHandoffInput[] = [];
+  using _approval = answerRpc(WS_METHODS.roleDecide, (input: DecideRoleHandoffInput) => {
+    approvals.push(input);
+    return Effect.succeed({
+      ...proposal,
+      status: "sent" as const,
+      summary: input.summary ?? proposal.summary,
+      targetThreadId: ThreadId.make("receipts"),
+    });
+  });
+  await using _app = await openRoleApp();
+  await page.getByRole("button", { name: "Edit summary" }).click();
+  const summary = page.getByRole("textbox", { name: "Handoff summary" });
+  await expect.element(summary).toHaveFocus();
+  await summary.fill("Check only the migration.");
+  expect(approvals).toEqual([]);
+  await page.getByRole("button", { name: "Approve & send" }).click();
+  await expect.element(page.getByRole("button", { name: "Open @Reviewer" })).toBeVisible();
+  expect(approvals).toEqual([
+    {
+      threadId,
+      projectId,
+      handoffId: proposal.id,
+      decision: "approve",
+      expectedSummary: proposal.summary,
+      summary: "Check only the migration.",
+    },
+  ]);
+});
+
+it("saves a single feature through the host settings command without changing the others", async () => {
+  const writes: ServerSettingsPatch[] = [];
+  using _answer = answerRpc(
+    WS_METHODS.serverUpdateSettings,
+    ({ patch }: { patch: ServerSettingsPatch }) => {
+      writes.push(patch);
+      return Effect.succeed(
+        applyServerSettingsPatch({ ...DEFAULT_SERVER_SETTINGS, features: FOCUSED_FEATURES }, patch),
+      );
+    },
+  );
+  await using app = await openApp(1280, false, undefined, undefined, undefined, undefined, {
+    features: FOCUSED_FEATURES,
+  });
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await app.router.navigate({ to: "/settings/features" });
+  const design = page.getByRole("checkbox", { name: "Design Mode", exact: true });
+  await expect.element(design).toBeEnabled();
+  await expect.element(design).not.toBeChecked();
+  await design.click();
+  await vi.waitFor(() => expect(writes).toEqual([{ features: { design: true } }]));
+});
+
+/** A thread whose replies link notes, and a vault with a receipt for its first run only. */
+function serveLinkedNotes() {
+  const threadId = ThreadId.make("notes");
+  const history = threadWithHistory("notes", 2);
+  const thread: FakeThread = {
+    ...history,
+    items: history.items.map((item) =>
+      String(item.id) === "notes-assistant-0" && item.type === "assistant_message"
+        ? {
+            ...item,
+            text: "Follow [[Setup]] and [[Auth/Rules#Policy|the login policy]]. [[Rules]], [[Missing]] and `[[Setup]]` stay.",
+          }
+        : item,
+    ),
+  };
+  const note = (id: string, title: string): KnowledgeNote => ({
+    id,
+    title,
+    summary: "",
+    links: [],
+    modifiedAt: 1,
+    pinned: false,
+  });
+  const notes = [note("docs/Setup.md", "Setup"), note("docs/Other/Rules.md", "Other rules")];
+  // The qualified link is off the first page. Its basename also collides with a visible note.
+  const login = note("docs/Auth/Rules.md", "Login rules");
+  const citation = { revision: "0123456789abcdef", citation: "[[Setup]]" };
+  const receipt = {
+    runId: RunId.make("notes-run-0"),
+    notes: [
+      { ...citation, noteId: "docs/Setup.md", title: "Setup", via: "auto" as const },
+      {
+        ...citation,
+        noteId: "docs/Setup.md",
+        title: "Setup",
+        via: "tool" as const,
+        snippet: "Install the tools first.",
+      },
+      { ...citation, noteId: "docs/Auth/Rules.md", title: "Login rules", via: "pinned" as const },
+    ],
+    mapTokens: 0,
+    deliveredTokens: 0,
+  };
+  /** The runs the chat asked about, newest request last. */
+  const asked: (readonly RunId[])[] = [];
+  const answers = new DisposableStack();
+  answers.use(
+    answerRpc(
+      WS_METHODS.knowledgeSubscribe,
+      ({ receiptRunIds, threadId: owner, includeLinkTargets }: KnowledgeSubscribeInput) => {
+        if (receiptRunIds && owner === threadId) asked.push(receiptRunIds);
+        const state: KnowledgeState = {
+          connected: true,
+          policy: "balanced",
+          budget: 600,
+          mapTokens: 0,
+          notes,
+          ...(includeLinkTargets && { moreLinkTargets: [{ id: login.id, title: login.title }] }),
+          receipts: [],
+          turnReceipts: receiptRunIds?.includes(receipt.runId) ? [receipt] : [],
+          warnings: [],
+        };
+        return Stream.concat(Stream.make(state), Stream.never);
+      },
+    ),
+  );
+  answers.use(
+    answerRpc(WS_METHODS.knowledgeRead, ({ noteId }: KnowledgeReadInput) =>
+      Effect.succeed({
+        note: [...notes, login].find(({ id }) => id === noteId)!,
+        content: `Body of ${noteId}`,
+        revision: citation.revision,
+      }),
+    ),
+  );
+  answers.defer(() =>
+    useRightPanelStore.getState().removeThread(scopeThreadRef(ENVIRONMENT_ID, threadId)),
+  );
+  const reply = (turn: number) =>
+    document.querySelector(`[data-assistant-citation-source="notes-assistant-${turn}"]`);
+  return { thread, threadId, asked, reply, [Symbol.dispose]: () => answers.dispose() };
+}
+
+it("opens a reply's note links and lists only the sources the server recorded", async () => {
+  using vault = serveLinkedNotes();
+  await using app = await openApp(1280, false, undefined, vault.thread);
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: vault.threadId },
+  });
+
+  const setup = page.getByRole("button", { name: "Open note Setup", exact: true });
+  await expect.element(setup).toBeVisible();
+  // A name two notes share, an unknown one and code all stay as written.
+  expect(vault.reply(0)?.querySelectorAll("[data-note-link]")).toHaveLength(2);
+  expect(vault.reply(0)?.textContent).toContain("[[Rules]], [[Missing]] and [[Setup]] stay.");
+  expect(vault.asked).toEqual([["notes-run-0", "notes-run-1"]]);
+
+  const lookup = vi.fn(() => Effect.succeed({ map: "", mapTokens: 0, pins: [], matches: [] }));
+  using _lookup = answerRpc(WS_METHODS.knowledgeLookup, lookup);
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("Explain the login rules and setup");
+  const chips = page.getByRole("group", { name: "Knowledge for this message" });
+  await expect.element(chips).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Reference a note" }).click();
+  const picker = page.getByRole("dialog", { name: "Reference a note" });
+  await picker.getByRole("button", { name: /^Setup/ }).click();
+  await expect.element(chips).toBeVisible();
+  await chips.getByRole("button", { name: "Remove Setup" }).click();
+  await expect.element(chips).not.toBeInTheDocument();
+  expect(lookup).not.toHaveBeenCalled();
+
+  await page.getByRole("button", { name: "Open note the login policy", exact: true }).click();
+  await expect.element(page.getByText("Body of docs/Auth/Rules.md")).toBeVisible();
+
+  const sources = page.getByRole("button", { name: /^Sources/ });
+  expect(sources.elements()).toHaveLength(1);
+  await expect.element(sources).toHaveTextContent("Sources · 2 notes");
+  await sources.click();
+  const list = page.getByRole("dialog", { name: "Sources" });
+  const entry = list.getByRole("button", { name: /^Setup/ });
+  for (const text of ["Suggested", "Read", "Install the tools first.", "Revision 01234567"]) {
+    await expect.element(entry.getByText(text, { exact: true })).toBeVisible();
+  }
+  await expect
+    .element(list.getByRole("button", { name: /^Login rules/ }).getByText("Pinned"))
+    .toBeVisible();
+  await entry.click();
+  await expect.element(page.getByText("Body of docs/Setup.md")).toBeVisible();
+  await expect.element(list).not.toBeInTheDocument();
+});
+
+it("keeps a note link as text until the streamed reply settles it", async () => {
+  using vault = serveLinkedNotes();
+  await using app = await openApp(1280, true, undefined, vault.thread);
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: vault.threadId },
+  });
+  const links = (turn: number) => vault.reply(turn)?.querySelectorAll("[data-note-link]").length;
+  await vi.waitFor(() => expect(links(0)).toBe(2));
+
+  const { threadId } = vault;
+  await vi.waitFor(() => expect(isThreadSubscribed(threadId)).toBe(true));
+  const running = runningRun(threadId, "notes-run-2", 3, "notes-user-2");
+  const stream = (text: string, streaming = true) =>
+    act(() =>
+      emitThreadEvent(threadId, {
+        type: "turn-item.updated",
+        payload: assistantItem(threadId, running.id, "notes-assistant-2", 5, text, streaming),
+      }),
+    );
+  await act(() => emitThreadEvent(threadId, { type: "run.updated", payload: running }));
+  await act(() =>
+    emitThreadEvent(threadId, {
+      type: "turn-item.updated",
+      payload: userItem(threadId, running.id, "notes-user-2", 4, "Where next?"),
+    }),
+  );
+  await stream("Run `cat [[Setup]] now");
+  await vi.waitFor(() => expect(vault.reply(2)?.textContent).toContain("cat [[Setup]] now"));
+  expect(links(2)).toBe(0);
+  // The new run asks for its own receipt without the earlier links turning back into text.
+  await vi.waitFor(() =>
+    expect(vault.asked.at(-1)).toEqual(["notes-run-0", "notes-run-1", "notes-run-2"]),
+  );
+  expect(links(0)).toBe(2);
+
+  await stream("Run `cat [[Setup]] now`, then read [[Setup]] twice");
+  await vi.waitFor(() => expect(links(2)).toBe(1));
+  await stream("Run `cat [[Setup]] now`, then read [[Setup]] twice.", false);
+  await act(() =>
+    emitThreadEvent(threadId, {
+      type: "run.updated",
+      payload: { ...running, status: "completed", completedAt: running.startedAt },
+    }),
+  );
+  await vi.waitFor(() => expect(vault.reply(2)?.textContent).toContain("twice."));
+  expect(vault.reply(2)?.querySelector("code")?.textContent).toBe("cat [[Setup]] now");
+  // A link in a reply is not a source: only the first run has a receipt.
+  expect(page.getByRole("button", { name: /^Sources/ }).elements()).toHaveLength(1);
+});
+
+it("leaves replies as written and asks for no notes while Knowledge is hidden", async () => {
+  using vault = serveLinkedNotes();
+  await using app = await openApp(1280, false, undefined, vault.thread, undefined, undefined, {
+    features: { knowledge: false },
+  });
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: vault.threadId },
+  });
+  await vi.waitFor(() => expect(vault.reply(0)?.textContent).toContain("Follow [[Setup]] and"));
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  expect(vault.reply(0)?.querySelector("[data-note-link]")).toBeNull();
+  expect(page.getByRole("button", { name: /^Sources/ }).elements()).toHaveLength(0);
+  expect(vault.asked).toEqual([]);
 });

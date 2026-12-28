@@ -344,14 +344,9 @@ export function ComposerPermissionsSection(props: {
           );
         })}
       </MenuPrimitive.RadioGroup>
-      {/* Static per-mode descriptions for screen readers; the preview below is visual only. */}
-      {runtimeModeOptions.map((option) => (
-        <span key={option.mode} id={`${descriptionId}-${option.mode}`} className="sr-only">
-          {option.disabledReason ?? option.description}
-        </span>
-      ))}
-      <div className="grid gap-0.5" aria-hidden="true">
+      <div className="grid grid-cols-1 gap-0.5">
         <span
+          aria-hidden="true"
           className={
             shownMode === props.runtimeMode
               ? "text-foreground text-sm"
@@ -360,10 +355,21 @@ export function ComposerPermissionsSection(props: {
         >
           {shown.label}
         </span>
-        {/* Two lines reserved so the menu does not shift while you preview modes. */}
-        <span className="min-h-8 text-muted-foreground text-xs leading-4">
-          {shown.disabledReason ?? shown.description}
-        </span>
+        {/* The radio descriptions size the same cell so a longer preview never moves the icons. */}
+        <div className="grid min-h-8 grid-cols-1 text-xs leading-4 text-muted-foreground wrap-anywhere">
+          {runtimeModeOptions.map((option) => (
+            <span
+              key={option.mode}
+              id={`${descriptionId}-${option.mode}`}
+              className="invisible col-start-1 row-start-1"
+            >
+              {option.disabledReason ?? option.description}
+            </span>
+          ))}
+          <span aria-hidden="true" className="col-start-1 row-start-1">
+            {shown.disabledReason ?? shown.description}
+          </span>
+        </div>
       </div>
       {permission ? (
         <ComposerPermissionConsequence permission={permission} effective={props.runtimeMode} />

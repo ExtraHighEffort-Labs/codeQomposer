@@ -1,4 +1,5 @@
 import type { OrchestrationProjectShell, SourceControlProviderKind } from "@t3tools/contracts";
+import { codeQomposerFork } from "@t3tools/shared/sourceControl";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -93,6 +94,15 @@ function hasKnownForge(host: string, project: OrchestrationProjectShell | undefi
   return projectHost.kind !== "unknown" && projectHost.host?.toLowerCase() === host;
 }
 
+export function defaultPullRequestRepository(project: OrchestrationProjectShell | undefined) {
+  const identity = project?.repositoryIdentity;
+  return (
+    codeQomposerFork(identity)?.repository ??
+    sourceControlDefinitions.repositorySelector(identity) ??
+    undefined
+  );
+}
+
 export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
   input: PullRequestTarget,
   project: OrchestrationProjectShell | undefined,
@@ -132,10 +142,7 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     URL.parse(`https://${input.host}`)?.hostname ===
       URL.parse(`https://${projectHost.host}`)?.hostname;
   const inputRepository =
-    input.repository ??
-    (project?.repositoryIdentity != null && onProjectHost
-      ? (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined)
-      : undefined);
+    input.repository ?? (onProjectHost ? defaultPullRequestRepository(project) : undefined);
   if (inputRepository === undefined || input.number === undefined) {
     return yield* new PullRequestTargetIncompleteError({});
   }

@@ -18,12 +18,13 @@ import {
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import { inspectCatalog } from "./McpGatewayCatalog.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
-import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
+import { gatewayStillAllows, readRoleMcpScope } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
 import { readDesignCatalog } from "./designMcpCatalog.ts";
 
@@ -113,11 +114,13 @@ const makeHandler = Effect.gen(function* () {
   const gateway = yield* McpGateway.McpGateway;
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const roles = yield* Effect.serviceOption(RoleStore);
   const client = yield* HttpClient.HttpClient;
 
   /**
    * Whether current settings still give the thread this server at the routed address. Routes are
-   * recorded when a session is prepared; settings or the thread's switches may have changed since.
+   * recorded when a session is prepared; settings, the thread's switches or its role may have
+   * changed since.
    */
   const stillAllowed = Effect.fn("McpGatewayHttp.stillAllowed")(
     function* (
@@ -127,7 +130,9 @@ const makeHandler = Effect.gen(function* () {
     ) {
       const current = yield* settings.getSettings;
       const thread = yield* projections.getThreadShell(threadId);
-      if (!thread || !gatewayStillAllows(current, thread, upstream)) return false;
+      if (!thread) return false;
+      const role = yield* readRoleMcpScope(roles, thread);
+      if (!gatewayStillAllows(current, thread, upstream, role)) return false;
       if (design)
         return (
           current.projectSettingsOverrides[thread.projectId]?.workflow?.allowExternalConnectors !==
@@ -412,7 +417,11 @@ const layerPolicyWatch = Layer.effectDiscard(
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
     const gateway = yield* McpGateway.McpGateway;
-    yield* settings.streamChanges.pipe(Stream.runForEach(gateway.policyChanged), Effect.forkScoped);
+    const roles = yield* Effect.serviceOption(RoleStore);
+    yield* settings.streamChanges.pipe(
+      Stream.runForEach((current) => gateway.policyChanged(current, roles)),
+      Effect.forkScoped,
+    );
   }),
 );
 

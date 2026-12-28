@@ -4,6 +4,7 @@ import { urlAttributes } from "html-url-attributes";
 import type { ReactElement } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
+import { addNoteLinks } from "../../markdown/noteLinks";
 import { wordsHast, type WordsHastOptions } from "../../markdown/wordsHast";
 import { rehypeSpeechOffsets } from "../../speech/rehypeSpeechOffsets";
 
@@ -11,6 +12,8 @@ export type MarkdownUrlTransform = (url: string, key: string, node: Element) => 
 
 export interface MarkdownParseOptions extends WordsHastOptions {
   readonly speechOffsets?: boolean;
+  /** Marks `[[note]]` links; see addNoteLinks. */
+  readonly noteLinks?: boolean;
 }
 
 interface MarkdownRendererOptions {
@@ -86,6 +89,7 @@ export function createMarkdownRenderer({
     }
     const tree = wordsHast(text, markdown);
     if (markdown.speechOffsets) addSpeechOffsets(tree, offset);
+    if (markdown.noteLinks) addNoteLinks(tree, text);
     prepare(tree);
     return { key, tree };
   };

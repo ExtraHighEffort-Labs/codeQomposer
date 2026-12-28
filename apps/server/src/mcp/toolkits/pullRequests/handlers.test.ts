@@ -1114,6 +1114,37 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(projectAsked).toMatchObject([
           { host: "github.com", repository: "t3tools/t3code", number: 55282 },
         ]);
+
+        const fork = yield* makeHarness({
+          project: makeProject({
+            canonicalKey: "github.com/pingdotgg/t3code",
+            displayName: "pingdotgg/t3code",
+            provider: SourceControlProviderKind.make("github"),
+            locator: {
+              source: "git-remote",
+              remoteName: "upstream",
+              remoteUrl: "https://github.com/pingdotgg/t3code.git",
+            },
+            origin: {
+              canonicalKey: "github.com/acme/studio",
+              remoteUrl: "https://github.com/acme/studio.git",
+            },
+          }),
+          thread: makeThread([linked]),
+          pullRequests: {
+            detail: (ref) => Effect.sync(() => projectAsked.push(ref)).pipe(Effect.as(detail)),
+            activity: () => Effect.succeed(activity),
+          },
+        });
+        yield* fork.call("pull_request_read", { number: 55282 });
+        yield* fork.call("pull_request_read", {
+          repository: linked.repository,
+          number: linked.number,
+        });
+        expect(projectAsked.slice(1)).toMatchObject([
+          { host: "github.com", repository: "acme/studio", number: 55282 },
+          { host: "github.com", repository: "pingdotgg/t3code", number: 55282 },
+        ]);
       }),
     );
 

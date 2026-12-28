@@ -85,7 +85,7 @@ it("mounts only the timeline rows near the viewport of a huge pull request", asy
       <PullRequestTimelineTab
         scrollerRef={() => {}}
         detail={detail}
-        environmentId={EnvironmentId.make("environment")}
+        environmentId={EnvironmentId.make("initial-viewport-environment")}
         reference={detail}
         order="oldest"
         onOpenCommit={() => {}}
@@ -156,7 +156,7 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
         <PullRequestTimelineTab
           scrollerRef={() => {}}
           detail={linkedDetail}
-          environmentId={EnvironmentId.make("environment")}
+          environmentId={EnvironmentId.make(`reveal-${kind}-environment`)}
           reference={detail}
           order="oldest"
           onOpenCommit={() => {}}
@@ -176,7 +176,7 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
         <PullRequestTimelineTab
           scrollerRef={() => {}}
           detail={linkedDetail}
-          environmentId={EnvironmentId.make("environment")}
+          environmentId={EnvironmentId.make(`reveal-${kind}-environment`)}
           reference={detail}
           order="oldest"
           onOpenCommit={() => {}}

@@ -15,6 +15,8 @@ export interface DesignStudio {
   readonly threadRef: ScopedThreadRef;
   /** False before the first message, when there is no conversation to keep a design in. */
   readonly started: boolean;
+  /** False when the Design feature is off and this chat has never used it. */
+  readonly available: boolean;
   /** What the next message runs as. */
   readonly mode: DesignMode;
   /** Why Design can't be chosen; null when it can. */
@@ -107,6 +109,14 @@ export interface DesignTimeline {
 /** Apart from the studio's context, so the conversation renders only for a new version. */
 export const DesignTimelineContext = createContext<DesignTimeline | null>(null);
 export const DesignRetryRunContext = createContext<RunId | null>(null);
+
+/**
+ * A saved version another chat or panel asked to show. Its own chat takes it once the design is
+ * loaded, since what the Design tab shows is that chat's state.
+ */
+export const useDesignViewRequest = create<{
+  readonly request: { readonly threadKey: string; readonly snapshotId: string } | null;
+}>(() => ({ request: null }));
 
 /** The main chat's studio, for the command palette, which is drawn outside it. */
 export const useMainDesignStudio = create<{ readonly studio: DesignStudio | null }>(() => ({

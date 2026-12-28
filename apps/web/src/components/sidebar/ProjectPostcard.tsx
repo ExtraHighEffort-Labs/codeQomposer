@@ -100,6 +100,7 @@ export const ProjectPostcard = memo(function ProjectPostcard({
   moreCount,
   showingAll,
   onToggleRecents,
+  teams,
   children,
   ...header
 }: ComponentProps<typeof SidebarProjectFolderHeader> & {
@@ -113,6 +114,7 @@ export const ProjectPostcard = memo(function ProjectPostcard({
   moreCount: number;
   showingAll: boolean;
   onToggleRecents: (key: string) => void;
+  teams: ReactNode;
   children: ReactNode;
 }) {
   const gt = useGT();
@@ -147,6 +149,14 @@ export const ProjectPostcard = memo(function ProjectPostcard({
     <li className="cq-postcard-panel" data-project-active={header.active || undefined}>
       <ul role="presentation">
         <SidebarProjectFolderHeader {...header} {...(summary ? { summary } : {})} />
+        {teams && (
+          <li className="min-w-0 px-1.5 pt-1" data-thread-selection-safe="">
+            {teams}
+            {(children || threads.length > 0) && (
+              <h2 className="px-2 pt-2 pb-0.5 text-xs font-semibold text-muted-foreground">{gt`Chats`}</h2>
+            )}
+          </li>
+        )}
         {(children || threads.length > 0) && (
           <li>
             <ul className="cq-postcard-rows" role="presentation">

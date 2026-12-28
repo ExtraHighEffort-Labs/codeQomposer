@@ -15,6 +15,7 @@ import {
   KeyboardIcon,
   KeyRoundIcon,
   LibraryIcon,
+  ListChecksIcon,
   MessageSquareTextIcon,
   MessagesSquareIcon,
   MicIcon,
@@ -45,6 +46,7 @@ const SnapShotIcon = createLucideIcon("snap-shot", [
 
 export const SETTINGS_SECTION_ICONS: Readonly<Record<SettingsPath, LucideIcon>> = {
   "/settings/general": Settings2Icon,
+  "/settings/features": ListChecksIcon,
   "/settings/diagnostics": ActivityIcon,
   "/settings/voice": MicIcon,
   "/settings/appearance": PaletteIcon,

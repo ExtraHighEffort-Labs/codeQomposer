@@ -1,4 +1,5 @@
 import type { KnowledgeNote } from "@t3tools/contracts";
+import { knowledgeLinks, noteIndex, resolveNoteLink } from "@t3tools/shared/knowledgeLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import type { RootContent } from "hast";
 import { createElement, Fragment, type ReactNode } from "react";
@@ -6,21 +7,6 @@ import { createElement, Fragment, type ReactNode } from "react";
 import { wordsHast } from "~/markdown/wordsHast";
 
 type NoteLink = Pick<KnowledgeNote, "id" | "title">;
-
-const normalize = (value: string) => value.trim().replace(/\.md$/i, "").toLowerCase();
-
-function noteIndex(notes: readonly NoteLink[]) {
-  const index = new Map<string, string | null>();
-  for (const { id, title } of notes) {
-    const path = id.slice(id.indexOf("/") + 1);
-    for (const name of [id, path, path.slice(path.lastIndexOf("/") + 1), title]) {
-      const key = normalize(name);
-      if (!index.has(key)) index.set(key, id);
-      else if (index.get(key) !== id) index.set(key, null);
-    }
-  }
-  return index;
-}
 
 const prose = new Set([
   "p",
@@ -58,7 +44,7 @@ export function KnowledgeMarkdown({
   readonly notes: readonly NoteLink[];
   readonly onOpen: (id: string) => void;
 }) {
-  const index = noteIndex(notes);
+  const ids = noteIndex(notes);
   const body = maskMarkdownFrontmatter(content);
   const first = /^\s*#\s+([^\n\r]+)(?:\r?\n|$)/.exec(body);
   const tree = wordsHast(first && first[1]?.trim() === title ? body.slice(first[0].length) : body, {
@@ -71,25 +57,22 @@ export function KnowledgeMarkdown({
   function links(text: string): ReactNode {
     const parts: ReactNode[] = [];
     let offset = 0;
-    for (const match of text.matchAll(
-      /\[\[([^[\]\r\n|#]+)(?:#[^[\]\r\n|]*)?(?:\|([^[\]\r\n]*))?\]\]/g,
-    )) {
-      const target = match[1]!.trim();
-      const id = index.get(normalize(target));
-      if (!id || target.split("/").some((part) => !part || part === "." || part === "..")) continue;
-      parts.push(text.slice(offset, match.index));
+    for (const { index, raw, target, label } of knowledgeLinks(text)) {
+      const id = resolveNoteLink(ids, target);
+      if (!id) continue;
+      parts.push(text.slice(offset, index));
       parts.push(
         <button
-          key={match.index}
+          key={index}
           type="button"
           className="cursor-pointer rounded-xs font-medium text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-current focus-visible:outline-2 focus-visible:outline-ring"
           aria-description={id}
           onClick={() => onOpen(id)}
         >
-          {match[2]?.trim() || target}
+          {label}
         </button>,
       );
-      offset = match.index + match[0].length;
+      offset = index + raw.length;
     }
     return offset ? [...parts, text.slice(offset)] : text;
   }

@@ -1,5 +1,5 @@
 import * as NodeURL from "node:url";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
   ChatFileAttachment,
@@ -45,7 +45,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -1620,6 +1622,86 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
       }),
   );
+
+  describe("a thread's own variables", () => {
+    const shellEnvironment = { PATH: "/usr/bin" };
+    const leased = (capability: string) => ({
+      ...policy(),
+      environment: { T3_HEAVY_CAPABILITY: Redacted.make(capability) },
+    });
+    const environmentSeq = (sessionID: string, capability: string, response: unknown = null) =>
+      req(
+        "session.environment",
+        { sessionID, variables: { ...shellEnvironment, T3_HEAVY_CAPABILITY: capability } },
+        response,
+      );
+
+    it.effect("reach its session and subagents before their commands, and only on change", () =>
+      Effect.gen(function* () {
+        const prompts: Array<unknown> = [];
+        const launch = subagentStart(SESSION, "call-background", CHILD, "Sleep");
+        const { thread } = yield* openResumed(
+          [
+            ...environmentSeq(SESSION, "first"),
+            ...promptSeq(),
+            execStart(),
+            ...launch.slice(0, 3),
+            ...environmentSeq(CHILD, "first"),
+            ...launch.slice(3),
+            execOk(),
+            ...req("session.update", { sessionID: CHILD, permissions: "<any>" }),
+            ...promptSeq(),
+            execOk(),
+            ...environmentSeq(SESSION, "second"),
+            ...environmentSeq(CHILD, "second"),
+            ...promptSeq(),
+            execOk(),
+          ],
+          { shellEnvironment, onPrompt: (input) => prompts.push(input) },
+        );
+        for (const capability of ["first", "first", "second"]) {
+          assert.equal(
+            (yield* thread.turn("hi", { runtimePolicy: leased(capability) })).terminal.status,
+            "completed",
+          );
+        }
+        assert.lengthOf(prompts, 3);
+        assert.notInclude(JSON.stringify(prompts), "T3_HEAVY");
+      }),
+    );
+
+    it.effect("do not fail a turn OpenCode refuses them for, and are sent again", () =>
+      Effect.gen(function* () {
+        const { thread } = yield* openResumed(
+          [
+            ...environmentSeq(SESSION, "first", { status: 404, body: {} }),
+            ...promptSeq(),
+            execOk(),
+            ...environmentSeq(SESSION, "first"),
+            ...promptSeq(),
+            execOk(),
+          ],
+          { shellEnvironment },
+        );
+        for (let turn = 0; turn < 2; turn++) {
+          assert.equal(
+            (yield* thread.turn("hi", { runtimePolicy: leased("first") })).terminal.status,
+            "completed",
+          );
+        }
+      }),
+    );
+
+    it.effect("stay out of a server T3 did not start", () =>
+      Effect.gen(function* () {
+        const { thread } = yield* openResumed([...promptSeq(), execOk()], { external: true });
+        assert.equal(
+          (yield* thread.turn("hi", { runtimePolicy: leased("first") })).terminal.status,
+          "completed",
+        );
+      }),
+    );
+  });
 
   it.effect("updates a running background subagent's policy on mode change", () =>
     Effect.gen(function* () {
@@ -3386,6 +3468,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     (external) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+        const paths = yield* Path.Path;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3 oc2 #images-" });
         const [screenshot, chart, missing, unsupported] = [
           imgAttach("12345678", "screen shot.png"),
@@ -3444,9 +3527,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             text: [
               i === 0 ? "What is in this image?" : "And this one?",
               `[Attached image "${attachment.name}" is saved at: ${path}]`,
-              `[Attached image "missing.png" is saved at: ${attachmentsDir}/${missing.id}.png]`,
-              `[Attached image "diagram.svg" is saved at: ${attachmentsDir}/${unsupported.id}.svg]`,
-              `[Attached file "requirements.pdf" is saved at: ${attachmentsDir}/${doc.id}.pdf]`,
+              `[Attached image "missing.png" is saved at: ${paths.join(attachmentsDir, `${missing.id}.png`)}]`,
+              `[Attached image "diagram.svg" is saved at: ${paths.join(attachmentsDir, `${unsupported.id}.svg`)}]`,
+              `[Attached file "requirements.pdf" is saved at: ${paths.join(attachmentsDir, `${doc.id}.pdf`)}]`,
             ].join("\n\n"),
           });
           if (external) assert.notProperty(prompts[i], "files");

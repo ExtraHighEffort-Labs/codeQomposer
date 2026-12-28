@@ -1,10 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- builds platform-native absolute paths for the policy cases
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import {
@@ -281,10 +283,22 @@ describe("acpPermissionDisposition", () => {
       const outside = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-acp-permission-outside-",
       });
+      const platform = yield* HostProcess.Platform;
       const outsideFile = path.join(outside, "existing.ts");
       yield* fileSystem.writeFileString(outsideFile, "outside");
-      yield* fileSystem.symlink(outsideFile, path.join(workspace, "linked-file.ts"));
-      yield* fileSystem.symlink(outside, path.join(workspace, "linked-directory"));
+      yield* Effect.promise(() =>
+        NodeFSP.symlink(outside, path.join(workspace, "linked-directory"), "junction"),
+      );
+      // Windows without Developer Mode can link the directory but not the file itself.
+      const linkedFile = yield* fileSystem
+        .symlink(outsideFile, path.join(workspace, "linked-file.ts"))
+        .pipe(
+          Effect.as("linked-file.ts"),
+          Effect.catchIf(
+            (error) => platform === "win32" && error.reason._tag === "PermissionDenied",
+            () => Effect.succeed("linked-directory/existing.ts"),
+          ),
+        );
 
       const realPolicy: AcpRuntimePolicy = {
         runtimeMode: "full-access",
@@ -298,10 +312,7 @@ describe("acpPermissionDisposition", () => {
       };
 
       assert.equal(
-        acpPermissionDisposition(
-          realPolicy,
-          permissionRequest("edit", [{ path: "linked-file.ts" }]),
-        ),
+        acpPermissionDisposition(realPolicy, permissionRequest("edit", [{ path: linkedFile }])),
         "deny",
       );
       assert.equal(
@@ -336,7 +347,7 @@ describe("acpPermissionDisposition", () => {
       const workspaceLink = path.join(workspaceLinkParent, "workspace-link");
       yield* fileSystem.makeDirectory(path.join(workspace, "src"), { recursive: true });
       yield* fileSystem.writeFileString(path.join(workspace, "src", "existing.ts"), "existing");
-      yield* fileSystem.symlink(workspace, workspaceLink);
+      yield* Effect.promise(() => NodeFSP.symlink(workspace, workspaceLink, "junction"));
 
       const realPolicy: AcpRuntimePolicy = {
         runtimeMode: "full-access",
@@ -473,6 +484,7 @@ describe("a turn that may not change the project", () => {
       "an ACP note search",
       { kind: "search", _meta: { serverId: "t3-code", toolName: "knowledge_search" } },
     ],
+    ["a ticket history read", { kind: "read", name: "mcp__t3-code__ticket_read" }],
     ["a ticket question", { kind: "other", title: "mcp__t3-code__ticket_message_lead" }],
     ["a ticket submission", { kind: "other", title: "ticket_submit_for_review-t3-code" }],
     ["GLM's bare name", { kind: "other", title: "design_write_artifact" }],

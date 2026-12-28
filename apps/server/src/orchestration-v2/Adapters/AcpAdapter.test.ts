@@ -2664,9 +2664,29 @@ describe("AcpAdapter", () => {
           { pattern: "FIXME", results: undefined },
         ],
       ] as const;
+      const clientCwd = NodePath.dirname(process.execPath);
       const acp = yield* openAcpHarness({
+        clientTerminals: {},
         runtime: {
           onPrompt: Effect.fn("v2Fidelity.onPrompt")(function* (_p, _o, ctrl) {
+            const client = yield* ctrl.createTerminal({
+              sessionId: SESSION_ID,
+              cwd: clientCwd,
+              command: process.execPath,
+              args: ["-e", "process.exit(3)"],
+            });
+            yield* emit(
+              ctrl,
+              u.tc("client-shell", "Terminal", "execute", "in_progress", {
+                rawInput: { command: process.execPath, cwd: process.cwd() },
+                content: [{ type: "terminal", terminalId: client.terminalId }],
+              }),
+            );
+            yield* ctrl.terminalWaitForExit({
+              sessionId: SESSION_ID,
+              terminalId: client.terminalId,
+            });
+            yield* emit(ctrl, u.done("client-shell"));
             yield* ctrl.emitSessionUpdate(
               u.term("standalone-terminal", {
                 command: "printf child",
@@ -2708,6 +2728,57 @@ describe("AcpAdapter", () => {
               u.term("standalone-terminal", { command: "printf proof", cwd: process.cwd() }),
               u.termChunk("standalone-terminal", "proof"),
               u.term("standalone-terminal", { exitStatus: { exitCode: 0 } }),
+              u.tc("linked-shell", "Terminal", "execute", "in_progress", {
+                rawInput: { command: "exit 7" },
+                content: [{ type: "terminal", terminalId: "linked-terminal" }],
+              }),
+              u.term("linked-terminal", { command: "exit 7", cwd: process.cwd() }),
+              u.term("linked-terminal", { exitStatus: { exitCode: 7 } }),
+              u.done("linked-shell"),
+              u.tc("disagree", "Terminal", "execute", "in_progress", {
+                rawInput: { command: "exit 2" },
+                content: [{ type: "terminal", terminalId: "wrapper" }],
+              }),
+              u.term("wrapper", { command: "exit 2" }),
+              u.done("disagree", { rawOutput: { exitCode: 2 } }),
+              u.term("wrapper", { exitStatus: { exitCode: 0 } }),
+              u.termChunk("wrapper", "late output"),
+              u.tc("failed-terminal", "Terminal", "execute", "in_progress", {
+                rawInput: { command: "exit 5" },
+                content: [{ type: "terminal", terminalId: "failed-exit" }],
+              }),
+              u.term("failed-exit", { exitStatus: { exitCode: 5 } }),
+              u.done("failed-terminal", { rawOutput: { exit_code: 0 } }),
+              u.tc("late-exit", "Terminal", "execute", "in_progress", {
+                rawInput: { command: "true" },
+                content: [{ type: "terminal", terminalId: "late" }],
+              }),
+              u.term("late", { command: "true" }),
+              u.done("late-exit", { rawOutput: { exitCode: 0 } }),
+              u.term("late", { exitStatus: { exitCode: 0 } }),
+              u.tc("signalled", "Terminal", "execute", "in_progress", {
+                rawInput: { command: "sleep 30" },
+                content: [{ type: "terminal", terminalId: "killed" }],
+              }),
+              u.term("killed", { exitStatus: { exitCode: null, signal: "SIGTERM" } }),
+              u.done("signalled", { rawOutput: { exitCode: 0 } }),
+              u.tc("split-result", "Terminal", "execute", "in_progress", {
+                rawInput: { command: "exit 4" },
+              }),
+              u.tcu("split-result", { rawOutput: { exit_code: 4 } }),
+              u.done("split-result"),
+              u.tcc("split-result", "late output"),
+              u.done("split-result"),
+              u.done("generic-code", {
+                kind: "execute",
+                rawInput: { command: "false" },
+                rawOutput: { code: 0 },
+              }),
+              u.tc("stale-shell", "Terminal", "execute", "in_progress", {
+                rawInput: { command: "exit 1" },
+                rawOutput: { exit_code: 0 },
+              }),
+              u.done("stale-shell"),
               u.state("requires_action"),
               u.state("running"),
               u.done("ambiguous-diff", {
@@ -2885,6 +2956,68 @@ describe("AcpAdapter", () => {
       );
       assert.deepInclude(cmds, ["false", "boom: permission denied"]);
       assert.deepInclude(cmds, ["printf proof", "proof"]);
+      const lastCommand = (id: string) =>
+        acp
+          .eventsOf("turn_item.updated")
+          .findLast((event) => event.turnItem.nativeItemRef?.nativeId === id);
+      const standalone = lastCommand("acp-agent-terminal:standalone-terminal");
+      assert.ok(standalone);
+      assert.include(standalone.turnItem, { input: "printf proof", exitCode: 0 });
+      assert.equal(standalone.commandCwd, process.cwd());
+      assert.isUndefined(standalone.commandOutcomeUnconfirmed);
+      const linked = lastCommand("linked-shell");
+      assert.ok(linked);
+      assert.include(linked.turnItem, { input: "exit 7", exitCode: 7 });
+      assert.equal(linked.commandCwd, process.cwd());
+      assert.isUndefined(linked.commandOutcomeUnconfirmed);
+      const clientUpdates = acp
+        .eventsOf("turn_item.updated")
+        .filter((event) => event.turnItem.nativeItemRef?.nativeId === "client-shell");
+      assert.deepEqual(
+        clientUpdates.map((event) => event.commandCwd),
+        [clientCwd, clientCwd],
+      );
+      const clientEnd = clientUpdates.at(-1);
+      assert.ok(clientEnd);
+      assert.include(clientEnd.turnItem, { exitCode: 3 });
+      assert.isUndefined(clientEnd.commandOutcomeUnconfirmed);
+      const disagreement = lastCommand("disagree");
+      assert.ok(disagreement);
+      assert.include(disagreement.turnItem, { exitCode: 2 });
+      assert.isTrue(disagreement.commandOutcomeUnconfirmed);
+      const failedTerminal = lastCommand("failed-terminal");
+      assert.ok(failedTerminal);
+      assert.include(failedTerminal.turnItem, { exitCode: 5 });
+      assert.isTrue(failedTerminal.commandOutcomeUnconfirmed);
+      const late = acp
+        .eventsOf("turn_item.updated")
+        .filter(
+          (event) =>
+            event.turnItem.nativeItemRef?.nativeId === "late-exit" &&
+            event.turnItem.status === "completed",
+        );
+      assert.deepEqual(
+        late.map((event) => event.commandOutcomeUnconfirmed),
+        [true, undefined],
+      );
+      const lateEnd = late.at(-1);
+      assert.ok(lateEnd);
+      assert.include(lateEnd.turnItem, { exitCode: 0 });
+      const signalled = lastCommand("signalled");
+      assert.ok(signalled);
+      assert.isTrue(signalled.commandOutcomeUnconfirmed);
+      assert.notProperty(signalled.turnItem, "exitCode");
+      const split = lastCommand("split-result");
+      assert.ok(split);
+      assert.include(split.turnItem, { exitCode: 4 });
+      assert.isUndefined(split.commandOutcomeUnconfirmed);
+      assert.isTrue(lastCommand("generic-code")?.commandOutcomeUnconfirmed);
+      assert.isTrue(lastCommand("stale-shell")?.commandOutcomeUnconfirmed);
+      assert.isTrue(lastCommand("tool-call-empty-success-1")?.commandOutcomeUnconfirmed);
+      const reported = lastCommand("antigravity-shell");
+      assert.ok(reported);
+      assert.include(reported.turnItem, { exitCode: 0 });
+      assert.isUndefined(reported.commandOutcomeUnconfirmed);
       assert.deepInclude(cmds, ["cat probe.txt", "after\n"]);
       assert.deepInclude(cmds, [
         "npm test",

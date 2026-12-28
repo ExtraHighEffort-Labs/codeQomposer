@@ -491,6 +491,7 @@ describe("rightPanelStore", () => {
             { ...linked, id: "linked-thread:no-thread", threadId: undefined },
             { id: "hologram:1", kind: "hologram" },
             null,
+            { id: "role", kind: "role" },
             { id: "diff", kind: "diff" },
           ],
         },
@@ -510,6 +511,7 @@ describe("rightPanelStore", () => {
           label: "fs-17",
           title: null,
         },
+        { id: "role", kind: "role" },
         { id: "diff", kind: "diff" },
       ],
     });

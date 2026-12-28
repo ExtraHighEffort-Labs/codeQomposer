@@ -27,6 +27,8 @@ export const desktopInstallerFileName = (version: string) =>
 
 /** Written into a test build's version resource, so the signing script cannot take it for a release. */
 export const MOCK_UPDATE_BUILD_MARK = "codeQomposer test build for mock updates";
+/** The same for a --local-fast-compression build. Plain ASCII, so NSIS escaping cannot alter it. */
+export const LOCAL_BUILD_MARK = "codeQomposer local build, not a release";
 
 export interface SignedUpdate {
   readonly version: string;

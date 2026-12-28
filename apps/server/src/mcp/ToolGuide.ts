@@ -58,6 +58,7 @@ import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
+import { RolesToolkit } from "./toolkits/roles/tools.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { ThreadWorkToolkit } from "./toolkits/work/tools.ts";
@@ -182,6 +183,11 @@ const TOOL_GROUPS: ReadonlyArray<GroupDefinition> = [
     id: "app:tickets",
     name: "Swarm",
     toolkits: [TicketsToolkit],
+  },
+  {
+    id: "app:roles",
+    name: "Agent Team",
+    toolkits: [RolesToolkit],
   },
   {
     id: "app:html",

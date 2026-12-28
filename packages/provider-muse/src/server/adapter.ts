@@ -839,7 +839,14 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             completedAt: base.completedAt,
           },
         });
-        yield* emit({ type: "turn_item.updated", driver: MUSE_PROVIDER, turnItem });
+        yield* emit({
+          type: "turn_item.updated",
+          driver: MUSE_PROVIDER,
+          turnItem,
+          ...(turnItem.type === "command_execution" && terminal !== undefined
+            ? { commandOutcomeUnconfirmed: true }
+            : {}),
+        });
         if (item.kind === "workflow") yield* publishWorkflowAgents(turn, item, base, status);
       });
       const publishWorkflowAgents = Effect.fnUntraced(function* (

@@ -3,6 +3,7 @@ import {
   pullRequestMergeReadinessTier,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { projectPullRequestRepository } from "@t3tools/client-runtime/change-request-links";
 import { msg } from "gt-react";
 
 import { resolvePullRequestAuthorFilter } from "@t3tools/contracts";
@@ -1053,7 +1054,8 @@ export function findProjectForRepository<
     const identity = project.repositoryIdentity;
     if (
       !identity ||
-      sourceControlClients.repositorySelector(identity)?.toLowerCase() !== repository
+      (sourceControlClients.repositorySelector(identity)?.toLowerCase() !== repository &&
+        projectPullRequestRepository(identity)?.toLowerCase() !== repository)
     ) {
       return false;
     }

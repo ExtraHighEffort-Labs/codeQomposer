@@ -1,4 +1,5 @@
 import type { RepositoryIdentity } from "@t3tools/contracts";
+import { codeQomposerFork } from "@t3tools/shared/sourceControl";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
@@ -42,7 +43,9 @@ export function parsePullRequestReference(input: string): string | null {
 /** The thread project's repository, so a bare number resolves to one of its pull requests. */
 export function pullRequestLinkProject(identity: RepositoryIdentity | null | undefined) {
   if (!identity) return null;
+  const fork = codeQomposerFork(identity);
   const repository =
+    fork?.repository ??
     identity.displayName ??
     (identity.owner && identity.name ? `${identity.owner}/${identity.name}` : null);
   if (repository === null) return null;
@@ -57,10 +60,20 @@ export function pullRequestLinkProject(identity: RepositoryIdentity | null | und
         host,
         repository,
         number,
-        remoteUrl: identity.locator.remoteUrl,
-        webUrl: identity.webUrl,
+        remoteUrl: fork ? undefined : identity.locator.remoteUrl,
+        webUrl: fork ? undefined : identity.webUrl,
       }),
   };
+}
+
+export function parsePullRequestCheckoutReference(
+  input: string,
+  identity: RepositoryIdentity | null | undefined,
+) {
+  const parsed = parsePullRequestReference(input);
+  if (!parsed || !/^\d+$/u.test(parsed) || !codeQomposerFork(identity)) return parsed;
+  // gh otherwise resolves the same number against the upstream remote.
+  return pullRequestLinkProject(identity)?.webUrl(Number(parsed)) ?? null;
 }
 
 interface ResolvedLink {

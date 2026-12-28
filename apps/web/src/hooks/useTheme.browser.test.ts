@@ -12,6 +12,7 @@ class FakeMediaQueryList extends EventTarget {
 }
 
 const realMatchMedia = window.matchMedia;
+let appearanceCase = 0;
 
 async function loadThemeModuleWithSystemDark(systemDark: boolean) {
   localStorage.clear();
@@ -19,8 +20,10 @@ async function loadThemeModuleWithSystemDark(systemDark: boolean) {
   const mq = new FakeMediaQueryList(systemDark);
   window.matchMedia = ((query: string) =>
     query === mq.media ? mq : realMatchMedia.call(window, query)) as typeof window.matchMedia;
-  vi.resetModules();
-  const theme = await import("./useTheme");
+  // Browser ESM keeps the first import alive. Each case needs a fresh first paint.
+  const url = new URL("./useTheme.ts", import.meta.url);
+  url.searchParams.set("appearance-case", String(++appearanceCase));
+  const theme: typeof import("./useTheme") = await import(/* @vite-ignore */ url.href);
   return {
     mq,
     theme,

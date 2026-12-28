@@ -40,8 +40,13 @@ import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { cancelHeldComposerSend } from "../chat/preparingComposerImages";
 import { designRetryMessage } from "../chat/implementDesignSend";
 import { toastManager } from "../ui/toast";
-import { designActivity, designBuildState } from "./designDraft.logic";
-import { type DesignMode, type DesignStudio, useMainDesignStudio } from "./designStudio";
+import { designActivity, designAvailable, designBuildState } from "./designDraft.logic";
+import {
+  type DesignMode,
+  type DesignStudio,
+  useDesignViewRequest,
+  useMainDesignStudio,
+} from "./designStudio";
 
 /** Mirrors the server, which refuses a Design turn on any other provider. */
 const canDesign = ({
@@ -55,6 +60,8 @@ const canDesign = ({
 export function useDesignStudio(input: {
   /** The server has Design Mode and this chat can use it. Nothing shows otherwise. */
   readonly offered: boolean;
+  /** The user's Design feature switch. */
+  readonly enabled: boolean;
   readonly threadRef: ScopedThreadRef | null;
   readonly started: boolean;
   /** Not a pop-out or a background chat: the one the command palette acts on. */
@@ -105,6 +112,12 @@ export function useDesignStudio(input: {
   );
   const state = query.data;
   const draftRevision = state?.draftRevision ?? state?.revision ?? 0;
+  const available = designAvailable({
+    enabled: input.enabled,
+    stored: input.stored,
+    runs: input.runs,
+    state,
+  });
 
   // Several models start several ordinary conversations, so none of them would be a Design one.
   const mode: DesignMode =
@@ -225,6 +238,20 @@ export function useDesignStudio(input: {
     const next = id === null ? null : { id, draftRevision: readDraftRevision(threadKey) };
     setViewed((current) => ({ ...current, [threadKey]: next }));
   };
+  const requested = useDesignViewRequest(({ request }) =>
+    request?.threadKey === threadKey ? request.snapshotId : null,
+  );
+  const loaded = state && state.threadId === threadRef?.threadId ? state.snapshots : null;
+  const showRequested = useStableCallback((id: string, found: boolean) => {
+    useDesignViewRequest.setState({ request: null });
+    if (found) view(id);
+    else toastManager.add({ type: "info", title: gt`That design version was deleted.` });
+  });
+  const requestedFound = loaded?.some((snapshot) => snapshot.id === requested) ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- takes a request made outside this chat, which has to wait for the server's design
+  useEffect(() => {
+    if (requested !== null && requestedFound !== null) showRequested(requested, requestedFound);
+  }, [requested, requestedFound, showRequested]);
   const backToDesign = useStableCallback(() => {
     if (threadRef === null) return;
     // Going on designing means the draft: a version left on screen would hide the agent's work.
@@ -233,7 +260,7 @@ export function useDesignStudio(input: {
     setMode("design");
   });
   const toggle = useStableCallback(() => {
-    if (!offered || !input.canOperate) return false;
+    if (!offered || !available || !input.canOperate) return false;
     if (mode === "design") setMode("code");
     else if (locked === null && blocked === null) backToDesign();
     else setMode("design");
@@ -286,6 +313,7 @@ export function useDesignStudio(input: {
     ? {
         threadRef,
         started,
+        available,
         mode,
         blocked,
         locked,
@@ -319,7 +347,7 @@ export function useDesignStudio(input: {
         view,
       }
     : null;
-  const mainStudio = input.main ? studio : null;
+  const mainStudio = input.main && available ? studio : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this chat's design actions to the command palette, which is mounted outside the chat
   useEffect(() => {
     if (mainStudio === null) return;

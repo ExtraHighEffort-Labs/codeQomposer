@@ -226,6 +226,7 @@ function view(
 }
 
 function setup() {
+  appAtomRegistry.reset();
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();

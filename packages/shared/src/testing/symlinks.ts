@@ -19,3 +19,7 @@ export const symlinksSupported: boolean = (() => {
     } catch {}
   }
 })();
+
+// Junctions work without Windows Developer Mode or elevation.
+export const linkTestDirectory = (target: string, link: string) =>
+  NodeFS.symlinkSync(target, link, "junction");

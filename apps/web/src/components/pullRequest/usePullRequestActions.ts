@@ -438,7 +438,7 @@ type HandoffOptions = { environmentId: EnvironmentId } & (
   | {
       detail: Pick<PullRequestHandoffDetail, "projectId" | "url"> | null;
       panel: {
-        projectId: ProjectId | undefined;
+        projectId: ProjectId;
         checkoutRoot: string | null;
         terminology: ChangeRequestTerminology;
         attachTarget: ScopedThreadRef | DraftId | null;
@@ -682,6 +682,6 @@ export function usePullRequestHandoffs(input: HandoffOptions) {
     startAsk,
     startHandoff,
     prepareThread,
-    canCheckoutHere: prepareThread.isAllowed,
+    canCheckoutHere: cwd !== null && prepareThread.isAllowed,
   };
 }

@@ -663,6 +663,23 @@ describe("findProjectForRepository", () => {
     const local = project("p2", ENV_1, "acme/api");
     const remote = project("p1", ENV_2, "acme/api");
     const projects = [unrelated, local, remote];
+    const upstream = project("studio", ENV_2, "pingdotgg/t3code");
+    const fork = {
+      ...upstream,
+      repositoryIdentity: {
+        ...upstream.repositoryIdentity,
+        origin: { canonicalKey: "github.com/Acme/Api" },
+      },
+    };
+    expect(
+      findProjectForRepository([...projects, fork], {
+        host: "github.com",
+        repository: "acme/api",
+        scopedProjectId: fork.id,
+        scopedEnvironmentId: ENV_2,
+      }),
+    ).toBe(fork);
+    expect(findProjectForRepository([fork], { repository: "pingdotgg/t3code" })).toBe(fork);
 
     expect(findProjectForRepository(projects, { repository: "acme/api" })).toBe(local);
     expect(

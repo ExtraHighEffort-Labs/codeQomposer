@@ -364,6 +364,77 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     }),
   );
 
+  it.effect(
+    "pins Swarm reviewers to read-only access without connectors even on a resumed thread",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        const thread = makeThread({
+          now: yield* DateTime.now,
+          worktreePath: "/work",
+          runtimeMode: "full-access",
+        });
+        const reviewer = { ...thread, lineage: { ...thread.lineage, swarmReview: true as const } };
+        const resolved = yield* policy.resolve({ thread: reviewer, modelSelection });
+        assert.deepEqual(resolved, {
+          ...RuntimePolicy.DESIGN_ACCESS,
+          allowExternalConnectors: false,
+          cwd: "/work",
+        });
+        const soft = yield* policy
+          .resolve({
+            thread: reviewer,
+            modelSelection: { instanceId: askLessInstanceId, model: "test-model" },
+          })
+          .pipe(Effect.flip);
+        assert.equal(soft._tag, "RuntimePolicyDesignUnsupportedError");
+      }),
+  );
+
+  it.effect("holds a read-only role read-only and refuses agents that can't", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const thread = makeThread({
+        now: yield* DateTime.now,
+        worktreePath: "/work",
+        runtimeMode: "full-access",
+      });
+      const role = { permissionMode: "read-only" } as const;
+      assert.deepEqual(yield* policy.resolve({ thread, modelSelection, role }), {
+        ...RuntimePolicy.DESIGN_ACCESS,
+        allowExternalConnectors: false,
+        cwd: "/work",
+      });
+      // Design is already read-only and keeps the design tools.
+      const designing = yield* policy.resolve({
+        thread,
+        modelSelection,
+        role,
+        design: { mode: "design" },
+      });
+      assert.deepEqual(designing.sandboxPolicy, { type: "readOnly", networkAccess: false });
+      assert.isUndefined(designing.allowExternalConnectors);
+      for (const instanceId of [
+        grokInstanceId,
+        askLessInstanceId,
+        lockedInstanceId,
+        unreadyInstanceId,
+      ]) {
+        const refused = yield* policy
+          .resolve({ thread, modelSelection: { instanceId, model: "test-model" }, role })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "RuntimePolicyDesignUnsupportedError");
+      }
+      // The user's stricter choice on the thread wins over a role with more access.
+      const supervised = yield* policy.resolve({
+        thread: { ...thread, runtimeMode: "approval-required" },
+        modelSelection,
+        role: { permissionMode: "full-access" },
+      });
+      assert.equal(supervised.runtimeMode, "approval-required");
+    }),
+  );
+
   it.effect("fails a Design turn on a provider that offers none", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;

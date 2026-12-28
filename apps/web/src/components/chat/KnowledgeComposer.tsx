@@ -8,7 +8,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { BookOpenIcon, PinIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import { BookOpenIcon, BookPlusIcon, XIcon } from "lucide-react";
 import { useLayoutEffect, useState } from "react";
 
 import {
@@ -26,12 +26,14 @@ import { openKnowledge } from "../knowledge/openKnowledge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useComposerMenuProps } from "./composerEventScope";
 import {
   changeKnowledge,
   composerNotes,
   filterKnowledgeNotes,
   scopedKnowledge,
-} from "./KnowledgeComposer.logic";
+} from "@t3tools/client-runtime/state/knowledge";
 
 const activeComposers = new Map<string, (noteId: string) => boolean>();
 
@@ -55,7 +57,7 @@ function useNoteOptions(
     project && query && debounced === query
       ? knowledgeEnvironment.lookup({
           environmentId: project.environmentId,
-          input: { projectId: project.projectId, query },
+          input: { projectId: project.projectId, query, mode: "picker" },
         })
       : null,
   ).data;
@@ -72,18 +74,18 @@ export function useComposerKnowledge(input: {
   thread: ScopedThreadRef;
   target: ComposerThreadTarget;
   draft: ComposerKnowledge | undefined;
-  enabled: boolean;
-  automatic: boolean;
-  prompt: string;
+  /** Off hides Knowledge and sends no selection. The draft keeps its notes. */
+  enabled?: boolean | undefined;
+  /** The open `@` mention's text, or null when none is open. */
   query: string | null;
   cancelHeldSend: () => void;
 }) {
-  const { environmentId, projectId, target, automatic } = input;
+  const { environmentId, projectId, target, enabled = true } = input;
   const mapped = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => !!config && !!projectId && hasKnowledgeMapping(config.settings, projectId),
   );
-  const project = input.enabled && mapped && projectId ? { environmentId, projectId } : null;
+  const project = enabled && mapped && projectId ? { environmentId, projectId } : null;
   const state = useEnvironmentQuery(
     project
       ? knowledgeEnvironment.state({ environmentId, input: { projectId: project.projectId } })
@@ -104,19 +106,6 @@ export function useComposerKnowledge(input: {
         })
       : null,
   );
-  const query =
-    state?.connected && automatic && input.query === null
-      ? input.prompt.trim().slice(0, 32_000)
-      : "";
-  const debounced = useDebouncedValue(query, 180);
-  const lookup = useEnvironmentQuery(
-    project && query && query === debounced
-      ? knowledgeEnvironment.lookup({
-          environmentId,
-          input: { projectId: project.projectId, query },
-        })
-      : null,
-  ).data;
   const visible = !!state?.connected && state.notes.length > 0;
   const { attached, remaining, selection } = composerNotes(
     extra.data
@@ -126,8 +115,6 @@ export function useComposerKnowledge(input: {
         ]
       : (state?.notes ?? []),
     choices,
-    automatic,
-    lookup,
   );
   const selected = visible && !extra.isPending ? selection : choices;
   const knowledge =
@@ -177,14 +164,58 @@ export function useComposerKnowledge(input: {
   return { key, project, visible, attached, remaining, knowledge, items, change, canAdd };
 }
 
+type ComposerKnowledgeModel = ReturnType<typeof useComposerKnowledge>;
+
+/** The notes the user attached. Takes no space without any. */
 export function KnowledgeComposer({
   thread,
   model,
 }: {
   thread: ScopedThreadRef;
-  model: ReturnType<typeof useComposerKnowledge>;
+  model: ComposerKnowledgeModel;
 }) {
   const gt = useGT();
+  if (model.attached.length === 0) return null;
+  return (
+    <div
+      role="group"
+      aria-label={gt`Knowledge for this message`}
+      className="flex min-w-0 flex-wrap items-center gap-1.5 pb-1.5"
+    >
+      {model.attached.map(({ id, title }) => (
+        <span
+          key={id}
+          className="inline-flex min-w-0 max-w-full items-center overflow-hidden rounded-full border border-border/60 bg-muted/50 text-xs"
+        >
+          <button
+            type="button"
+            aria-label={gt`Open ${{ title }} in Knowledge`}
+            onClick={() => openKnowledge(thread, id)}
+            className="flex h-6 min-w-0 items-center gap-1.5 rounded-s-full ps-2 pe-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <BookOpenIcon aria-hidden className="size-3 shrink-0 text-secondary-label" />
+            <span dir="auto" className="max-w-44 truncate">
+              {title}
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-label={gt`Remove ${{ title }}`}
+            onClick={() => model.change(id, false)}
+            className="grid size-6 shrink-0 place-items-center rounded-full text-secondary-label hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <XIcon aria-hidden className="size-3" />
+          </button>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** The footer's note picker. Renders nothing until the project has notes. */
+export function KnowledgeNoteButton({ model }: { model: ComposerKnowledgeModel }) {
+  const gt = useGT();
+  const floatingLayerProps = useComposerMenuProps();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const options = useNoteOptions(
@@ -193,107 +224,79 @@ export function KnowledgeComposer({
     model.attached,
     open ? search : null,
   );
+  if (!model.visible) return null;
+  const pick = (id: string) => {
+    if (!model.change(id, true)) return;
+    setOpen(false);
+    setSearch("");
+  };
   return (
-    <div
-      role="group"
-      aria-label={gt`Knowledge for this message`}
-      className="flex min-w-0 flex-wrap items-center gap-1.5 pb-1.5"
+    <Popover
+      open={open}
+      onOpenChange={(value) => {
+        setOpen(value);
+        setSearch("");
+      }}
     >
-      {model.attached.map(({ id, title, pinned }) => {
-        const Icon = pinned ? PinIcon : SearchIcon;
-        return (
-          <span
-            key={id}
-            className="inline-flex min-w-0 max-w-full items-center overflow-hidden rounded-full border border-border/60 bg-muted/50 text-xs"
-          >
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              render={<Button type="button" size="icon-sm" variant="ghost-muted" />}
+              disabled={!model.canAdd || model.remaining.length === 0}
+              aria-label={gt`Reference a note`}
+            />
+          }
+        >
+          <BookPlusIcon aria-hidden />
+        </TooltipTrigger>
+        <TooltipPopup>{gt`Reference a note`}</TooltipPopup>
+      </Tooltip>
+      <PopoverPopup
+        {...floatingLayerProps}
+        side="top"
+        align="start"
+        width="md"
+        padding="compact"
+        aria-label={gt`Reference a note`}
+      >
+        <Input
+          size="compact"
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            const first = options[0];
+            if (first) pick(first.id);
+          }}
+          aria-label={gt`Search knowledge notes`}
+          placeholder={gt`Search notes…`}
+          value={search}
+          onChange={(event) => setSearch(event.currentTarget.value)}
+        />
+        <div className="mt-1 max-h-52 overflow-y-auto">
+          {options.length === 0 && (
+            <p className="p-2 text-xs text-secondary-label">{gt`No matching notes`}</p>
+          )}
+          {options.map(({ id, title }) => (
             <button
+              key={id}
               type="button"
-              aria-label={gt`Open ${{ title }} in Knowledge`}
-              onClick={() => openKnowledge(thread, id)}
-              className="flex h-6 min-w-0 items-center gap-1.5 rounded-s-full ps-2 pe-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-xs hover:bg-accent focus-visible:bg-accent"
+              onClick={() => pick(id)}
             >
-              <Icon aria-hidden className="size-3 shrink-0 text-secondary-label" />
-              <span dir="auto" className="max-w-44 truncate">
-                {title}
+              <BookOpenIcon aria-hidden className="size-3.5 shrink-0 text-secondary-label" />
+              <span className="min-w-0">
+                <span dir="auto" className="block truncate font-medium">
+                  {title}
+                </span>
+                <span dir="ltr" className="block truncate text-secondary-label">
+                  {id.slice(id.indexOf("/") + 1)}
+                </span>
               </span>
             </button>
-            <button
-              type="button"
-              aria-label={gt`Remove ${{ title }}`}
-              onClick={() => model.change(id, false)}
-              className="grid size-6 shrink-0 place-items-center rounded-full text-secondary-label hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            >
-              <XIcon aria-hidden className="size-3" />
-            </button>
-          </span>
-        );
-      })}
-      <Popover
-        open={open}
-        onOpenChange={(value) => {
-          setOpen(value);
-          setSearch("");
-        }}
-      >
-        <PopoverTrigger
-          render={<Button type="button" size="xs" variant="ghost-muted" />}
-          disabled={!model.canAdd || model.remaining.length === 0}
-          aria-label={gt`Attach a knowledge note`}
-        >
-          <PlusIcon aria-hidden /> @note
-        </PopoverTrigger>
-        <PopoverPopup
-          side="top"
-          align="start"
-          width="md"
-          padding="compact"
-          aria-label={gt`Attach a knowledge note`}
-        >
-          <Input
-            size="compact"
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              const first = options[0];
-              if (first && model.change(first.id, true)) {
-                setOpen(false);
-                setSearch("");
-              }
-            }}
-            aria-label={gt`Search knowledge notes`}
-            placeholder={gt`Search notes…`}
-            value={search}
-            onChange={(event) => setSearch(event.currentTarget.value)}
-          />
-          <div className="mt-1 max-h-52 overflow-y-auto">
-            {options.length === 0 && (
-              <p className="p-2 text-xs text-secondary-label">{gt`No matching notes`}</p>
-            )}
-            {options.map(({ id, title }) => (
-              <button
-                key={id}
-                type="button"
-                className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-xs hover:bg-accent focus-visible:bg-accent"
-                onClick={() => {
-                  model.change(id, true);
-                  setOpen(false);
-                  setSearch("");
-                }}
-              >
-                <BookOpenIcon aria-hidden className="size-3.5 shrink-0 text-secondary-label" />
-                <span className="min-w-0">
-                  <span dir="auto" className="block truncate font-medium">
-                    {title}
-                  </span>
-                  <span dir="ltr" className="block truncate text-secondary-label">
-                    {id.slice(id.indexOf("/") + 1)}
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </PopoverPopup>
-      </Popover>
-    </div>
+          ))}
+        </div>
+      </PopoverPopup>
+    </Popover>
   );
 }

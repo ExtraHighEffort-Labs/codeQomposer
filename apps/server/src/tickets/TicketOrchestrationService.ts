@@ -1,24 +1,38 @@
 import {
   isDelegatedAppThread,
   type OrchestrationV2ThreadShell,
-  type ThreadId,
   type TicketAction,
+  type TicketEdit,
   TicketError,
+  type TicketReadInput,
+  type TicketReadResult,
   type TicketRecord,
   type TicketState,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
+import { makeSpecMirror } from "../knowledge/KnowledgeSpecMirror.ts";
 import * as ThreadWorkService from "../mcp/ThreadWorkService.ts";
 import { type Caller, isLiveCallerShell } from "../mcp/threadAccess.ts";
 import { isActiveRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
-import { childBusy, makeDispatch, ownsChild, recoveryIssue } from "./TicketDispatch.ts";
-import { makeMessaging } from "./TicketMessaging.ts";
+import { cleanTicketHead } from "./TicketCommandCapture.ts";
+import {
+  assertNotLaunched,
+  childBusy,
+  makeDispatch,
+  ownsChild,
+  reconcileFirst,
+  recoveryIssue,
+} from "./TicketDispatch.ts";
+import { listTicketChecks, verifyTicketEvidence } from "./TicketEvidence.ts";
+import { readTicketView } from "./TicketHistory.ts";
+import { checkSubmission, leadCheckout, ticketFiles } from "./TicketIntegration.ts";
+import { makeMessaging, updateResume } from "./TicketMessaging.ts";
+import { makeReviewer } from "./TicketReviewer.ts";
 
 export class TicketOrchestrationService extends Context.Service<
   TicketOrchestrationService,
@@ -27,6 +41,11 @@ export class TicketOrchestrationService extends Context.Service<
       caller: Caller,
       action: TicketAction,
     ) => Effect.Effect<TicketState, TicketError>;
+    /** One page of the board for its Lead, or of its own task for a worker. */
+    readonly read: (
+      caller: Caller,
+      input: TicketReadInput,
+    ) => Effect.Effect<TicketReadResult, TicketError>;
   }
 >()("t3/tickets/TicketOrchestrationService") {}
 
@@ -35,14 +54,34 @@ const denied = () =>
 const unavailable = () => new TicketError({ message: "Could not check the delegated run." });
 const waiting = () =>
   new TicketError({
-    message:
-      "Wait for the child completion notification, then retry ticket_verify. The review is saved.",
+    message: "Wait for the child completion notification, then retry. The submission is saved.",
   });
 const staleReview = () =>
   new TicketError({
     message:
       "The submitting run failed or changed. Request a fresh submission with ticket_update (fix).",
   });
+
+type WorkerAction = Extract<
+  TicketAction,
+  { type: "ticket_progress" | "ticket_message_lead" | "ticket_submit_for_review" }
+>;
+const isWorkerAction = (action: TicketAction): action is WorkerAction =>
+  action.type === "ticket_progress" ||
+  action.type === "ticket_message_lead" ||
+  action.type === "ticket_submit_for_review";
+
+/** The Lead whose board a thread credential belongs to. */
+function leadOf({ caller, scope }: Caller) {
+  if (
+    !caller ||
+    scope.client ||
+    scope.thread?.threadId !== caller.id ||
+    !scope.capabilities.has("orchestration")
+  )
+    return null;
+  return scope.thread.subagent ? caller.lineage.parentThreadId : caller.id;
+}
 
 const checkChild = Effect.fn("Tickets.checkChild")(function* (
   context: Caller,
@@ -97,7 +136,7 @@ const checkChild = Effect.fn("Tickets.checkChild")(function* (
         .pipe(Effect.mapError(unavailable))
     ) {
       return yield* new TicketError({
-        message: "Wait for the child checkpoint to finish saving, then retry ticket_verify.",
+        message: "Wait for the child checkpoint to finish saving, then retry.",
       });
     }
   }
@@ -120,8 +159,10 @@ const make = Effect.gen(function* () {
   const work = yield* ThreadWorkService.ThreadWorkService;
   const projects = yield* ProjectService.ProjectService;
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const { bind, dispatch } = yield* makeDispatch;
+  const { adopt, bind, dispatch, settleDelivered } = yield* makeDispatch;
   const { relay, reply, sync } = yield* makeMessaging;
+  const reviewer = yield* makeReviewer;
+  const mirrorSpec = yield* makeSpecMirror;
 
   const checkReview = Effect.fn("Tickets.checkReview")(function* (
     board: TicketState,
@@ -150,9 +191,16 @@ const make = Effect.gen(function* () {
 
   const publish = Effect.fn("Tickets.publish")(function* (context: Caller, board: TicketState) {
     const spec = board.spec;
-    if (!spec || spec.publishedSpecVersion === spec.version) return board;
+    if (!spec) return board;
+    if (spec.publishedSpecVersion === spec.version) {
+      // Every Lead call passes here, which retries a copy that failed earlier.
+      yield* mirrorSpec(board);
+      return board;
+    }
     const failed = () =>
-      new TicketError({ message: "The spec is saved. Retry ticket_sync_spec to publish it." });
+      new TicketError({
+        message: "The spec is saved, but not published. Your next Swarm call retries it.",
+      });
     const data = {
       title: `Spec v${spec.version}`,
       format: "markdown" as const,
@@ -190,12 +238,14 @@ const make = Effect.gen(function* () {
               }),
             })
             .pipe(Effect.mapError(failed))).reference;
-    return yield* store.apply(board.threadId, {
+    const published = yield* store.apply(board.threadId, {
       type: "artifact",
       expectedVersion: spec.version,
       artifactId: reference.artifactId,
       artifactVersion: reference.version,
     });
+    yield* mirrorSpec(published);
+    return published;
   }, Effect.uninterruptible);
 
   const checkIntegration = Effect.fn("Tickets.checkIntegration")(function* (
@@ -203,7 +253,7 @@ const make = Effect.gen(function* () {
     child: OrchestrationV2ThreadShell,
     ticket: TicketRecord,
   ) {
-    if (ticket.isolation !== "worktree") return;
+    if (ticket.isolation !== "worktree") return undefined;
     const pending = () =>
       new TicketError({
         message:
@@ -211,37 +261,92 @@ const make = Effect.gen(function* () {
       });
     const cwd = child.worktreePath;
     if (!cwd || cwd !== ticket.worktree) return yield* pending();
-    const status = yield* git
-      .statusDetailsLocal(cwd, {
-        fullStatCheck: true,
-        includeDivergence: false,
-        includeBranchChanges: false,
-        includeNumstat: false,
-      })
-      .pipe(Effect.mapError(pending));
-    if (!status.isRepo || status.hasWorkingTreeChanges || !status.headSha) return yield* pending();
-    const leadPath =
-      lead.worktreePath ??
-      Option.getOrUndefined(yield* projects.getById(lead.projectId).pipe(Effect.mapError(pending)))
-        ?.workspaceRoot;
-    if (!leadPath || leadPath === cwd) return yield* pending();
+    const headSha = yield* cleanTicketHead(git, cwd);
+    if (!headSha) return yield* pending();
+    const leadPath = yield* leadCheckout({ projects, lead }).pipe(Effect.mapError(pending));
+    if (leadPath === cwd) return yield* pending();
     const result = yield* git
       .execute({
         operation: "ticket.verify",
         cwd: leadPath,
-        args: ["merge-base", "--is-ancestor", status.headSha, "HEAD"],
+        args: ["merge-base", "--is-ancestor", headSha, "HEAD"],
       })
       .pipe(Effect.mapError(pending));
     if (result.exitCode !== 0) return yield* pending();
+    return headSha;
   });
 
-  const handle = Effect.fn("Tickets.handle")(function* (
+  /** A finished submission against the current spec, with its idle child. */
+  const submission = Effect.fn("Tickets.submission")(function* (
     context: Caller,
-    action: TicketAction,
-    leadId: ThreadId,
+    board: TicketState,
+    { ticketId, specVersion }: { readonly ticketId: string; readonly specVersion: number },
   ) {
+    if (board.spec && board.reconciliation) return yield* reconcileFirst(board.spec.version);
+    const ticket = board.tickets.find((t) => t.id === ticketId);
+    if (
+      !ticket?.childThreadId ||
+      ticket.status !== "reviewing" ||
+      specVersion !== board.spec?.version
+    ) {
+      return yield* new TicketError({
+        message: "Wait for a review submission against the current spec.",
+      });
+    }
+    const child = yield* context.threads
+      .getThreadShell(ticket.childThreadId)
+      .pipe(Effect.mapError(unavailable));
+    if (!child) return yield* denied();
+    yield* checkReview(board, ticket, child);
+    yield* checkChild(context, board, ticket, child, "verify");
+    return { ticket, child };
+  });
+
+  /** Starts what the last change released. A paused or unreconciled board waits. */
+  const advance = (context: Caller, board: TicketState) =>
+    board.paused || board.reconciliation ? Effect.succeed(board) : dispatch(context, board);
+
+  /** A worker keeps the place and model it started with, even before the board records it. */
+  const checkPlacement = (
+    context: Caller,
+    board: TicketState,
+    ticketId: string,
+    { mode, isolation, target }: TicketEdit,
+  ) =>
+    mode === undefined && isolation === undefined && target === undefined
+      ? Effect.void
+      : assertNotLaunched(context.threads, board, ticketId);
+
+  /** A worker whose report was refused during reconciliation has stopped, and only this wakes it. */
+  const wakeUnaffected = Effect.fn("Tickets.wakeUnaffected")(function* (
+    context: Caller,
+    board: TicketState,
+  ) {
+    const version = board.spec?.version;
+    if (board.paused || version === undefined) return board;
+    let state = board;
+    for (const ticket of board.tickets) {
+      if (
+        !ticket.childThreadId ||
+        ticket.status !== "working" ||
+        ticket.unaffectedAtSpecVersion !== version ||
+        ticket.rework?.sent === false
+      )
+        continue;
+      const child = yield* context.threads
+        .getThreadShell(ticket.childThreadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (child?.status !== "completed" || childBusy(child)) continue;
+      const text = `The spec change does not affect your task: ${ticket.unaffectedReason ?? "its brief still holds."}\nFinish it and report with specVersion ${version}.`;
+      state = yield* relay(context, state, ticket, text);
+    }
+    return state;
+  });
+
+  const open = Effect.fn("Tickets.open")(function* (context: Caller) {
     const { caller, scope } = context;
-    if (!caller || !scope.thread) return yield* denied();
+    const leadId = leadOf(context);
+    if (!leadId || !caller || !scope.thread) return yield* denied();
     const shell = yield* context.threads.getThreadShell(caller.id).pipe(Effect.mapError(denied));
     if (
       !shell ||
@@ -254,27 +359,34 @@ const make = Effect.gen(function* () {
       shell.projectId !== caller.projectId
     )
       return yield* denied();
-    let board = yield* store.read(leadId);
+    const board = yield* store.read(leadId);
     if (!board || board.projectId !== shell.projectId) return yield* denied();
     if (scope.thread.subagent) {
-      if (
-        !scope.capabilities.has("ticket-child") ||
-        (action.type !== "ticket_progress" &&
-          action.type !== "ticket_message_lead" &&
-          action.type !== "ticket_submit_for_review")
-      )
-        return yield* denied();
-      const ticketId = shell.lineage.ticket?.ticketId;
+      const ticket = board.tickets.find((t) => t.id === shell.lineage.ticket?.ticketId);
+      if (!ticket || !scope.capabilities.has("ticket-child")) return yield* denied();
+      return { board, shell, runId: shell.activeRunId, ticket };
+    }
+    if (isDelegatedAppThread(shell) || !scope.capabilities.has("tickets")) return yield* denied();
+    return { board, shell, runId: shell.activeRunId, ticket: undefined };
+  });
+
+  const handle = Effect.fn("Tickets.handle")(function* (context: Caller, action: TicketAction) {
+    const { shell, runId, ...opened } = yield* open(context);
+    const leadId = opened.board.threadId;
+    if (isWorkerAction(action)) {
+      if (!opened.ticket) return yield* denied();
+      const ticketId = opened.ticket.id;
+      let board = yield* settleDelivered(context, opened.board);
       let ticket = board.tickets.find((t) => t.id === ticketId);
-      if (!ticket) return yield* denied();
       if (
-        (!ticket.childThreadId && ticket.status === "queued") ||
-        (ticket.childThreadId && !ticket.worktree && shell.worktreePath)
+        ticket &&
+        ((!ticket.childThreadId && ticket.status === "queued") ||
+          (ticket.childThreadId && !ticket.worktree && shell.worktreePath))
       ) {
         board = yield* bind(context, board, ticket, shell);
         ticket = board.tickets.find((t) => t.id === ticketId);
       }
-      if (!ticket || !ticketId) return yield* denied();
+      if (!ticket) return yield* denied();
       const phase = action.type === "ticket_submit_for_review" ? "submit" : "work";
       yield* checkChild(context, board, ticket, shell, phase);
       if (action.type === "ticket_progress") {
@@ -304,47 +416,74 @@ const make = Effect.gen(function* () {
         );
         return yield* relay(context, next, ticket, action.message);
       }
-      const next = yield* store.apply(
+      const submitted = yield* store.apply(
         leadId,
         {
           type: "submit",
           ticketId,
           specVersion: action.specVersion,
-          runId: shell.activeRunId,
+          runId,
           summary: action.summary,
         },
         board.revision,
       );
-      return yield* relay(context, next, ticket, `Ready for independent review. ${action.summary}`);
+      const lead = yield* context.threads
+        .getThreadShell(leadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      const { note, integration } = lead
+        ? yield* checkSubmission({
+            threads: context.threads,
+            git,
+            projects,
+            board: submitted,
+            ticket,
+            lead,
+            child: shell,
+          })
+        : { note: "", integration: undefined };
+      const checked = integration
+        ? yield* store
+            .apply(leadId, { type: "integration", ticketId, integration }, submitted.revision)
+            .pipe(Effect.orElseSucceed(() => submitted))
+        : submitted;
+      const report = [
+        `Submitted. ${action.summary}`,
+        ...(checked.tickets.some(
+          (t) =>
+            t.dependsOn.includes(ticketId) && (t.status === "queued" || t.rework?.sent === false),
+        )
+          ? [
+              `Integrate, check and verify ${ticketId} now. Its dependent tasks are queued until it passes.`,
+            ]
+          : []),
+        note,
+        checked.reviewer
+          ? "Run the checks on clean HEAD first. Then call ticket_review so the reviewer sees the results. A pass is required for ticket_verify."
+          : "",
+      ];
+      return yield* relay(context, checked, ticket, report.filter(Boolean).join("\n"));
     }
 
-    if (
-      shell.id !== leadId ||
-      isDelegatedAppThread(shell) ||
-      !scope.capabilities.has("tickets") ||
-      action.type === "ticket_progress" ||
-      action.type === "ticket_message_lead" ||
-      action.type === "ticket_submit_for_review"
-    )
-      return yield* denied();
-    if (action.type === "spec_write" || action.type === "spec_update") {
-      const updated = yield* store.apply(
+    if (opened.ticket) return yield* denied();
+    let board = yield* settleDelivered(context, opened.board);
+    if (action.type === "spec_write") {
+      const { content, tickets } = action;
+      const written = yield* store.apply(
         leadId,
-        {
-          type: "spec",
-          content: action.content,
-          ...(action.type === "spec_write"
-            ? { expectedVersion: 0, tickets: action.tickets }
-            : { expectedVersion: action.expectedVersion }),
-        },
+        { type: "spec", content, expectedVersion: 0, tickets },
         board.revision,
       );
-      const published = yield* publish(context, updated);
-      const synced =
-        action.type === "spec_update" && updated.spec?.version !== board.spec?.version
-          ? yield* sync(context, published)
-          : published;
-      return synced.paused ? synced : yield* dispatch(context, synced);
+      return yield* advance(context, yield* publish(context, written));
+    }
+    if (action.type === "spec_update") {
+      const { content, expectedVersion } = action;
+      // The same edit again only finishes what a crash cut short.
+      const saved = board.spec?.version === expectedVersion + 1 && board.spec.content === content;
+      const updated = saved
+        ? board
+        : yield* store.apply(leadId, { type: "spec", content, expectedVersion }, board.revision);
+      yield* updateResume(context.threads, updated, true);
+      return yield* publish(context, updated);
     }
     board = yield* publish(context, board);
     switch (action.type) {
@@ -354,7 +493,56 @@ const make = Effect.gen(function* () {
           { type: "create", ticket: action.ticket },
           board.revision,
         );
-        return created.paused ? created : yield* dispatch(context, created);
+        return yield* advance(context, created);
+      }
+      case "ticket_edit": {
+        const { type: _type, ticketId, planVersion, ...edit } = action;
+        const adopted = yield* adopt(context, board);
+        yield* checkPlacement(context, adopted, ticketId, edit);
+        const edited = yield* store.apply(
+          leadId,
+          { type: "edit", ticketId, edit, ...(planVersion !== undefined && { planVersion }) },
+          adopted.revision,
+        );
+        return yield* advance(context, edited);
+      }
+      case "ticket_cancel": {
+        const { ticketId, reason } = action;
+        yield* assertNotLaunched(context.threads, board, ticketId);
+        const cancelled = yield* store.apply(
+          leadId,
+          { type: "cancel", ticketId, ...(reason !== undefined && { reason }) },
+          board.revision,
+        );
+        yield* updateResume(context.threads, cancelled, true);
+        return yield* advance(context, cancelled);
+      }
+      case "ticket_reconcile": {
+        const { specVersion, tickets } = action;
+        const adopted = yield* adopt(context, board);
+        for (const { ticketId, edit } of tickets) {
+          if (edit) yield* checkPlacement(context, adopted, ticketId, edit);
+        }
+        const reconciled = yield* store.apply(
+          leadId,
+          { type: "reconcile", specVersion, tickets },
+          adopted.revision,
+        );
+        yield* updateResume(context.threads, reconciled, true);
+        return yield* wakeUnaffected(context, yield* advance(context, reconciled));
+      }
+      case "ticket_review": {
+        const { ticket, child } = yield* submission(context, board, action);
+        const worktreeHead = yield* checkIntegration(shell, child, ticket);
+        return yield* reviewer.request(
+          context,
+          board,
+          ticket,
+          shell,
+          child,
+          action.target,
+          worktreeHead,
+        );
       }
       case "ticket_dispatch":
         return yield* dispatch(context, board, action.ticketId);
@@ -382,28 +570,29 @@ const make = Effect.gen(function* () {
         return yield* relay(context, next, ticket, `Fix requested. ${message}`);
       }
       case "ticket_verify": {
-        let ticket = board.tickets.find((t) => t.id === action.ticketId);
-        if (
-          !ticket?.childThreadId ||
-          ticket.status !== "reviewing" ||
-          action.specVersion !== board.spec?.version
-        ) {
-          return yield* new TicketError({
-            message: "Wait for a review submission against the current spec.",
-          });
-        }
-        const child = yield* context.threads
-          .getThreadShell(ticket.childThreadId)
-          .pipe(Effect.mapError(unavailable));
-        if (!child) return yield* denied();
-        yield* checkReview(board, ticket, child);
-        yield* checkChild(context, board, ticket, child, "verify");
+        const { child, ...submitted } = yield* submission(context, board, action);
+        let { ticket } = submitted;
         if (!ticket.worktree && child.worktreePath) {
           board = yield* bind(context, board, ticket, child);
-          ticket = board.tickets.find((t) => t.id === action.ticketId);
-          if (!ticket) return yield* denied();
+          ticket = board.tickets.find((t) => t.id === action.ticketId) ?? ticket;
         }
-        yield* checkIntegration(shell, child, ticket);
+        const integrated = yield* checkIntegration(shell, child, ticket);
+        const verification = yield* verifyTicketEvidence({
+          context,
+          board,
+          ticket,
+          child,
+          lead: shell,
+          action,
+          git,
+          projects,
+        });
+        const { board: reviewed, review } = yield* reviewer.requirePass(
+          context,
+          board,
+          ticket,
+          verification.headSha,
+        );
         // A follow-up can start outside Tickets while the lead checks Git or delegated work.
         const latest = yield* context.threads
           .getThreadShell(child.id)
@@ -415,16 +604,28 @@ const make = Effect.gen(function* () {
           latest.worktreePath !== child.worktreePath
         )
           return yield* denied();
-        yield* checkReview(board, ticket, latest);
+        yield* checkReview(reviewed, ticket, latest);
+        // Neither checkout is locked, so both must still hold the commits checked above.
+        const leadPath = yield* leadCheckout({ projects, lead: shell });
+        if (
+          (yield* checkIntegration(shell, latest, ticket)) !== integrated ||
+          (yield* cleanTicketHead(git, leadPath)) !== verification.headSha
+        ) {
+          return yield* new TicketError({
+            message:
+              "A checkout changed during verification, so nothing was recorded. Run the checks again on the integrated commit.",
+          });
+        }
         const verified = yield* store.apply(
           leadId,
           {
             type: "verify",
             ticketId: ticket.id,
             specVersion: action.specVersion,
-            evidence: action.evidence,
+            verification: { ...verification, ...(review && { review }) },
+            ...(action.evidence !== undefined && { evidence: action.evidence }),
           },
-          board.revision,
+          reviewed.revision,
         );
         return yield* dispatch(context, verified);
       }
@@ -435,19 +636,38 @@ const make = Effect.gen(function* () {
     context: Caller,
     action: TicketAction,
   ) {
-    const { caller, scope } = context;
-    if (
-      !caller ||
-      scope.client ||
-      scope.thread?.threadId !== caller.id ||
-      !scope.capabilities.has("orchestration")
-    )
-      return yield* denied();
-    const leadId = scope.thread.subagent ? caller.lineage.parentThreadId : caller.id;
+    const leadId = leadOf(context);
     if (!leadId) return yield* denied();
-    return yield* store.withLeadLock(leadId, handle(context, action, leadId));
+    return yield* store.withLeadLock(leadId, handle(context, action));
   });
-  return TicketOrchestrationService.of({ execute });
+
+  const read = Effect.fn("TicketOrchestrationService.read")(function* (
+    context: Caller,
+    input: TicketReadInput,
+  ) {
+    const { board, shell, ticket: own } = yield* open(context);
+    if (own?.childThreadId && own.childThreadId !== shell.id) return yield* denied();
+    const lead = own
+      ? yield* context.threads.getThreadShell(board.threadId).pipe(Effect.mapError(denied))
+      : shell;
+    if (!lead) return yield* denied();
+    const { threads } = context;
+    return yield* readTicketView({
+      store,
+      board,
+      ...(own && { own }),
+      input,
+      checks: (ticket) => listTicketChecks({ context, board, ticket, lead, git, projects }),
+      changes: (ticket) =>
+        ticketFiles({ threads, git, projects, ticket, lead }).pipe(
+          Effect.map((files) => ({
+            files,
+            ...(ticket.integration && { integration: ticket.integration }),
+          })),
+        ),
+    });
+  });
+  return TicketOrchestrationService.of({ execute, read });
 });
 
 export const layer = Layer.effect(TicketOrchestrationService, make);

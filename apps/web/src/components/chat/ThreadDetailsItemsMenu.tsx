@@ -1,4 +1,6 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { T, useMessages } from "gt-react";
+import { useFeatures } from "~/state/features";
 import {
   getClientSettings,
   updateClientSettings,
@@ -16,7 +18,17 @@ import {
 } from "./threadDetailsItems";
 
 /** Menu body that shows and hides thread details items. The card's context menu and Settings share it. */
-export function ThreadDetailsItemsMenuItems() {
+export function ThreadDetailsItemsMenuItems({
+  environmentId,
+}: {
+  /** The conversation's, whose features decide which items are listed. Settings lists them all. */
+  readonly environmentId?: EnvironmentId | undefined;
+}) {
+  const { automations } = useFeatures(environmentId);
+  const items =
+    environmentId === undefined || automations
+      ? THREAD_DETAILS_ITEMS
+      : THREAD_DETAILS_ITEMS.filter((item) => item.id !== "automations");
   const visibility = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const m = useMessages();
@@ -26,7 +38,7 @@ export function ThreadDetailsItemsMenuItems() {
         <MenuGroupLabel>
           <T>Show in conversation details</T>
         </MenuGroupLabel>
-        {THREAD_DETAILS_ITEMS.map((item) => (
+        {items.map((item) => (
           <MenuCheckboxItem
             key={item.id}
             checked={visibility[item.id]}

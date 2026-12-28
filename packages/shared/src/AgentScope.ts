@@ -159,6 +159,9 @@ export const AgentScopeThreadId = Context.Reference<string | undefined>(
   { defaultValue: () => undefined },
 );
 
+/** Its memory limits cover every agent, terminal and heavy job. */
+export const AGENT_SLICE = "app-t3code-agents.slice";
+
 // Above the user manager's default (200) so agents die before the session, but close
 // to it: jobs agents detach with `systemd-run --user` get that default, so a detached
 // job using most of memory dies before an agent does.

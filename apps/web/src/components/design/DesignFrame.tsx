@@ -42,15 +42,18 @@ interface FramedPage {
   readonly nonce: string;
 }
 
-const framedPage = (key: string, source: string, url: string): FramedPage => {
-  const nonce = randomUUID();
-  return { key, source, nonce, src: `${url.split("#", 1)[0]}${designFrameFragment(nonce)}` };
-};
-
 interface Frames {
   readonly shown: FramedPage | null;
   readonly next: FramedPage | null;
 }
+
+// A rejected move reloads the same URL and revision. The replacement must have its own nonce.
+const loadPage = (shown: FramedPage | null, key: string, source: string, url: string): Frames => {
+  if (shown?.key === key) return { shown, next: null };
+  const nonce = randomUUID();
+  const page = { key, source, nonce, src: `${url.split("#", 1)[0]}${designFrameFragment(nonce)}` };
+  return shown === null ? { shown: page, next: null } : { shown, next: page };
+};
 
 // By identity, so a late message from a replaced frame can't uncover a newer one.
 const reveal =
@@ -227,14 +230,7 @@ export function SandboxedPage({
     next: null,
   });
   if (address !== null && (frames.next ?? frames.shown)?.key !== key) {
-    const page = framedPage(key, source, address);
-    setFrames(
-      frames.shown === null
-        ? { shown: page, next: null }
-        : frames.shown.key === key
-          ? { shown: frames.shown, next: null }
-          : { shown: frames.shown, next: page },
-    );
+    setFrames(loadPage(frames.shown, key, source, address));
   }
   const { shown, next } = frames;
 

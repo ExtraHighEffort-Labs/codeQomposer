@@ -3,24 +3,31 @@ import {
   CommandId,
   EventId,
   MessageId,
+  type PreviewVersion,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type TicketPlan,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { DesignSandbox } from "../design/DesignSandbox.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { PreviewVersions } from "../preview/PreviewVersions.ts";
+import * as PreviewVersionsTestkit from "../preview/PreviewVersions.testkit.ts";
 import * as ReviewService from "../review/ReviewService.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
@@ -50,8 +57,10 @@ const base = McpToolkitSupport.makeMcpTestBaseLayer({
     }),
   ]),
 });
-const layer = Layer.merge(
+const layer = Layer.mergeAll(
   TicketStore.layer,
+  DesignFixtures.layerUnused,
+  PreviewVersionsTestkit.layerEmpty(),
   ReviewService.layer.pipe(Layer.provide(KnownWorkspaces.layer)),
 ).pipe(Layer.provideMerge(base));
 
@@ -167,28 +176,64 @@ const setup = Effect.fn("test.setup")(function* () {
 it.effect("saves before syncing, honors pause and delivers human steering only to the pair", () =>
   Effect.gen(function* () {
     const { control, bind, messages, store } = yield* setup();
+    const threads = yield* ThreadManagementService;
+    const mentions = Effect.fn("test.mentions")(function* (id: ThreadId, text: string) {
+      return (yield* messages(id)).filter((m) => m.text.includes(text)).length;
+    });
     const edit = { threadId, expectedVersion: 1, content: "Parse UTC dates" };
     const saved = yield* control.edit(edit);
     expect(saved.paused).toBe(true);
     expect(saved).toEqual(yield* store.read(threadId));
-    yield* Effect.flip(control.edit(edit));
+    yield* Effect.flip(control.edit({ ...edit, content: "Parse local dates" }));
+    expect(yield* control.edit(edit)).toEqual(saved);
     yield* Effect.flip(control.resume({ threadId, expectedVersion: 1 }));
-    const lead = yield* messages(threadId);
-    expect(lead).toHaveLength(2);
-    expect(lead.some((m) => m.text.includes(edit.content))).toBe(true);
+    // The first request, the edit and one queued reminder to reconcile it.
+    expect(yield* messages(threadId)).toHaveLength(3);
+    expect(yield* mentions(threadId, edit.content)).toBe(1);
     const resumed = yield* control.resume({ threadId, expectedVersion: 2 });
     expect(resumed.paused).toBe(false);
-    expect((yield* messages(threadId)).some((m) => m.text.includes("ticket_dispatch"))).toBe(true);
+    expect(
+      yield* mentions(
+        threadId,
+        "First settle Spec v2 with ticket_reconcile. Call ticket_dispatch to deliver",
+      ),
+    ).toBe(1);
+    yield* store.apply(threadId, {
+      type: "reconcile",
+      specVersion: 2,
+      tickets: [ticketId, "T-2"].map((id) => ({
+        ticketId: id,
+        affected: true,
+        reason: "Dates are UTC",
+      })),
+    });
     const first = yield* bind(ticketId);
     const second = yield* bind("T-2");
     const pending = yield* Effect.flip(control.diff({ threadId, ticketId: "T-2" }));
     expect(pending.message).toContain("still being prepared");
     yield* control.edit({ ...edit, expectedVersion: 2, content: "Handle offsets" });
-    for (const id of [threadId, first, second]) {
-      expect((yield* messages(id)).filter((m) => m.text.includes("Handle offsets"))).toHaveLength(
-        1,
-      );
-    }
+    expect(yield* mentions(threadId, "Handle offsets")).toBe(1);
+    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+    const reminders = runs.filter((run) => run.userMessageId.startsWith("ticket-resume:"));
+    expect(reminders.map((run) => run.status)).toEqual(["cancelled", "queued"]);
+
+    const taskEdit = { threadId, ticketId, planVersion: 1, edit: { task: "Parse ISO dates" } };
+    const edited = yield* control.taskEdit(taskEdit);
+    expect(edited.tickets[0]).toMatchObject({ ...taskEdit.edit, rework: { sent: false } });
+    expect(yield* control.taskEdit(taskEdit)).toEqual(edited);
+    yield* Effect.flip(control.taskEdit({ ...taskEdit, edit: { task: "Parse RFC dates" } }));
+    expect(yield* mentions(threadId, `I edited ${ticketId}.`)).toBe(1);
+    yield* store.apply(threadId, { type: "create", ticket });
+    const cancel = { threadId, ticketId: "T-3", planVersion: 1 };
+    const cancelled = yield* control.taskCancel(cancel);
+    expect(cancelled.tickets[2]?.status).toBe("cancelled");
+    expect(yield* control.taskCancel(cancel)).toEqual(cancelled);
+    expect(yield* mentions(threadId, "I cancelled T-3.")).toBe(1);
+    const working = yield* Effect.flip(control.taskCancel({ ...cancel, ticketId, planVersion: 2 }));
+    expect(working.message).toContain("already started");
+    // Only the Lead passes changes on, so a child is never told twice.
+    for (const id of [first, second]) expect(yield* messages(id)).toHaveLength(1);
+
     const board = yield* control.steer({ threadId, ticketId, message: "Check DST" });
     expect(board.messages.at(-1)).toMatchObject({ ticketId, from: "human", text: "Check DST" });
     for (const id of [threadId, first]) {
@@ -308,6 +353,151 @@ it.effect("an edit arriving during publication keeps the last artifact receipt",
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("builds a walkthrough only on request and shares one build between connections", () =>
+  Effect.gen(function* () {
+    const { bind, store } = yield* setup();
+    const threads = yield* ThreadManagementService;
+    const projection = yield* ProjectionStoreV2;
+    yield* store.apply(threadId, { type: "resume" });
+    const childId = yield* bind(ticketId);
+    const run = (yield* threads.getThreadRecords(childId, ["runs"])).runs[0]!;
+    const snapshotId = "11111111-1111-4111-8111-111111111111";
+    const pictureId = "22222222-2222-4222-8222-222222222222";
+    const pageId = "33333333-3333-4333-8333-333333333333";
+    yield* projection.apply({
+      type: "run.updated",
+      id: EventId.make("design"),
+      threadId: childId,
+      occurredAt: run.requestedAt,
+      payload: { ...run, design: { mode: "code", referenceSnapshotId: snapshotId } },
+    });
+    let lists = 0;
+    const reading = yield* Deferred.make<void>();
+    const opened = yield* Deferred.make<void>();
+    const versions = yield* PreviewVersions;
+    const sandbox = yield* DesignSandbox;
+    const connect = makeTicketControl.pipe(
+      Effect.provideService(PreviewVersions, {
+        ...versions,
+        list: (input) => {
+          lists++;
+          const saved = { threadId: childId, runId: run.id, version: 3, route: "/dates" };
+          return Deferred.succeed(reading, undefined).pipe(
+            Effect.andThen(Deferred.await(opened)),
+            Effect.as({
+              versions:
+                input.threadId === childId
+                  ? ([
+                      { ...saved, id: pageId },
+                      {
+                        ...saved,
+                        id: pictureId,
+                        source: { kind: "design", snapshotId, number: 2 },
+                      },
+                    ] as PreviewVersion[])
+                  : [],
+            }),
+          );
+        },
+      }),
+      Effect.provideService(DesignSandbox, {
+        ...sandbox,
+        snapshotIndex: () =>
+          Effect.succeed({ ids: new Set([snapshotId]), referenceSnapshotId: snapshotId }),
+      }),
+    );
+    const control = yield* connect;
+    const other = yield* connect;
+    const request = { threadId, ticketId, expectedVersion: 1 };
+    const early = yield* Effect.flip(control.walkthrough(request));
+    expect(early.message).toContain("Wait until T-1 is verified");
+
+    yield* store.apply(threadId, { type: "progress", ticketId, specVersion: 1, completed: [0] });
+    yield* store.apply(threadId, {
+      type: "submit",
+      ticketId,
+      specVersion: 1,
+      runId: run.id,
+      summary: "Dates parse",
+    });
+    const finished = yield* store.apply(threadId, {
+      type: "verify",
+      ticketId,
+      specVersion: 1,
+      verification: {
+        headSha: "abc1234",
+        submittedRunId: run.id,
+        verifiedAt: "2026-12-27T00:00:00.000Z",
+        checks: [],
+        waiverReason: "Docs only",
+        files: ["dates.md"],
+      },
+    });
+    expect(finished.walkthroughs).toBeUndefined();
+    expect(lists).toBe(0);
+    yield* Effect.flip(control.walkthrough({ threadId, expectedVersion: 1 }));
+
+    const pending = yield* control.walkthrough(request).pipe(Effect.forkScoped);
+    yield* Deferred.await(reading);
+    const waiting = yield* other
+      .walkthrough(request)
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.succeed(opened, undefined);
+    const built = yield* Fiber.join(pending);
+    expect(yield* Fiber.join(waiting)).toEqual(built);
+    // One read for the worker and one for the Lead.
+    expect(lists).toBe(2);
+    expect(built.tasks[0]).toMatchObject({
+      waiverReason: "Docs only",
+      files: [{ path: "dates.md", hunks: [] }],
+      snapshots: [
+        { kind: "design", threadId: childId, snapshotId, number: 2, previewVersionId: pictureId },
+        { kind: "preview", threadId: childId, previewVersionId: pageId, version: 3 },
+      ],
+    });
+    const saved = yield* store.read(threadId);
+    const { generatedAt } = built;
+    const streamed = Option.getOrThrow(yield* Stream.runHead(control.changes({ threadId })));
+    expect(streamed?.walkthroughs).toEqual([
+      { ticketId, specVersion: 1, generatedAt, stale: false },
+    ]);
+    expect(yield* control.walkthrough({ ...request, refresh: true })).toEqual(built);
+    expect(lists).toBe(2);
+    expect(yield* store.read(threadId)).toEqual(saved);
+
+    yield* store.apply(threadId, { type: "spec", expectedVersion: 1, content: "Read UTC dates" });
+    yield* Effect.flip(control.walkthrough(request));
+    const latest = { ...request, expectedVersion: 2 };
+    yield* Effect.flip(control.walkthrough({ ...latest, refresh: true }));
+    expect(yield* control.walkthrough(latest)).toMatchObject({ specVersion: 1, stale: true });
+
+    yield* store.apply(threadId, {
+      type: "reconcile",
+      specVersion: 2,
+      tickets: [
+        { ticketId, affected: false, reason: "Dates were UTC already" },
+        { ticketId: "T-2", affected: true, reason: "Test UTC" },
+      ],
+    });
+    const refreshed = yield* control.walkthrough({ ...latest, refresh: true });
+    expect(refreshed).toMatchObject({ specVersion: 2, stale: false });
+    expect(refreshed.tasks[0]?.gaps.join(" ")).toContain("Dates were UTC already");
+
+    // Only T-1 remains, so it gets every requirement until another brief competes for them.
+    yield* store.apply(threadId, { type: "cancel", ticketId: "T-2" });
+    const only = yield* control.walkthrough({ ...latest, refresh: true });
+    expect(only.steps.some((step) => step.kind === "requirement")).toBe(true);
+    yield* store.apply(threadId, {
+      type: "create",
+      ticket: { ...ticket, title: "Reader", checklist: ["Read UTC dates"] },
+    });
+    expect((yield* control.walkthrough(latest)).stale).toBe(true);
+    const reassigned = yield* control.walkthrough({ ...latest, refresh: true });
+    expect(reassigned.steps.some((step) => step.kind === "requirement")).toBe(false);
+    expect(reassigned.stale).toBe(false);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("rejects a mismatched child before steering or diff and rechecks an open stream", () =>
   Effect.gen(function* () {
     const { control, bind, messages, removeProject, store } = yield* setup();
@@ -318,6 +508,10 @@ it.effect("rejects a mismatched child before steering or diff and rechecks an op
     const denied = yield* Effect.flip(control.diff(target));
     expect(denied.message).toContain("no longer available");
     yield* Effect.flip(control.steer({ ...target, message: "Stop" }));
+    const launched = yield* Effect.flip(
+      control.taskCancel({ threadId, ticketId: "T-2", planVersion: 1 }),
+    );
+    expect(launched.message).toContain("already starting");
     expect(yield* messages(other)).toHaveLength(1);
     expect(yield* store.read(threadId)).toEqual(before);
     const pull = yield* Stream.toPull(control.changes({ threadId }));

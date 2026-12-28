@@ -2964,6 +2964,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
   it.effect("only a ticket lead can bind a child and replay it across provider sessions", () => {
     const driver = ProviderDriverKind.make("codex");
+    const checkedInstanceId = ProviderInstanceId.make("codex-checked");
+    const openInstanceId = ProviderInstanceId.make("codex-open");
+    const instanceIds = [codexInstanceId, checkedInstanceId, openInstanceId];
     return Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -3019,15 +3022,57 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         .delegateTask(lead, input, { ticket: { ...ticket, mode: "design" } })
         .pipe(Effect.flip);
       assert.equal(mismatch.code, "invalid_request");
+
+      const review = {
+        ...input,
+        role: "review",
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      } as const;
+      for (const refused of [
+        { ...review, target: { providerInstanceId: checkedInstanceId } },
+        { ...review, target: { providerInstanceId: openInstanceId } },
+        { ...review, target: remote },
+        { ...review, interactionMode: "default" as const },
+      ]) {
+        const error = yield* service
+          .delegateTask(lead, refused, { readOnly: true })
+          .pipe(Effect.flip);
+        assert.equal(error.code, "invalid_request");
+      }
+      const reviewer = yield* service.delegateTask(lead, review, { readOnly: true });
+      assert.notEqual(reviewer.childThreadId, ordinary.childThreadId);
+      const { thread } = yield* orchestrator.getThreadProjection(reviewer.childThreadId!);
+      assert.isUndefined(thread.lineage.ticket);
+      assert.equal(thread.runtimeMode, "approval-required");
+      assert.equal(thread.interactionMode, "plan");
+      const reviewReplay = yield* service.delegateTask(
+        { ...lead, requestNamespace: "next-session" },
+        review,
+        { readOnly: true },
+      );
+      assert.equal(reviewReplay.childThreadId, reviewer.childThreadId);
     }).pipe(
       Effect.provide(
         layerIsolatedMcpEnvironment({
           name: "mcp-ticket",
-          adapters: [makeStubAdapter(codexInstanceId, driver)],
+          adapters: instanceIds.map((instanceId) => makeStubAdapter(instanceId, driver)),
           settings: {
-            providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
+            providerInstances: Object.fromEntries(
+              instanceIds.map((instanceId) => [instanceId, { driver, enabled: true }]),
+            ),
           },
-          providers: [providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" })],
+          providers: [
+            {
+              ...providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
+              design: { available: true, protection: "enforced" },
+            },
+            {
+              ...providerSnapshot({ instanceId: checkedInstanceId, driver, model: "gpt-5.4" }),
+              design: { available: true, protection: "checked" },
+            },
+            providerSnapshot({ instanceId: openInstanceId, driver, model: "gpt-5.4" }),
+          ],
         }),
       ),
     );

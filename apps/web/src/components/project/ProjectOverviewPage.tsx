@@ -41,7 +41,8 @@ import {
 } from "lucide-react";
 import { useWorkspaceNavigation } from "~/components/sidebar/useWorkspaceNavigation";
 import { APP_BASE_NAME } from "../../branding";
-import { normalizeSearchText } from "../../lib/utils";
+import { cn, normalizeSearchText } from "../../lib/utils";
+import { useFeatures } from "../../state/features";
 import { projectFolderMetadata } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -215,7 +216,7 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
   const connected = useConnectedEnvironmentIds();
   const host = (member: SidebarProjectGroupMember) => projectHostName(member, identities);
   const remembered = useLocation({ select: (location) => location.state.projectOverview });
-  const section = useLocation({ select: (location) => projectToolSection(location.hash) });
+  const linkedSection = useLocation({ select: (location) => projectToolSection(location.hash) });
   const selection = remembered?.projectKey === projectKey ? remembered.checkout : undefined;
   const { choices, selected, memberOf } = projectCheckouts(
     group?.memberProjects ?? [],
@@ -225,6 +226,9 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
   );
   const member = selected?.member;
   const environmentId = member?.environmentId ?? null;
+  const { workflows } = useFeatures(member?.environmentId);
+  // A saved link to a page whose feature is off shows the overview instead of an empty page.
+  const section = workflows || linkedSection === "agent-setup" ? linkedSection : undefined;
   const online = environmentId !== null && connected.includes(environmentId);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -282,11 +286,11 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
   };
   const setView = (view: typeof page.view) => {
     setPage({ key: projectKey, view });
-    if (section) openView(undefined);
+    if (linkedSection) openView(undefined);
   };
   const choose = (choice: ProjectCheckout) => {
     if (!section) setPage({ key: projectKey, view: "overview" });
-    openView(section, choice);
+    openView(linkedSection, choice);
   };
   const locationOf = (thread: EnvironmentThreadShell) => {
     const owner = memberOf(thread);
@@ -613,7 +617,14 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
                 </div>
               )}
               <div data-project-switcher="" role="group" aria-label={gt`Project views`}>
-                <div className="@max-[42rem]/project:grid! @max-[42rem]/project:w-full @max-[42rem]/project:grid-cols-3 @max-[22rem]/project:grid-cols-2">
+                <div
+                  className={cn(
+                    "@max-[42rem]/project:grid! @max-[42rem]/project:w-full",
+                    workflows
+                      ? "@max-[42rem]/project:grid-cols-3 @max-[22rem]/project:grid-cols-2"
+                      : "@max-[42rem]/project:grid-cols-2",
+                  )}
+                >
                   <button
                     type="button"
                     aria-pressed={view === "overview"}
@@ -645,20 +656,24 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
                   >
                     {gt`Agent Setup`}
                   </button>
-                  <button
-                    type="button"
-                    aria-pressed={view === "production"}
-                    onClick={() => openView("production")}
-                  >
-                    {gt`Production`}
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={view === "releases"}
-                    onClick={() => openView("releases")}
-                  >
-                    {gt`Releases`}
-                  </button>
+                  {workflows && (
+                    <>
+                      <button
+                        type="button"
+                        aria-pressed={view === "production"}
+                        onClick={() => openView("production")}
+                      >
+                        {gt`Production`}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={view === "releases"}
+                        onClick={() => openView("releases")}
+                      >
+                        {gt`Releases`}
+                      </button>
+                    </>
+                  )}
                 </div>
                 <Tooltip>
                   <TooltipTrigger

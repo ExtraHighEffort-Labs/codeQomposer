@@ -5,6 +5,7 @@ import {
   type KnowledgeProject,
   KnowledgeWriteInput,
   ProjectId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -14,10 +15,14 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { draft, setup } from "../../testkit/RoleFixtures.ts";
 import * as Config from "../config.ts";
+import * as RoleStore from "../roles/RoleStore.ts";
 import * as Settings from "../serverSettings.ts";
+import { makeKnowledgeDelivery } from "./KnowledgeDelivery.ts";
 import * as KnowledgeIndex from "./KnowledgeIndex.ts";
 import { makeReceipts } from "./KnowledgeReceipts.ts";
+import { internalDirectory } from "./KnowledgeScope.ts";
 import * as Vault from "./KnowledgeVaultService.ts";
 import { makeWriter } from "./KnowledgeWrite.ts";
 
@@ -97,6 +102,105 @@ const fixture = Effect.fn("KnowledgeVaultService.fixture")(function* () {
   yield* configure(config);
   return { fs, file, configure, vault: yield* Vault.KnowledgeVaultService };
 });
+
+it.effect("keeps direct role guidance in Sources outside the mapped index", () =>
+  Effect.gen(function* () {
+    const { vault, configure, fs, file } = yield* fixture();
+    const store = yield* RoleStore.RoleStore;
+    const roleId = "reviewer";
+    const role = yield* store.save({ projectId, role: draft(roleId), expectedRevision: null });
+    const { stateDir } = yield* Config.ServerConfig;
+    const path = yield* Path.Path;
+    const internal = yield* Effect.promise(() => internalDirectory(stateDir, projectId));
+    yield* fs.makeDirectory(path.join(internal, "roles"));
+    yield* fs.writeFileString(path.join(internal, "roles", "reviewer.md"), "Check the orchard.");
+    yield* configure({ ...config, internal: false });
+    const runId = RunId.make("direct");
+    const input = { ...thread, receiptRunIds: [runId] };
+    const lookup = yield* vault.lookup({ projectId, roleId, query: "" });
+    const plan = makeKnowledgeDelivery()({
+      ...thread,
+      providerThreadId: "provider",
+      lookup,
+      scopeKey: { roleId },
+    });
+    expect(plan.context(null)).toContain("Check the orchard.");
+    const delivered = { ...plan.accepted(null), runId };
+    expect(delivered.notes.map((note) => note.noteId)).toEqual([noteId, role.rolePath]);
+    yield* vault.recordTurn(thread, delivered);
+    const read = () => vault.changes(input).pipe(Stream.take(1), Stream.runCollect);
+    expect((yield* read())[0]?.turnReceipts).toEqual([delivered]);
+    yield* vault.readForTurn({ ...thread, noteId, runId });
+    yield* configure({ ...config, internal: false, mappings: [], pins: [] });
+    const [disconnected] = yield* read();
+    expect(disconnected?.connected).toBe(false);
+    expect(disconnected?.turnReceipts?.[0]?.notes).toEqual([delivered.notes[1]]);
+    yield* Effect.flip(vault.read({ projectId, noteId: role.rolePath }));
+
+    const pins = Array.from({ length: 32 }, (_, i) => `vault/Team/Pin-${i}.md`);
+    const large = "a".repeat(250_000);
+    for (const id of pins) yield* fs.writeFileString(file(id.slice("vault/".length)), large);
+    yield* configure({ ...config, internal: true, pins });
+    const capped = yield* vault.lookup({ projectId, roleId, query: "" });
+    expect(capped.pins.at(-1)?.note.id).toBe(role.rolePath);
+    const [limited] = yield* read();
+    expect(limited?.warnings).toContain("The knowledge index limit was reached.");
+    expect(limited?.notes.map((note) => note.id)).not.toContain(role.rolePath);
+    expect(limited?.turnReceipts?.[0]?.notes).toEqual([delivered.notes[1]]);
+  }).pipe(Effect.provide(testLayer.pipe(Layer.provideMerge(setup())))),
+);
+
+it.effect("keeps delivered notes scoped across concurrent tool reads, restarts and remapping", () =>
+  Effect.gen(function* () {
+    const { vault, configure, fs } = yield* fixture();
+    const runId = RunId.make("delivery");
+    const input = { ...thread, receiptRunIds: [runId] };
+    const { note, revision } = yield* vault.read({ projectId, noteId });
+    const record = {
+      noteId,
+      title: note.title,
+      revision,
+      via: "pinned" as const,
+      citation: "[[Rules]]",
+    };
+    const delivered = { runId, mapTokens: 10, deliveredTokens: 30, notes: [record] };
+    const state = yield* Stream.toPull(vault.changes(input));
+    expect((yield* state)[0].turnReceipts).toEqual([]);
+    yield* Effect.all(
+      [vault.recordTurn(thread, delivered), vault.readForTurn({ ...thread, noteId, runId })],
+      { concurrency: 2 },
+    );
+    const received = (yield* yield* Stream.toPull(vault.changes(input)))[0].turnReceipts;
+    expect(received).toEqual([
+      {
+        ...delivered,
+        deliveredTokens: expect.any(Number),
+        notes: [
+          record,
+          { ...record, via: "tool", snippet: expect.stringContaining("Read [[Other") },
+        ],
+      },
+    ]);
+    expect(received?.[0]?.deliveredTokens).toBeGreaterThan(delivered.deliveredTokens);
+    const restored = yield* Vault.KnowledgeVaultService.pipe(
+      Effect.provide(Layer.fresh(Vault.layer)),
+    );
+    const load = (target: typeof input) =>
+      restored.changes(target).pipe(Stream.take(1), Stream.runCollect);
+    expect((yield* load(input))[0]?.turnReceipts).toEqual(received);
+    expect((yield* load({ ...input, threadId: ThreadId.make("other") }))[0]?.turnReceipts).toEqual(
+      [],
+    );
+    expect(
+      (yield* load({ ...input, receiptRunIds: [RunId.make("other")] }))[0]?.turnReceipts,
+    ).toEqual([]);
+    const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "cq-other-" }));
+    yield* fs.makeDirectory(root + "/Team");
+    yield* fs.writeFileString(root + "/Team/Rules.md", before);
+    yield* configure(config, root);
+    expect((yield* load(input))[0]?.turnReceipts?.[0]?.notes ?? []).toEqual([]);
+  }).pipe(Effect.provide(testLayer)),
+);
 
 it.effect(
   "serializes competing captures, persists private receipts and only undoes unchanged notes",

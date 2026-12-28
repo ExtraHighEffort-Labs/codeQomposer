@@ -55,14 +55,25 @@
   border-radius: 1.15rem 1.15rem 0 0;
 }
 
+/* A live strip shares an edge with the input. Only stacked delivery cards overlap. */
+[data-composer-dock]:has(> [data-live-dock]:last-child) {
+  margin-block-end: 0;
+}
+[data-composer-dock]:has(> [data-live-dock]:last-child)
+  + [data-slot="composer-shell"]
+  .mh-composer-card[data-chat-composer-main-surface]:not(.cq-rq-answer) {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+  &::after,
+  & > .mh-composer-fill {
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+  }
+}
+
 [data-composer-dock] > * + * {
   position: relative;
   margin-block-start: -16px;
-}
-
-/* The ticket row has its own border and sits between the live dock and composer. */
-[data-composer-dock]:has(+ [data-ticket-dock]) {
-  margin-block-end: 0;
 }
 
 @media (width >= 48rem) and (height <= 56.25rem) {
@@ -74,10 +85,10 @@
   }
   [data-chat-page] .cq-pcf .mh-composer-card:not(.cq-rq-answer) [data-chat-composer-body] {
     min-height: 0;
-    padding-block: 0.55rem 0.2rem;
+    padding-block: 0.95rem 0.4rem;
   }
   [data-chat-page] .cq-pcf .mh-composer-card:not(.cq-rq-answer) .mh-composer-footer {
-    padding-block: 0.1rem 0.45rem;
+    padding-block: 0.2rem 0.7rem;
   }
   [data-chat-page] [data-chat-safe-inset] {
     height: calc(env(safe-area-inset-bottom) + 0.35rem);

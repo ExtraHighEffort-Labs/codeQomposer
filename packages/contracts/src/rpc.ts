@@ -468,15 +468,41 @@ import {
   KnowledgeWriteInput,
 } from "./knowledge.ts";
 import {
+  HeadroomError,
+  HeadroomFocusInput,
+  HeadroomRunNowInput,
+  HeadroomSnapshot,
+  HeadroomSubscribeInput,
+} from "./headroom.ts";
+import {
   TicketDiff,
   TicketDiffInput,
   TicketEditInput,
   TicketError,
   TicketResumeInput,
+  TicketReviewerInput,
   TicketState,
   TicketSteerInput,
   TicketSubscribeInput,
+  TicketTaskCancelInput,
+  TicketTaskEditInput,
+  TicketWalkthrough,
+  TicketWalkthroughInput,
 } from "./tickets.ts";
+import {
+  ArchiveRoleInput,
+  DecideRoleHandoffInput,
+  ProjectRole,
+  ProposeRoleHandoffInput,
+  RoleError,
+  RoleHandoff,
+  RoleOpenInput,
+  ReadRoleHandoffsInput,
+  RoleTeam,
+  RoleTeamInput,
+  RoleThreadRef,
+  SaveRoleInput,
+} from "./roles.ts";
 import {
   DeviceActionInput,
   DeviceCloseInput,
@@ -797,11 +823,26 @@ export const WS_METHODS = {
   knowledgeReceipt: "knowledge.receipt",
   knowledgeWrite: "knowledge.write",
   knowledgeDecide: "knowledge.decide",
+  headroomSubscribe: "headroom.subscribe",
+  headroomRunNow: "headroom.runNow",
+  headroomFocus: "headroom.focus",
   ticketSubscribe: "ticket.subscribe",
+  ticketWalkthrough: "ticket.walkthrough",
   ticketDiff: "ticket.diff",
   ticketEdit: "ticket.edit",
   ticketResume: "ticket.resume",
   ticketSteer: "ticket.steer",
+  ticketTaskEdit: "ticket.taskEdit",
+  ticketTaskCancel: "ticket.taskCancel",
+  ticketReviewer: "ticket.reviewer",
+  roleSubscribe: "role.subscribe",
+  roleSave: "role.save",
+  roleArchive: "role.archive",
+  roleOpen: "role.open",
+  rolePropose: "role.propose",
+  roleDecide: "role.decide",
+  roleRead: "role.read",
+  roleRefresh: "role.refresh",
 
   deviceConfigure: "device.configure",
   deviceList: "device.list",
@@ -2654,6 +2695,24 @@ const WsProjectReleaseStartRpc = Rpc.make(WS_METHODS.projectReleaseStart, {
   error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
 });
 
+const HeadroomRpcError = Schema.Union([HeadroomError, EnvironmentAuthorizationError]);
+const WsHeadroomSubscribeRpc = Rpc.make(WS_METHODS.headroomSubscribe, {
+  payload: HeadroomSubscribeInput,
+  success: HeadroomSnapshot,
+  error: HeadroomRpcError,
+  stream: true,
+});
+const WsHeadroomRunNowRpc = Rpc.make(WS_METHODS.headroomRunNow, {
+  payload: HeadroomRunNowInput,
+  success: Schema.Void,
+  error: HeadroomRpcError,
+});
+const WsHeadroomFocusRpc = Rpc.make(WS_METHODS.headroomFocus, {
+  payload: HeadroomFocusInput,
+  success: Schema.Void,
+  error: HeadroomRpcError,
+});
+
 const TicketRpcError = Schema.Union([TicketError, EnvironmentAuthorizationError]);
 
 const WsTicketSubscribeRpc = Rpc.make(WS_METHODS.ticketSubscribe, {
@@ -2661,6 +2720,12 @@ const WsTicketSubscribeRpc = Rpc.make(WS_METHODS.ticketSubscribe, {
   success: Schema.NullOr(TicketState),
   error: TicketRpcError,
   stream: true,
+});
+
+const WsTicketWalkthroughRpc = Rpc.make(WS_METHODS.ticketWalkthrough, {
+  payload: TicketWalkthroughInput,
+  success: TicketWalkthrough,
+  error: TicketRpcError,
 });
 
 const WsTicketDiffRpc = Rpc.make(WS_METHODS.ticketDiff, {
@@ -2685,6 +2750,75 @@ const WsTicketSteerRpc = Rpc.make(WS_METHODS.ticketSteer, {
   payload: TicketSteerInput,
   success: TicketState,
   error: TicketRpcError,
+});
+
+const WsTicketTaskEditRpc = Rpc.make(WS_METHODS.ticketTaskEdit, {
+  payload: TicketTaskEditInput,
+  success: TicketState,
+  error: TicketRpcError,
+});
+
+const WsTicketTaskCancelRpc = Rpc.make(WS_METHODS.ticketTaskCancel, {
+  payload: TicketTaskCancelInput,
+  success: TicketState,
+  error: TicketRpcError,
+});
+
+const WsTicketReviewerRpc = Rpc.make(WS_METHODS.ticketReviewer, {
+  payload: TicketReviewerInput,
+  success: TicketState,
+  error: TicketRpcError,
+});
+
+const RoleRpcError = Schema.Union([RoleError, EnvironmentAuthorizationError]);
+
+const WsRoleSubscribeRpc = Rpc.make(WS_METHODS.roleSubscribe, {
+  payload: RoleTeamInput,
+  success: RoleTeam,
+  error: RoleRpcError,
+  stream: true,
+});
+
+const WsRoleSaveRpc = Rpc.make(WS_METHODS.roleSave, {
+  payload: SaveRoleInput,
+  success: ProjectRole,
+  error: RoleRpcError,
+});
+
+const WsRoleArchiveRpc = Rpc.make(WS_METHODS.roleArchive, {
+  payload: ArchiveRoleInput,
+  success: ProjectRole,
+  error: RoleRpcError,
+});
+
+const WsRoleOpenRpc = Rpc.make(WS_METHODS.roleOpen, {
+  payload: RoleOpenInput,
+  success: ThreadId,
+  error: RoleRpcError,
+});
+
+const WsRoleProposeRpc = Rpc.make(WS_METHODS.rolePropose, {
+  payload: ProposeRoleHandoffInput,
+  success: RoleHandoff,
+  error: RoleRpcError,
+});
+
+const WsRoleDecideRpc = Rpc.make(WS_METHODS.roleDecide, {
+  payload: DecideRoleHandoffInput,
+  success: RoleHandoff,
+  error: RoleRpcError,
+});
+
+const WsRoleReadRpc = Rpc.make(WS_METHODS.roleRead, {
+  payload: ReadRoleHandoffsInput,
+  success: Schema.Void,
+  error: RoleRpcError,
+});
+
+const WsRoleRefreshRpc = Rpc.make(WS_METHODS.roleRefresh, {
+  payload: RoleThreadRef,
+  success: Schema.Void,
+  error: RoleRpcError,
 });
 
 const KnowledgeRpcError = Schema.Union([KnowledgeError, EnvironmentAuthorizationError]);
@@ -3632,11 +3766,26 @@ export const WsRpcGroup = RpcGroup.make(
   WsKnowledgeReceiptRpc,
   WsKnowledgeWriteRpc,
   WsKnowledgeDecideRpc,
+  WsHeadroomSubscribeRpc,
+  WsHeadroomRunNowRpc,
+  WsHeadroomFocusRpc,
   WsTicketSubscribeRpc,
+  WsTicketWalkthroughRpc,
   WsTicketDiffRpc,
   WsTicketEditRpc,
   WsTicketResumeRpc,
   WsTicketSteerRpc,
+  WsTicketTaskEditRpc,
+  WsTicketTaskCancelRpc,
+  WsTicketReviewerRpc,
+  WsRoleSubscribeRpc,
+  WsRoleSaveRpc,
+  WsRoleArchiveRpc,
+  WsRoleOpenRpc,
+  WsRoleProposeRpc,
+  WsRoleDecideRpc,
+  WsRoleReadRpc,
+  WsRoleRefreshRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,

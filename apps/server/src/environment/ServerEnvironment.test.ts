@@ -145,6 +145,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           worktreeLimit: true,
           previewVersionKeep: true,
           designMode: true,
+          featureSettings: true,
+          agentRoles: true,
           storageCleanupRun: true,
           projectWorktreeCleanup: true,
           worktreesDirectory: true,

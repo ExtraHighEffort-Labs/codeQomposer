@@ -10,30 +10,90 @@
 :root {
   /* Hover, press, colour, and everything that leaves. */
   --motion-quick: 120ms;
-  /* Menus, popovers, tooltips, views, a state that changed. */
+  /* Popups that change size, views, a state that changed. */
   --motion-base: 180ms;
-  /* Dialogs, sheets and the sidebar. */
+  /* The sidebar, and a state that settles. */
   --motion-panel: 240ms;
   /* Notifications, which travel their own width. */
   --motion-far: 340ms;
   /* Folds and anything else that changes height. */
   --motion-size: 200ms;
-  /* Chevrons, and the marker that moves between rows. */
+  /* Chevrons with a rule of their own, and the marker that moves between rows. */
   --motion-turn: 180ms;
+  /* What the person set moving: popups, dialogs, switches, shared chevrons, a chosen segment. */
+  --motion-spring: 320ms;
+  /* A press lands faster than it lets go. */
+  --motion-press-in: 40ms;
   --motion-shift: 8px;
   --motion-sheet: 24px;
   --motion-scale: 0.97;
-  --motion-press: 0.97;
+  /* Where a popup or dialog springs open from. */
+  --motion-pop: 0.94;
+  --motion-press: 0.972;
   --motion-icon-press: 0.88;
   --motion-icon-selected: 1.08;
+  --ease-spring: var(--ease-out);
+  --ease-spring-soft: var(--ease-out);
+}
+/* The query keeps the fallback above: an unsupported curve in a variable would void the whole
+   transition that uses it. */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    /* Passes its end by a twentieth, once. */
+    --ease-spring: linear(
+      0,
+      0.104,
+      0.323,
+      0.558,
+      0.757,
+      0.901,
+      0.991,
+      1.037,
+      1.053,
+      1.051,
+      1.041,
+      1.028,
+      1.016,
+      1.008,
+      1.002,
+      0.999,
+      0.997,
+      0.997,
+      0.998,
+      0.998,
+      1
+    );
+    /* Never passes its end, so a surface against a window edge shows no gap. */
+    --ease-spring-soft: linear(
+      0,
+      0.1,
+      0.287,
+      0.473,
+      0.627,
+      0.743,
+      0.827,
+      0.886,
+      0.925,
+      0.952,
+      0.969,
+      0.98,
+      0.987,
+      0.992,
+      0.995,
+      0.997,
+      1
+    );
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-size: 0ms;
     --motion-turn: 0ms;
+    --motion-spring: 0ms;
     --motion-shift: 0px;
     --motion-sheet: 0px;
     --motion-scale: 1;
+    --motion-pop: 1;
     --motion-press: 1;
   }
 }
@@ -41,19 +101,18 @@
 /* A surface anchored to a control: it grows out of it, and leaves faster than it came. */
 @utility motion-popup {
   transition:
-    scale var(--motion-base) var(--ease-out),
-    opacity var(--motion-quick) var(--ease-out),
-    width var(--motion-base) var(--ease-drawer),
-    height var(--motion-base) var(--ease-drawer);
+    scale var(--motion-spring) var(--ease-spring),
+    opacity var(--motion-quick) var(--ease-out);
   /* Without it, Chromium re-snaps text after the scale at fractional zoom, and rows jump a pixel. */
   will-change: scale;
 
-  &[data-starting-style],
-  &[data-ending-style] {
+  &[data-starting-style] {
     opacity: 0;
-    scale: var(--motion-scale);
+    scale: var(--motion-pop);
   }
   &[data-ending-style] {
+    opacity: 0;
+    scale: var(--motion-pop);
     transition-duration: var(--motion-quick);
     transition-timing-function: var(--ease-exit);
   }
@@ -66,18 +125,19 @@
 /* The same surface where Base UI marks its inner list instead: the frame follows the list. */
 @utility motion-popup-frame {
   transition:
-    scale var(--motion-base) var(--ease-out),
+    scale var(--motion-spring) var(--ease-spring),
     opacity var(--motion-quick) var(--ease-out);
   will-change: scale;
 
   &:has(> [data-ending-style]) {
     opacity: 0;
-    scale: var(--motion-scale);
+    scale: var(--motion-pop);
+    transition-duration: var(--motion-quick);
     transition-timing-function: var(--ease-exit);
   }
   @starting-style {
     opacity: 0;
-    scale: var(--motion-scale);
+    scale: var(--motion-pop);
   }
 }
 
@@ -93,14 +153,31 @@
 /* A surface over the whole window. */
 @utility motion-dialog {
   transition:
-    scale var(--motion-panel) var(--ease-out),
+    scale var(--motion-spring) var(--ease-spring),
     opacity var(--motion-quick) var(--ease-out),
-    translate var(--motion-panel) var(--ease-out);
+    translate var(--motion-spring) var(--ease-spring-soft);
+
+  &[data-starting-style] {
+    opacity: 0;
+    scale: var(--motion-pop);
+  }
+  &[data-ending-style] {
+    opacity: 0;
+    scale: var(--motion-pop);
+    transition-duration: var(--motion-quick);
+    transition-timing-function: var(--ease-exit);
+  }
+}
+
+/* A sheet against a window edge. Its side says which way --motion-sheet moves it. */
+@utility motion-drawer {
+  transition:
+    translate var(--motion-spring) var(--ease-spring-soft),
+    opacity var(--motion-base) var(--ease-out);
 
   &[data-starting-style],
   &[data-ending-style] {
     opacity: 0;
-    scale: var(--motion-scale);
   }
   &[data-ending-style] {
     transition-duration: var(--motion-quick);
@@ -179,6 +256,43 @@
   }
 }
 
+/* A row or card that is itself the button. Not on a card that holds buttons: pressing one of them
+   would press the card. */
+@utility motion-press {
+  transition-property: opacity, scale;
+  transition-duration: var(--motion-quick);
+  transition-timing-function: var(--ease-out);
+
+  &:active:not(:disabled, [aria-disabled="true"], [aria-haspopup]) {
+    scale: var(--motion-press);
+    transition-duration: var(--motion-press-in);
+  }
+}
+
+/* The contents of a button that opens a popup, whose own box has to hold still to be measured. */
+@utility motion-press-label {
+  transition: scale var(--motion-quick) var(--ease-out);
+
+  :is(button, [role="button"]):active:not(:disabled, [aria-disabled="true"]) > & {
+    scale: var(--motion-press);
+    transition-duration: var(--motion-press-in);
+  }
+}
+
+/* Pair with a rotate class for the open state. */
+@utility motion-chevron {
+  transition: rotate var(--motion-spring) var(--ease-spring);
+}
+
+/* A mark that appears because something just worked. Never on a list as it first paints. */
+@utility motion-success {
+  animation: mh-settle var(--motion-spring) var(--ease-spring);
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: mh-fade var(--motion-quick) linear;
+  }
+}
+
 @layer components {
   /* What is leaving has already gone: a click belongs to what is behind it. */
   [data-ending-style] {
@@ -224,10 +338,18 @@
   }
 
   /* Folds. A citation opens one at once, so what it points at is where it scrolls to. */
-  :is(.mh-disclosure, .mh-planner-choice, .mh-record, .mh-history, .mh-upnext-task) {
+  :is(
+    .motion-disclosure,
+    .mh-disclosure,
+    .mh-planner-choice,
+    .mh-record,
+    .mh-history,
+    .mh-upnext-task
+  ) {
     interpolate-size: allow-keywords;
   }
   :is(
+    .motion-disclosure,
     .mh-disclosure,
     .mh-planner-choice,
     .mh-record,
@@ -244,6 +366,7 @@
       content-visibility var(--motion-size) allow-discrete;
   }
   :is(
+      .motion-disclosure,
       .mh-disclosure,
       .mh-planner-choice,
       .mh-record,

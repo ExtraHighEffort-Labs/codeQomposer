@@ -57,6 +57,7 @@ import {
   withMetrics,
 } from "../observability/Metrics.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as HeavyLeaseHost from "../headroom/HeavyLeaseHost.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -70,7 +71,8 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
-import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import { readRoleMcpScope } from "../mcp/mcpGatewayPolicy.ts";
+import { agentTools, resolveAgentTools, roleAllowsMcpServer } from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
   expandEnvironmentReferences,
@@ -79,9 +81,11 @@ import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import { ticketAccess } from "../mcp/ticketAccess.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
 import { TicketStore } from "../workflows/TicketStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
+import { makeProviderHeavyLeases, type ProviderHeavyLeases } from "./ProviderHeavyLeases.ts";
 import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
@@ -398,6 +402,7 @@ interface LiveSessionEntry {
   readonly readyCompactions: Ref.Ref<ReadonlySet<string>>;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
+  readonly heavyLeases: ProviderHeavyLeases;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
@@ -548,6 +553,8 @@ export const layerWithOptions = (
       const prepareTextCache = yield* DocumentText.makeAttachmentTextPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const tickets = yield* Effect.serviceOption(TicketStore);
+      const roles = yield* Effect.serviceOption(RoleStore);
+      const heavyLeaseHost = yield* Effect.serviceOption(HeavyLeaseHost.HeavyLeaseHost);
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -667,7 +674,12 @@ export const layerWithOptions = (
               mcpProject: mcpProjectFor(settings, thread),
               knowledge: hasKnowledgeMapping(settings, thread.projectId),
               mcpGatewayEnabled: settings.mcpGatewayEnabled,
-              tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+              tools: resolveAgentTools(
+                settings,
+                thread.projectId,
+                thread.toolOverrides,
+                yield* readRoleMcpScope(roles, thread),
+              ),
             };
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
@@ -882,6 +894,18 @@ export const layerWithOptions = (
           return capabilities.designMode === true;
         },
       );
+      /** Whether the thread's process was given a server its role has since lost. */
+      const holdsServerRoleLost = Effect.fn("ProviderSessionManagerV2.holdsServerRoleLost")(
+        function* (threadId: ThreadId) {
+          const servers = (yield* mcpSessions.read(threadId))?.tools?.servers ?? [];
+          if (servers.length === 0 || Option.isNone(roles)) return false;
+          const role = yield* projectionStore.getThread(threadId).pipe(
+            Effect.flatMap((thread) => readRoleMcpScope(roles, thread)),
+            Effect.orElseSucceed(() => ({ permissionMode: "read-only" as const })),
+          );
+          return servers.some(({ name }) => !roleAllowsMcpServer(role, name));
+        },
+      );
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       const gatewayHooks = (
         credential: McpProviderSessionConfig,
@@ -895,7 +919,7 @@ export const layerWithOptions = (
             const session = yield* mcpSessions.read(threadId);
             if (session?.providerSessionId !== providerSessionId) return false;
             const verified = yield* mcpGateway.value
-              .designMcpReadOnly(session, server, tool)
+              .designMcpReadOnly(session, server, tool, roles)
               .pipe(
                 Effect.provideService(McpSessionRegistry.McpSessionRegistry, mcpSessionRegistry),
                 Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
@@ -914,7 +938,12 @@ export const layerWithOptions = (
               Effect.orElseSucceed(() => undefined),
             );
             if (!settings?.mcpGatewayEnabled) return session;
-            const configured = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+            const configured = resolveAgentTools(
+              settings,
+              thread.projectId,
+              thread.toolOverrides,
+              yield* readRoleMcpScope(roles, thread),
+            );
             // Compare before shell expansion and OAuth routing so unchanged turns do neither.
             if (configured.fingerprint === fingerprint) return session;
             const tools = yield* withEnvironmentReferences(threadId, configured);
@@ -2366,7 +2395,7 @@ export const layerWithOptions = (
         readonly threadId: ThreadId;
         readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
       }) =>
-        Ref.update(sessions, (current) => {
+        Ref.modify(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
           const entry = current.get(key);
           if (
@@ -2374,8 +2403,9 @@ export const layerWithOptions = (
             entry.runtime !== input.runtime ||
             !entry.attachedThreadIds.has(input.threadId)
           ) {
-            return current;
+            return [Effect.void, current] as const;
           }
+          entry.heavyLeases.forget(input.threadId);
           const attachedThreadIds = new Set(entry.attachedThreadIds);
           attachedThreadIds.delete(input.threadId);
           const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
@@ -2386,8 +2416,8 @@ export const layerWithOptions = (
             attachedThreadIds,
             loadedProviderThreadKeyByThread,
           });
-          return updated;
-        });
+          return [entry.heavyLeases.revokeForgotten, updated] as const;
+        }).pipe(Effect.flatten, Effect.uninterruptible);
 
       const isProviderThreadLoaded = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -2928,6 +2958,7 @@ export const layerWithOptions = (
                     const attachedThreadIds = new Set(latest.attachedThreadIds);
                     if (detach) attachedThreadIds.delete(input.threadId);
                     if (detach) latest.internetAddressByThread.delete(input.threadId);
+                    if (detach) latest.heavyLeases.forget(input.threadId);
                     return [
                       detach,
                       new Map(current).set(key, {
@@ -2936,7 +2967,7 @@ export const layerWithOptions = (
                         ...(detach ? { lastDetachedThreadId: input.threadId } : {}),
                       }),
                     ] as const;
-                  }),
+                  }).pipe(Effect.tap(entry.heavyLeases.revokeForgotten), Effect.uninterruptible),
                 ),
                 Effect.flatMap((detached) =>
                   detached
@@ -3048,7 +3079,21 @@ export const layerWithOptions = (
         eventSubscribers: LiveSessionEntry["eventSubscribers"],
         preparingCompactions: LiveSessionEntry["preparingCompactions"],
         readyCompactions: LiveSessionEntry["readyCompactions"],
+        heavyLeases: ProviderHeavyLeases,
       ): ProviderAdapter.ProviderAdapterSessionRuntime => {
+        const withLeaseAccess = <
+          Input extends {
+            readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined;
+          },
+        >(
+          threadId: ThreadId,
+          input: Input,
+        ): Effect.Effect<Input> =>
+          input.runtimePolicy === undefined
+            ? Effect.succeed(input)
+            : heavyLeases
+                .withAccess(threadId, input.runtimePolicy)
+                .pipe(Effect.map((leasedPolicy) => ({ ...input, runtimePolicy: leasedPolicy })));
         const providerSessionId = runtime.providerSessionId;
         const prepareCompaction = runtime.prepareCompaction;
         const applyPreparedCompaction = runtime.applyPreparedCompaction;
@@ -3171,7 +3216,8 @@ export const layerWithOptions = (
                 providerInstanceId: runtime.instanceId,
               }),
             ).pipe(
-              Effect.andThen(runtime.ensureThread(input)),
+              Effect.andThen(withLeaseAccess(input.threadId, input)),
+              Effect.flatMap(runtime.ensureThread),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
                   providerSessionId,
@@ -3217,7 +3263,9 @@ export const layerWithOptions = (
                 isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
               ),
               Effect.flatMap((loaded) =>
-                loaded ? Effect.succeed(input.providerThread) : runtime.resumeThread(input),
+                loaded
+                  ? Effect.succeed(input.providerThread)
+                  : withLeaseAccess(threadId, input).pipe(Effect.flatMap(runtime.resumeThread)),
               ),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
@@ -3246,7 +3294,8 @@ export const layerWithOptions = (
                 providerInstanceId: runtime.instanceId,
               }),
             ).pipe(
-              Effect.andThen(runtime.forkThread(input)),
+              Effect.andThen(withLeaseAccess(input.targetThreadId, input)),
+              Effect.flatMap(runtime.forkThread),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
                   providerSessionId,
@@ -3268,7 +3317,10 @@ export const layerWithOptions = (
             busyTurn(input, () =>
               prepareTextCache(input.message.attachments).pipe(
                 Effect.andThen(agentFeedbackMode),
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.flatMap((agentFeedback) =>
+                  withLeaseAccess(input.threadId, { ...input, agentFeedback }),
+                ),
+                Effect.flatMap(runtime.startTurn),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3277,7 +3329,8 @@ export const layerWithOptions = (
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterResumeTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.resumeTurn!(input).pipe(
+                    withLeaseAccess(input.threadId, input).pipe(
+                      Effect.flatMap(runtime.resumeTurn!),
                       turnMetrics("resume", input.modelSelection.model),
                     ),
                   ),
@@ -3287,7 +3340,8 @@ export const layerWithOptions = (
             : {
                 compactThread: (input: ProviderAdapter.ProviderAdapterTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.compactThread!(input).pipe(
+                    withLeaseAccess(input.threadId, input).pipe(
+                      Effect.flatMap(runtime.compactThread!),
                       turnMetrics("compact", input.modelSelection.model),
                     ),
                   ),
@@ -3940,6 +3994,23 @@ export const layerWithOptions = (
                   });
                 }
               }
+              // Command servers and ones T3 isn't signed in to never pass the gateway, so only a
+              // reattach takes them from a live process.
+              if (
+                existing?.attachedThreadIds.has(input.threadId) &&
+                (yield* holdsServerRoleLost(input.threadId))
+              ) {
+                yield* dropIdleConnection(existing, input.threadId);
+                existing = (yield* Ref.get(sessions)).get(key);
+                if (existing?.attachedThreadIds.has(input.threadId)) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: target.instanceId,
+                    providerSessionId: target.providerSessionId,
+                    cause:
+                      "This role's MCP servers changed. Retry after the session's background work finishes.",
+                  });
+                }
+              }
               // An exclusive runtime can capture its launch directory for later native restarts.
               // Shared sessions may legitimately serve threads in different directories.
               const workspaceChanged =
@@ -4031,31 +4102,41 @@ export const layerWithOptions = (
                   Effect.forkIn(sessionScope),
                 );
               }
+              const heavyLeases = yield* makeProviderHeavyLeases({
+                host: heavyLeaseHost,
+                sessionScope,
+                findThread: (threadId) =>
+                  projectionStore.findThread(threadId).pipe(Effect.orElseSucceed(() => null)),
+              });
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
-                  adapter.openSession({
-                    threadId: input.threadId,
-                    providerSessionId: input.providerSessionId,
-                    modelSelection: input.modelSelection,
-                    runtimePolicy: input.runtimePolicy,
-                    initialTurnAllowsPromptSuggestions:
-                      input.initialTurnAllowsPromptSuggestions === true,
-                    promptSuggestions: promptSuggestionsEnabled,
-                    backgroundCompaction: backgroundCompactionEnabled,
-                    ...(input.resumeFromSession === undefined
-                      ? {}
-                      : { resumeFromSession: input.resumeFromSession }),
-                    ...(input.initialNativeThreadId === undefined
-                      ? {}
-                      : { initialNativeThreadId: input.initialNativeThreadId }),
-                    ...(input.initialProviderItemIdentityVersion === undefined
-                      ? {}
-                      : {
-                          initialProviderItemIdentityVersion:
-                            input.initialProviderItemIdentityVersion,
-                        }),
-                  }),
+                  heavyLeases.withAccess(input.threadId, input.runtimePolicy).pipe(
+                    Effect.flatMap((runtimePolicy) =>
+                      adapter.openSession({
+                        threadId: input.threadId,
+                        providerSessionId: input.providerSessionId,
+                        modelSelection: input.modelSelection,
+                        runtimePolicy,
+                        initialTurnAllowsPromptSuggestions:
+                          input.initialTurnAllowsPromptSuggestions === true,
+                        promptSuggestions: promptSuggestionsEnabled,
+                        backgroundCompaction: backgroundCompactionEnabled,
+                        ...(input.resumeFromSession === undefined
+                          ? {}
+                          : { resumeFromSession: input.resumeFromSession }),
+                        ...(input.initialNativeThreadId === undefined
+                          ? {}
+                          : { initialNativeThreadId: input.initialNativeThreadId }),
+                        ...(input.initialProviderItemIdentityVersion === undefined
+                          ? {}
+                          : {
+                              initialProviderItemIdentityVersion:
+                                input.initialProviderItemIdentityVersion,
+                            }),
+                      }),
+                    ),
+                  ),
                   requestIdleRelease && adapter.requiresInstallationWhileRunning
                     ? { scope: sessionScope, requestIdleRelease, closed: sessionClosed }
                     : undefined,
@@ -4101,6 +4182,7 @@ export const layerWithOptions = (
                 eventSubscribers,
                 preparingCompactions,
                 readyCompactions,
+                heavyLeases,
               );
               const shared =
                 runtime.providerSession.capabilities.sessions
@@ -4122,6 +4204,7 @@ export const layerWithOptions = (
                 readyCompactions,
                 requestEventPermit: yield* Semaphore.make(1),
                 scope: sessionScope,
+                heavyLeases,
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                 requestIdleRelease,
                 superseded,
@@ -4425,6 +4508,7 @@ export const layerWithOptions = (
               const attachedThreadIds = new Set(entry.attachedThreadIds);
               attachedThreadIds.delete(input.threadId);
               entry.internetAddressByThread.delete(input.threadId);
+              entry.heavyLeases.forget(input.threadId);
               const loadedProviderThreadKeyByThread = new Map(
                 entry.loadedProviderThreadKeyByThread,
               );
@@ -4473,7 +4557,15 @@ export const layerWithOptions = (
                 }),
                 updated,
               ] as const;
-            }).pipe(Effect.tap(revokeDetached), Effect.uninterruptible);
+            }).pipe(
+              Effect.tap(revokeDetached),
+              Effect.tap((result) =>
+                Option.isSome(result)
+                  ? result.value.entry.heavyLeases.revokeForgotten
+                  : Effect.void,
+              ),
+              Effect.uninterruptible,
+            );
             if (Option.isSome(detachResult)) {
               yield* Effect.forEach(detachResult.value.idleUnloadFibers, cancelIdleFiber, {
                 discard: true,

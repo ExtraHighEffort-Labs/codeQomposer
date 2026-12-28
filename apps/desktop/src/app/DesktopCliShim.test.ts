@@ -54,18 +54,40 @@ const run = (
     encoding: "utf8",
   }).trim();
   const bin = NodePath.resolve(gitCore, "../../../usr/bin");
+  const sh = NodePath.join(bin, "sh.exe");
   const root = cwd ?? NodePath.dirname(NodePath.dirname(shim));
   const tools = NodePath.join(root, "shell-tools");
-  // Git for Windows has no setsid. This stand-in starts the fixture mount
-  // unchanged; actual session separation is asserted by the POSIX signal tests.
-  writeExecutable(NodePath.join(tools, "setsid"), '#!/bin/sh\nexec "$@"\n');
-  return NodeChildProcess.spawnSync(NodePath.join(bin, "sh.exe"), [shim, ...args], {
+  // Git for Windows has no setsid; its Perl can start a session and exec under the same PID.
+  writeExecutable(
+    NodePath.join(tools, "setsid"),
+    [
+      "#!/usr/bin/perl",
+      "use POSIX ();",
+      'POSIX::setsid() != -1 or die "setsid: $!";',
+      'exec { $ARGV[0] } @ARGV or die "exec: $!";',
+      "",
+    ].join("\n"),
+  );
+  const result = NodeChildProcess.spawnSync(sh, [shim, ...args], {
     cwd,
     encoding: "utf8",
     env: { ...process.env, PATH: [tools, bin, process.env.PATH].join(";"), ...env },
     timeout: 15000,
     windowsHide: true,
   });
+  const mounterPid = NodePath.join(root, "mounter.pid");
+  if (NodeFS.existsSync(mounterPid)) {
+    // An MSYS PID, which can be another process's Windows PID, so only this shell may signal it.
+    const pid = NodeFS.readFileSync(mounterPid, "utf8").trim();
+    expect(pid).toMatch(/^\d+$/);
+    const gone = NodeChildProcess.spawnSync(
+      sh,
+      ["-c", 'kill -0 "$1" 2>/dev/null || exit 0; kill -KILL "$1"; exit 1', "sh", pid],
+      { windowsHide: true },
+    );
+    expect(gone.status, "the shim exited but left its mounter running").toBe(0);
+  }
+  return result;
 };
 
 const REPORTER =

@@ -1,9 +1,64 @@
-import { MessageId, TicketError, type TicketRecord, type TicketState } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  TicketError,
+  type TicketRecord,
+  type TicketState,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { Caller } from "../mcp/threadAccess.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
-import { ownsChild } from "./TicketDispatch.ts";
+import { ownsChild, reconcileFirst } from "./TicketDispatch.ts";
+
+/**
+ * Keeps one continuation queued behind a running Lead until the current spec is reconciled, so a
+ * Lead that ends its turn early starts once more per spec version. Call it after either changes.
+ */
+export const updateResume = Effect.fn("TicketMessaging.updateResume")(
+  function* (
+    threads: Pick<Caller["threads"], "dispatch" | "getThreadRecords">,
+    board: TicketState,
+    leadRunning: boolean,
+  ) {
+    const { threadId, spec, reconciliation } = board;
+    const prefix = `ticket-resume:${board.runId}:`;
+    const current = spec && reconciliation ? `${prefix}${spec.version}` : undefined;
+    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    for (const run of runs) {
+      if (!run.userMessageId.startsWith(prefix) || run.userMessageId === current) continue;
+      yield* threads
+        .dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`ticket-resume-cancel:${run.id}`),
+          threadId,
+          runId: run.id,
+        })
+        .pipe(Effect.ignoreCause({ log: true }));
+    }
+    if (!spec || !current || !leadRunning) return;
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(current),
+      messageId: MessageId.make(current),
+      threadId,
+      text: `Continue the Swarm. Spec v${spec.version} is not reconciled yet, so call ticket_reconcile first.`,
+      notification: {
+        source: { kind: "system" },
+        outcome: "updated",
+        summary: `The Swarm spec changed to v${spec.version}`,
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+  },
+  // The board already shows the pending reconciliation, so a lost reminder must not fail the edit.
+  (effect) => effect.pipe(Effect.ignoreCause({ log: true })),
+);
 
 export const makeMessaging = Effect.gen(function* () {
   const orchestrator = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -142,6 +197,7 @@ export const makeMessaging = Effect.gen(function* () {
     ticketId?: string,
   ) {
     if (!board.spec) return yield* new TicketError({ message: "Write the spec first." });
+    if (board.reconciliation) return yield* reconcileFirst(board.spec.version);
     const active = board.tickets.filter(
       (t) =>
         (!ticketId || t.id === ticketId) &&

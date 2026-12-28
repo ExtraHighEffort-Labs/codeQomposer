@@ -1,6 +1,12 @@
 import { expect, it } from "vite-plus/test";
 import type { RightPanelSurface } from "../../rightPanelStore";
-import { defaultTabsVisible, toolFor, workspaceTarget } from "./WorkspaceTools.logic";
+import {
+  defaultTabsVisible,
+  toolFor,
+  workspaceTabs,
+  workspaceTarget,
+  type WorkspaceTool,
+} from "./WorkspaceTools.logic";
 
 it("returns to the chosen page until it closes, even when multiple pages are open", () => {
   const first: RightPanelSurface = { kind: "preview", id: "browser:first", resourceId: "first" };
@@ -34,4 +40,16 @@ it("keeps the tab strip available for work items outside the workspace tools", (
     expect(toolFor(item)).toBeNull();
   }
   expect(defaultTabsVisible([review, issue], review)).toBe(true);
+});
+
+it("keeps the features in use and the tool being visited within four tabs", () => {
+  const everyday: WorkspaceTool[] = ["preview", "files", "terminal", "diff"];
+  const tabs = (tools: WorkspaceTool[], visited: WorkspaceTool | null = null) =>
+    workspaceTabs(new Set([...tools, ...everyday]), visited);
+  expect(tabs([])).toEqual(["preview", "files", "diff"]);
+  expect(tabs(["knowledge"])).toEqual(["knowledge", "files", "diff"]);
+  const features: WorkspaceTool[] = ["design", "spec", "tickets", "knowledge", "role"];
+  expect(tabs(features)).toEqual(["tickets", "knowledge", "role"]);
+  expect(tabs(features, "terminal")).toEqual(["tickets", "knowledge", "role", "terminal"]);
+  expect(tabs(features, "role")).toEqual(["tickets", "knowledge", "role"]);
 });

@@ -28,7 +28,9 @@ async function reducedMotion(): Promise<AsyncDisposable> {
 
 /** Motion that cannot end while a test looks, so whatever works meanwhile did not wait for it. */
 function endlessMotion(): Disposable {
-  const names = ["quick", "base", "panel", "far", "size"].map((name) => "--motion-" + name);
+  const names = ["quick", "base", "panel", "far", "size", "spring"].map(
+    (name) => "--motion-" + name,
+  );
   for (const name of names) root.style.setProperty(name, "600s");
   return {
     [Symbol.dispose]: () => {

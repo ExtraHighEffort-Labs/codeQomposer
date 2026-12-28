@@ -25,9 +25,11 @@ import {
   useServerConfigs,
   useThreadWorkspace,
 } from "~/state/entities";
+import { useFeatures } from "~/state/features";
 import { serverEnvironment } from "~/state/server";
 import { environmentThreadShells } from "~/state/threads";
 import { openKnowledge } from "./knowledge/openKnowledge";
+import { openRole } from "./roles/openRole";
 import { openTickets } from "./tickets/openTickets";
 import { useTicketsMode } from "./chat/useTicketsMode";
 import { hasKnowledgeMapping } from "@t3tools/contracts";
@@ -77,6 +79,7 @@ import {
   PenTool,
   Plus,
   TerminalSquare,
+  UserRound,
   Volume2Icon,
   VolumeOffIcon,
   WorkflowIcon,
@@ -116,8 +119,13 @@ import { AndroidIcon, AppleIcon } from "~/components/Icons";
 import { Kbd } from "~/components/ui/kbd";
 import {
   Menu,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
+  MenuItemDetail,
+  MenuItemLabel,
   MenuPopup,
+  MenuSeparator,
   MenuShortcut,
   MenuSub,
   MenuSubPopup,
@@ -148,8 +156,8 @@ import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
 import { POPOVER_LAYER_SELECTOR } from "./chat/composerFocusRedirect";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
-import { WorkspaceTools, type WorkspaceInfo } from "./chat/WorkspaceTools";
-import { defaultTabsVisible } from "./chat/WorkspaceTools.logic";
+import { ChangeCount, WorkspaceTools, type WorkspaceInfo } from "./chat/WorkspaceTools";
+import { defaultTabsVisible, toolFor, type WorkspaceTool } from "./chat/WorkspaceTools.logic";
 import { fileTabTitles } from "./files/filePath";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail.logic";
@@ -211,11 +219,12 @@ export interface RightPanelTabsProps {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
-  onAddDevice: () => void;
+  onAddDevice?: (() => void) | undefined;
   /** Absent where Design is not offered. */
   onAddDesign?: (() => void) | undefined;
   onAddKnowledge?: (() => void) | undefined;
   onAddTickets?: ((view: "tickets" | "spec") => void) | undefined;
+  onAddRole?: (() => void) | undefined;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -384,6 +393,7 @@ function SurfaceMenuItem(props: {
   available: boolean;
   disabledReason?: string;
   shortcut: string;
+  detail?: ReactNode;
   onPreload?: () => void;
   onClick: () => void;
   children: ReactNode;
@@ -398,7 +408,8 @@ function SurfaceMenuItem(props: {
       aria-keyshortcuts={props.shortcut}
     >
       {props.children}
-      <MenuShortcut>{props.shortcut}</MenuShortcut>
+      {props.detail ? <MenuItemDetail>{props.detail}</MenuItemDetail> : null}
+      <MenuShortcut className={props.detail ? "ms-0" : undefined}>{props.shortcut}</MenuShortcut>
     </MenuItem>
   );
   if (props.available || !props.disabledReason) return item;
@@ -415,11 +426,13 @@ function RightPanelEmptyState(props: {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
-  onAddDevice: () => void;
+  /** Absent while the Automations & Devices feature is off. */
+  onAddDevice?: (() => void) | undefined;
   /** Absent where Design is not offered. */
   onAddDesign?: (() => void) | undefined;
   onAddKnowledge?: (() => void) | undefined;
   onAddTickets?: ((view: "tickets" | "spec") => void) | undefined;
+  onAddRole?: (() => void) | undefined;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -490,15 +503,19 @@ function RightPanelEmptyState(props: {
       onPreload: preloadThreadPullRequestsPanel,
       onClick: props.onAddPullRequests,
     },
-    {
-      label: msg("Device"),
-      description: msg("Watch an iOS Simulator or Android Emulator."),
-      icon: Smartphone,
-      shortcut: "M",
-      available: props.deviceAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
-      onClick: props.onAddDevice,
-    },
+    ...(props.onAddDevice
+      ? [
+          {
+            label: msg("Device"),
+            description: msg("Watch an iOS Simulator or Android Emulator."),
+            icon: Smartphone,
+            shortcut: "M",
+            available: props.deviceAvailable,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
+            onClick: props.onAddDevice,
+          },
+        ]
+      : []),
     ...(props.onAddDesign
       ? [
           {
@@ -526,6 +543,7 @@ function RightPanelEmptyState(props: {
           },
         ]
       : []),
+    ...roleActions(props.onAddRole),
     ...(props.onAddSubagents
       ? [
           {
@@ -744,6 +762,8 @@ function surfaceTitle(
       return resolve(msg("Swarm"));
     case "spec":
       return resolve(msg("Spec"));
+    case "role":
+      return resolve(msg("Role"));
     case "diff":
       return resolve(msg("Diff"));
     case "files":
@@ -852,6 +872,8 @@ function SurfaceIcon({
       return <Orbit className="size-3 shrink-0" />;
     case "spec":
       return <FileText className="size-3 shrink-0" />;
+    case "role":
+      return <UserRound className="size-3 shrink-0" />;
     case "diff":
       return <FileDiff className="size-3 shrink-0" />;
     case "files":
@@ -1369,7 +1391,7 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-[max(24px,1.75rem)] max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1 text-xs pointer-coarse:h-8",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active
           ? "bg-accent text-foreground"
@@ -1415,6 +1437,61 @@ function ticketActions(open: RightPanelTabsProps["onAddTickets"]) {
   ];
 }
 
+function roleActions(open: RightPanelTabsProps["onAddRole"]) {
+  if (!open) return [];
+  return [
+    {
+      label: msg("Role"),
+      description: msg("See this chat's role, its instructions and handoffs."),
+      icon: UserRound,
+      shortcut: "O",
+      available: true,
+      disabledReason: "",
+      onClick: open,
+    },
+  ];
+}
+
+/** An open page whose tool has no tab of its own, listed first in the overflow menu. */
+function OpenSurfaceMenuItem(props: {
+  surface: RightPanelSurface;
+  title: string;
+  previewUrl: string | null;
+  previewCapturedUrl: string | null;
+  theme: "light" | "dark";
+  environmentId: EnvironmentId | null;
+  pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
+  subagentsStatus: RightPanelTabsProps["subagentsStatus"];
+  onClick: () => void;
+}) {
+  const { surface, environmentId } = props;
+  const threadTitle = useAtomValue(
+    surface.kind === "thread" && environmentId !== null
+      ? environmentThreadShells.quietThreadShellAtom(
+          scopeThreadRef(environmentId, surface.threadId),
+        )
+      : NO_THREAD_SHELL,
+    selectSideChatTabTitle,
+  );
+  const title = threadTitle ?? props.title;
+  return (
+    <MenuItem onClick={props.onClick}>
+      <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
+        <SurfaceIcon
+          surface={surface}
+          previewUrl={props.previewUrl}
+          previewCapturedUrl={props.previewCapturedUrl}
+          theme={props.theme}
+          environmentId={environmentId}
+          pullRequestStatusSeed={props.pullRequestStatusSeed}
+          subagentsStatus={props.subagentsStatus}
+        />
+      </span>
+      <MenuItemLabel dir={textDirection(title) ?? "auto"}>{title}</MenuItemLabel>
+    </MenuItem>
+  );
+}
+
 function useProjectSurfaces({ selectionScope, environmentId }: RightPanelTabsProps) {
   const scoped = selectionScope ? parseScopedThreadKey(selectionScope) : null;
   const thread = scoped?.environmentId === environmentId ? scoped : null;
@@ -1436,15 +1513,29 @@ function useProjectSurfaces({ selectionScope, environmentId }: RightPanelTabsPro
     knowledge: linked && thread ? () => openKnowledge(thread) : undefined,
     tickets:
       tickets && thread ? (view: "tickets" | "spec") => openTickets(thread, view) : undefined,
+    // A draft has no thread on the server for a role to hold yet.
+    role: thread && project && !draftProjectId ? () => void openRole(thread) : undefined,
   };
 }
 
 export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
-  const surfaces = useProjectSurfaces(input);
+  const projectSurfaces = useProjectSurfaces(input);
+  const features = useFeatures(input.environmentId ?? undefined);
+  // The saved Role tab waits out of sight while its feature is off.
+  const shownSurfaces = features.roles
+    ? input.surfaces
+    : input.surfaces.filter((surface) => surface.kind !== "role");
   const props = {
     ...input,
-    onAddKnowledge: input.onAddKnowledge ?? surfaces.knowledge,
-    onAddTickets: input.onAddTickets ?? surfaces.tickets,
+    surfaces: shownSurfaces,
+    activeSurfaceId:
+      !features.roles && input.activeSurfaceId === "role" ? null : input.activeSurfaceId,
+    onAddDevice: features.automations ? input.onAddDevice : undefined,
+    onAddKnowledge: features.knowledge
+      ? (input.onAddKnowledge ?? projectSurfaces.knowledge)
+      : undefined,
+    onAddTickets: input.onAddTickets ?? projectSurfaces.tickets,
+    onAddRole: features.roles ? (input.onAddRole ?? projectSurfaces.role) : undefined,
   };
   const gt = useGT();
   const messages = useMessages();
@@ -1465,8 +1556,8 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
   } | null>(null);
   const [addSurfaceMenuOpen, setAddSurfaceMenuOpen] = useState(false);
   const workspace = props.renderChangesBar ? undefined : props.workspace;
-  const [openTabs, setOpenTabs] = useState<{ id: string | null; shown: boolean } | null>(null);
-  if (openTabs && openTabs.id !== props.activeSurfaceId) setOpenTabs(null);
+  const [openTabs, setOpenTabs] = useState<{ threadKey: string; shown: boolean } | null>(null);
+  if (openTabs && openTabs.threadKey !== workspace?.threadKey) setOpenTabs(null);
   const tabsShown = openTabs?.shown ?? defaultTabsVisible(props.surfaces, focusedSurface);
   const [showReviewTabs, setShowReviewTabs] = useState(false);
   if (showReviewTabs && !props.renderChangesBar) setShowReviewTabs(false);
@@ -1581,14 +1672,18 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
       onPreload: preloadThreadPullRequestsPanel,
       onClick: props.onAddPullRequests,
     },
-    {
-      label: msg("Device"),
-      icon: Smartphone,
-      shortcut: "M",
-      available: props.deviceAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.device),
-      onClick: props.onAddDevice,
-    },
+    ...(props.onAddDevice
+      ? [
+          {
+            label: msg("Device"),
+            icon: Smartphone,
+            shortcut: "M",
+            available: props.deviceAvailable,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.device),
+            onClick: props.onAddDevice,
+          },
+        ]
+      : []),
     ...(props.onAddDesign
       ? [
           {
@@ -1614,6 +1709,7 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...roleActions(props.onAddRole),
     ...(props.onAddSubagents
       ? [
           {
@@ -1904,8 +2000,24 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
     };
   };
 
-  const addMenu =
-    props.open !== false && canAddSurface ? (
+  const surfaceTitleOf = (surface: RightPanelSurface) =>
+    surfaceTitle(surface, props.previewSessions, props.terminalLabelsById, fileTitles, messages);
+
+  /** `tabs` are the tools the workspace strip shows; null where every open page has a tab. */
+  const renderAddMenu = (tabs: readonly WorkspaceTool[] | null) => {
+    if (props.open === false || !canAddSurface) return null;
+    const tuckedSurfaces =
+      tabs === null
+        ? []
+        : props.surfaces.filter((surface) => {
+            // A run's details open from its status beside the strip.
+            if (surface.id === props.activeSurfaceId || surface.kind === "agent-run") return false;
+            const tool = toolFor(surface);
+            return tool === null || !tabs.includes(tool);
+          });
+    const terminalTucked =
+      workspace?.terminalRunning === true && tabs !== null && !tabs.includes("terminal");
+    return (
       <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
         <SharedTooltipTrigger
           render={
@@ -1914,8 +2026,9 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
               render={
                 <Button
                   aria-label={gt`Add panel surface`}
+                  aria-description={terminalTucked ? gt`Terminal running` : undefined}
                   className="shrink-0"
-                  size="icon-xs"
+                  size="icon"
                   variant="ghost-muted"
                 />
               }
@@ -1930,13 +2043,46 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
           disabled={addSurfaceMenuOpen}
         >
           <Plus className="size-3.5" />
+          {terminalTucked ? (
+            <i data-tool-live aria-hidden className="absolute end-0.5 top-0.5" />
+          ) : null}
         </SharedTooltipTrigger>
         <MenuPopup
           align="start"
           side="bottom"
           sideOffset={6}
+          className="max-w-72"
           onKeyDownCapture={handleAddSurfaceMenuKeyDown}
         >
+          {tuckedSurfaces.length > 0 ? (
+            <>
+              <MenuGroup>
+                <MenuGroupLabel>{gt`Open now`}</MenuGroupLabel>
+                {tuckedSurfaces.map((surface) => {
+                  const favicon = previewFaviconOf(
+                    surface,
+                    props.previewSessions,
+                    props.desktopByTabId,
+                  );
+                  return (
+                    <OpenSurfaceMenuItem
+                      key={surface.id}
+                      surface={surface}
+                      title={surfaceTitleOf(surface)}
+                      previewUrl={favicon.url}
+                      previewCapturedUrl={favicon.capturedUrl}
+                      theme={resolvedTheme}
+                      environmentId={props.environmentId}
+                      pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
+                      subagentsStatus={props.subagentsStatus}
+                      onClick={() => props.onActivate(surface)}
+                    />
+                  );
+                })}
+              </MenuGroup>
+              <MenuSeparator />
+            </>
+          ) : null}
           {addSurfaceActions.map((action) => {
             const Icon = action.icon;
             if (action.label === "Browser" && action.available) {
@@ -1981,6 +2127,13 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
                 available={action.available}
                 disabledReason={action.disabledReason}
                 shortcut={action.shortcut}
+                detail={
+                  action.label === "Terminal" && workspace?.terminalRunning ? (
+                    gt`Running`
+                  ) : action.label === "Diff" && workspace?.status ? (
+                    <ChangeCount status={workspace.status} />
+                  ) : undefined
+                }
                 {...("onPreload" in action ? { onPreload: action.onPreload } : {})}
                 onClick={action.onClick}
               >
@@ -1991,7 +2144,8 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
           })}
         </MenuPopup>
       </Menu>
-    ) : null;
+    );
+  };
   return (
     <PreviewPanelShell
       workspaceArea
@@ -1999,13 +2153,7 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
       workspaceLabel={
         focusedSurface
           ? gt`Workspace panel: ${{
-              title: surfaceTitle(
-                focusedSurface,
-                props.previewSessions,
-                props.terminalLabelsById,
-                fileTitles,
-                messages,
-              ),
+              title: surfaceTitleOf(focusedSurface),
             }}`
           : gt`Workspace panel`
       }
@@ -2048,9 +2196,9 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
               panel={props}
               info={workspace}
               expanded={tabsShown}
-              toggleTabs={() => setOpenTabs({ id: props.activeSurfaceId, shown: !tabsShown })}
+              toggleTabs={() => setOpenTabs({ threadKey: workspace.threadKey, shown: !tabsShown })}
+              renderOverflow={renderAddMenu}
             />
-            {addMenu}
             {props.layoutControls}
           </div>
         )}
@@ -2120,13 +2268,7 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
                         selected={selectedIds.includes(surface.id)}
                         tabListRef={tabListRef}
                         pending={props.pendingSurfaceIds.has(surface.id)}
-                        title={surfaceTitle(
-                          surface,
-                          props.previewSessions,
-                          props.terminalLabelsById,
-                          fileTitles,
-                          messages,
-                        )}
+                        title={surfaceTitleOf(surface)}
                         audio={tabAudioState(
                           previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
                         )}
@@ -2153,7 +2295,7 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
                     );
                   })}
                 </SortableTabList>
-                {!workspace && addMenu}
+                {!workspace && renderAddMenu(null)}
               </div>
             </ScrollArea>
             {tabScrollState.hasOverflow ? (
@@ -2231,6 +2373,7 @@ export function RightPanelTabs({ ref, ...input }: RightPanelTabsProps) {
               onAddDesign={props.onAddDesign}
               onAddKnowledge={props.onAddKnowledge}
               onAddTickets={props.onAddTickets}
+              onAddRole={props.onAddRole}
               onAddSubagents={props.onAddSubagents}
               onAddSideChat={props.onAddSideChat}
               browserAvailable={props.browserAvailable}

@@ -1,5 +1,9 @@
 import { msg, useGT, useMessages } from "gt-react";
 import {
+  composerPullRequestLookup,
+  matchesComposerPullRequestProject,
+} from "@t3tools/client-runtime/change-request-links";
+import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
@@ -192,28 +196,16 @@ export function useComposerMenuItems({
   const debouncedPullRequestNumber = useDebouncedValue(pullRequestTriggerNumber, 180);
   const settledPullRequestNumber =
     pullRequestTriggerNumber === debouncedPullRequestNumber ? pullRequestTriggerNumber : null;
-  const recentHasExactPullRequest =
-    settledPullRequestNumber !== null &&
-    pullRequestLookup.data?.entries.some(
-      (entry) =>
-        entry.projectId === pullRequestProjectId &&
-        entry.repository.trim().toLowerCase() === pullRequestRepository?.trim().toLowerCase() &&
-        entry.number === settledPullRequestNumber,
-    ) === true;
+  const exactReference = composerPullRequestLookup(
+    pullRequestProjectId,
+    pullRequestRepository,
+    settledPullRequestNumber,
+    pullRequestLookup.data?.entries,
+  );
   const exactPullRequestLookup = useEnvironmentQuery(
-    settledPullRequestNumber === null ||
-      pullRequestProjectId === null ||
-      pullRequestRepository === null ||
-      recentHasExactPullRequest
+    exactReference === null
       ? null
-      : pullRequestEnvironment.detail({
-          environmentId,
-          input: {
-            projectId: pullRequestProjectId,
-            repository: pullRequestRepository,
-            number: settledPullRequestNumber,
-          },
-        }),
+      : pullRequestEnvironment.detail({ environmentId, input: exactReference }),
   );
 
   const linkedPullRequests =
@@ -427,9 +419,11 @@ export function useComposerMenuItems({
             matches: rankPullRequestMatches(
               (pullRequestLookup.data?.entries ?? []).filter((entry) => {
                 if (
-                  entry.projectId !== pullRequestProjectId ||
-                  entry.repository.trim().toLowerCase() !==
-                    pullRequestRepository.trim().toLowerCase()
+                  !matchesComposerPullRequestProject(
+                    entry,
+                    pullRequestProjectId,
+                    pullRequestRepository,
+                  )
                 ) {
                   return false;
                 }

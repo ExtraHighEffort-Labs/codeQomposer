@@ -239,6 +239,12 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+import { HEAVY_RUN_ENV } from "@t3tools/provider-core/server/heavyCommand";
+import {
+  claudeHeavyCommandAccess,
+  leaseClaudeToolInput,
+  mentionsRemoval,
+} from "../../headroom/claudeHeavyCommands.ts";
 import { makeOutputTimer, type OutputTimer } from "@t3tools/provider-core/server/outputTiming";
 import {
   claudeLocalSettingsDirectory,
@@ -2990,6 +2996,8 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  /** Rewrites heavy commands that Claude runs without asking. */
+  readonly onShellToolUse?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -3216,7 +3224,10 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onStop !== undefined ||
+    input.onShellToolUse !== undefined
       ? {
           hooks: {
             ...(deviceInstructions || browserInstructions
@@ -3238,6 +3249,11 @@ export function makeClaudeQueryOptions(input: {
                 }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+            ...(input.onShellToolUse === undefined
+              ? {}
+              : {
+                  PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [input.onShellToolUse] }],
+                }),
           },
         }
       : {}),
@@ -5170,7 +5186,47 @@ function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {
   return claudeNativeToolOutputText(output);
 }
 
-// Claude Code reports a failed command's exit code only as the first line of its error text.
+// Only the native foreground result can confirm success without a numeric process exit.
+function claudeShellOutcome(
+  status: OrchestrationV2TurnItem["status"],
+  output: ClaudeNativeToolOutput,
+  toolInput: ClaudeNativeToolInput,
+  text: string,
+  nativeSuccess: boolean,
+): number | "claude" | undefined {
+  if (status === "failed") return claudeCommandExitCode(text);
+  if (status !== "completed" || output.type !== "structured_tool_use_result") return undefined;
+  const value = output.value;
+  if (
+    !Predicate.isObject(value) ||
+    value.interrupted === true ||
+    (value.exitCode != null && value.exit_code != null && value.exitCode !== value.exit_code) ||
+    value.backgroundTaskId != null ||
+    value.backgroundedByUser === true ||
+    value.timedOutAfterMs != null ||
+    value.signal != null ||
+    inputRecordValue(toolInput, "run_in_background") === true
+  )
+    return undefined;
+  const code = value.exitCode ?? value.exit_code;
+  if (typeof code === "number" && Number.isInteger(code)) return code;
+  // Claude can treat a nonzero exit as a successful tool call and explain it separately.
+  if (
+    nativeSuccess &&
+    !("exitCode" in value || "exit_code" in value) &&
+    typeof value.stdout === "string" &&
+    typeof value.stderr === "string" &&
+    value.interrupted === false &&
+    value.returnCodeInterpretation == null &&
+    value.backgroundCwdHint == null &&
+    value.backgroundEndsWithFinalResponse !== true &&
+    value.backgroundWakesOwner !== true
+  )
+    return "claude";
+  return undefined;
+}
+
+// Older Claude Code builds include a failed exit only on the first line of the error.
 const CLAUDE_COMMAND_EXIT_CODE = /^(?:Error: )?Exit code (\d{1,9})(?:\n|$)/;
 
 function claudeCommandExitCode(outputText: string): number | undefined {
@@ -7158,6 +7214,31 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     };
     return { contents, readEnv, envSources };
   });
+  // Read for each heavy command, because Claude applies settings changes to a live process.
+  const resolveHeavyCommandAccess = Effect.fn("ClaudeAdapter.resolveHeavyCommandAccess")(
+    function* (cwd: string | null, launchArgSettings: ClaudeSdkSettings | undefined) {
+      const managed = yield* Effect.tryPromise({
+        try: () => resolveSettings({ ...(cwd === null ? {} : { cwd }), settingSources: [] }),
+        catch: (cause) => queryRunnerError(cause, "resolveSettings"),
+      });
+      const remotePath = path.join(homePath, "remote-settings.json");
+      const remote = (yield* fileSystem.exists(remotePath))
+        ? [yield* fileSystem.readFileString(remotePath)]
+        : [];
+      const { contents } = yield* readSettingsSnapshot(cwd, launchArgSettings);
+      const access = claudeHeavyCommandAccess([
+        managed.effective,
+        ...remote,
+        ...(launchArgSettings === undefined ? [] : [launchArgSettings]),
+        ...contents,
+      ]);
+      return access === "all" &&
+        /--(?:disallowed-?tools|permission-prompt-tool)\b/i.test(adapterOptions.settings.launchArgs)
+        ? "approved"
+        : access;
+    },
+    Effect.orElseSucceed(() => "none" as const),
+  );
   const mcpWaitVariables = [
     "MCP_TIMEOUT",
     "MCP_CONNECTION_NONBLOCKING",
@@ -9088,6 +9169,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly updatedAt: DateTime.Utc;
           readonly presentation: ClaudeToolPresentation | undefined;
           readonly toolNonExecutionKind?: string;
+          readonly nativeSuccess?: boolean;
         }) => {
           const completedAt = input.status === "running" ? null : input.updatedAt;
           const nodeId = idAllocator.derive.nodeFromProviderItem({
@@ -9194,9 +9276,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 : input.classification.normalizedName === "webfetch"
                   ? claudeWebFetchOutputText(input.output)
                   : claudeNativeToolOutputText(input.output);
-          const exitCode =
-            itemType === "command_execution" && input.status === "failed"
-              ? claudeCommandExitCode(outputText)
+          const outcome =
+            itemType === "command_execution"
+              ? claudeShellOutcome(
+                  input.status,
+                  input.output,
+                  input.toolInput,
+                  outputText,
+                  input.nativeSuccess === true,
+                )
               : undefined;
           const turnItem: OrchestrationV2TurnItem =
             itemType === "command_execution"
@@ -9206,7 +9294,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   input: commandInputFromClaudeTool(input.toolName, input.toolInput, input.status),
                   ...commandDescription(nativeToolInput),
                   ...(outputText.length === 0 ? {} : { output: outputText }),
-                  ...(exitCode === undefined ? {} : { exitCode }),
+                  ...(typeof outcome === "number" ? { exitCode: outcome } : {}),
                 }
               : itemType === "file_change"
                 ? {
@@ -9257,13 +9345,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       input: claudeNativeToolInputValue(input.toolInput),
                       ...(outputValue === undefined ? {} : { output: outputValue }),
                     };
-          return { node, turnItem };
+          return { node, turnItem, confirmedByClaude: outcome === "claude" };
         };
 
-        const emitToolCallArtifacts = Effect.fnUntraced(function* (artifacts: {
-          readonly node: OrchestrationV2ExecutionNode;
-          readonly turnItem: OrchestrationV2TurnItem;
-        }) {
+        const emitToolCallArtifacts = Effect.fnUntraced(function* (
+          artifacts: ReturnType<typeof buildToolCallArtifacts>,
+        ) {
           yield* emitProviderEvent({
             type: "node.updated",
             driver: CLAUDE_PROVIDER,
@@ -9273,6 +9360,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             type: "turn_item.updated",
             driver: CLAUDE_PROVIDER,
             turnItem: artifacts.turnItem,
+            ...(artifacts.confirmedByClaude ? { commandSuccess: "claude" as const } : {}),
           });
         });
 
@@ -10994,6 +11082,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               parentNodeId: toolCall.parentNodeId,
               ordinal: toolCall.ordinal,
               output: input.output,
+              nativeSuccess:
+                !stopped &&
+                !toolNonExecutionKind &&
+                input.message.type === "user" &&
+                parentToolUseIdFromSdkMessage(input.message) === null &&
+                input.toolResult.type === "tool_result" &&
+                input.toolResult.is_error === false,
               status:
                 toolNonExecutionKind === "cancelled" || toolNonExecutionKind === "interrupted"
                   ? toolNonExecutionKind
@@ -15759,8 +15854,33 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return result;
         });
 
+        // Claude runs an allowed input without checking it again, so the person approved, and any
+        // saved rule names, the command as the agent wrote it.
+        const leaseApprovedCommand = Effect.fn("ClaudeAdapter.leaseApprovedCommand")(function* (
+          toolName: string,
+          result: PermissionResult,
+        ) {
+          if (result.behavior !== "allow") return result;
+          const live = yield* Ref.get(queryContext);
+          if (live?.options.env?.[HEAVY_RUN_ENV] === undefined || live.permissionMode === "plan") {
+            return result;
+          }
+          const leased = leaseClaudeToolInput(toolName, result.updatedInput);
+          if (
+            leased === undefined ||
+            (yield* resolveHeavyCommandAccess(live.settingsCwd, live.launchArgSettings)) === "none"
+          ) {
+            return result;
+          }
+          return { ...result, updatedInput: leased } satisfies PermissionResult;
+        });
+
         const canUseTool: CanUseTool = (toolName, toolInput, callbackOptions) =>
-          runPromise(canUseToolEffect(toolName, toolInput, callbackOptions));
+          runPromise(
+            canUseToolEffect(toolName, toolInput, callbackOptions).pipe(
+              Effect.flatMap((result) => leaseApprovedCommand(toolName, result)),
+            ),
+          );
 
         const onElicitationEffect = Effect.fn("ClaudeAdapter.onElicitation")(function* (
           request: ElicitationRequest,
@@ -16250,6 +16370,35 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (mcpSession?.refreshGatewayTools && !isClaudeProviderContinuationTurn(turnInput)) {
             mcpSession = yield* mcpSession.refreshGatewayTools(turnInput.appThread);
           }
+          // Full access runs commands without canUseTool. Any other mode would check the rewritten
+          // text against the user's rules, so there only approved commands are leased.
+          const onShellToolUse: HookCallback = (hookInput) =>
+            runPromise(
+              Effect.gen(function* () {
+                if (
+                  hookInput.hook_event_name !== "PreToolUse" ||
+                  hookInput.permission_mode !== "bypassPermissions"
+                ) {
+                  return {};
+                }
+                const updatedInput = leaseClaudeToolInput(
+                  hookInput.tool_name,
+                  hookInput.tool_input,
+                );
+                const live = yield* Ref.get(queryContext);
+                if (updatedInput === undefined || mentionsRemoval(updatedInput) || live === null) {
+                  return {};
+                }
+                const access = yield* resolveHeavyCommandAccess(
+                  live.settingsCwd,
+                  live.launchArgSettings,
+                );
+                // No permissionDecision: "allow" would also skip Claude's own safety checks.
+                return access === "all"
+                  ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, updatedInput } }
+                  : {};
+              }),
+            );
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while T3 work that will wake this thread is still running.
           const onStop: HookCallback = (hookInput) =>
@@ -16580,6 +16729,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               onUserDialog,
               onElicitation,
               onStop,
+              ...(readOnlySandbox ||
+              turnInput.runtimePolicy.environment?.[HEAVY_RUN_ENV] === undefined
+                ? {}
+                : { onShellToolUse }),
               supportedDialogKinds: ["resume_return"],
               claudeInChrome,
               ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),

@@ -1,4 +1,8 @@
-import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+import {
+  codeQomposerFork,
+  isCodeQomposerUpstream,
+  isSshRemoteUrl,
+} from "@t3tools/shared/sourceControl";
 import { parseDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -398,6 +402,7 @@ const REVIEWER_REQUEST_REFUSAL = "You need write access on this repository to as
 const LABEL_CHANGE_REFUSAL = "You need triage access on this repository to change its labels.";
 
 export interface SupportedProject {
+  readonly borrowed?: true;
   readonly cursorKey: string;
   readonly project: OrchestrationProjectShell;
   readonly api: PullRequestProviderApi;
@@ -420,6 +425,10 @@ interface IndexedProjectRepo {
   readonly repository: string;
   readonly canonicalKey: string | null;
 }
+
+type WorkspaceProjectFilter = Pick<PullRequestListInput, "projectId" | "projectIds" | "host"> & {
+  readonly inbox?: boolean;
+};
 
 interface WorkspaceProjects {
   /** Every project read, with its repository identity resolved. */
@@ -470,6 +479,19 @@ function parseListCursor(raw: string): ListCursor | null {
 
 function listCursorKey(host: string, repository: string): string {
   return `${host} ${repository.toLowerCase()}`;
+}
+
+function* projectRepositories(projects: ReadonlyArray<OrchestrationProjectShell>) {
+  for (const project of projects) {
+    const identity = project.repositoryIdentity;
+    if (!identity || identity.provider === undefined) continue;
+    const repository = sourceControlDefinitions.repositorySelector(identity);
+    if (repository !== null) {
+      yield { project, identity, repository, canonicalKey: identity.canonicalKey };
+    }
+    const fork = codeQomposerFork(identity);
+    if (fork) yield { project, identity, ...fork };
+  }
 }
 
 function splitRepositoryKey(key: string): PullRequestRefreshRepository | null {
@@ -1094,11 +1116,11 @@ export const make = Effect.gen(function* () {
   });
 
   const listWorkspaceProjects = (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: WorkspaceProjectFilter,
   ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
     Effect.flatMap(sharedProjectReads, (shared) => {
       if (shared === null || !shared.open) return readWorkspaceProjects(filter);
-      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
+      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host, filter.inbox]);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
       return Effect.cached(
@@ -1201,7 +1223,7 @@ export const make = Effect.gen(function* () {
     ).pipe(Effect.map((credentialScope) => ({ ...project, credentialScope })));
 
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: WorkspaceProjectFilter,
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
@@ -1263,23 +1285,23 @@ export const make = Effect.gen(function* () {
     const projectIdsByRepoKey = new Map<string, ProjectId[]>();
     const reposByProjectId = new Map<ProjectId, Array<IndexedProjectRepo>>();
     const seen = new Set<string>();
-    for (const project of expanded) {
+    for (const { project, identity, repository, canonicalKey: remoteKey } of projectRepositories(
+      expanded,
+    )) {
       if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
       if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id)) continue;
-      const identity = project.repositoryIdentity;
-      let kind = identity?.provider;
-      const repository = sourceControlDefinitions.repositorySelector(project.repositoryIdentity);
-      if (!identity || kind === undefined || repository === null) continue;
       const recognized = sourceControlDefinitions.recognizeRemote(identity.locator.remoteUrl);
       const remote =
         recognized === null
           ? undefined
           : remoteHosts.get(remoteHostKey(recognized, identity.locator.remoteUrl));
-      kind = remote?.kind ?? kind;
+      const kind = remote?.kind ?? identity.provider;
+      if (kind === undefined) continue;
       const host = remote?.host ?? sourceControlDefinitions.changeRequestHost(identity, kind);
       if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
         continue;
       }
+      if (remoteKey !== identity.canonicalKey && host !== "github.com") continue;
       if (host !== sourceControlDefinitions.changeRequestHost(identity, identity.provider)) {
         const projectIds = refinedProjectIdsByHost.get(host);
         if (projectIds === undefined) refinedProjectIdsByHost.set(host, [project.id]);
@@ -1292,7 +1314,7 @@ export const make = Effect.gen(function* () {
         if (roots === undefined) viewerRoots.set(host, [project.workspaceRoot]);
         else if (!roots.includes(project.workspaceRoot)) roots.push(project.workspaceRoot);
       }
-      const repositoryKey = api?.repositoryKey?.({ canonicalKey: identity.canonicalKey }) ?? null;
+      const repositoryKey = api?.repositoryKey?.({ canonicalKey: remoteKey }) ?? null;
       const canonicalKey =
         repositoryKey === null
           ? null
@@ -1309,6 +1331,8 @@ export const make = Effect.gen(function* () {
           projectRepos.push(repoEntry);
         }
       }
+      // Index both remotes for direct links and refreshes. Only the fork appears in the inbox.
+      if (filter.inbox && isCodeQomposerUpstream(`${host}/${repository}`)) continue;
       if (seen.has(key)) continue;
       seen.add(key);
       if (api === null) {
@@ -1443,6 +1467,10 @@ export const make = Effect.gen(function* () {
                   candidate.repositoryKey === null &&
                   candidate.repository.toLowerCase() === repository.toLowerCase(),
               ) ??
+              onHost.find(
+                (candidate) =>
+                  candidate.repositoryKey === null && candidate.project.id === ref.projectId,
+              ) ??
               onHost.find((candidate) => candidate.repositoryKey === null);
             if (route === undefined) {
               return Effect.gen(function* () {
@@ -1461,6 +1489,7 @@ export const make = Effect.gen(function* () {
                   );
                   if (Option.isSome(selected)) {
                     return yield* withCredentialScope({
+                      borrowed: true,
                       cursorKey: listCursorKey(host, repository),
                       project: selected.value,
                       api: withRateLimitBackoff(api, host, rateLimits),
@@ -1497,6 +1526,7 @@ export const make = Effect.gen(function* () {
               ? Effect.succeed(route)
               : withCredentialScope({
                   ...route,
+                  borrowed: true,
                   repository,
                   remote: sourceControlDefinitions.repositoryKeyFromRemote(
                     `https://${host}/${repository}`,
@@ -1810,7 +1840,7 @@ export const make = Effect.gen(function* () {
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
+    } = yield* listWorkspaceProjects({ ...input, inbox: true });
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -2234,14 +2264,20 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     const host = input.host.toLowerCase();
     const { supported } = yield* listWorkspaceProjects({ host });
-    const project = supported.find((candidate) => candidate.api.getRoutingIdentity !== undefined);
+    const repository = input.repository?.trim();
+    const candidates = supported.filter(
+      (candidate) => candidate.api.getRoutingIdentity !== undefined,
+    );
+    const project =
+      candidates.find(
+        (candidate) => candidate.repository.toLowerCase() === repository?.toLowerCase(),
+      ) ?? candidates[0];
     const api = project === undefined ? null : yield* registry.get(project.api.kind);
     if (project === undefined || api?.getRoutingIdentity === undefined) {
       return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
     }
     // The repository names whose account to verify, where a host has one per owner. An older
     // client leaves it out and is answered for the host's own account, which is what it compares.
-    const repository = input.repository?.trim();
     const identity = yield* api
       .getRoutingIdentity({
         cwd: project.project.workspaceRoot,
@@ -2462,6 +2498,7 @@ export const make = Effect.gen(function* () {
             projectId: project.project.id,
             projectTitle: project.project.title,
             workspaceRoot: project.project.workspaceRoot,
+            checkoutAvailable: !project.borrowed,
             repository: project.repository,
             number: changeRequest.number,
             title: changeRequest.title,
@@ -3324,11 +3361,18 @@ export const make = Effect.gen(function* () {
   const filterOptions: PullRequestService["Service"]["filterOptions"] = Effect.fn(
     "PullRequestService.filterOptions",
   )(function* (input) {
-    const { supported } = yield* listWorkspaceProjects(input);
-    // Worktrees of one checkout are separate projects over the same repository.
-    const repositories = [
-      ...new Map(supported.map((project) => [project.cursorKey, project])).values(),
-    ];
+    const repository = input.repository?.toLowerCase();
+    const { supported } = yield* listWorkspaceProjects({
+      ...input,
+      inbox: repository === undefined && input.kind !== "references",
+    });
+    // A sigil and number are unique only within one repository. Older clients omit this scope.
+    const repositories = supported.filter((candidate) =>
+      repository !== undefined
+        ? candidate.repository.toLowerCase() === repository
+        : !isCodeQomposerUpstream(`${candidate.host}/${candidate.repository}`) ||
+          !codeQomposerFork(candidate.project.repositoryIdentity),
+    );
     const refOf = (project: SupportedProject) => ({
       cwd: project.project.workspaceRoot,
       repository: project.repository,
@@ -3467,7 +3511,9 @@ export const make = Effect.gen(function* () {
     const supported = (yield* Effect.forEach(
       new Set(input.refs.map((ref) => ref.projectId)),
       (projectId) =>
-        listWorkspaceProjects({ projectId }).pipe(Effect.map((read) => read.supported)),
+        listWorkspaceProjects({ projectId, inbox: true }).pipe(
+          Effect.map((read) => read.supported),
+        ),
       { concurrency: REPOSITORY_CONCURRENCY },
     )).flat();
     // A multi-repository project supports several repositories under one id, and can track a

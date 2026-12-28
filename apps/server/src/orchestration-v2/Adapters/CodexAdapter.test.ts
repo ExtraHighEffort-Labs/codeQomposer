@@ -48,6 +48,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
@@ -411,6 +412,7 @@ describe("CodexAdapter native protocol logging", () => {
               "X-Access-Key": "secret-access-key",
             },
             env: { AWS_ACCESS_KEY_ID: "secret-aws-key" },
+            "shell_environment_policy.set.T3_HEAVY_CAPABILITY": "secret-lease",
             usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
           },
         },
@@ -440,6 +442,7 @@ describe("CodexAdapter native protocol logging", () => {
               // A user MCP server's variables are hidden whatever they're called.
               http_headers: { Authorization: "[REDACTED]", "X-Access-Key": "[REDACTED]" },
               env: { AWS_ACCESS_KEY_ID: "[REDACTED]" },
+              "shell_environment_policy.set.T3_HEAVY_CAPABILITY": "[REDACTED]",
               usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
             },
           },
@@ -3793,6 +3796,72 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("reloads an idle thread whose variables changed before its next turn", () =>
+    Effect.gen(function* () {
+      let runsInBackground = false;
+      const { thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "codex-environment-reload",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (runsInBackground) {
+                yield* controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: "bg-cmd",
+                  command: "sleep 600",
+                  processId: "4242",
+                  status: "inProgress",
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/unsubscribe"
+              ? Effect.succeed({ status: "unsubscribed" })
+              : method === "thread/backgroundTerminals/list"
+                ? Effect.succeed({
+                    data: runsInBackground ? [{ processId: "4242" }] : [],
+                    nextCursor: null,
+                  })
+                : fallback(),
+        },
+      });
+      const loadsAndTurns = () =>
+        controller
+          .requests()
+          .filter((r) => r.method === "thread/resume" || r.method === "turn/start")
+          .map((r) => r.method);
+      const turn = (capability: string) =>
+        thread.turn("work", {
+          runtimePolicy: {
+            ...CODEX_TEST_RUNTIME_POLICY,
+            environment: { T3_HEAVY_CAPABILITY: Redacted.make(capability) },
+          },
+        });
+
+      // The thread loaded without variables, as a rollback or an MCP request loads one.
+      yield* turn("first");
+      assert.deepEqual(loadsAndTurns(), ["thread/resume", "turn/start"]);
+      const reload = controller.requests().find((r) => r.method === "thread/resume")?.params as {
+        readonly threadId: string;
+        readonly cwd?: string;
+        readonly config: Record<string, unknown>;
+      };
+      assert.equal(reload.threadId, nativeThreadId());
+      assert.equal(reload.config["shell_environment_policy.set.T3_HEAVY_CAPABILITY"], "first");
+      assert.equal(threadEnvOf(reload), thread.threadId);
+      assert.notProperty(reload, "cwd");
+
+      runsInBackground = true;
+      yield* turn("first");
+      assert.deepEqual(loadsAndTurns().slice(2), ["turn/start"]);
+      // Reloading now would end the command still running.
+      yield* turn("second");
+      assert.deepEqual(loadsAndTurns().slice(3), ["turn/start"]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing
   it.effect("waits for thread/closed after a closing error on resume", () =>
     Effect.gen(function* () {
@@ -5465,6 +5534,12 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         ["running", "always"],
         ["completed", "always"],
       ]);
+      const directories = harness
+        .eventsOf("turn_item.updated")
+        .filter((event) => event.turnItem.type === "command_execution")
+        .map((event) => event.commandCwd);
+      assert.isString(directories[0]);
+      assert.equal(directories[0], directories[1]);
       assert.lengthOf(continuationRequests, 1);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

@@ -129,6 +129,7 @@ import {
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
+import * as AgentAdmission from "../orchestration-v2/AgentAdmission.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle, promptTitle } from "./firstLineTitle.ts";
@@ -221,7 +222,11 @@ export interface OrchestratorMcpServiceShape {
   readonly delegateTask: (
     scope: McpInvocationScope,
     input: OrchestratorMcpDelegateTaskInput,
-    options?: { readonly ticket: NonNullable<OrchestrationV2AppThreadLineage["ticket"]> },
+    options?: {
+      readonly ticket?: NonNullable<OrchestrationV2AppThreadLineage["ticket"]>;
+      /** Refuses unless the child plans under approval on a provider that can hold a project read-only. */
+      readonly readOnly?: true;
+    },
   ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
   readonly taskStatus: (
     scope: McpInvocationScope,
@@ -1559,6 +1564,10 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  // Optional, so tests that drive these tools without the orchestration runtime can skip it.
+  const agents = yield* Effect.serviceOption(AgentAdmission.AgentAdmission);
+  const whileBlocked: AgentAdmission.AgentAdmission["Service"]["whileBlocked"] = (threadId, wait) =>
+    Option.isSome(agents) ? agents.value.whileBlocked(threadId, wait) : wait;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
@@ -2436,7 +2445,9 @@ const make = Effect.gen(function* () {
     // The finalizer runs uninterruptibly, and only the wait and the fallback read are
     // restored, so a cancel just before or after the wait still upgrades without the read
     // acknowledging a result the caller never receives.
-    const waited = yield* restore(waitForTask(scope, taskId, timeoutMs)).pipe(
+    const waited = yield* restore(
+      whileBlocked(scope.thread.threadId, waitForTask(scope, taskId, timeoutMs)),
+    ).pipe(
       Effect.onExit((exit) =>
         Exit.isSuccess(exit) && delivered(exit.value) ? Effect.void : upgradeWake,
       ),
@@ -3299,7 +3310,9 @@ const make = Effect.gen(function* () {
           ? undefined
           : PeerForwarding.remoteTarget(caller, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
-        if (ticket) return yield* failure("invalid_request", "Tickets run in the lead's project.");
+        if (ticket || opts?.readOnly) {
+          return yield* failure("invalid_request", "Tickets run in the lead's project.");
+        }
         yield* requireCapability(caller);
         const scope = yield* requireThreadScope(caller, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
@@ -3353,9 +3366,13 @@ const make = Effect.gen(function* () {
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({
         // A board survives provider restarts and must never replay an ordinary delegation.
-        scope: ticket ? { ...scope, requestNamespace: parent.thread.id } : scope,
+        scope: ticket || opts?.readOnly ? { ...scope, requestNamespace: parent.thread.id } : scope,
         requestKey: key,
-        operation: ticket ? `delegate-ticket-${ticket.ticketId}` : "delegate-task",
+        operation: ticket
+          ? `delegate-ticket-${ticket.ticketId}`
+          : opts?.readOnly
+            ? "delegate-read-only"
+            : "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const target = yield* resolveTargetRechecking({
@@ -3375,6 +3392,24 @@ const make = Effect.gen(function* () {
         parent.thread.interactionMode,
         input.interactionMode,
       );
+      if (opts?.readOnly) {
+        const provider = providers.find(
+          ({ instanceId }) => instanceId === target.modelSelection.instanceId,
+        );
+        if (
+          runtimeMode !== "approval-required" ||
+          interactionMode !== "plan" ||
+          provider?.design?.available !== true ||
+          provider.design.protection === "checked" ||
+          // Pi has no Plan mode and only says so once its session opens.
+          provider.showInteractionModeToggle === false
+        ) {
+          return yield* failure(
+            "invalid_request",
+            `Provider ${target.modelSelection.instanceId} can't keep the project read-only. Choose another provider.`,
+          );
+        }
+      }
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
         const repositories = yield* threadLaunch
@@ -3476,6 +3511,7 @@ const make = Effect.gen(function* () {
               parentNodeId,
               task: taskPrompt(input),
               ...(ticket === undefined ? {} : { ticket }),
+              ...(opts?.readOnly ? { swarmReview: true as const } : {}),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,
@@ -3524,6 +3560,20 @@ const make = Effect.gen(function* () {
               "invalid_request",
               "The existing task does not match this ticket or its permitted access.",
             );
+          }
+          if (
+            opts?.readOnly &&
+            !result.storedEvents.some(
+              ({ event }) =>
+                event.type === "thread.created" &&
+                event.threadId === childThreadId &&
+                event.payload.lineage.ticket === undefined &&
+                event.payload.lineage.swarmReview === true &&
+                event.payload.runtimeMode === runtimeMode &&
+                event.payload.interactionMode === interactionMode,
+            )
+          ) {
+            return yield* failure("invalid_request", "The child did not start read-only.");
           }
           const childRunEvent = result.storedEvents.find(
             (stored) =>
@@ -4357,7 +4407,7 @@ const make = Effect.gen(function* () {
         scope.client?.linked === true
           ? Math.min(MAX_WAIT_TIMEOUT_MS, Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS))
           : yield* validateThreadWaitTimeoutMs(input.timeoutMs);
-      const result = yield* threadManagement
+      const waiting = threadManagement
         .waitForThread({
           projectId: target.thread.projectId,
           threadId: input.threadId,
@@ -4368,6 +4418,9 @@ const make = Effect.gen(function* () {
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })
         .pipe(Effect.mapError(threadManagementFailure));
+      const result = yield* parent === undefined
+        ? waiting
+        : whileBlocked(parent.thread.id, waiting);
       const status = result.run === null ? "idle" : runOutcome(result.run);
       // A task's first run carries no task id; the child's untagged runs continue that task
       // until it has a result.

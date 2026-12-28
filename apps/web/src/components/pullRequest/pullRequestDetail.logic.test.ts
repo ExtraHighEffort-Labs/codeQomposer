@@ -40,6 +40,7 @@ import {
   mergePullRequestThreadComments,
   orderPullRequestComments,
   pullRequestCheckoutCommand,
+  loadingPullRequestCheckoutCommand,
   pullRequestLinkSubject,
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
@@ -56,6 +57,16 @@ import {
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 describe("pull request checkout commands", () => {
+  it("names the fork explicitly before and after detail arrives", () => {
+    const projectId = ProjectId.make("studio");
+    const github = SourceControlProviderKind.make("github");
+    const reference = { projectId, host: "github.com", repository: "acme/studio", number: 7 };
+    const url = "https://github.com/acme/studio";
+    const command = `gh pr checkout ${url}/pull/7`;
+    expect(loadingPullRequestCheckoutCommand(reference, null)).toBe(command);
+    expect(pullRequestCheckoutCommand(github, 7, "feature", null, url)).toBe(command);
+  });
+
   it("quotes shell metacharacters in Forgejo repository URLs", () => {
     expect(
       pullRequestCheckoutCommand(

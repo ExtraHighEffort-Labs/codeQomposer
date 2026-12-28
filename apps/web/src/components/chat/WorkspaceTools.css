@@ -27,7 +27,7 @@
 }
 [data-workspace-tool-row] {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-end;
   gap: 0 0.25rem;
@@ -43,10 +43,17 @@
 [data-workspace-tool-row] :is(button, [role="toolbar"]) {
   -webkit-app-region: no-drag;
 }
+[data-workspace-tool-tabs] {
+  display: flex;
+  align-items: center;
+  container: workspace-switcher / inline-size;
+  flex: 1 1 0%;
+  min-width: 0;
+  gap: 0.25rem;
+}
 [data-workspace-switcher] {
   display: flex;
-  container: workspace-switcher / inline-size;
-  flex: 1 1 14rem;
+  flex: 0 1 auto;
   min-width: 0;
   gap: 2px;
   overflow-x: auto;
@@ -75,6 +82,13 @@
   padding-inline: 0.65rem;
   border-radius: 0;
 }
+[data-workspace-tool] > :is(svg, [data-tool-label]) {
+  transition: scale var(--motion-quick) var(--ease-out);
+}
+[data-workspace-tool]:active > :is(svg, [data-tool-label]) {
+  scale: var(--motion-press);
+  transition-duration: var(--motion-press-in);
+}
 [data-workspace-tool] svg,
 [data-workspace-branch] svg,
 [data-workspace-tabs-toggle] svg {
@@ -83,15 +97,7 @@
   stroke-width: 1.7;
   flex: none;
 }
-[data-workspace-tool]:disabled {
-  opacity: 0.92;
-  font-weight: 400;
-  cursor: default;
-}
-[data-workspace-tool]:disabled svg {
-  opacity: 0.7;
-}
-[data-workspace-tool]:enabled:hover,
+[data-workspace-tool]:hover,
 [data-workspace-tabs-toggle]:hover {
   background: var(--accent);
   color: var(--accent-foreground);
@@ -101,11 +107,18 @@
   color: var(--accent-foreground);
   font-weight: 650;
 }
-[data-workspace-tool][aria-pressed="true"]::after {
-  content: "";
+/* Above its neighbours, whose hover fill would cover the underline as it slides in. */
+[data-workspace-tool][aria-pressed="true"] {
+  z-index: 1;
+}
+[data-tool-marker] {
   position: absolute;
   inset: auto 5px 0;
   border-bottom: 2px solid currentColor;
+  transform-origin: 0 50%;
+  pointer-events: none;
+  /* Read by the slide, which runs once from script when the active tab changes. */
+  transition: none var(--motion-spring) var(--ease-spring);
 }
 [data-workspace-tool]:focus-visible,
 [data-workspace-tabs-toggle]:focus-visible {
@@ -170,60 +183,24 @@
     display: none;
   }
 }
-@container workspace-tools (width < 26rem) {
-  [data-workspace-switcher] {
-    flex-basis: 100%;
-  }
-}
 @container workspace-switcher (width < 31rem) {
   [data-workspace-tool] {
     gap: 0.25rem;
     padding-inline: 0.35rem;
   }
-  [data-tool-live] {
+  [data-workspace-tool] [data-tool-live] {
     position: absolute;
     inset-block-start: 4px;
     inset-inline-end: 2px;
   }
-  [data-tool-count] {
+  [data-workspace-tool] [data-tool-count] {
     display: none;
   }
 }
-@container workspace-switcher (width < 24rem) {
+/* Four names fit beside the menu on a phone; it is the icons that do not. */
+@container workspace-switcher (width < 27rem) {
   [data-workspace-tool] svg {
     display: none;
-  }
-  [data-workspace-tool] {
-    flex: 1 0 auto;
-    padding-inline: 0.2rem;
-  }
-}
-@container workspace-switcher (width < 17rem) {
-  [data-workspace-tool]:not([aria-pressed="true"]) [data-tool-label] {
-    display: none;
-  }
-  [data-workspace-tool]:not([aria-pressed="true"]) svg {
-    display: block;
-  }
-  [data-workspace-tool] {
-    min-width: 32px;
-  }
-}
-@container workspace-switcher (width < 44rem) {
-  [data-workspace-switcher]:has([data-workspace-tool="tickets"], [data-workspace-tool="knowledge"])
-    [data-workspace-tool] {
-    flex: 1 0 auto;
-    padding-inline: 0.25rem;
-  }
-  [data-workspace-switcher]:has([data-workspace-tool="tickets"], [data-workspace-tool="knowledge"])
-    [data-workspace-tool]:not([aria-pressed="true"])
-    [data-tool-label] {
-    display: none;
-  }
-  [data-workspace-switcher]:has([data-workspace-tool="tickets"], [data-workspace-tool="knowledge"])
-    [data-workspace-tool]
-    svg {
-    display: block;
   }
 }
 @media (pointer: coarse) {

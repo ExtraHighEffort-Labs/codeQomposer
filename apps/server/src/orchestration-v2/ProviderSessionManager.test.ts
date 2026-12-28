@@ -42,6 +42,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as HeavyLeaseHost from "../headroom/HeavyLeaseHost.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -53,6 +54,9 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as RoleContext from "effect/Context";
+import * as RoleFixtures from "../../testkit/RoleFixtures.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   codexViewedIdlePolicy,
@@ -738,6 +742,8 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
+  readonly heavyLeaseLayer?: Layer.Layer<HeavyLeaseHost.HeavyLeaseHost>;
+  readonly roleStoreLayer?: Layer.Layer<RoleStore>;
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
 }) {
@@ -876,6 +882,8 @@ function layerTest(input: {
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           layerTestProjectService,
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
+          ...(input.heavyLeaseLayer === undefined ? [] : [input.heavyLeaseLayer]),
+          ...(input.roleStoreLayer === undefined ? [] : [input.roleStoreLayer]),
           ...(input.toolCallSweepGate === undefined
             ? []
             : [layerGatedToolCallSweepProjectionStore(input.toolCallSweepGate)]),
@@ -2606,6 +2614,81 @@ it.effect.each([
   }),
 );
 
+it.effect.each([
+  { kind: "exclusive", capabilities: ExclusiveCapabilities },
+  { kind: "shared", capabilities: CodexCapabilities },
+])("takes a server its role lost from a warm $kind provider before the next turn", (test) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const { capabilities } = test;
+    const shared = capabilities.sessions.supportsMultipleProviderThreadsPerSession;
+    const projectId = ProjectId.make("project-role");
+    const threadId = ThreadId.make("warm-role");
+    const roleStore = RoleContext.get(
+      yield* Layer.build(RoleFixtures.setup(undefined, { projectId, threadIds: [threadId] })),
+      RoleStore,
+    );
+    const role = { ...RoleFixtures.draft("builder"), permissionMode: "full-access" as const };
+    const command = (name: string) => ({
+      enabled: true,
+      transport: { type: "stdio" as const, command: name, args: [], env: [] },
+    });
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const now = yield* DateTime.now;
+      yield* roleStore.save({ projectId, role, expectedRevision: null });
+      yield* roleStore.bind({ projectId, threadId, roleId: role.slug, primary: true });
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now, projectId })],
+      });
+      const servers = sessions
+        .read(threadId)
+        .pipe(Effect.map((session) => session?.tools?.servers.map(({ name }) => name)));
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      const original = yield* open;
+      yield* original.resumeThread({ providerThread });
+      assert.deepEqual(yield* servers, ["docs", "tracker"]);
+
+      yield* roleStore.save({
+        projectId,
+        role: { ...role, allowedMcpServers: ["docs"] },
+        expectedRevision: 1,
+      });
+      const busy = yield* manager.holdForTurnStart(
+        { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+        open.pipe(Effect.flip),
+      );
+      assert.instanceOf(busy, ProviderSessionManager.ProviderSessionOpenError);
+      const narrowed = yield* open;
+      assert.equal(narrowed === original, shared);
+      assert.deepEqual(yield* servers, ["docs"]);
+      // The thread loads again without the server, then stays warm.
+      yield* narrowed.resumeThread({ providerThread });
+      assert.strictEqual(yield* open, narrowed);
+      assert.equal((yield* Ref.get(state)).resumeCount, 2);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          capabilities,
+          idleTimeoutMs: 60_000,
+          serverSettingsLayer: ServerSettings.layerTest({
+            mcpServers: { docs: command("docs"), tracker: command("tracker") },
+          }),
+          roleStoreLayer: Layer.succeed(RoleStore, roleStore),
+        }),
+      ),
+    );
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP credential", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -3529,6 +3612,103 @@ it.effect(
             unloads,
             hasPendingBackgroundWork: Ref.getAndSet(deferOnce, false),
             releaseRecorded,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps lease access per thread and revokes it on detach and release",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const live = new Set<string>();
+      const owners: Array<unknown> = [];
+      const resumed: Array<string | undefined> = [];
+      const heavyLeaseLayer = Layer.succeed(HeavyLeaseHost.HeavyLeaseHost, {
+        environment: (owner) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              owners.push(owner);
+              const capability = `${owner.threadId}#${owners.length}`;
+              live.add(capability);
+              return { T3_HEAVY_CAPABILITY: capability };
+            }),
+            (environment) => Effect.sync(() => live.delete(environment.T3_HEAVY_CAPABILITY)),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const parent = ThreadId.make("thread-lease-parent");
+        const child = ThreadId.make("thread-lease-child");
+        const projectId = ProjectId.make("project-lease");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: parent, now, projectId }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: child,
+              now,
+              projectId,
+              delegatedBy: parent,
+            }),
+          ],
+        });
+        const open = (threadId: ThreadId) =>
+          manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const resume = Effect.fnUntraced(function* (threadId: ThreadId) {
+          const runtime = yield* open(threadId);
+          yield* runtime.resumeThread({
+            providerThread: makeProviderThread({
+              idAllocator,
+              threadId,
+              providerSessionId,
+              now,
+              nativeThreadId: `native-${threadId}`,
+            }),
+            runtimePolicy,
+          });
+        });
+
+        yield* resume(parent);
+        yield* resume(child);
+        // The loaded thread is matched on its own policy, so lease access forces no reload.
+        yield* resume(parent);
+        assert.deepEqual(resumed, [`${parent}#1`, `${child}#2`]);
+        assert.deepEqual(owners, [
+          { projectId, threadId: parent },
+          { projectId, threadId: child, parentThreadId: parent },
+        ]);
+
+        yield* manager.detach({ providerSessionId, threadId: child });
+        assert.deepEqual([...live], [`${parent}#1`]);
+        yield* resume(child);
+        assert.equal(resumed.at(-1), `${child}#3`);
+
+        yield* manager.release({ providerSessionId, reason: "manual_shutdown" });
+        assert.deepEqual([...live], []);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            heavyLeaseLayer,
+            runtime: {
+              resumeThread: ({ providerThread, runtimePolicy: policy }) =>
+                Effect.sync(() => {
+                  resumed.push(
+                    ProviderAdapter.runtimePolicyEnvironment(policy).T3_HEAVY_CAPABILITY,
+                  );
+                  return providerThread;
+                }),
+            },
           }),
         ),
         Effect.scoped,

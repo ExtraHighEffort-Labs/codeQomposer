@@ -1,0 +1,294 @@
+[data-live-dock] {
+  --dock-line: var(--contrast-border);
+  --dock-tile: var(--card);
+  --dock-ink: var(--foreground);
+  --dock-muted: var(--contrast-muted-foreground);
+  --dock-good: var(--success-foreground);
+  --dock-bad: var(--error-foreground);
+  --dock-tint: color-mix(in srgb, var(--primary) 9%, var(--card));
+  container: live-dock / inline-size;
+  display: flex;
+  flex-direction: column;
+  max-block-size: inherit;
+  overflow: clip;
+  border: 1px solid color-mix(in srgb, var(--primary) 15%, var(--border));
+  border-block-end: 0;
+  border-radius: 1.14rem 1.14rem 0 0;
+  background: var(--background);
+  color: var(--dock-ink);
+  font-size: 0.93rem;
+  line-height: 1.4;
+}
+
+/* The space is taken and given back once, because the conversation above resizes with it. Only the
+   contents move. */
+[data-live-fold] {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  transition:
+    opacity var(--motion-quick) var(--ease-out),
+    translate var(--motion-size) var(--ease-out),
+    display var(--motion-quick) allow-discrete;
+  @starting-style {
+    opacity: 0;
+    translate: 0 var(--motion-shift);
+  }
+}
+[data-live-fold][inert] {
+  display: none;
+  opacity: 0;
+  translate: 0 var(--motion-shift);
+}
+[data-live-fold] > * {
+  flex: none;
+}
+[data-live-fold] > :is([data-live-dock-body="queue"], [data-live-dock-log]) {
+  flex: 0 1 auto;
+}
+[data-live-fold] > :is([data-ticket-dock], [data-agent-runs="dock"], [data-live-wait]) {
+  border: 0;
+  border-block-end: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+}
+/* The strip is the frame here. */
+[data-live-fold] > [data-ticket-dock] > * {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+[data-live-side]:has(> [data-side-history]:not(:empty)) {
+  padding: 0.36rem 0.5rem;
+  border-block-end: 1px solid var(--border);
+}
+[data-live-wait] {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.43rem 0.86rem;
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+[data-live-wait] > svg {
+  flex: none;
+  color: var(--warning-foreground);
+}
+[data-live-wait] > span {
+  flex: 1;
+  min-inline-size: 0;
+}
+[data-live-wait] > span > span {
+  color: var(--dock-muted);
+}
+
+[data-live-dock-head] {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.57rem;
+  min-inline-size: 0;
+  padding: 0.4rem 0.7rem 0.4rem 1.2rem;
+  background: var(--dock-tint);
+}
+[data-live-dock]:not(:last-child) > [data-live-dock-head] {
+  --live-overlap: 16px;
+  padding-block-end: calc(var(--live-overlap) + 0.4rem);
+}
+[data-live-dock][data-side-only]:not(:has([data-side-history]:not(:empty))) {
+  [data-live-strip-toggle],
+  [data-live-fold] {
+    display: none;
+  }
+  [data-live-dock-head] {
+    border-block-start: 0;
+  }
+}
+[data-live-dock][data-open] > [data-live-dock-head] {
+  border-block-start: 1px solid color-mix(in srgb, var(--primary) 15%, var(--border));
+}
+[data-live-task] {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-inline-size: 7rem;
+  white-space: nowrap;
+}
+[data-live-task]::before {
+  content: "";
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--dock-good);
+  outline: 4px solid color-mix(in srgb, var(--dock-good) 12%, transparent);
+}
+[data-live-task]:is([data-status="waiting"], [data-status="offline"])::before {
+  background: var(--warning-foreground);
+}
+[data-live-task][data-status="idle"]::before {
+  background: var(--dock-muted);
+  outline-color: transparent;
+}
+[data-live-task][data-status="failed"]::before {
+  background: var(--dock-bad);
+  outline-color: color-mix(in srgb, var(--dock-bad) 12%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Stepped, like .mh-glyph-spin: twelve repaints a cycle instead of a continuous animation. */
+  [data-live-task]:is([data-status="working"], [data-status="preparing"])::before {
+    animation: live-dot-pulse 2s steps(6) infinite;
+    animation-play-state: var(--visible-animation-state, paused);
+  }
+}
+@keyframes live-dot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+[data-live-task] > b {
+  min-inline-size: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Open, the row has the space to say all of it. */
+[data-live-dock][data-open] [data-live-task] > b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-live-facts] {
+  flex: 0 1 auto;
+  display: flex;
+  gap: 0.71rem;
+  min-inline-size: 0;
+  max-inline-size: 45%;
+  overflow: hidden;
+  color: var(--dock-muted);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+[data-live-facts] > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-live-facts] > [data-status="waiting"] {
+  color: var(--warning-foreground);
+}
+[data-live-facts] > [data-status="done"] {
+  color: var(--dock-good);
+}
+[data-live-facts] > [data-status="failed"] {
+  color: var(--dock-bad);
+}
+
+/* The whole row opens the strip. Its other controls sit above that target. */
+[data-live-strip-toggle] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 1.72rem;
+  min-inline-size: 24px;
+  block-size: 1.72rem;
+  min-block-size: 24px;
+  color: var(--dock-muted);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+[data-live-strip-toggle]::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 var(--live-overlap, 0px);
+}
+[data-live-strip-toggle]:focus-visible {
+  outline: none;
+}
+[data-live-strip-toggle]:focus-visible::after {
+  border-radius: 1.07rem 1.07rem 0 0;
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+[data-live-strip-toggle]:active::after {
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+@media (hover: hover) {
+  [data-live-strip-toggle]:hover {
+    color: var(--dock-ink);
+  }
+}
+[data-live-strip-toggle] > svg {
+  transition: rotate var(--motion-turn) var(--ease-out);
+}
+[data-live-strip-toggle][aria-expanded="true"] > svg {
+  rotate: 180deg;
+}
+[data-live-dock-head]
+  > :is([data-live-need], [data-live-side-action], [data-live-stop-step], [data-live-dock-stop]) {
+  position: relative;
+  z-index: 1;
+  flex: none;
+}
+[data-live-side-action]:empty {
+  display: none;
+}
+[data-live-need] {
+  min-block-size: max(24px, 1.72rem);
+  padding-inline: 0.5rem;
+  border-radius: 0.5rem;
+  background: var(--warning-surface);
+  color: var(--warning-foreground);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+[data-live-need]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  [data-live-strip-toggle],
+  [data-live-need] {
+    min-block-size: 44px;
+  }
+}
+@container live-dock (width < 38rem) {
+  [data-live-dock-head] {
+    gap: 0.36rem;
+    padding-inline: 0.86rem 0.29rem;
+  }
+  [data-live-task] {
+    min-inline-size: 5rem;
+  }
+  /* What only informs waits in the open strip. What needs someone stays on the row. */
+  [data-live-facts]
+    > :not([data-status="waiting"], [data-status="failed"], [data-live-fact="queue"]) {
+    display: none;
+  }
+  [data-live-side-action] [data-label] {
+    position: absolute;
+    clip-path: inset(50%);
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+  }
+}
+@container live-dock (width < 28rem) {
+  [data-live-facts] {
+    max-inline-size: 34%;
+  }
+}

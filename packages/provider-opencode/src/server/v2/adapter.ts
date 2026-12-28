@@ -121,6 +121,7 @@ import {
   openCodeCodeModeHtmlRenders,
   openCodeCodeModeSentMessages,
   openCodeCommandFailed,
+  openCodeCommandFields,
   openCodeToolTurnItem,
   stripOpenCodeReturnedSentMessage,
 } from "../toolItems.ts";
@@ -160,6 +161,14 @@ interface TurnOwner {
   readonly runtimePolicy: Pick<ProviderAdapter.ProviderAdapterRuntimePolicy, "cwd">;
 }
 
+interface ActiveTool {
+  readonly name: string;
+  input: Record<string, unknown>;
+  canBackground?: boolean;
+  replayed?: boolean;
+  cwd?: string;
+}
+
 interface ActiveTurn {
   readonly input: TurnOwner;
   providerTurn: OrchestrationV2ProviderTurn;
@@ -168,10 +177,7 @@ interface ActiveTurn {
   answer: string | undefined;
   /** The completed text no tool has followed yet, which ends the turn unless a steer lands. */
   closingText: OpenBlock | undefined;
-  readonly tools: Map<
-    string,
-    { readonly name: string; input: Record<string, unknown>; canBackground?: boolean }
-  >;
+  readonly tools: Map<string, ActiveTool>;
   readonly startedAt: Map<string, DateTime.Utc>;
   readonly ordinals: Map<string, number>;
   nextOrdinal: number;
@@ -308,6 +314,8 @@ interface ThreadState {
   title: string | undefined;
   rules: ReadonlyArray<Rule> | undefined;
   policy: RulesPolicy;
+  /** The root thread's own variables, which its subagents' sessions share. */
+  environment: ProviderAdapter.ProviderAdapterRuntimePolicy["environment"];
   readonly grants: Array<Rule>;
   readonly calls: Map<string, SubagentCall>;
   subagent:
@@ -1049,6 +1057,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const lock = yield* Semaphore.make(1);
     const clearing = new Map<string, Deferred.Deferred<void>>();
     const stagedReverts = new Set<string>();
+    const sentEnvironments = new Map<
+      string,
+      { readonly connection: OpenCode2Server.OpenCode2Connection; readonly key: string }
+    >();
     const sessionGates = yield* KeyedLock.make<string>();
     const exclusive =
       (providerThread: OrchestrationV2ProviderThread) =>
@@ -1089,6 +1101,41 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.unsettledStarted = busy.has(state.sessionId);
     };
 
+    /**
+     * One server runs every thread's commands, so a thread's variables go to its sessions. OpenCode
+     * keeps them in memory, and a subagent's session does not inherit its parent's.
+     */
+    const writeEnvironment = Effect.fnUntraced(function* (
+      sessionId: string,
+      environment: ThreadState["environment"],
+    ) {
+      const target = connection;
+      if (target.shellEnvironment === undefined) return;
+      const variables = ProviderAdapter.runtimePolicyEnvironment({ environment });
+      const key = ProviderAdapter.runtimePolicyEnvironmentKey({ environment });
+      const sent = sentEnvironments.get(sessionId);
+      if (sent === undefined && Object.keys(variables).length === 0) return;
+      if (sent?.connection === target && sent.key === key) return;
+      yield* target.client.session
+        .environment({
+          sessionID: Session.ID.make(sessionId),
+          variables: { ...target.shellEnvironment, ...variables },
+        })
+        .pipe(
+          Effect.timeout(REQUEST_REPLY_TIMEOUT),
+          Effect.tap(() =>
+            Effect.sync(() => sentEnvironments.set(sessionId, { connection: target, key })),
+          ),
+          // The failed request holds the variables, so its cause stays out of the log.
+          Effect.catch((error) =>
+            Effect.logWarning("Could not give an OpenCode session its thread's variables.", {
+              sessionId,
+              reason: error._tag,
+            }),
+          ),
+        );
+    });
+
     const newThreadState = (
       sessionId: string,
       providerThread: OrchestrationV2ProviderThread,
@@ -1112,6 +1159,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       title: undefined,
       rules: undefined,
       policy: input.runtimePolicy,
+      environment: undefined,
       grants: [],
       calls: new Map(),
       subagent,
@@ -1177,13 +1225,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
 
     const shellInfo = new Map<string, Shell.Info>();
+    const rememberShellCwd = (tool: ActiveTool, shellId: string | undefined, metadata: unknown) => {
+      const info = shellId === undefined ? undefined : shellInfo.get(shellId);
+      const cwd =
+        info?.cwd ?? tool.cwd ?? stringField(metadata, "cwd") ?? stringField(metadata, "workdir");
+      if (cwd !== undefined) tool.cwd = cwd;
+    };
     const shells = new Map<
       string,
       {
         state: ThreadState;
         turn?: ActiveTurn;
         toolId?: string;
-        tool?: { name: string; input: Record<string, unknown> };
+        tool: ActiveTool;
         command: string;
         running: boolean;
         awaited?: boolean;
@@ -1746,7 +1800,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : undefined,
         },
       );
-      yield* emit({ type: "turn_item.updated", driver, turnItem });
+      yield* emit({
+        type: "turn_item.updated",
+        driver,
+        turnItem,
+        ...openCodeCommandFields(turnItem, turn.input.runtimePolicy.cwd ?? state.directory, tool),
+      });
       if (status === "running" || mcpServerName === undefined) return;
       // A script that returns the reference already renders through its own item.
       const returnedPage =
@@ -2204,7 +2263,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
 
     const shellOutputTarget = (id: string, shell: TrackedShell) =>
-      shell.turn === undefined || shell.toolId === undefined || shell.tool === undefined
+      shell.turn === undefined || shell.toolId === undefined
         ? {
             threadId: shell.state.providerThread.appThreadId ?? input.threadId,
             itemId: idAllocator.derive.turnItemFromProviderItem({ driver, nativeItemId: id }),
@@ -2243,13 +2302,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // flags it fetchable (the fetch reads the live tail); settlement stores the bounded tail.
       const output = status !== "running" || needsOutputRow(shell) ? shell.output : undefined;
       if (output !== undefined) shell.outputPublished = true;
-      if (shell.turn === undefined || shell.toolId === undefined || shell.tool === undefined) {
+      if (shell.turn === undefined || shell.toolId === undefined) {
         const updatedAt = yield* DateTime.now;
         const { threadId, itemId } = shellOutputTarget(id, shell);
         yield* emit({
           type: "turn_item.updated",
           driver,
           sessionScoped: true,
+          ...openCodeCommandFields(
+            { type: "command_execution", status },
+            shell.state.directory,
+            shell.tool,
+          ),
           turnItem: {
             id: itemId,
             threadId,
@@ -2373,11 +2437,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                             ordinal: owner.providerThread.lastRunOrdinal,
                           }),
                   }
-                : {
-                    turn: target.turn,
-                    toolId: info.id,
-                    tool: { name: "shell", input: { command: info.command } },
-                  }),
+                : { turn: target.turn, toolId: info.id }),
+              tool: {
+                name: "shell",
+                input: { command: info.command },
+                replayed: true,
+                ...("cwd" in info && typeof info.cwd === "string" ? { cwd: info.cwd } : {}),
+              },
               command: info.command,
               awaited: marked?.awaited === true || held?.awaited.has(info.id) === true,
               ...(marked?.needsUserAction === true || held?.needsUserAction.has(info.id) === true
@@ -2406,6 +2472,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
             const info = found.data;
             shell.startedAt = DateTime.makeUnsafe(info.time.started);
+            shell.tool.cwd = info.cwd;
             const fromStart = shell.cursor === 0;
             const delta = yield* readShellDelta(id, info.status !== "running");
             shell.running = info.status === "running";
@@ -3261,7 +3328,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.closingText = undefined;
           if (event.data.name === "question") return;
           if (event.data.name === "subagent") return yield* startCall(state, turn, event.data.id);
-          turn.tools.set(event.data.id, { name: event.data.name, input: {} });
+          // A buffered start can receive its arguments and background output after replay.
+          turn.tools.set(event.data.id, {
+            name: event.data.name,
+            input: {},
+            replayed: replaying !== undefined,
+          });
           turn.startedAt.set(event.data.id, yield* DateTime.now);
           return yield* emitTool(state, turn, event.data.id, "running");
         case "session.tool.called": {
@@ -3284,10 +3356,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // OpenCode ignores a move requested before the job exists, which this event announces.
           if (tool?.name === "shell" || tool?.name === "execute") {
             const { metadata } = event.data;
+            const shellId = stringField(metadata, "shellID");
+            rememberShellCwd(tool, shellId, metadata);
             const started =
               tool.name === "shell"
-                ? tool.input["background"] !== true &&
-                  stringField(metadata, "shellID") !== undefined
+                ? tool.input["background"] !== true && shellId !== undefined
                 : metadata["background"] === true && tool.canBackground !== true;
             if (tool.name === "execute") tool.canBackground = metadata["background"] === true;
             else if (started) tool.canBackground = true;
@@ -3313,7 +3386,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           const shellId = stringField(event.data.metadata, "shellID");
           const tool = turn.tools.get(event.data.id);
-          if (tool !== undefined) tool.canBackground = false;
+          if (tool !== undefined) {
+            tool.canBackground = false;
+            rememberShellCwd(tool, shellId, event.data.metadata);
+          }
           if (
             shellId !== undefined &&
             tool?.name === "shell" &&
@@ -3871,6 +3947,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (owner !== undefined) {
           childOwners.set(event.data.sessionID, owner);
           announced.set(event.data.sessionID, event.data);
+          yield* writeEnvironment(event.data.sessionID, rootOf(owner).environment).pipe(
+            Effect.forkIn(sessionScope, { startImmediately: true }),
+          );
           holderOf(event.data.parentID)?.wakes.at(-1)?.children.add(event.data.sessionID);
         }
         return;
@@ -4164,6 +4243,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (typeof part.state.input === "object" && part.state.input !== null) {
                 tool.input = part.state.input as Record<string, unknown>;
               }
+              if (tool.name === "shell" && "metadata" in part.state) {
+                const { metadata } = part.state;
+                rememberShellCwd(tool, stringField(metadata, "shellID"), metadata);
+              }
               tool.canBackground =
                 part.state.status === "running" &&
                 ((tool.name === "shell" && tool.input["background"] !== true) ||
@@ -4189,6 +4272,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 });
                 turn.tools.delete(part.id);
               } else {
+                tool.replayed = true;
                 yield* emitTool(state, turn, part.id, "running");
               }
             }
@@ -5761,6 +5845,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           if (state.pendingScriptDiscovery !== undefined) yield* recoverScripts(state);
           yield* writeRules(state, threadInput.runtimePolicy ?? state.policy);
+          if (threadInput.runtimePolicy !== undefined) {
+            state.environment = threadInput.runtimePolicy.environment;
+            yield* writeEnvironment(sessionId, state.environment);
+          }
           if (cwd != null && native.location.directory !== cwd) {
             yield* client.session.move({
               sessionID: Session.ID.make(sessionId),
@@ -5818,7 +5906,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   reason: "previous_turn_active",
                 });
               }
+              state.environment = turnInput.runtimePolicy.environment;
               if (isContinuation(turnInput)) {
+                yield* writeEnvironment(sessionId, state.environment);
                 // OpenCode reads the rules for each action, so a run already going follows these.
                 if (openCodeDesigning(turnInput.runtimePolicy) !== openCodeDesigning(state.policy))
                   yield* writeRules(state, turnInput.runtimePolicy);
@@ -5882,6 +5972,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               // Refresh stale mode rules; running subagent updates are best effort because they outlive this turn.
               yield* writeRules(state, turnInput.runtimePolicy);
+              yield* writeEnvironment(sessionId, state.environment);
               // A root thread's seed or generated title is left to OpenCode, which titles the session itself.
               if (
                 turnInput.appThread.titleRenamed === true ||
@@ -5898,6 +5989,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   Effect.timeout(REQUEST_REPLY_TIMEOUT),
                   Effect.ignore({ log: true }),
                 );
+                yield* writeEnvironment(call.child.sessionId, state.environment);
               }
               if (!sameModel(model, state.model)) {
                 yield* client.session.switchModel({ sessionID: Session.ID.make(sessionId), model });

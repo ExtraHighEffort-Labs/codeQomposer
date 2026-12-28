@@ -70,6 +70,19 @@ vi.mock("@effect/atom-react", async (original) => ({
   useAtomValue: (atom: unknown) =>
     atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
 }));
+vi.mock("../state/features", async () => {
+  const { ALL_FEATURES } = await import("@t3tools/contracts");
+  return {
+    useFeaturesEnvironmentId: (id?: EnvironmentId) => id ?? EnvironmentId.make("local"),
+    useFeatures: () => ALL_FEATURES,
+    useFeatureSettings: () => ({
+      features: ALL_FEATURES,
+      canEdit: true,
+      pending: false,
+      save: () => undefined,
+    }),
+  };
+});
 vi.mock("./ProjectFavicon", async (original) => ({
   ...(await original<typeof import("./ProjectFavicon")>()),
   ProjectFavicon: () => null,

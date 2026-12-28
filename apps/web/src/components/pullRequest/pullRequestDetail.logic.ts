@@ -150,6 +150,11 @@ export function pullRequestCheckoutCommand(
   headRepositoryNameWithOwner?: string | null,
   repositoryUrl?: string | null,
 ): string | null {
+  if (provider === "github" && repositoryUrl?.startsWith("https://github.com/")) {
+    return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/u.test(repositoryUrl)
+      ? `gh pr checkout ${repositoryUrl}/pull/${number}`
+      : null;
+  }
   return sourceControlClients
     .get(provider)
     .checkoutCommand({ number, headBranch, headRepositoryNameWithOwner, repositoryUrl });
@@ -165,8 +170,7 @@ export function loadingPullRequestCheckoutCommand(
     : host
       ? sourceControlClients.findByPublicHost(host)
       : undefined;
-  const command = definition?.checkoutCommand({ number: reference.number, headBranch: "" });
-  if (!definition || !command) return null;
+  if (!definition) return null;
   if (
     identity?.provider !== undefined &&
     host &&
@@ -174,7 +178,11 @@ export function loadingPullRequestCheckoutCommand(
   ) {
     return null;
   }
-  return command;
+  const repositoryUrl =
+    (host ?? identity?.canonicalKey.split("/")[0]?.toLowerCase()) === "github.com"
+      ? `https://github.com/${reference.repository}`
+      : null;
+  return pullRequestCheckoutCommand(definition.kind, reference.number, "", null, repositoryUrl);
 }
 
 export function shouldRefreshPullRequestActivity(

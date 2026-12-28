@@ -23,6 +23,7 @@ export const TICKET_CHILD_TOOLS = [
   "ticket_progress",
   "ticket_message_lead",
   "ticket_submit_for_review",
+  "ticket_read",
 ] as const;
 export const TICKET_TOOLS = [
   "spec_write",
@@ -33,6 +34,10 @@ export const TICKET_TOOLS = [
   "ticket_sync_spec",
   "ticket_verify",
   "ticket_update",
+  "ticket_edit",
+  "ticket_cancel",
+  "ticket_reconcile",
+  "ticket_review",
   ...TICKET_CHILD_TOOLS,
 ] as const;
 export const DIRECT_KNOWLEDGE_TOOLS = [

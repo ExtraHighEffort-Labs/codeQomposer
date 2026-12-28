@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   MessageId,
   OrchestrationV2ThreadProjection,
+  RepositoryIdentity,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -78,6 +79,7 @@ export function PullRequestThreadDialogHost(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly cwd: string | null;
+  readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
   readonly onPrepared: (input: {
     branch: string;
     worktreePath: string | null;
@@ -95,6 +97,7 @@ export function PullRequestThreadDialogHost(props: {
       environmentId={props.environmentId}
       threadId={props.threadId}
       cwd={props.cwd}
+      repositoryIdentity={props.repositoryIdentity}
       initialReference={state.initialReference}
       onOpenChange={(open) => {
         if (!open && isCurrent()) closeThreadOverlay(pullRequestThreadDialogAtom);

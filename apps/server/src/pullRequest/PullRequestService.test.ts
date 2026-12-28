@@ -254,6 +254,10 @@ it.effect(
       const identities: Record<string, ReturnType<typeof identityOf>> = {
         "/ws/web": identityOf("acme/web"),
         "/ws/api": identityOf("acme/api"),
+        "/ws/studio": {
+          ...identityOf("pingdotgg/t3code"),
+          origin: { canonicalKey: "github.com/acme/studio" },
+        },
       };
       const detailCwds: Array<string> = [];
       const service = yield* makeService({
@@ -263,6 +267,7 @@ it.effect(
             trackedFolders: [
               { name: "web", path: "/ws/web", discovered: true },
               { name: "api", path: "/ws/api", discovered: true },
+              { name: "studio", path: "/ws/studio", discovered: true },
               { name: "notes", path: "/ws/notes" },
             ],
           },
@@ -272,7 +277,12 @@ it.effect(
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
             listChangeRequests: ({ repository }) =>
               Effect.succeed({
-                items: [changeRequest(repository === "acme/web" ? 1 : 2, "2026-07-02T00:00:00Z")],
+                items: [
+                  changeRequest(
+                    repository === "acme/web" ? 1 : repository === "acme/api" ? 2 : 7,
+                    "2026-07-02T00:00:00Z",
+                  ),
+                ],
                 truncated: false,
                 continues: false,
               }),
@@ -299,7 +309,7 @@ it.effect(
         result.entries
           .map(({ projectId, repository, number }) => `${projectId} ${repository}#${number}`)
           .toSorted(),
-        ["p1 acme/api#2", "p1 acme/web#1"],
+        ["p1 acme/api#2", "p1 acme/studio#7", "p1 acme/web#1"],
       );
       const { stats } = yield* service.listStats({
         refs: [
@@ -322,6 +332,15 @@ it.effect(
       );
       yield* service.detail({ projectId: "p1" as ProjectId, repository: "acme/api", number: 2 });
       assert.deepStrictEqual(detailCwds, ["/ws/api"]);
+      const pasted = { projectId: ProjectId.make("p2"), host: "github.com", number: 7 };
+      const tracked = yield* service.detail({ ...pasted, repository: "acme/studio" });
+      assert.deepStrictEqual(
+        [tracked.projectId, tracked.workspaceRoot, tracked.checkoutAvailable],
+        ["p1", "/ws/studio", true],
+      );
+      const publicPr = yield* service.detail({ ...pasted, repository: "someone/else" });
+      assert.strictEqual(publicPr.repository, "someone/else");
+      assert.strictEqual(publicPr.checkoutAvailable, false);
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
     }),
@@ -494,7 +513,7 @@ it.effect("reads nothing from a host with no implementation, but reports it", ()
     const listed: string[] = [];
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "acme/t3code" }),
         project({ id: "p2", title: "notes", workspaceRoot: "/b" }),
         project({
           id: "p3",
@@ -520,7 +539,7 @@ it.effect("reads nothing from a host with no implementation, but reports it", ()
 
     const result = yield* service.list({ state: "open" });
 
-    assert.deepStrictEqual(listed, ["pingdotgg/t3code"]);
+    assert.deepStrictEqual(listed, ["acme/t3code"]);
     assert.strictEqual(result.entries[0]?.provider, "github");
     assert.deepStrictEqual(
       result.providers.map((summary) => ({
@@ -540,7 +559,7 @@ it.effect("says where each repository carries on, and from nothing it has run ou
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "acme/t3code" }),
         project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
       ],
       providers: [
@@ -548,7 +567,7 @@ it.effect("says where each repository carries on, and from nothing it has run ou
           listChangeRequests: ({ repository }) =>
             Effect.succeed({
               items: [changeRequest(1, "2026-07-02T00:00:00Z")],
-              truncated: repository === "pingdotgg/t3code",
+              truncated: repository === "acme/t3code",
               continues: true,
             }),
         }),
@@ -558,7 +577,7 @@ it.effect("says where each repository carries on, and from nothing it has run ou
     const result = yield* service.list({ state: "open" });
 
     assert.deepStrictEqual(result.nextCursors, {
-      "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|1|1",
+      "github.com acme/t3code": "2026-07-02T00:00:00Z|1|1",
     });
   }),
 );
@@ -626,7 +645,7 @@ it.effect("keeps a row already sent at the boundary instant from arriving twice"
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "acme/t3code" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -646,7 +665,7 @@ it.effect("keeps a row already sent at the boundary instant from arriving twice"
 
     const result = yield* service.list({
       state: "open",
-      cursors: { "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|1|7" },
+      cursors: { "github.com acme/t3code": "2026-07-02T00:00:00Z|1|7" },
     });
 
     assert.deepStrictEqual(
@@ -654,7 +673,7 @@ it.effect("keeps a row already sent at the boundary instant from arriving twice"
       [8, 9],
     );
     assert.deepStrictEqual(result.nextCursors, {
-      "github.com pingdotgg/t3code": "2026-07-01T00:00:00Z|3|9",
+      "github.com acme/t3code": "2026-07-01T00:00:00Z|3|9",
     });
   }),
 );
@@ -807,7 +826,7 @@ it.effect("retains an unavailable host's summary when it is the only queried hos
             id: "p1",
             title: "t3code",
             workspaceRoot: "/a",
-            repository: "pingdotgg/t3code",
+            repository: "acme/t3code",
           }),
         ],
         providers: [
@@ -852,12 +871,12 @@ it.effect("reads a repository once when several worktrees share it", () =>
     let calls = 0;
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "acme/t3code" }),
         project({
           id: "p2",
           title: "t3code worktree",
           workspaceRoot: "/b",
-          repository: "PingDotGG/T3Code",
+          repository: "Acme/T3Code",
         }),
       ],
       providers: [
@@ -886,7 +905,7 @@ it.effect("keeps healthy repositories when one of them cannot be read", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "acme/t3code" }),
         project({ id: "p2", title: "broken", workspaceRoot: "/b", repository: "pingdotgg/broken" }),
       ],
       providers: [
@@ -1915,21 +1934,149 @@ it.effect("close, reopen, and manual refresh invalidate the state returned to re
   }),
 );
 
+it.effect.each(["older", "newer"])(
+  "keeps a fork PR on its selected checkout when another GitHub project is %s",
+  (order) =>
+    Effect.gen(function* () {
+      const upstream = "pingdotgg/t3code";
+      const fork = "acme/studio";
+      const checkout = project({
+        id: "studio",
+        title: "Studio",
+        workspaceRoot: "/studio",
+        repository: upstream,
+      });
+      const identity = {
+        ...checkout.repositoryIdentity!,
+        origin: { canonicalKey: `github.com/${fork}` },
+      };
+      const other = project({
+        id: "other",
+        title: "Web",
+        workspaceRoot: "/web",
+        repository: "acme/web",
+      });
+      const replies: string[] = [];
+      const service = yield* makeService({
+        projects: [
+          {
+            ...other,
+            createdAt: order === "older" ? "2026-06-30T00:00:00Z" : "2026-07-02T00:00:00Z",
+          },
+          { ...checkout, repositoryIdentity: identity },
+          {
+            ...checkout,
+            id: ProjectId.make("worktree"),
+            workspaceRoot: "/worktree",
+            repositoryIdentity: identity,
+          },
+        ],
+        providers: [
+          fakePullRequestProvider("github", {
+            listChangeRequests: ({ repository, cwd }) =>
+              Effect.succeed({
+                items: [
+                  {
+                    ...changeRequest(7, "2026-07-02T00:00:00Z"),
+                    title: `Search in ${cwd}`,
+                    url: `https://github.com/${repository}/pull/7`,
+                  },
+                ],
+                truncated: false,
+                continues: false,
+              }),
+            getRoutingIdentity: ({ cwd }) => Effect.succeed({ viewer: "octocat", accountId: cwd }),
+            getChangeRequest: ({ cwd, repository, number }) =>
+              Effect.succeed({ ...hostedChangeRequest(`${cwd} ${repository}`), number }),
+            replyToThread: ({ cwd, repository }) =>
+              Effect.sync(() => {
+                replies.push(`${cwd} ${repository}`);
+              }),
+          }),
+        ],
+      });
+      const { entries } = yield* service.list({
+        state: "all",
+        projectId: checkout.id,
+        query: "Search",
+      });
+      const row = entries[0]!;
+      assert.strictEqual(row.repository, fork);
+      assert.strictEqual(row.title, "Search in /studio");
+      const detail = yield* service.detail(row);
+      assert.deepStrictEqual(
+        [detail.projectId, detail.workspaceRoot, detail.body],
+        [checkout.id, "/studio", `/studio ${fork}`],
+      );
+      yield* service.replyToThread({ ...row, threadId: "conversation", body: "Thanks" });
+      assert.deepStrictEqual(replies, [`/studio ${fork}`]);
+      const copy = { projectId: ProjectId.make("worktree"), repository: fork, number: 7 };
+      assert.strictEqual((yield* service.detail(copy)).workspaceRoot, "/worktree");
+      assert.strictEqual((yield* service.routing(copy)).workspaceRoot, "/worktree");
+      assert.strictEqual(
+        (yield* service.routingIdentity({ host: row.host, repository: fork })).accountId,
+        "/studio",
+      );
+      assert.strictEqual(
+        (yield* service.detail({ ...row, projectId: other.id })).projectId,
+        checkout.id,
+      );
+      assert.strictEqual(
+        (yield* service.detail({ ...row, repository: upstream })).body,
+        `/studio ${upstream}`,
+      );
+      const addressed = yield* service.addressedProject(checkout.id);
+      assert.strictEqual(
+        (yield* resolveTarget({ number: 7 }, addressed)).repository,
+        "acme/studio",
+      );
+      assert.strictEqual(
+        (yield* resolveTarget({ url: "https://github.com/pingdotgg/t3code/pull/7" }, addressed))
+          .repository,
+        upstream,
+      );
+    }),
+);
+
 it.effect("reads a host's repositories in one search, and files the rows back under each", () =>
   Effect.gen(function* () {
     const asked: Array<ReadonlyArray<string>> = [];
     const separately: string[] = [];
+    const labels: string[] = [];
+    const fork = "ExampleOrg/CodeQomposer";
+    const searched: string[] = [];
+    let forkChecks: "pending" | "passing" = "pending";
+    const upstream = project({
+      id: "p1",
+      title: "codeQomposer",
+      workspaceRoot: "/a",
+      repository: "PingDotGG/T3Code",
+      remoteUrl: "git@github-work:PingDotGG/T3Code.git",
+    });
+    const identity = upstream.repositoryIdentity!;
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        {
+          ...upstream,
+          repositoryIdentity: {
+            ...identity,
+            locator: { ...identity.locator, remoteName: "upstream" },
+            origin: {
+              canonicalKey: "github.com/exampleorg/codeqomposer",
+              displayName: fork,
+              remoteUrl: "git@github-work:ExampleOrg/CodeQomposer.git",
+            },
+          },
+        },
         project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
         project({
           id: "p3",
           title: "on gitlab",
           workspaceRoot: "/c",
-          repository: "group/project",
+          repository: "pingdotgg/t3code",
           provider: SourceControlProviderKind.make("gitlab"),
         }),
+        project({ id: "p4", title: "t3code", workspaceRoot: "/d", repository: "pingdotgg/t3code" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -1937,12 +2084,38 @@ it.effect("reads a host's repositories in one search, and files the rows back un
             separately.push(repository);
             return Effect.succeed({ items: [], truncated: false, continues: true });
           },
+          getChangeRequestSummary: ({ repository, number }) =>
+            Effect.succeed({
+              ...changeRequest(number, "2026-07-02T00:00:00Z"),
+              checksState: repository === fork ? forkChecks : ("failing" as const),
+            }),
+          listChangeRequestStats: ({ changeRequests }) =>
+            Effect.succeed(changeRequests.map((ref) => ({ ...ref, additions: 9, deletions: 1 }))),
+          listRepositoryLabels: ({ repository }) => {
+            labels.push(repository);
+            return Effect.succeed({ items: [], truncated: false });
+          },
+          searchRepositoryReferences: ({ repository }) => {
+            searched.push(repository);
+            return Effect.succeed({
+              items: [
+                {
+                  reference: "#7",
+                  kind: "change-request" as const,
+                  number: 7,
+                  title: `Fix in ${repository}`,
+                  state: "open" as const,
+                },
+              ],
+              truncated: false,
+            });
+          },
           listChangeRequestsAcross: (input) => {
             asked.push(input.repositories);
             return Effect.succeed({
               items: [
                 batchedChangeRequest(1, "acme/web", "2026-07-03T00:00:00Z"),
-                batchedChangeRequest(2, "pingdotgg/t3code", "2026-07-02T00:00:00Z"),
+                batchedChangeRequest(2, fork, "2026-07-02T00:00:00Z"),
               ],
               truncated: false,
             });
@@ -1963,8 +2136,26 @@ it.effect("reads a host's repositories in one search, and files the rows back un
 
     const result = yield* service.list({ state: "open" });
 
-    assert.deepStrictEqual(asked, [["pingdotgg/t3code", "acme/web"]]);
-    assert.deepStrictEqual(separately, ["group/project"]);
+    assert.deepStrictEqual(asked, [[fork, "acme/web"]]);
+    assert.deepStrictEqual(separately, ["pingdotgg/t3code"]);
+    assert.strictEqual(result.providers.find(({ host }) => host === "github.com")?.projectCount, 2);
+    yield* service.filterOptions({ kind: "labels", host: "github.com" });
+    assert.deepStrictEqual(labels.toSorted(), [fork, "acme/web"]);
+    for (const repository of [fork, "PingDotGG/T3Code"]) {
+      const options = yield* service.filterOptions({
+        kind: "references",
+        sigil: "#",
+        projectId: upstream.id,
+        host: "github.com",
+        repository: repository.toLowerCase(),
+        query: "7",
+      });
+      assert.deepStrictEqual(
+        options.references.map((item) => item.title),
+        [`Fix in ${repository}`],
+      );
+    }
+    assert.deepStrictEqual(searched, [fork, "PingDotGG/T3Code"]);
     assert.deepStrictEqual(
       result.entries.map((entry) => [entry.projectId, entry.number]),
       [
@@ -1973,13 +2164,23 @@ it.effect("reads a host's repositories in one search, and files the rows back un
         ["p3", 3],
       ],
     );
+
+    const row = result.entries[1]!;
+    const { stats } = yield* service.listStats({ refs: [row] });
+    assert.strictEqual(stats[0]?.repository, fork);
+    assert.strictEqual((yield* service.summary(row)).checksState, "pending");
+    forkChecks = "passing";
+    yield* service.refreshAfterTurn(row.projectId, { pushed: true });
+    assert.strictEqual((yield* service.summary(row)).checksState, "passing");
+    const direct = yield* service.summary({ ...row, repository: "pingdotgg/t3code" });
+    assert.strictEqual(direct.checksState, "failing");
   }),
 );
 it.effect("carries every repository of a slice on from the oldest row in it", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "acme/t3code" }),
         project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
         project({ id: "p3", title: "docs", workspaceRoot: "/c", repository: "acme/docs" }),
       ],
@@ -1989,7 +2190,7 @@ it.effect("carries every repository of a slice on from the oldest row in it", ()
             Effect.succeed({
               items: [
                 batchedChangeRequest(1, "acme/web", "2026-07-03T00:00:00Z"),
-                batchedChangeRequest(2, "pingdotgg/t3code", "2026-07-02T00:00:00Z"),
+                batchedChangeRequest(2, "acme/t3code", "2026-07-02T00:00:00Z"),
                 batchedChangeRequest(3, "acme/web", "2026-07-02T00:00:00Z"),
               ],
               truncated: true,
@@ -2003,7 +2204,7 @@ it.effect("carries every repository of a slice on from the oldest row in it", ()
 
     assert.isTrue(result.truncated);
     assert.deepStrictEqual(result.nextCursors, {
-      "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|1|2",
+      "github.com acme/t3code": "2026-07-02T00:00:00Z|1|2",
       "github.com acme/web": "2026-07-02T00:00:00Z|2|3",
     });
   }),

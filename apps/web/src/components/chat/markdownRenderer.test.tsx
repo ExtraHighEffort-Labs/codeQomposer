@@ -45,4 +45,40 @@ describe("createMarkdownRenderer", () => {
     expect(html).toContain('data-speech-start="0"');
     expect(html).toContain('data-speech-end="6"');
   });
+
+  it("marks note links in prose only, and never lets authored HTML stand in for one", () => {
+    const withNotes = createMarkdownRenderer({
+      ...options,
+      markdown: { ...options.markdown, noteLinks: true },
+    });
+    const markup = (text: string) =>
+      renderToStaticMarkup(withNotes.element(withNotes.parse(text))).replaceAll("&quot;", '"');
+    const targets = (text: string) =>
+      [...markup(text).matchAll(/data-note-target="([^"]*)"/g)].map((match) => match[1]);
+
+    expect(renderToStaticMarkup(render("See [[Setup]]."))).not.toContain("<button");
+    const alias = markup("See **[[docs/Setup.md#Install|the setup]]** first.");
+    expect(alias).toContain('data-note-target="docs/Setup.md" data-note-label="the setup"');
+    expect(alias).toContain(">[[docs/Setup.md#Install|the setup]]</button>");
+    expect(
+      targets(
+        [
+          "- [[Listed]] and `[[Inline]]`",
+          "",
+          "[[Linked]](https://example.org) https://example.org/[[Url]]",
+          "",
+          "```md",
+          "[[Fenced]]",
+          "```",
+          "",
+          '<button data-note-target="Forged">Open</button> [[Real]] after',
+        ].join("\n"),
+      ),
+    ).toEqual(["Listed", "Real"]);
+
+    // Streamed text can still turn these into code or a link.
+    expect(markup("Run `cat [[Setup]] and")).toContain("data-note-unsettled");
+    expect(markup("Read [[Setup]]")).toContain("data-note-unsettled");
+    expect(markup("Read [[Setup]].")).not.toContain("data-note-unsettled");
+  });
 });

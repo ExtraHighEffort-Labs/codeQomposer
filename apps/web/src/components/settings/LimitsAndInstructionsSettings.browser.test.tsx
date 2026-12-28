@@ -1,5 +1,6 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import {
+  ALL_FEATURES,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -25,6 +26,10 @@ const environmentId = EnvironmentId.make("limits-settings");
 const state = vi.hoisted(() => ({
   update: vi.fn<(patch: object) => void>(),
   updateEnvironment: vi.fn<(patch: object) => void>(),
+  customHeadroom: false,
+  swarm: true,
+  canEditFeatures: true,
+  saveFeatures: vi.fn<(patch: object) => void>(),
 }));
 const codex: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -69,6 +74,7 @@ const config = Schema.decodeSync(ServerConfig)({
     otlpTracesEnabled: false,
     otlpMetricsEnabled: false,
   },
+  headroom: true,
   settings: {
     autoResumeLimitedThreads: false,
     snoozeLimitedThreads: false,
@@ -99,6 +105,16 @@ const environments: EnvironmentPresentation[] = [
     serverConfig: config,
   },
 ];
+const customHeadroomEnvironments = environments.map((environment) => ({
+  ...environment,
+  serverConfig: {
+    ...config,
+    settings: {
+      ...config.settings,
+      headroom: { ...config.settings.headroom, preset: "custom" as const },
+    },
+  },
+}));
 const projects: Project[] = [
   {
     id: ProjectId.make("ledger"),
@@ -119,7 +135,7 @@ vi.mock(import("../../state/environments"), async (original) => ({
   useEnvironments: () => ({
     isReady: true,
     networkStatus: "online" as const,
-    environments,
+    environments: state.customHeadroom ? customHeadroomEnvironments : environments,
     presentationById: new Map(),
   }),
   useEnvironmentProvidersIgnoringCheckedAt: () => new Map([[environmentId, [codex]]]),
@@ -156,27 +172,42 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useUpdateEnvironmentSettings: () => state.updateEnvironment as never,
 }));
+vi.mock(import("../../state/features"), async (original) => ({
+  ...(await original()),
+  useFeatureSettings: () => ({
+    features: { ...ALL_FEATURES, swarm: state.swarm },
+    canEdit: state.canEditFeatures,
+    pending: false,
+    save: state.saveFeatures,
+  }),
+}));
 vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
   useUpdateScopedSettings: () => state.update,
 }));
 
 import { InstructionsSettingsPanel } from "./InstructionsSettings";
+import { SettingsFeatureGate } from "./SettingsFeatureGate";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { UsageLimitsSettingsPanel } from "./UsageLimitsSettings";
 
+const settingsPage = (Panel: () => React.ReactNode, search = {}) => (
+  <SettingsScopeProvider search={search} onChange={() => {}}>
+    <Panel />
+  </SettingsScopeProvider>
+);
 const renderPage = async (Panel: () => React.ReactNode, search = {}) => {
   await page.viewport(1280, 900);
-  return render(
-    <SettingsScopeProvider search={search} onChange={() => {}}>
-      <Panel />
-    </SettingsScopeProvider>,
-  );
+  return render(settingsPage(Panel, search));
 };
 
 function setup() {
   state.update.mockReset();
   state.updateEnvironment.mockReset();
+  state.customHeadroom = false;
+  state.swarm = true;
+  state.canEditFeatures = true;
+  state.saveFeatures.mockReset();
 }
 
 it("saves what happens when a limit is reached", async () => {
@@ -252,4 +283,72 @@ it("saves the model, the instructions and the compaction that conversations shar
   await userEvent.click(page.getByRole("option", { name: "Never" }));
   expect(state.update).toHaveBeenLastCalledWith({ idleCompaction: "off" });
   expect(state.update).toHaveBeenCalledTimes(4);
+});
+
+it("shows manual resource limits only on Custom and saves each one alone", async () => {
+  setup();
+  await using screen = await renderPage(InstructionsSettingsPanel);
+  await userEvent.click(screen.getByRole("button", { name: "Resource management" }));
+  const memory = screen.getByRole("textbox", { name: "Memory per job, in GB" });
+  await expect.element(memory).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("combobox", { name: "Resource preset" }));
+  await userEvent.click(page.getByRole("option", { name: /^Custom/ }));
+  expect(state.update).toHaveBeenLastCalledWith({ headroom: { preset: "custom" } });
+
+  state.customHeadroom = true;
+  await screen.rerender(settingsPage(InstructionsSettingsPanel));
+  await expect.element(screen.getByRole("slider", { name: "Memory per job, in GB" })).toBeVisible();
+  await memory.fill("6.5");
+  await userEvent.keyboard("{Enter}");
+  expect(state.update).toHaveBeenLastCalledWith(
+    { headroom: { memoryMiB: 6656 } },
+    expect.anything(),
+  );
+  await userEvent.click(screen.getByRole("switch", { name: "Prioritize the active project" }));
+  expect(state.update).toHaveBeenLastCalledWith({ headroom: { prioritizeActiveProject: false } });
+  const agents = screen.getByRole("slider", { name: "Agents at once" });
+  agents.element().focus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(state.update).toHaveBeenLastCalledWith({ headroom: { maxAgents: 7 } }, expect.anything());
+  expect(state.update).toHaveBeenCalledTimes(4);
+});
+
+it("hides resource limits while Swarm is off, and offers Swarm to a link that needs them", async () => {
+  setup();
+  state.swarm = false;
+  await using screen = await renderPage(InstructionsSettingsPanel);
+  await expect.element(screen.getByRole("heading", { name: "Agents", level: 1 })).toBeVisible();
+  const resources = screen.getByRole("button", { name: "Resource management" });
+  await expect.element(resources).not.toBeInTheDocument();
+
+  // Fresh elements on every call, so a rerender reads the mocked features again.
+  const linkedPage = () => (
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <div className="mh-set-body">
+        <SettingsFeatureGate pathname="/settings/instructions" hash="resource-management">
+          <InstructionsSettingsPanel />
+        </SettingsFeatureGate>
+      </div>
+    </SettingsScopeProvider>
+  );
+  state.canEditFeatures = false;
+  await screen.rerender(linkedPage());
+  const enable = screen.getByRole("button", { name: "Enable Swarm" });
+  await expect
+    .element(screen.getByRole("note").getByText(/This connection cannot change features/))
+    .toBeVisible();
+  await expect.element(enable).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("link", { name: "See all features" }))
+    .toHaveAttribute("href", "/settings/features");
+
+  state.canEditFeatures = true;
+  await screen.rerender(linkedPage());
+  await userEvent.click(enable);
+  expect(state.saveFeatures).toHaveBeenCalledExactlyOnceWith({ swarm: true });
+  state.swarm = true;
+  await screen.rerender(linkedPage());
+  await expect.element(resources).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Agents", level: 1 })).toHaveFocus();
 });

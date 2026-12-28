@@ -708,6 +708,7 @@ export const RunExecutionServiceV2Error = Schema.Union([
 export type RunExecutionServiceV2Error = typeof RunExecutionServiceV2Error.Type;
 
 export interface RunExecutionServiceV2StartRootRunInput {
+  readonly ticketLead?: boolean;
   readonly commandId: CommandId;
   readonly appThread: OrchestrationV2AppThread;
   readonly providerSessionId: ProviderSessionId;
@@ -2105,6 +2106,11 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             nodeId: input.rootNode.id,
             event: deliveredEvent,
+            ...(input.ticketLead &&
+            deliveredEvent.type === "turn_item.updated" &&
+            deliveredEvent.turnItem.providerThreadId === input.providerThread.id
+              ? { ticketCwd: input.checkpointScope.cwd }
+              : {}),
             ...(isRootProviderThreadUpdate
               ? rootTerminalAlreadySeen
                 ? {

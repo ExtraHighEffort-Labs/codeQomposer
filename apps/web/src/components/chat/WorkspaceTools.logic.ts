@@ -5,6 +5,7 @@ export type WorkspaceTool =
   | "knowledge"
   | "tickets"
   | "spec"
+  | "role"
   | "preview"
   | "files"
   | "terminal"
@@ -22,6 +23,7 @@ export function toolFor(surface: RightPanelSurface | undefined): WorkspaceTool |
     case "knowledge":
     case "tickets":
     case "spec":
+    case "role":
     case "terminal":
     case "diff":
       return surface.kind;
@@ -41,6 +43,31 @@ export function workspaceTarget(
     matches.findLast((surface) => surface.kind === tool && tool !== "files") ??
     matches.at(-1)
   );
+}
+
+const CONTEXT_TOOLS = ["tickets", "knowledge", "role"] as const;
+const EVERYDAY_TOOLS = ["preview", "files", "diff"] as const;
+const SETTLED_TABS = 3;
+
+/**
+ * The few tools that get a tab, in strip order. The features in use come first and everyday tools
+ * fill what is left of three. One more place, always last so the others hold still, goes to
+ * `visited`: a tool opened from the overflow menu.
+ */
+export function workspaceTabs(
+  available: ReadonlySet<WorkspaceTool>,
+  visited: WorkspaceTool | null,
+): readonly WorkspaceTool[] {
+  const context = CONTEXT_TOOLS.filter((tool) => available.has(tool));
+  // Preview is the first to give up its place.
+  const everyday = EVERYDAY_TOOLS.filter((tool) => available.has(tool)).slice(
+    context.length - SETTLED_TABS,
+  );
+  const settled: WorkspaceTool[] =
+    context.length < SETTLED_TABS ? [...context, ...everyday] : [...context];
+  return visited && available.has(visited) && !settled.includes(visited)
+    ? [...settled, visited]
+    : settled;
 }
 
 export function defaultTabsVisible(

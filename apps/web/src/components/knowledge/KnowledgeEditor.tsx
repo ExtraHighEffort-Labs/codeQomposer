@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { swarmKnowledgeDraft } from "@t3tools/client-runtime/state/swarm-knowledge";
 import {
   KNOWLEDGE_INTERNAL_ROOT_ID,
   type KnowledgeDocument,
   type KnowledgePolicy,
+  type TicketState,
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { BookPlusIcon } from "lucide-react";
@@ -12,6 +14,7 @@ import { useId, useState } from "react";
 
 import { knowledgeEnvironment } from "~/state/knowledge";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { isVerified } from "../tickets/TicketsPanel.logic";
 import { Button } from "../ui/button";
 import { Dialog, DialogPanel, DialogPopup } from "../ui/dialog";
 import { Input } from "../ui/input";
@@ -23,6 +26,10 @@ import { type KnowledgeTarget, useKnowledgePanel } from "./useKnowledgePanel";
 interface EditorProps extends KnowledgeTarget {
   readonly original?: KnowledgeDocument;
   readonly initialTitle?: string;
+  readonly initialBody?: string;
+  readonly initialLinks?: string;
+  /** The spec a prefilled draft came from. */
+  readonly specVersion?: number;
   readonly policy: KnowledgePolicy;
   readonly destination: string;
   readonly captureScopeKey: string | undefined;
@@ -35,6 +42,9 @@ export function KnowledgeEditor({
   projectId,
   original,
   initialTitle,
+  initialBody,
+  initialLinks,
+  specVersion,
   policy,
   destination,
   captureScopeKey,
@@ -48,9 +58,9 @@ export function KnowledgeEditor({
   const allowed = useAtomValue(knowledgeEnvironment.write.permissionAtom(environmentId));
   const write = useAtomCommand(knowledgeEnvironment.write, { reportFailure: false });
   const [title, setTitle] = useState(original?.note.title ?? initialTitle ?? "");
-  const [body, setBody] = useState(original?.content ?? "");
+  const [body, setBody] = useState(original?.content ?? initialBody ?? "");
   const [gotchas, setGotchas] = useState("");
-  const [links, setLinks] = useState("");
+  const [links, setLinks] = useState(initialLinks ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmedScope, setConfirmedScope] = useState(initialCaptureScopeKey ?? captureScopeKey);
@@ -117,6 +127,11 @@ export function KnowledgeEditor({
         <p className="mt-0.5 font-mono text-muted-foreground wrap-anywhere" dir="ltr">
           {destination}
         </p>
+        {specVersion !== undefined && (
+          <p className="mt-1.5 text-muted-foreground">
+            {gt`Drafted from Spec v${{ version: specVersion }} and verified results. Edit it before you save.`}
+          </p>
+        )}
       </div>
       {!original && !captureScopeKey && (
         <p role="status">{gt`No writable destination is available. Your draft is still here.`}</p>
@@ -155,7 +170,7 @@ export function KnowledgeEditor({
         <Textarea
           id={id + "-body"}
           size="sm"
-          rows={original ? 10 : 3}
+          rows={original || initialBody ? 10 : 3}
           value={body}
           required
           disabled={busy}
@@ -217,24 +232,68 @@ export function KnowledgeEditor({
 type CompletionProps = KnowledgeTarget & {
   readonly source: "settled" | "merged" | "tickets";
   readonly title?: string;
+  /** A Swarm's board, which starts the note as an editable draft of its decisions. */
+  readonly board?: TicketState | null;
 };
 
+interface Prefill {
+  readonly initialTitle?: string;
+  readonly initialBody?: string;
+  readonly initialLinks?: string;
+  readonly specVersion?: number;
+}
+
 export function SaveToKnowledge(props: CompletionProps) {
-  const { threadRef, projectId, source, title } = props;
+  const { threadRef, projectId, source, title, board } = props;
   const gt = useGT();
   const { state, capture, settings } = useKnowledgePanel(props);
   const allowed = useAtomValue(knowledgeEnvironment.write.permissionAtom(threadRef.environmentId));
-  const [editing, setEditing] = useState<{ key: string; scopeKey: string } | null>(null);
+  const [editing, setEditing] = useState<{
+    key: string;
+    scopeKey: string;
+    prefill: Prefill;
+  } | null>(null);
   const key = JSON.stringify([threadRef.environmentId, projectId, threadRef.threadId, source]);
   const open = editing?.key === key;
   if (!allowed || (!capture && !open)) return null;
+
+  function prefill(): Prefill {
+    const spec = board?.spec;
+    if (!board || !spec) return {};
+    const { version } = spec;
+    const draft = swarmKnowledgeDraft(
+      spec,
+      board.tickets.filter((ticket) => isVerified(version, ticket)),
+      {
+        decisions: gt`Decisions and constraints`,
+        acceptance: gt`Acceptance criteria`,
+        results: gt`Verified results`,
+      },
+    );
+    // An external vault cannot resolve a link into the built-in one.
+    const note =
+      capture?.rootId === KNOWLEDGE_INTERNAL_ROOT_ID
+        ? state?.notes.find(
+            (item) =>
+              item.swarmThreadId === threadRef.threadId && item.swarmSpecVersion === version,
+          )
+        : undefined;
+    const path = note?.id.slice(note.id.indexOf("/") + 1).replace(/\.md$/i, "");
+    return {
+      initialTitle: draft.title ? gt`${{ title: draft.title }} decisions` : gt`Swarm decisions`,
+      initialBody: draft.body,
+      ...(path ? { initialLinks: "[[" + path + "|Spec v" + version + "]]" } : {}),
+      specVersion: version,
+    };
+  }
+
   return (
     <div>
       {capture && (
         <Button
           size="xs"
           variant="ghost-muted"
-          onClick={() => setEditing({ key, scopeKey: capture.scopeKey })}
+          onClick={() => setEditing({ key, scopeKey: capture.scopeKey, prefill: prefill() })}
         >
           <BookPlusIcon aria-hidden="true" />
           {gt`Save to Knowledge`}
@@ -252,7 +311,10 @@ export function SaveToKnowledge(props: CompletionProps) {
               key={key}
               threadRef={threadRef}
               projectId={projectId}
-              initialTitle={title?.split(/\r?\n/, 1)[0]?.slice(0, 255) ?? ""}
+              {...(open ? editing.prefill : {})}
+              initialTitle={(title ?? editing?.prefill.initialTitle ?? "")
+                .split(/\r?\n/, 1)[0]!
+                .slice(0, 255)}
               policy={state?.policy ?? "strict"}
               destination={
                 capture

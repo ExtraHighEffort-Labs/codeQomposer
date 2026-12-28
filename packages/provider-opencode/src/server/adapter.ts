@@ -97,7 +97,12 @@ import {
   makeSubagentChildThread,
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
-import { openCodeCommandFailed, openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
+import {
+  openCodeCommandFailed,
+  openCodeCommandFields,
+  openCodeToolOutput,
+  openCodeToolTurnItem,
+} from "./toolItems.ts";
 
 export const OPENCODE_PROVIDER = ProviderDriverKind.make("opencode");
 export const OPENCODE_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(OPENCODE_PROVIDER);
@@ -473,6 +478,7 @@ interface ActiveOpenCodeTurn {
   readonly parts: Map<string, Exclude<OpenCodePart, ToolPart>>;
   readonly partIdsByMessage: Map<string, Set<string>>;
   readonly toolNamesByCallId: Map<string, string>;
+  replayedToolIds?: Set<string>;
   mcpServerNames?: ReadonlyArray<string>;
   readonly providerTurn: OrchestrationV2ProviderTurn;
   // The last running text or reasoning node sent; deltas repeat it until the part completes.
@@ -2459,6 +2465,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             type: "turn_item.updated",
             driver: OPENCODE_PROVIDER,
             turnItem,
+            ...openCodeCommandFields(turnItem, cwd, {
+              input,
+              replayed: turn.replayedToolIds?.has(part.id) === true,
+              cwd:
+                part.state.status === "pending"
+                  ? undefined
+                  : recordString(part.state.metadata, "cwd", "workdir"),
+            }),
           });
         });
 
@@ -3342,6 +3356,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
 
         const handlePartUpdated = Effect.fnUntraced(function* (
           event: Extract<OpenCodeEvent, { type: "message.part.updated" }>,
+          replayed: boolean,
         ) {
           const part = event.properties.part;
           const state = threads.get(part.sessionID);
@@ -3377,6 +3392,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           }
           if (part.type === "tool") {
             turn.toolNamesByCallId.set(part.callID, part.tool);
+            if (replayed) (turn.replayedToolIds ??= new Set()).add(part.id);
           } else {
             turn.parts.set(part.id, part);
             const ids = turn.partIdsByMessage.get(part.messageID) ?? new Set<string>();
@@ -3653,11 +3669,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
 
         const routeEvent = Effect.fnUntraced(function* (
           event: OpenCodeEvent,
-          historicalRootSessionId?: string,
+          replay?: { readonly foregroundSessionId: string | undefined },
         ) {
           const historicalRoot =
-            historicalRootSessionId !== undefined &&
-            sessionWorkEventSessionId(event) === historicalRootSessionId;
+            replay?.foregroundSessionId !== undefined &&
+            sessionWorkEventSessionId(event) === replay.foregroundSessionId;
           // A foreground prompt inherits held output, but has not submitted its own native work yet.
           if (
             historicalRoot &&
@@ -3694,7 +3710,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               return;
             }
             case "message.part.updated":
-              yield* handlePartUpdated(event);
+              yield* handlePartUpdated(event, replay !== undefined);
               return;
             case "message.part.delta":
               yield* handlePartDelta(event);
@@ -5220,7 +5236,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                       // Work held after this turn settles is a later result; it starts its own wake.
                       yield* Effect.forEach(wake?.events ?? [], (event) =>
                         (state.activeTurn === turn
-                          ? routeEvent(event, continuation ? undefined : sessionId)
+                          ? routeEvent(event, {
+                              foregroundSessionId: continuation ? undefined : sessionId,
+                            })
                           : acceptEvent(event)
                         ).pipe(Effect.timeout("10 seconds")),
                       ).pipe(

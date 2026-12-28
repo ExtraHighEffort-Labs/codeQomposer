@@ -275,7 +275,7 @@ html[data-theme-id]:not([data-theme-id="t3-chat"]) .cq-conversations [data-postc
   border-block-start: 1px solid var(--cq-line);
 }
 [data-postcard-chrome="foot"] [data-sidebar="footer"] {
-  padding: 0.57rem;
+  padding: 0.75rem 0.57rem;
 }
 [data-postcard-chrome="foot"] .cq-library-undo {
   position: static;

@@ -15,6 +15,7 @@ import {
 import { selectProjectWithProvider } from "@t3tools/client-runtime/state/new-thread-project";
 import { msg, mSource, type Msg } from "gt-react";
 
+import { fileTabTitles } from "./components/files/filePath";
 import type { MessageResolver } from "./i18n/messages";
 import type { Project } from "./types";
 
@@ -40,6 +41,22 @@ export type EnvironmentPresence = "local-only" | "remote-only" | "mixed";
 export interface SidebarProjectGroupMember extends Project {
   physicalProjectKey: string;
   environmentLabel: string | null;
+}
+
+export function sidebarTeamLabels(members: readonly SidebarProjectGroupMember[]) {
+  if (members.length < 2) return [];
+  const counts = new Map<string, number>();
+  for (const member of members) {
+    const label = member.environmentLabel || member.title;
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const paths = fileTabTitles(members.map((member) => member.workspaceRoot));
+  return members.map((member) => {
+    const label = member.environmentLabel || member.title;
+    if (counts.get(label) === 1) return label;
+    const checkout = paths.get(member.workspaceRoot) ?? member.title;
+    return member.environmentLabel ? `${checkout} · ${member.environmentLabel}` : checkout;
+  });
 }
 
 export interface SidebarProjectSnapshot extends Project {

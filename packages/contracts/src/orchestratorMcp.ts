@@ -122,7 +122,7 @@ export const OrchestratorMcpModelSelection = Schema.Any.check(
 export const OrchestratorMcpTarget = Schema.Struct({
   providerInstanceId: Schema.optional(
     ProviderInstanceId.annotate({
-      description: "Provider instance id from `orchestrator_capabilities`.",
+      description: "From orchestrator_capabilities.",
     }),
   ),
   driverKind: Schema.optional(
@@ -134,19 +134,18 @@ export const OrchestratorMcpTarget = Schema.Struct({
   options: Schema.optional(
     OrchestratorMcpTargetOptions.annotate({
       description:
-        "Ids vary by provider; see `orchestrator_capabilities`. Given values override inherited. [] or {} clears.",
+        "Option IDs per orchestrator_capabilities. Override inherited values. [] or {} clears.",
     }),
   ),
   environmentId: Schema.optional(
     EnvironmentId.annotate({
       description:
-        "Linked environment to run in. Provider and model default to yours; others come from `orchestrator_capabilities` with this `environmentId`.",
+        "Linked host. Inherits your provider/model. For others pass environmentId to orchestrator_capabilities.",
     }),
   ),
   projectId: Schema.optional(
     ProjectId.annotate({
-      description:
-        "With `environmentId`: its project to run in. Default: the one with this project's repository.",
+      description: "Project on environmentId. Defaults to the same repo.",
     }),
   ),
 });

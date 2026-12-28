@@ -26,6 +26,7 @@ import { SidebarProvider } from "../ui/sidebar";
 const fixture = vi.hoisted(() => ({
   readable: false,
   directory: false,
+  workflows: true,
   refreshStatus: vi.fn(),
   threads: [] as unknown[],
   projects: [] as unknown[],
@@ -45,6 +46,13 @@ vi.mock(import("../../state/entities"), async (original) => ({
   useProjects: (() => fixture.projects) as never,
   useDelegatedUnderParent: (() => fixture.delegatedUnderParent) as never,
 }));
+vi.mock(import("../../state/features"), async (original) => {
+  const { ALL_FEATURES } = await import("@t3tools/contracts");
+  return {
+    ...(await original()),
+    useFeatures: () => ({ ...ALL_FEATURES, workflows: fixture.workflows }),
+  };
+});
 vi.mock(import("../../hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
   useNewThreadHandler: (() => fixture.newThread) as never,
@@ -174,6 +182,7 @@ const thread = (id: string, title: string, extra: Partial<EnvironmentThreadShell
 function seed() {
   fixture.readable = false;
   fixture.directory = false;
+  fixture.workflows = true;
   fixture.refreshStatus.mockClear();
   const recently = minutesAgo(30);
   fixture.projects = [project({ id: RECEIPTS })];
@@ -219,6 +228,20 @@ it("distinguishes a missing checkout from a plain folder and recovers on refresh
     environmentId: LOCAL,
     input: { cwd: "C:\\work\\receipts", localOnly: true },
   });
+});
+
+it("shows the overview for a saved Releases link while Workflows is off", async () => {
+  seed();
+  fixture.workflows = false;
+  await using screen = await render(ui, { router: "/#releases" });
+  await expect
+    .element(screen.getByRole("button", { name: "Overview", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(screen.getByRole("button", { name: /^Working now/ })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Agent Setup" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /^(Production|Releases)$/ }))
+    .not.toBeInTheDocument();
 });
 
 const lane = (name: string) =>

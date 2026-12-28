@@ -97,6 +97,10 @@ it("keeps limit alerts and model previews separate from a confirmed run-only con
     Effect.succeed({ versions: [] }),
   );
 
+  // A previous visit to this fake environment can still be inside its five-minute cooldown.
+  using _clock = vi
+    .spyOn(Date, "now")
+    .mockImplementation(() => Math.floor(performance.timeOrigin + performance.now() + 6 * 60_000));
   const providerReads: unknown[] = [];
   using _reads = answerRpc(WS_METHODS.serverRefreshProviders, (input: unknown) => {
     providerReads.push(input);

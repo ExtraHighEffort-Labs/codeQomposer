@@ -1,9 +1,14 @@
 import {
   type EnvironmentId,
+  defaultInstanceIdForDriver,
+  isManagedDriverAllowed,
+  isProviderDriverKind,
+  type ManagedPolicySummary,
   type ModelSelection,
   type ServerSettings,
   type ProjectId,
   resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   type UsageLimitsReport,
   type ProviderInstanceId,
   type ProviderConsumeResetCreditInput,
@@ -220,6 +225,88 @@ export function resolveNewThreadModelSelection(input: {
     selection: input.fallbackSelection,
     fallback: { provider, resetsAt: window.resetsAt ?? null },
   };
+}
+
+export interface ProjectModelSource {
+  readonly settings: ServerSettings;
+  readonly providers: readonly ServerProvider[];
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
+}
+
+export function runnableProjectProviders(
+  { settings, providers, managedPolicy }: ProjectModelSource,
+  projectId: ProjectId | null,
+) {
+  return providers.filter(
+    (provider) =>
+      (!isProviderDriverKind(provider.driver) ||
+        isManagedDriverAllowed(managedPolicy, provider.driver)) &&
+      resolveReportedProviderEnabled(settings, projectId, provider) &&
+      provider.installed &&
+      provider.auth.status !== "unauthenticated" &&
+      isProviderAvailable(provider),
+  );
+}
+
+/** The picker's first visible default, or its first visible model if none is marked. */
+export function firstVisibleModelSelection(
+  settings: ServerSettings,
+  providers: readonly ServerProvider[],
+): ModelSelection | null {
+  const listed = providers.flatMap((provider) => {
+    const preferences = settings.providerModelPreferences?.[provider.instanceId];
+    const hidden = new Set(preferences?.hiddenModels ?? []);
+    const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
+    return provider.models
+      .filter((model) => !model.isLegacy && (model.isCustom || !hidden.has(model.slug)))
+      .sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity))
+      .map((model) => ({ instanceId: provider.instanceId, model }));
+  });
+  const fallback = listed.find(({ model }) => model.isDefault) ?? listed[0];
+  return fallback ? { instanceId: fallback.instanceId, model: fallback.model.slug } : null;
+}
+
+// The composer chooses a provider first, then a model within it.
+function firstRoleModel(source: ProjectModelSource, providers: readonly ServerProvider[]) {
+  const groups = new Map<string, ServerProvider[]>();
+  for (const provider of source.providers) groups.set(provider.driver, []);
+  for (const provider of providers) {
+    const group = groups.get(provider.driver)!;
+    if (provider.instanceId === defaultInstanceIdForDriver(provider.driver))
+      group.unshift(provider);
+    else group.push(provider);
+  }
+  for (const group of groups.values()) {
+    for (const provider of group) {
+      const selection = firstVisibleModelSelection(source.settings, [provider]);
+      if (selection) return selection;
+    }
+  }
+  return null;
+}
+
+/** A role follows the effective project settings at launch without pinning the resolved model. */
+export function resolveRoleModelSelection(
+  input: ProjectModelSource & {
+    readonly explicitSelection: ModelSelection | null;
+    readonly projectId: ProjectId;
+    readonly now: number;
+  },
+): ModelSelection | null {
+  if (input.explicitSelection) return input.explicitSelection;
+  const { settings, projectId, now } = input;
+  const providers = runnableProjectProviders(input, projectId).filter(
+    (provider) =>
+      provider.enabled && (provider.status === "ready" || provider.status === "warning"),
+  );
+  return resolveNewThreadModelSelection({
+    defaultSelection: settings.defaultModelSelection ?? firstRoleModel(input, providers),
+    fallbackSelection: settings.fallbackModelSelection,
+    providers,
+    settings,
+    projectId,
+    now,
+  }).selection;
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";

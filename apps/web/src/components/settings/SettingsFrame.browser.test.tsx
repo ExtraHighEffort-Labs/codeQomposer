@@ -19,8 +19,47 @@ import { Route as SettingsRoute } from "../../routes/_chat.settings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { SidebarProvider } from "../ui/sidebar";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { FeaturesSettingsPanel } from "./FeaturesSettings";
 import { SettingsPageContainer, SettingsSearchTarget, SettingsSection } from "./settingsLayout";
 
+const featureStore = vi.hoisted(() => {
+  const focused = {
+    design: false,
+    swarm: false,
+    knowledge: false,
+    roles: false,
+    workflows: false,
+    automations: false,
+  };
+  const listeners = new Set<() => void>();
+  const store = {
+    current: focused,
+    reset: () => {
+      store.current = focused;
+    },
+    save: (patch: Partial<typeof focused>) => {
+      store.current = { ...store.current, ...patch };
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+  return store;
+});
+vi.mock(import("../../state/features"), async (original) => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    ...(await original()),
+    useFeatureSettings: () => ({
+      features: useSyncExternalStore(featureStore.subscribe, () => featureStore.current),
+      canEdit: true,
+      pending: false,
+      save: featureStore.save,
+    }),
+  };
+});
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 vi.mock("../clerk/T3ConnectSidebarSignIn", () => ({
   T3ConnectSidebarSignIn: () => null,
@@ -33,6 +72,7 @@ vi.mock("./useAvailableSettingsSearchItems", () => ({
     { id: "unscrolled", title: "Plain anchor", to: "/settings/general" },
     { id: "theme", title: "Theme", to: "/settings/appearance" },
     { id: "browser-preview-position", title: "Preview position", to: "/settings/browser" },
+    { id: "feature-swarm", title: "Swarm", to: "/settings/features", feature: "swarm" },
   ],
 }));
 
@@ -79,6 +119,11 @@ function createSettingsRouter(entry: string): AnyRouter {
     createRoute({ getParentRoute: () => settings, path: "/appearance", component: AppearancePage }),
     createRoute({
       getParentRoute: () => settings,
+      path: "/features",
+      component: FeaturesSettingsPanel,
+    }),
+    createRoute({
+      getParentRoute: () => settings,
       path: "/keybindings",
       loader: () => held.until,
       component: () => <SettingsPageContainer>Shortcuts</SettingsPageContainer>,
@@ -93,6 +138,7 @@ function createSettingsRouter(entry: string): AnyRouter {
 
 async function renderSettings(entry = "/settings/general", width = 390) {
   await page.viewport(width, 800);
+  featureStore.reset();
   const router = createSettingsRouter(entry);
   const screen = await render(
     <SidebarProvider defaultOpen>
@@ -256,6 +302,24 @@ describe("Settings from the keyboard as it opens", () => {
     await vi.waitFor(() =>
       expect(settings.router.state.location.pathname).toBe("/settings/general"),
     );
+  });
+
+  it("enables a feature from its search result, then turns it off again on its page", async () => {
+    await using settings = await renderSettings("/settings/general", 1280);
+    await search().fill("swarm");
+    const enable = page.getByRole("button", { name: "Enable Swarm" });
+    await enable.click();
+    await expect.element(enable).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Swarm", exact: true })).toHaveFocus();
+    expect(settings.router.state.location.pathname).toBe("/settings/general");
+
+    await userEvent.keyboard("{Enter}");
+    const swarm = page.getByRole("checkbox", { name: "Swarm" });
+    await expect.element(swarm).toHaveFocus();
+    await expect.element(swarm).toHaveAttribute("aria-checked", "true");
+    expect(settings.router.state.location.pathname).toBe("/settings/features");
+    await userEvent.keyboard(" ");
+    await expect.element(swarm).toHaveAttribute("aria-checked", "false");
   });
 
   it("leaves on Escape", async () => {

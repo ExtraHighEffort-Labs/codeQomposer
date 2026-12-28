@@ -5,7 +5,13 @@ import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
-import { hash, KNOWLEDGE_MAX_NOTE_BYTES, readFile, type Target } from "./KnowledgeScope.ts";
+import {
+  hash,
+  inInternalFolder,
+  KNOWLEDGE_MAX_NOTE_BYTES,
+  readFile,
+  type Target,
+} from "./KnowledgeScope.ts";
 
 const stale = () =>
   new KnowledgeError({ message: "The note changed. Read it again before writing." });
@@ -20,7 +26,15 @@ export function captureFilename(title: string) {
   return stem ? stem + ".md" : "";
 }
 
+export const SWARM_FOLDER = "swarm";
+
+/** Swarm specs and role guidance have their own writers. Note edits and imports skip them. */
+export function isSystemNote(noteId: string, roleGuidance: boolean) {
+  return roleGuidance || inInternalFolder(noteId, SWARM_FOLDER);
+}
+
 export function writable(target: Target, capture: boolean) {
+  if (isSystemNote(target.noteId, target.roleGuidance === true)) return false;
   const parts = target.path.toLowerCase().split(/[/\\]/);
   const wiki = parts.indexOf("wiki");
   return (

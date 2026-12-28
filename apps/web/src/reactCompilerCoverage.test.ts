@@ -19,8 +19,8 @@ const webSourceFiles = NodeFS.readdirSync(NodePath.join(repoRoot, "apps/web/src"
   // Windows lists paths with "\": names use "/" everywhere, so a filter by path finds them.
   .map((file) => `apps/web/src/${file.split(NodePath.sep).join("/")}`);
 
-// ChatView is ~9k lines. Compiling it takes ~9s on a fast machine and can pass the
-// 15s project limit on loaded CI runners, so slow files get a 60s limit below.
+// Older transforms exceeded the 15s project limit on loaded CI runners.
+// Keep the existing ceiling until the new transform has comparable CI timings.
 const slowFiles = new Set(["apps/web/src/components/ChatView.tsx"]);
 
 const compile = async (file: string) => {

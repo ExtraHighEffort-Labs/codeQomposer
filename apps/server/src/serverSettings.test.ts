@@ -1,10 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  ALL_FEATURES,
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_SNOOZE_PRESETS,
   decodeSparseServerSettings,
   encodeSparseServerSettings,
+  FOCUSED_FEATURES,
   type ManagedPolicyDocument,
   ModelSelection,
   ProjectId,
@@ -175,6 +177,34 @@ const connectorFiles = Effect.gen(function* () {
         if (files.copy !== undefined) yield* fs.writeFileString(copyPath, files.copy);
       }),
   };
+});
+
+// Windows may forbid file symlinks. Represent just the link with a file holding its target.
+// Reads follow it and a rename onto the link still destroys it, so both regressions stay visible.
+const withSettingsLink = Effect.updateService(FileSystem.FileSystem, (fs) => {
+  if (symlinksSupported) return fs;
+  let link: string | undefined;
+  return FileSystem.FileSystem.of({
+    ...fs,
+    symlink: (target, file) =>
+      fs.writeFileString(file, target, { flag: "wx" }).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            link = file;
+          }),
+        ),
+      ),
+    readLink: (file) =>
+      Effect.suspend(() => (file === link ? fs.readFileString(file) : fs.readLink(file))),
+    readFileString: (file, encoding) =>
+      Effect.suspend(() =>
+        file === link
+          ? fs
+              .readFileString(file)
+              .pipe(Effect.flatMap((target) => fs.readFileString(target, encoding)))
+          : fs.readFileString(file, encoding),
+      ),
+  });
 });
 
 interface FileHooks {
@@ -509,7 +539,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         yield* fs.readFileString(linkedSettingsPath),
       );
       assert.equal(persisted.responseStreamingMode, "paragraph");
-    }).pipe(Effect.provide(layerServerSettings())),
+    }).pipe(Effect.provide(layerServerSettings()), withSettingsLink),
   );
 
   it.effect("deep merges nested settings updates without dropping siblings", () =>
@@ -871,8 +901,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       };
       yield* service.updateSettings({ snoozePresets, providerInstances });
 
-      // The mode and the name migration are always stored; nothing else that was not chosen is.
+      // The mode, the name migration and a new profile's features are always stored; nothing else
+      // that was not chosen is.
       assert.deepEqual(yield* stored, {
+        features: FOCUSED_FEATURES,
         idleCompaction: "onReturn",
         providerDisplayNamesMigrated: true,
         snoozePresets,
@@ -2854,25 +2886,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       }).pipe(Effect.provide(layerServerSettings(policy))),
     );
 
-    it.effect.skipIf(!symlinksSupported)(
-      "keeps the connector copy in the state directory for a symlinked settings file",
-      () =>
-        Effect.gen(function* () {
-          const service = yield* ServerSettingsModule.ServerSettingsService;
-          const files = yield* connectorFiles;
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
-          const linkedSettingsPath = path.join(dotfiles, "settings.json");
-          yield* fs.writeFileString(linkedSettingsPath, "{}");
-          yield* fs.symlink(linkedSettingsPath, files.settingsPath);
+    it.effect("keeps the connector copy in the state directory for a symlinked settings file", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const files = yield* connectorFiles;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+        const linkedSettingsPath = path.join(dotfiles, "settings.json");
+        yield* fs.writeFileString(linkedSettingsPath, "{}");
+        yield* fs.symlink(linkedSettingsPath, files.settingsPath);
 
-          yield* service.updateSettings({ newProjectsAllowConnectors: false });
+        yield* service.updateSettings({ newProjectsAllowConnectors: false });
 
-          assert.deepEqual(yield* files.choices, { settings: false, copy: false });
-          assert.equal(yield* fs.readLink(files.settingsPath), linkedSettingsPath);
-          assert.deepEqual(yield* fs.readDirectory(dotfiles), ["settings.json"]);
-        }).pipe(Effect.provide(layerServerSettings())),
+        assert.deepEqual(yield* files.choices, { settings: false, copy: false });
+        assert.equal(yield* fs.readLink(files.settingsPath), linkedSettingsPath);
+        assert.deepEqual(yield* fs.readDirectory(dotfiles), ["settings.json"]);
+      }).pipe(Effect.provide(layerServerSettings()), withSettingsLink),
     );
 
     it.effect("turns connectors off in the copy that this save's own migration turned on", () =>
@@ -2905,6 +2935,138 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.notInclude((yield* files.contents).settings, '"providers"');
         assert.deepEqual(yield* files.choices, { settings: false, copy: false });
       }).pipe(Effect.provide(layerServerSettings())),
+    );
+  },
+);
+
+/** A project row as the database keeps it, `deletedAt` included once the project is gone. */
+const insertProject = (deletedAt: string | null = null) =>
+  SqlClient.SqlClient.pipe(
+    Effect.flatMap(
+      (sql) => sql`
+        INSERT INTO projection_projects (
+          project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at
+        )
+        VALUES (
+          ${"project-features"}, ${"Project"}, ${"/tmp/project-features"}, ${"[]"},
+          ${"2026-08-25T00:00:00.000Z"}, ${"2026-08-25T00:00:00.000Z"}, ${deletedAt}
+        )
+      `,
+    ),
+  );
+
+const featuresAfterRestart = (policy?: ManagedPolicyDocument) =>
+  afterRestart((service) => service.getSettings, policy).pipe(
+    Effect.map((settings) => settings.features),
+  );
+
+const featurePolicy = (locked: boolean): ManagedPolicyDocument => ({
+  schemaVersion: 1,
+  organization: "Example Corp",
+  settings: { "features.knowledge": { value: true, locked } },
+});
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "server settings for optional features",
+  (it) => {
+    it.effect("starts a new profile focused and keeps it so once it has projects", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const files = yield* connectorFiles;
+        assert.deepEqual((yield* service.getSettings).features, FOCUSED_FEATURES);
+        assert.isUndefined((yield* files.contents).settings);
+
+        yield* service.start;
+        yield* insertProject();
+        assert.deepEqual(yield* featuresAfterRestart(), FOCUSED_FEATURES);
+      }).pipe(Effect.provide(layerServerSettings())),
+    );
+
+    it.effect("starts even when a new profile's features cannot be saved", () => {
+      const hooks: FileHooks = {};
+      return Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const files = yield* connectorFiles;
+        hooks.beforeRename = denyOn(files.settingsPath);
+        yield* service.start;
+        assert.deepEqual((yield* service.getSettings).features, FOCUSED_FEATURES);
+      }).pipe(Effect.provide(layerServerSettingsWithHooks(hooks)));
+    });
+
+    it.effect.each([
+      { label: "settings saved before the choice", settings: '{"defaultAutoPull":true}' },
+      { label: "unreadable settings", settings: '{"defaultAutoPull": tru' },
+      { label: "a kept connector choice alone", copy: chosen(false) },
+      { label: "a project and no settings", project: { deletedAt: null } },
+      {
+        label: "only a deleted project and no settings",
+        project: { deletedAt: "2026-08-26T00:00:00.000Z" },
+      },
+    ])("keeps every feature for an existing install: $label", ({ settings, copy, project }) =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const files = yield* connectorFiles;
+        yield* files.write({ settings, copy });
+        if (project) yield* insertProject(project.deletedAt);
+
+        yield* service.start;
+        assert.deepEqual((yield* service.getSettings).features, ALL_FEATURES);
+        assert.deepEqual(yield* featuresAfterRestart(), ALL_FEATURES);
+      }).pipe(Effect.provide(layerServerSettings())),
+    );
+
+    it.effect("keeps explicit choices, all off and all on included, across restarts", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const files = yield* connectorFiles;
+        yield* files.write({ settings: "{}" });
+
+        yield* service.updateSettings({ features: { swarm: false } });
+        yield* service.updateSettings({ features: { design: false } });
+        yield* service.updateSettings({ defaultAutoPull: true });
+        assert.deepEqual(yield* featuresAfterRestart(), {
+          ...ALL_FEATURES,
+          swarm: false,
+          design: false,
+        });
+
+        yield* service.updateSettings({ features: FOCUSED_FEATURES });
+        assert.deepEqual(yield* featuresAfterRestart(), FOCUSED_FEATURES);
+        yield* service.updateSettings({ features: ALL_FEATURES });
+        assert.deepEqual(yield* featuresAfterRestart(), ALL_FEATURES);
+      }).pipe(Effect.provide(layerServerSettings())),
+    );
+
+    it.effect("hiding a feature leaves its own settings alone", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* service.updateSettings({ workflowsEnabled: true, features: { workflows: true } });
+        const before = yield* service.getSettings;
+        const after = yield* service.updateSettings({ features: { workflows: false } });
+        assert.deepEqual(after, { ...before, features: { ...before.features, workflows: false } });
+      }).pipe(Effect.provide(layerServerSettings())),
+    );
+
+    it.effect.each([
+      { label: "a default the user can change", locked: false },
+      { label: "a lock", locked: true },
+    ])("shows a new profile what its policy sets: $label", ({ locked }) =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* service.start;
+        const shown = { ...FOCUSED_FEATURES, knowledge: true };
+        assert.deepEqual((yield* service.getSettings).features, shown);
+        assert.deepEqual(yield* featuresAfterRestart(featurePolicy(locked)), shown);
+
+        const hidden = yield* Effect.exit(
+          service.updateSettings({ features: { knowledge: false } }),
+        );
+        assert.equal(Exit.isFailure(hidden), locked);
+        assert.deepEqual(
+          yield* featuresAfterRestart(featurePolicy(locked)),
+          locked ? shown : FOCUSED_FEATURES,
+        );
+      }).pipe(Effect.provide(layerServerSettings(featurePolicy(locked)))),
     );
   },
 );
@@ -3739,5 +3901,5 @@ it.effect("publishes edits made before the restored settings watch is registered
       const published = yield* changes.pipe(Stream.runHead);
       assert.equal(Option.getOrThrow(published).responseStreamingMode, "paragraph");
     }).pipe(Effect.provide(settingsLayer));
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  }).pipe(withSettingsLink, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

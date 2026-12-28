@@ -27,6 +27,7 @@ import {
 import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
+  type HeadroomEntry,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
@@ -37,13 +38,14 @@ import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { LegendList } from "@legendapp/list/react";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
-import { part, plural, T, useGT, useMessages, Var } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
   BotIcon,
   ChevronDownIcon,
   GitBranchIcon,
   GitForkIcon,
+  PlayIcon,
   SquareIcon,
 } from "lucide-react";
 import { createContext, Fragment, use, useState, type ReactNode } from "react";
@@ -77,6 +79,7 @@ import { threadEnvironment, threadFamilies } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
+import { useHeadroom, useHeadroomRunNow } from "../headroom/useHeadroom";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { Button } from "../ui/button";
@@ -120,6 +123,8 @@ interface PanelCtxValue {
     ThreadId,
     ReadonlyArray<ThreadSubagentOverviewRow>
   >;
+  readonly headroomEntries: readonly HeadroomEntry[];
+  readonly runNow: ReturnType<typeof useHeadroomRunNow>;
   readonly stoppingId: string | null;
   readonly expandedWorkflows: ReadonlyMap<string, boolean>;
   readonly openPhases: ReadonlyMap<string, ReadonlyMap<number, boolean>>;
@@ -202,32 +207,44 @@ function SubagentRowTrailing(props: {
   readonly status: ThreadSubagentOverviewRow["status"];
   readonly active: boolean;
   readonly attention?: string | null;
+  readonly waitingForResources?: boolean;
   readonly timing: ReturnType<typeof toSubagentElapsedInput>;
 }) {
   const m = useMessages();
   const failed = props.status === "failed";
   const hasElapsed = deriveSubagentElapsedMs(props.timing, 0) !== null;
+  const waiting = props.waitingForResources === true && !props.attention;
   const showLabel =
-    props.active || failed || props.status === "waiting" || Boolean(props.attention) || !hasElapsed;
+    waiting ||
+    props.active ||
+    failed ||
+    props.status === "waiting" ||
+    Boolean(props.attention) ||
+    !hasElapsed;
   return (
     <span
       className={cn(
         "flex items-center gap-1",
-        props.attention || props.active
-          ? "text-info"
-          : failed
-            ? "text-destructive"
-            : "text-muted-foreground",
+        waiting
+          ? "text-muted-foreground"
+          : props.attention || props.active
+            ? "text-info"
+            : failed
+              ? "text-destructive"
+              : "text-muted-foreground",
       )}
     >
       {showLabel ? (
         <span className={props.attention ? "font-medium" : undefined}>
-          {props.attention ?? threadRelationshipStatusLabel(props.status, m)}
+          {props.attention ??
+            (waiting
+              ? m(msg("Waiting for resources"))
+              : threadRelationshipStatusLabel(props.status, m))}
         </span>
       ) : null}
       {hasElapsed ? (
         <>
-          {props.active || failed || props.attention ? <span aria-hidden>·</span> : null}
+          {waiting || props.active || failed || props.attention ? <span aria-hidden>·</span> : null}
           <span className="text-muted-foreground">
             <AgentElapsed agent={props.timing} compact />
           </span>
@@ -510,8 +527,15 @@ function SubagentRowItem(props: {
       : attentionKind === "user_input"
         ? gt`Needs input`
         : null;
+  const wait = ctx.headroomEntries.find(
+    (entry) =>
+      (childThreadId !== null && entry.threadId === childThreadId) ||
+      (subagent != null && entry.taskId === subagent.id),
+  );
+  const { runNow } = ctx;
   const preview = formatCompactPreview(
-    (subagent ? subagentDetailPreview(subagent) : null) ??
+    wait?.reason ??
+      (subagent ? subagentDetailPreview(subagent) : null) ??
       (childShell?.latestVisibleMessage?.role === "assistant"
         ? childShell.latestVisibleMessage.text
         : null),
@@ -675,6 +699,7 @@ function SubagentRowItem(props: {
             status={shownStatus}
             active={active}
             attention={attention}
+            waitingForResources={wait !== undefined}
             timing={timing}
           />
         }
@@ -756,8 +781,22 @@ function SubagentRowItem(props: {
           ) : null
         }
         actions={
-          stopTarget !== null || childThreadId !== null ? (
+          stopTarget !== null || childThreadId !== null || (wait && runNow) ? (
             <>
+              {wait && runNow ? (
+                <RowActionButton
+                  label={gt`Run ${{ threadTitle: title }} now`}
+                  tooltip={<T>Run now, without waiting for free resources</T>}
+                  disabled={runNow.starting !== null}
+                  onClick={() => void runNow.start(wait)}
+                >
+                  {runNow.starting === wait.id ? (
+                    <Spinner size="xs" />
+                  ) : (
+                    <PlayIcon aria-hidden className="size-3.5" />
+                  )}
+                </RowActionButton>
+              ) : null}
               {stopTarget !== null ? (
                 <RowActionButton
                   label={
@@ -894,6 +933,15 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     resolve: m,
   });
 
+  const headroomEntries = useHeadroom(
+    overview.rows.some(
+      ({ active, status }) => active || status === "pending" || status === "waiting",
+    )
+      ? threadRef
+      : null,
+  );
+  const runNow = useHeadroomRunNow(environmentId);
+
   // A workflow starts expanded when it is active as its row first appears, and stays as it is
   // from then on, whether or not its row has been scrolled into view yet.
   const newWorkflowRows = overview.rows.filter(
@@ -995,6 +1043,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           providersByEnvironment,
           openSurfaceIds: new Set(openSurfaces.map((surface) => surface.id)),
           workflowMemberDescendants: overview.workflowMemberDescendants,
+          headroomEntries,
+          runNow,
           stoppingId,
           expandedWorkflows,
           openPhases,

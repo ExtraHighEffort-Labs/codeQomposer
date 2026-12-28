@@ -1,10 +1,18 @@
-import { OrchestratorMcpFailure, type TicketAction } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  type TicketAction,
+  type TicketError,
+  ticketOverlaps,
+  type TicketReadInput,
+  type TicketState,
+} from "@t3tools/contracts";
 import { TICKET_CHILD_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import * as Effect from "effect/Effect";
 
+import { clip, readCall, taskProgress, tasksToSettle } from "../../../tickets/TicketHistory.ts";
 import { TicketOrchestrationService } from "../../../tickets/TicketOrchestrationService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { readCaller } from "../../threadAccess.ts";
+import { type Caller, readCaller } from "../../threadAccess.ts";
 import { TicketsToolkit } from "./tools.ts";
 
 const denied = () =>
@@ -12,56 +20,99 @@ const denied = () =>
     code: "capability_denied",
     message: "This thread cannot use that ticket tool.",
   });
+const refused = ({ message }: TicketError) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+/** The active Lead or ticket child, or a refusal when the tool belongs to the other role. */
+const authorize = Effect.fn("TicketsToolkit.authorize")(function* (role?: "lead" | "child") {
+  const caller = yield* readCaller();
+  const { scope, caller: thread } = caller;
+  const child = scope.thread?.subagent === true;
+  if (
+    !scope.thread ||
+    !thread ||
+    thread.activeRunId === null ||
+    (role !== undefined && (role === "child") !== child) ||
+    (thread.lineage.relationshipToParent === "subagent") !== child ||
+    !scope.capabilities.has(child ? "ticket-child" : "tickets")
+  )
+    return yield* denied();
+  return { caller, thread };
+});
 
 type ChildAction = Extract<TicketAction, { type: (typeof TICKET_CHILD_TOOLS)[number] }>;
 const make = Effect.gen(function* () {
   const service = yield* TicketOrchestrationService;
   const execute = Effect.fn("TicketsToolkit.execute")(function* (
     action: TicketAction,
-    child: boolean,
+    role: "lead" | "child",
   ) {
-    const caller = yield* readCaller();
-    const { scope, caller: thread } = caller;
-    if (
-      !scope.thread ||
-      !thread ||
-      thread.activeRunId === null ||
-      (scope.thread.subagent === true) !== child ||
-      (thread.lineage.relationshipToParent === "subagent") !== child ||
-      !scope.capabilities.has(child ? "ticket-child" : "tickets")
-    )
-      return yield* denied();
-    const state = yield* service
-      .execute(caller, action)
-      .pipe(
-        Effect.mapError(
-          ({ message }) => new OrchestratorMcpFailure({ code: "invalid_request", message }),
-        ),
-      );
+    const { caller, thread } = yield* authorize(role);
+    const state = yield* service.execute(caller, action).pipe(Effect.mapError(refused));
     if (state.projectId !== thread.projectId || !state.spec) return yield* denied();
-    return { state, version: state.spec.version, threadId: thread.id };
+    return { state, version: state.spec.version, threadId: thread.id, caller };
+  });
+
+  // The change is already saved, so a failed diff read must not report the call as failed.
+  const unsettled = Effect.fn("TicketsToolkit.unsettled")(function* (
+    caller: Caller,
+    state: TicketState,
+    fromVersion: number,
+    toVersion: number,
+  ) {
+    const view = { view: "diff", version: toVersion } as const;
+    const diff = yield* service.read(caller, view).pipe(
+      Effect.map(({ text, total, next }) =>
+        next === undefined
+          ? text
+          : `${text}\n[${next} of ${total} characters shown. Read the rest with ${readCall({ ...view, offset: next })}.]`,
+      ),
+      Effect.orElseSucceed(() => `Read the change with ${readCall(view)}.`),
+    );
+    return { fromVersion, toVersion, tickets: tasksToSettle(state).map(({ id }) => id), diff };
   });
 
   const lead = Effect.fn("TicketsToolkit.lead")(function* (
     action: Exclude<TicketAction, ChildAction>,
   ) {
-    const { state, version, threadId } = yield* execute(action, false);
+    const { state, version, threadId, caller } = yield* execute(action, "lead");
     if (state.threadId !== threadId) return yield* denied();
+    const { reconciliation, tickets } = state;
     return {
       version,
       paused: state.paused,
-      tickets: state.tickets.map(({ id, status, issue }) => ({
-        id,
-        status,
-        ...(issue ? { issue: issue.slice(0, 240) } : {}),
-      })),
+      tickets: tickets.map((ticket) => {
+        const { id, issue } = ticket;
+        const overlaps = ticketOverlaps(tickets, ticket).map((overlap) => overlap.ticket.id);
+        return {
+          id,
+          ...taskProgress(state, ticket),
+          ...(issue
+            ? {
+                issue: clip(
+                  issue,
+                  240,
+                  `Read the rest with ${readCall({ view: "tasks", ticketId: id })}.`,
+                ),
+              }
+            : {}),
+          ...(overlaps.length ? { overlaps } : {}),
+        };
+      }),
+      ...(reconciliation
+        ? { reconcile: yield* unsettled(caller, state, reconciliation.fromVersion, version) }
+        : {}),
     };
   });
   const child = Effect.fn("TicketsToolkit.child")(function* (action: ChildAction) {
-    const { state, version, threadId } = yield* execute(action, true);
+    const { state, version, threadId } = yield* execute(action, "child");
     const ticket = state.tickets.find((record) => record.childThreadId === threadId);
     if (!ticket) return yield* denied();
     return { ticketId: ticket.id, status: ticket.status, version };
+  });
+  const read = Effect.fn("TicketsToolkit.read")(function* (input: TicketReadInput) {
+    const { caller } = yield* authorize();
+    return yield* service.read(caller, input).pipe(Effect.mapError(refused));
   });
 
   return {
@@ -77,6 +128,12 @@ const make = Effect.gen(function* () {
     ),
     ticket_verify: McpToolAccess.actsAsCaller((input) => lead({ ...input, type: "ticket_verify" })),
     ticket_update: McpToolAccess.actsAsCaller((input) => lead({ ...input, type: "ticket_update" })),
+    ticket_edit: McpToolAccess.actsAsCaller((input) => lead({ ...input, type: "ticket_edit" })),
+    ticket_cancel: McpToolAccess.actsAsCaller((input) => lead({ ...input, type: "ticket_cancel" })),
+    ticket_reconcile: McpToolAccess.actsAsCaller((input) =>
+      lead({ ...input, type: "ticket_reconcile" }),
+    ),
+    ticket_review: McpToolAccess.actsAsCaller((input) => lead({ ...input, type: "ticket_review" })),
     ticket_progress: McpToolAccess.actsAsCaller((input) =>
       child({ ...input, type: "ticket_progress" }),
     ),
@@ -86,6 +143,7 @@ const make = Effect.gen(function* () {
     ticket_submit_for_review: McpToolAccess.actsAsCaller((input) =>
       child({ ...input, type: "ticket_submit_for_review" }),
     ),
+    ticket_read: McpToolAccess.readsAsCaller(read),
   } satisfies McpToolAccess.Handlers<typeof TicketsToolkit.tools>;
 });
 export const layer = McpToolAccess.toLayer(TicketsToolkit, make);

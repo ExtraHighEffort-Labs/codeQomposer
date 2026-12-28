@@ -14,6 +14,7 @@ import {
   PencilIcon,
 } from "lucide-react";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import {
   readComposerDraftPrompt,
   useComposerDraftStore,
@@ -45,10 +46,13 @@ export function SideAnswer({
   main,
   host,
   activeSideId,
+  strip,
 }: {
   readonly main: ScopedThreadRef;
   readonly host: ScopedThreadRef;
   readonly activeSideId: ThreadId | null;
+  /** Where the list goes while the live strip shows. */
+  readonly strip: HTMLElement | null;
 }) {
   const [lastSideId, setLastSideId] = useState(activeSideId);
   if (activeSideId && activeSideId !== lastSideId) setLastSideId(activeSideId);
@@ -69,13 +73,14 @@ export function SideAnswer({
     for (const chat of chats) ids.add(chat.id);
   }
   if (!ids.size) return null;
-  return (
+  const list = (
     <div data-side-history="">
       {Array.from(ids, (id) => (
         <SideQuestionPill key={id} main={main} host={host} id={id} recent={id === lastSideId} />
       ))}
     </div>
   );
+  return strip ? createPortal(list, strip) : list;
 }
 
 function SideQuestionPill({

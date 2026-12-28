@@ -1,9 +1,12 @@
-import type { ServerSettings, ThreadToolOverrides, ProjectId } from "@t3tools/contracts";
+import type { ServerSettings, ThreadId, ThreadToolOverrides, ProjectId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import type { RoleStore } from "../roles/RoleStore.ts";
 import type { StdioServer } from "./StdioMcp.ts";
 import type { McpGatewayUpstream } from "./McpGateway.ts";
 import { REFERENCE } from "./mcpEnvironmentReferences.ts";
-import { resolveAgentTools } from "./resolveAgentTools.ts";
+import { resolveAgentTools, roleAllowsMcpServer, type RoleMcpScope } from "./resolveAgentTools.ts";
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -100,9 +103,28 @@ const expandsTo = (configured: unknown, routed: unknown): boolean => {
   return configured === routed;
 };
 
+/** Reads the role's current limits. A role that can't be read reaches no external server. */
+export const readRoleMcpScope = Effect.fn("mcp.readRoleMcpScope")(function* (
+  roles: Option.Option<RoleStore["Service"]>,
+  thread: { readonly id: ThreadId; readonly projectId: ProjectId } | null,
+): Effect.fn.Return<RoleMcpScope> {
+  if (Option.isNone(roles) || thread === null) return null;
+  return yield* roles.value
+    .forThread({ projectId: thread.projectId, threadId: thread.id }, { inheritLimits: true })
+    .pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not read the thread's role; withholding external MCP servers.", {
+          threadId: thread.id,
+          cause,
+        }).pipe(Effect.as({ permissionMode: "read-only" as const })),
+      ),
+    );
+});
+
 /**
- * Whether current settings still give a thread this server, configured exactly as it was routed with. Routes and sign-ins are recorded when a session is
- * prepared; settings and the thread's switches may have changed since.
+ * Whether current settings and the thread's role still give it this server, configured exactly as
+ * it was routed with. Routes and sign-ins are recorded when a session is prepared; settings, the
+ * thread's switches and its role may have changed since.
  */
 export const gatewayStillAllows = (
   settings: ServerSettings,
@@ -111,8 +133,10 @@ export const gatewayStillAllows = (
     readonly toolOverrides?: ThreadToolOverrides | undefined;
   } | null,
   upstream: McpGatewayUpstream | StdioServer,
+  role: RoleMcpScope,
 ): boolean => {
   if (!settings.mcpGatewayEnabled || thread === null) return false;
+  if (!roleAllowsMcpServer(role, upstream.name)) return false;
   const tools = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
   if ("fromClaude" in upstream && upstream.fromClaude)
     return !tools.disabledAgentMcpServers?.includes(upstream.name);
@@ -133,11 +157,15 @@ export const gatewayCandidate = (
   settings: ServerSettings,
   thread: Parameters<typeof gatewayStillAllows>[1],
   name: string,
+  role: RoleMcpScope,
 ): McpGatewayUpstream | undefined => {
   if (!settings.mcpGatewayEnabled || thread === null) return undefined;
-  const server = resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers.find(
-    (candidate) => candidate.name === name,
-  );
+  const server = resolveAgentTools(
+    settings,
+    thread.projectId,
+    thread.toolOverrides,
+    role,
+  ).servers.find((candidate) => candidate.name === name);
   return server?.transport.type === "http"
     ? { name: server.name, transport: server.transport }
     : undefined;

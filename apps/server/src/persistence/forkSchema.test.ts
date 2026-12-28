@@ -51,14 +51,107 @@ const seedReleased = Effect.gen(function* () {
   yield* sql`INSERT INTO issue_tracker_bindings VALUES ('web', 'linear', 'ENG', '2026-12-17')`;
 });
 
-const seedPlainT3 = Effect.gen(function* () {
+const dropRoleLifecycle = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DROP TRIGGER IF EXISTS cq_roles_project_deleted`;
+  yield* sql`DROP TRIGGER IF EXISTS cq_roles_deleted_project_insert`;
+  yield* sql`DROP TRIGGER IF EXISTS cq_roles_project_removed`;
+  yield* sql`DROP TRIGGER IF EXISTS cq_roles_thread_detached`;
+  yield* sql`DROP TRIGGER IF EXISTS cq_roles_thread_removed`;
+});
+
+const seedWithoutRoles = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* runMigrations();
-  yield* sql`ALTER TABLE projection_projects DROP COLUMN illustration_json`;
+  yield* dropRoleLifecycle;
+  yield* sql`DROP TABLE cq_role_handoffs`;
+  yield* sql`DROP TABLE cq_role_threads`;
+  yield* sql`DROP TABLE cq_roles`;
   yield* insertProject;
+  yield* sql`UPDATE projection_projects SET illustration_json = ${DRAWING}`;
+});
+
+const seedPlainT3 = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* seedWithoutRoles;
+  yield* sql`ALTER TABLE projection_projects DROP COLUMN illustration_json`;
+});
+
+const roleTables = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'cq_role%' ORDER BY name
+  `;
+  return rows.map((row) => row.name);
 });
 
 describe("codeQomposer schema", () => {
+  it.effect("repairs stale role rows on upgrade and removes only the deleted project's team", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* dropRoleLifecycle;
+      yield* sql`DROP INDEX IF EXISTS cq_roles_create_request_idx`;
+      const columns = yield* sql<{ name: string }>`PRAGMA table_info(cq_roles)`;
+      if (columns.some(({ name }) => name === "create_request_id")) {
+        yield* sql`ALTER TABLE cq_roles DROP COLUMN create_request_id`;
+      }
+      yield* insertProject;
+      yield* sql`
+        INSERT INTO projection_projects
+          (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
+        VALUES ('gone', 'Gone', '/gone', '[]', '', '', '2026-12-27'),
+               ('other', 'Other', '/other', '[]', '', '', NULL)
+      `;
+      for (const id of ["web", "gone", "other"]) {
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, payload_json
+          ) VALUES (${id}, ${id}, 'Role', 'codex', 'auto', 'default', '', '', '{}')
+        `;
+        yield* sql`
+          INSERT INTO cq_roles (project_id, role_id, card_json, revision, primary_thread_id)
+          VALUES (${id}, 'lead', '{}', 1, ${id})
+        `;
+        yield* sql`INSERT INTO cq_role_threads VALUES (${id}, ${id}, 'lead')`;
+        yield* sql`
+          INSERT INTO cq_role_handoffs (
+            id, project_id, thread_id, source_role_id, target_role_id, request_json, origin, status, created_at
+          ) VALUES (${id}, ${id}, ${id}, 'lead', 'reviewer', '{}', 'human', 'pending', '')
+        `;
+      }
+      yield* sql`UPDATE orchestration_v2_projection_threads SET project_id = 'other' WHERE thread_id = 'web'`;
+      assert.isTrue((yield* checkMigrations()).pending);
+      yield* runMigrations();
+      assert.deepStrictEqual(
+        yield* sql`SELECT project_id, primary_thread_id, create_request_id FROM cq_roles ORDER BY project_id`,
+        [
+          { project_id: "other", primary_thread_id: "other", create_request_id: null },
+          { project_id: "web", primary_thread_id: null, create_request_id: null },
+        ],
+      );
+      assert.deepStrictEqual(yield* sql`SELECT thread_id FROM cq_role_threads`, [
+        { thread_id: "other" },
+      ]);
+      yield* sql`UPDATE projection_projects SET deleted_at = '2026-12-28' WHERE project_id = 'other'`;
+      // A new role may have started saving its file before the project deletion committed.
+      yield* Effect.flip(sql`
+        INSERT INTO cq_roles (project_id, role_id, card_json, revision)
+        VALUES ('other', 'late', '{}', 1)
+      `);
+      for (const name of ["cq_roles", "cq_role_threads", "cq_role_handoffs"]) {
+        assert.deepStrictEqual(
+          yield* sql`SELECT * FROM ${sql(name)} WHERE project_id <> 'web'`,
+          [],
+        );
+      }
+      yield* sql`DELETE FROM projection_projects WHERE project_id = 'web'`;
+      assert.deepStrictEqual(yield* sql`SELECT * FROM cq_roles`, []);
+      yield* assertSecondRunWritesNothing;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("upgrades a released database and keeps its illustrations", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -89,7 +182,12 @@ describe("codeQomposer schema", () => {
       seed: seedPlainT3,
       projects: [{ project_id: "web", illustration_json: null }],
     },
-  ])("adds the illustration column to $name database", ({ seed, projects }) =>
+    {
+      name: "a codeQomposer 0.1.0",
+      seed: seedWithoutRoles,
+      projects: [{ project_id: "web", illustration_json: DRAWING }],
+    },
+  ])("adds what is missing to $name database", ({ seed, projects }) =>
     Effect.gen(function* () {
       const messages: Array<unknown> = [];
       const capture = Logger.make(({ message }) => {
@@ -102,6 +200,11 @@ describe("codeQomposer schema", () => {
 
       assert.deepStrictEqual(yield* history, migrationManifest);
       assert.deepStrictEqual(yield* illustrations, projects);
+      assert.deepStrictEqual(yield* roleTables, [
+        "cq_role_handoffs",
+        "cq_role_threads",
+        "cq_roles",
+      ]);
       // The desktop waits for the finished line once it has seen the started one.
       assert.deepStrictEqual(messages, [
         DATABASE_MIGRATIONS_STARTED_MESSAGE,

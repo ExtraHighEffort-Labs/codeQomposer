@@ -9,6 +9,7 @@ import {
 import { DESKTOP_UPDATE_FEED_URL } from "@t3tools/shared/cliRelease";
 import {
   isUpdatePublicKey,
+  LOCAL_BUILD_MARK,
   MOCK_UPDATE_BUILD_MARK,
   trustedUpdateKeys,
 } from "@t3tools/shared/updateManifest";
@@ -53,6 +54,13 @@ import {
   selectCliRuntimeExternalDependencies,
 } from "./lib/cli-external-packages.ts";
 import { BUILD_MARKER_FILE, loadRepoEnv } from "./lib/public-config.ts";
+import {
+  readBuildGraph,
+  resourceMonitorInputs,
+  webBuildEnvironment,
+  webBundleInputs,
+  withLocalBuildCache,
+} from "./lib/local-build-cache.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import {
@@ -63,6 +71,7 @@ import {
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import { resolveEntryType } from "@t3tools/shared/directoryEntries";
@@ -74,6 +83,7 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import type { PlatformError } from "effect/PlatformError";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
@@ -208,6 +218,7 @@ interface BuildCliInput {
   readonly mockUpdateServerPort: Option.Option<number>;
   readonly mockUpdateKey: Option.Option<string>;
   readonly wslRuntime: Option.Option<string>;
+  readonly localFastCompression: Option.Option<boolean>;
 }
 
 function detectHostBuildPlatform(hostPlatform: string): typeof BuildPlatform.Type | undefined {
@@ -372,6 +383,37 @@ export class MockUpdateKeyError extends Schema.TaggedError<MockUpdateKeyError>()
         return "--mock-updates needs --mock-update-key with the public key from `node scripts/update-signing.ts public-key --mock-key-file <file>`.";
       case "invalid":
         return "--mock-update-key is not an Ed25519 public key from `node scripts/update-signing.ts public-key --mock-key-file <file>`.";
+    }
+  }
+}
+
+export class LocalBuildError extends Schema.TaggedError<LocalBuildError>()("LocalBuildError", {
+  reason: Schema.Literals([
+    "target",
+    "unbranded",
+    "signed",
+    "mock-updates",
+    "ci",
+    "untrusted-bundle",
+    "release-folder",
+  ]),
+}) {
+  override get message(): string {
+    switch (this.reason) {
+      case "target":
+        return "--local-fast-compression only builds the Windows installer. Use it with --platform win --target nsis.";
+      case "unbranded":
+        return "--local-fast-compression only builds codeQomposer, not an unbranded app.";
+      case "signed":
+        return "--local-fast-compression makes an unsigned installer. Remove --signed and T3CODE_DESKTOP_SIGNED.";
+      case "mock-updates":
+        return "--local-fast-compression cannot make a mock updates build. Remove --mock-updates, --mock-update-key and their T3CODE_DESKTOP_MOCK_ variables.";
+      case "ci":
+        return "--local-fast-compression does not run in CI, and CI, GITHUB_ACTIONS or CODEBUILD_BUILD_ID is set. Build without it there.";
+      case "untrusted-bundle":
+        return "--local-fast-compression needs the bundle self-check that T3CODE_DESKTOP_UNTRUSTED_BUNDLE skips. Unset that variable.";
+      case "release-folder":
+        return "--local-fast-compression never writes to release or release-mock. Choose another folder in --output-dir or T3CODE_DESKTOP_OUTPUT_DIR, or leave both out to use release-local.";
     }
   }
 }
@@ -1037,6 +1079,7 @@ interface ResolvedBuildOptions {
   readonly mockUpdateServerPort: number | undefined;
   readonly mockUpdateKey: string | undefined;
   readonly wslRuntime: string | undefined;
+  readonly localFastCompression: boolean;
 }
 
 interface MockUpdateMetadata {
@@ -1884,6 +1927,15 @@ const BuildEnvConfig = Config.all({
   wslRuntime: Config.String("T3CODE_DESKTOP_WSL_RUNTIME").pipe(Config.option),
 });
 
+const LocalBuildEnvConfig = Config.all({
+  ci: Config.String("CI").pipe(Config.withDefault("")),
+  githubActions: Config.String("GITHUB_ACTIONS").pipe(Config.withDefault("")),
+  codeBuild: Config.String("CODEBUILD_BUILD_ID").pipe(Config.withDefault("")),
+  untrustedBundle: Config.Boolean("T3CODE_DESKTOP_UNTRUSTED_BUNDLE").pipe(
+    Config.withDefault(false),
+  ),
+});
+
 const MockUpdateServerPortSchema = Schema.NumberFromString.check(
   Schema.isInt(),
   Schema.isBetween({ minimum: 1, maximum: 65535 }),
@@ -1917,6 +1969,50 @@ export const resolveMockUpdateServerPort = Effect.fn("resolveMockUpdateServerPor
   return yield* decodeMockUpdateServerPort(port);
 });
 
+const localBuildConflict = (
+  build: Pick<ResolvedBuildOptions, "platform" | "target" | "signed" | "mockUpdates">,
+): LocalBuildError["reason"] | undefined => {
+  if (build.platform !== "win" || build.target !== "nsis") return "target";
+  if (build.signed) return "signed";
+  return build.mockUpdates ? "mock-updates" : undefined;
+};
+
+const refuseUnsafeLocalBuild = Effect.fn("refuseUnsafeLocalBuild")(function* (
+  options: ResolvedBuildOptions,
+) {
+  const path = yield* Path.Path;
+  const repoRoot = yield* RepoRoot;
+  const env = yield* LocalBuildEnvConfig;
+  const conflict = localBuildConflict(options);
+  if (conflict) return yield* new LocalBuildError({ reason: conflict });
+  if (options.mockUpdateKey?.trim()) return yield* new LocalBuildError({ reason: "mock-updates" });
+  const inCi = [env.ci, env.githubActions, env.codeBuild].some(
+    (value) => !["", "false", "0"].includes(value.trim().toLowerCase()),
+  );
+  if (inCi) return yield* new LocalBuildError({ reason: "ci" });
+  if (env.untrustedBundle) return yield* new LocalBuildError({ reason: "untrusted-bundle" });
+  const fs = yield* FileSystem.FileSystem;
+  // A new output directory can have an existing junction as its parent.
+  const physicalPath = Effect.fn("localBuild.physicalPath")(function* (folder: string) {
+    let parent = folder;
+    while (!(yield* fs.exists(parent)) && path.dirname(parent) !== parent) {
+      parent = path.dirname(parent);
+    }
+    return path.join(yield* fs.realPath(parent), path.relative(parent, folder));
+  });
+  const output = yield* physicalPath(options.outputDir);
+  const contains = (folder: string, candidate: string) => {
+    const relative = path.relative(folder, candidate);
+    return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  };
+  for (const folder of ["release", "release-mock"]) {
+    const target = path.join(repoRoot, folder);
+    if (contains(target, options.outputDir) || contains(yield* physicalPath(target), output)) {
+      return yield* new LocalBuildError({ reason: "release-folder" });
+    }
+  }
+});
+
 export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
   input: BuildCliInput,
 ) {
@@ -1947,9 +2043,12 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     });
   }
   const version = mergeOptions(input.buildVersion, env.version, undefined);
-  const releaseDir = resolveBooleanFlag(input.mockUpdates, env.mockUpdates)
-    ? "release-mock"
-    : "release";
+  const localFastCompression = Option.getOrElse(input.localFastCompression, () => false);
+  const releaseDir = localFastCompression
+    ? "release-local"
+    : resolveBooleanFlag(input.mockUpdates, env.mockUpdates)
+      ? "release-mock"
+      : "release";
   const outputDir = path.resolve(
     repoRoot,
     mergeOptions(input.outputDir, env.outputDir, releaseDir),
@@ -1978,7 +2077,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
   const wslRuntime =
     Option.getOrUndefined(input.wslRuntime) ?? Option.getOrUndefined(env.wslRuntime);
 
-  return {
+  const options = {
     platform,
     target,
     arch,
@@ -1992,7 +2091,10 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     mockUpdateServerPort,
     mockUpdateKey,
     wslRuntime,
+    localFastCompression,
   } satisfies ResolvedBuildOptions;
+  if (localFastCompression) yield* refuseUnsafeLocalBuild(options);
+  return options;
 });
 
 const runCommand = Effect.fn("runCommand")(function* (
@@ -2062,6 +2164,56 @@ const withDesktopBuildLock = Effect.fn("withDesktopBuildLock")(function* <A, E, 
   );
 });
 
+const runBundleCommand = Effect.fn("runBundleCommand")(function* (input: {
+  readonly repoRoot: string;
+  readonly args: ReadonlyArray<string>;
+  readonly env: Readonly<Record<string, string>>;
+  readonly verbose: boolean;
+}) {
+  const spawnCommand = yield* resolveSpawnCommand("vp", input.args);
+  yield* runCommand(
+    ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+      cwd: input.repoRoot,
+      shell: spawnCommand.shell,
+      env: input.env,
+      extendEnv: true,
+    }),
+    { label: `vp ${input.args.join(" ")}`, verbose: input.verbose },
+  ).pipe(Effect.scoped);
+});
+
+/** Fills apps/web/dist for a local installer, from the verified cache when its inputs match. */
+const buildLocalWebBundle = Effect.fn("buildLocalWebBundle")(function* (input: {
+  readonly repoRoot: string;
+  readonly variables: Readonly<Record<string, string>>;
+  readonly verbose: boolean;
+}) {
+  const path = yield* Path.Path;
+  const env = webBuildEnvironment(yield* HostProcess.Environment, input.variables);
+  const executable = yield* HostProcess.ExecutablePath;
+  const script = yield* path.fromFileUrl(new URL("./lib/local-web-build.ts", import.meta.url));
+  yield* withLocalBuildCache({
+    repoRoot: input.repoRoot,
+    kind: "web",
+    outputDir: path.join(input.repoRoot, "apps/web/dist"),
+    inputs: webBundleInputs({ repoRoot: input.repoRoot, env }),
+    build: Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const graphDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-web-graph-" });
+      const graphFile = path.join(graphDir, "graph.json");
+      yield* runCommand(
+        ChildProcess.make(executable, [script, graphFile], {
+          cwd: path.join(input.repoRoot, "apps/web"),
+          env,
+          extendEnv: false,
+        }),
+        { label: "local web build", verbose: input.verbose },
+      );
+      return yield* readBuildGraph(graphFile);
+    }).pipe(Effect.scoped),
+  });
+});
+
 // The artifact entry point holds the checkout lock through staging/packaging,
 // so it calls this implementation without reacquiring its own lock.
 const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(function* (
@@ -2069,10 +2221,15 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
   appVersion: string,
   verbose: boolean,
   commitHash = "unknown",
+  localFastCompression = false,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"]);
+  const variables = {
+    APP_VERSION: appVersion,
+    CODEQOMPOSER_BUILD: "1",
+    VITE_CODEQOMPOSER_BUILD_COMMIT: commitHash,
+  };
   yield* Effect.acquireUseRelease(
     Effect.forEach(releasePackageFiles, (relativePath) =>
       Effect.gen(function* () {
@@ -2090,19 +2247,17 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
       Effect.gen(function* () {
         yield* updateReleasePackageVersions(appVersion, { rootDir: repoRoot });
         // The compiler must stop reading the aligned manifests before restoration.
-        yield* runCommand(
-          ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-            cwd: repoRoot,
-            shell: spawnCommand.shell,
-            env: {
-              APP_VERSION: appVersion,
-              CODEQOMPOSER_BUILD: "1",
-              VITE_CODEQOMPOSER_BUILD_COMMIT: commitHash,
-            },
-            extendEnv: true,
-          }),
-          { label: "vp run build:desktop", verbose },
-        ).pipe(Effect.scoped);
+        if (localFastCompression) {
+          yield* buildLocalWebBundle({ repoRoot, variables, verbose });
+        }
+        yield* runBundleCommand({
+          repoRoot,
+          args: localFastCompression
+            ? ["run", "--filter", "@t3tools/desktop", "--filter", "t3", "build:local"]
+            : ["run", "build:desktop"],
+          env: variables,
+          verbose,
+        });
       }),
     (originals, exit) =>
       Effect.gen(function* () {
@@ -2131,8 +2286,17 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
 });
 
 export const buildDesktopBundles = Effect.fn("buildDesktopBundles")(
-  (repoRoot: string, appVersion: string, verbose: boolean) =>
-    withDesktopBuildLock(repoRoot, buildDesktopBundlesUnlocked(repoRoot, appVersion, verbose)),
+  (repoRoot: string, appVersion: string, verbose: boolean, localCommitHash?: string) =>
+    withDesktopBuildLock(
+      repoRoot,
+      buildDesktopBundlesUnlocked(
+        repoRoot,
+        appVersion,
+        verbose,
+        localCommitHash,
+        localCommitHash !== undefined,
+      ),
+    ),
 );
 
 const desktopBuildProbeSucceeds = Effect.fn("desktopBuildProbeSucceeds")(function* (
@@ -2255,6 +2419,8 @@ function windowsVswherePrerequisiteScript(arch: typeof BuildArch.Type): string {
     `if (!(Test-Path (Join-Path $msvcToolset.FullName 'lib\\spectre\\${spectreArch}'))) { exit 1 }`,
   ].join("; ");
 }
+
+const missingWindowsPrerequisites = Schema.is(WindowsDesktopBuildPrerequisitesMissingError);
 
 export const preflightWindowsDesktopBuild = Effect.fn("preflightWindowsDesktopBuild")(
   function* (input: { readonly arch: typeof BuildArch.Type; readonly bundlesWslRuntime: boolean }) {
@@ -2600,6 +2766,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
   readonly platform: typeof BuildPlatform.Type;
   readonly arch: typeof BuildArch.Type;
   readonly verbose: boolean;
+  readonly localFastCompression?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -2615,31 +2782,35 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
     Option.getOrElse(configuredTargetDir, () => "native/resource-monitor/target"),
   );
   const builtBinaries: string[] = [];
-
-  for (const rustTarget of rustTargets) {
-    if (!reuseResourceMonitor) {
-      const spawnCommand = yield* resolveSpawnCommand("cargo", [
-        "build",
-        "--locked",
-        "--release",
-        "--manifest-path",
-        manifestPath,
-        "--target",
-        rustTarget,
-      ]);
-      yield* runCommand(
-        ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-          cwd: input.repoRoot,
-          shell: spawnCommand.shell,
-        }),
-        {
-          label: `cargo build resource monitor (${rustTarget})`,
-          verbose: input.verbose,
-        },
-      );
-    }
-
-    const binaryPath = path.join(targetDir, rustTarget, "release", executableName);
+  const destinationDirectory = path.join(input.stageResourcesDir, "resource-monitor");
+  const destinationPath = path.join(destinationDirectory, executableName);
+  const cargoBuildArgs = (rustTarget: string) => [
+    "build",
+    "--locked",
+    "--release",
+    "--manifest-path",
+    manifestPath,
+    "--target",
+    rustTarget,
+  ];
+  const runCargo = Effect.fn("stageResourceMonitor.runCargo")(function* (
+    args: ReadonlyArray<string>,
+    label: string,
+  ) {
+    const spawnCommand = yield* resolveSpawnCommand("cargo", args);
+    yield* runCommand(
+      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        cwd: input.repoRoot,
+        shell: spawnCommand.shell,
+      }),
+      { label, verbose: input.verbose },
+    );
+  });
+  const requireBinary = Effect.fn("stageResourceMonitor.requireBinary")(function* (
+    directory: string,
+    rustTarget: string,
+  ) {
+    const binaryPath = path.join(directory, rustTarget, "release", executableName);
     if (!(yield* fs.exists(binaryPath))) {
       return yield* new ResourceMonitorBuildOutputMissingError({
         binaryPath,
@@ -2648,16 +2819,67 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
         arch: input.arch,
       });
     }
+    return binaryPath;
+  });
+  const recreateDestination = fs
+    .remove(destinationDirectory, { recursive: true, force: true })
+    .pipe(
+      Effect.ignore,
+      Effect.andThen(fs.makeDirectory(destinationDirectory, { recursive: true })),
+    );
+
+  // Local installers are Windows only, so there is exactly one target.
+  if (input.localFastCompression && !reuseResourceMonitor) {
+    const rustTarget = rustTargets[0]!;
+    // Not CARGO_TARGET_DIR: another checkout may overwrite a shared one.
+    const localTargetDir = path.join(input.repoRoot, "native/resource-monitor/target");
+    const buildArgs = [...cargoBuildArgs(rustTarget), "--target-dir", localTargetDir];
+    yield* withLocalBuildCache({
+      repoRoot: input.repoRoot,
+      kind: "resource-monitor",
+      outputDir: destinationDirectory,
+      inputs: resourceMonitorInputs({ repoRoot: input.repoRoot, rustTarget, buildArgs }),
+      build: Effect.gen(function* () {
+        // Cargo trusts timestamps, so an edit that keeps the old time would leave the old binary.
+        yield* runCargo(
+          [
+            "clean",
+            "--locked",
+            "--release",
+            "--package",
+            "t3-resource-monitor",
+            "--manifest-path",
+            manifestPath,
+            "--target",
+            rustTarget,
+            "--target-dir",
+            localTargetDir,
+          ],
+          `cargo clean resource monitor (${rustTarget})`,
+        );
+        yield* runCargo(buildArgs, `cargo build resource monitor (${rustTarget})`);
+        const binaryPath = yield* requireBinary(localTargetDir, rustTarget);
+        yield* recreateDestination;
+        yield* fs.copyFile(binaryPath, destinationPath);
+        return [];
+      }),
+    });
+    return;
+  }
+
+  for (const rustTarget of rustTargets) {
+    if (!reuseResourceMonitor) {
+      yield* runCargo(cargoBuildArgs(rustTarget), `cargo build resource monitor (${rustTarget})`);
+    }
+
+    const binaryPath = yield* requireBinary(targetDir, rustTarget);
     if (reuseResourceMonitor) {
       yield* Effect.log(`[desktop-artifact] Reusing cached resource monitor (${rustTarget}).`);
     }
     builtBinaries.push(binaryPath);
   }
 
-  const destinationDirectory = path.join(input.stageResourcesDir, "resource-monitor");
-  const destinationPath = path.join(destinationDirectory, executableName);
-  yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
-  yield* fs.makeDirectory(destinationDirectory, { recursive: true });
+  yield* recreateDestination;
 
   if (builtBinaries.length === 1) {
     yield* fs.copyFile(builtBinaries[0]!, destinationPath);
@@ -3080,13 +3302,21 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
   officeUnpack: readonly string[] = [],
-  distribution: { readonly branded: boolean; readonly updateKeys?: ReadonlyArray<string> } = {
-    branded: false,
-  },
+  distribution: {
+    readonly branded: boolean;
+    readonly updateKeys?: ReadonlyArray<string>;
+    readonly localFastCompression?: boolean;
+  } = { branded: false },
 ) {
-  const { branded, updateKeys = trustedUpdateKeys } = distribution;
+  const { branded, updateKeys = trustedUpdateKeys, localFastCompression = false } = distribution;
   if (branded && !isCodeQomposerRelease(version)) {
     return yield* new UnbrandedDesktopBuildError({ version });
+  }
+  if (localFastCompression) {
+    const conflict = branded
+      ? localBuildConflict({ platform, target, signed, mockUpdates })
+      : "unbranded";
+    if (conflict) return yield* new LocalBuildError({ reason: conflict });
   }
   const buildConfig: Record<string, unknown> = {
     // The Windows distribution runs without the optional prewarmed cache to fit the Windows loose-file budget.
@@ -3100,11 +3330,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         }),
     appId: branded ? codeQomposer.appId : DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version, branded),
-    artifactName: branded
-      ? target === "nsis"
-        ? "codeQomposer-Setup-${version}-${arch}.${ext}"
-        : "codeQomposer-${version}-${arch}.${ext}"
-      : "T3-Code-${version}-${arch}.${ext}",
+    artifactName: localFastCompression
+      ? "codeQomposer-Local-Setup-${version}-${arch}.${ext}"
+      : branded
+        ? target === "nsis"
+          ? "codeQomposer-Setup-${version}-${arch}.${ext}"
+          : "codeQomposer-${version}-${arch}.${ext}"
+        : "T3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -3161,6 +3393,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ];
     }
   } else if (
+    !localFastCompression &&
     hasDesktopUpdateFeed({ branded, version, platform, target, arch }) &&
     (mockUpdates || updateKeys.length > 0)
   ) {
@@ -3345,6 +3578,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       // Resource editing sets product icons even when code signing is disabled.
       signAndEditExecutable: true,
       ...(branded && mockUpdates ? { legalTrademarks: MOCK_UPDATE_BUILD_MARK } : {}),
+      ...(localFastCompression ? { legalTrademarks: LOCAL_BUILD_MARK } : {}),
     };
     if (signed && (yield* HostProcess.Platform) === "win32") {
       winConfig.azureSignOptions = yield* AzureTrustedSigningOptionsConfig;
@@ -4107,6 +4341,25 @@ export const validateLinuxPackagedPayload = Effect.fn(
   );
 });
 
+// A copy of process.env is case-sensitive, but Windows variable names are not.
+const LOCAL_BUILD_STRIPPED_VARIABLE =
+  /^(?:(?:WIN_)?CSC_.*|AZURE_.*|(?:GH|GITHUB|GITLAB|KEYGEN|BITBUCKET|BT)_TOKEN|ELECTRON_BUILDER_COMPRESSION_LEVEL)$/iu;
+
+/** Returns an ordinary build's environment as it is. A local build must not sign or publish. */
+export function resolveElectronBuilderEnv(
+  env: NodeJS.ProcessEnv,
+  localFastCompression: boolean,
+): NodeJS.ProcessEnv {
+  if (!localFastCompression) return env;
+  const localEnv: NodeJS.ProcessEnv = { ...env };
+  for (const name of Object.keys(localEnv)) {
+    if (LOCAL_BUILD_STRIPPED_VARIABLE.test(name)) delete localEnv[name];
+  }
+  localEnv.CSC_IDENTITY_AUTO_DISCOVERY = "false";
+  localEnv.ELECTRON_BUILDER_COMPRESSION_LEVEL = "1";
+  return localEnv;
+}
+
 const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(function* (
   options: ResolvedBuildOptions,
 ) {
@@ -4120,14 +4373,40 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (hostPlatform === "darwin" && options.platform === "mac") {
     yield* preflightMacDesktopBuild(options.arch);
   }
+  const prepareMonitor = (stageResourcesDir: string) =>
+    stageResourceMonitor({
+      repoRoot,
+      stageResourcesDir,
+      platform: options.platform,
+      arch: options.arch,
+      verbose: options.verbose,
+      localFastCompression: options.localFastCompression,
+    });
+  let preparedMonitor: string | undefined;
   if (hostPlatform === "win32" && options.platform === "win") {
-    yield* preflightWindowsDesktopBuild({
+    const preflight = yield* preflightWindowsDesktopBuild({
       arch: options.arch,
       bundlesWslRuntime: bundlesWslRuntime({
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,
       }),
-    });
+    }).pipe(Effect.result);
+    if (Result.isFailure(preflight)) {
+      const error = preflight.failure;
+      if (
+        !options.localFastCompression ||
+        !missingWindowsPrerequisites(error) ||
+        error.missing.length !== 1 ||
+        error.missing[0] !== "msvc"
+      )
+        return yield* Effect.fail(error);
+      // A local build may use the documented prebuilt path. Require a verified binary before continuing.
+      yield* Effect.logWarning(
+        "Visual Studio prerequisite check failed. Preparing the local resource monitor before packaging.",
+      );
+      preparedMonitor = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-monitor-" });
+      yield* prepareMonitor(preparedMonitor);
+    }
   }
   const workspaceConfig = yield* readWorkspaceConfig();
   const workspaceCatalog = workspaceConfig.catalog ?? {};
@@ -4209,7 +4488,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   if (!options.skipBuild) {
     yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
-    yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose, commitHash);
+    yield* buildDesktopBundlesUnlocked(
+      repoRoot,
+      appVersion,
+      options.verbose,
+      commitHash,
+      options.localFastCompression,
+    );
   }
 
   const requiredBuildInputs = [
@@ -4322,13 +4607,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform !== "win") {
     yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
   }
-  yield* stageResourceMonitor({
-    repoRoot,
-    stageResourcesDir,
-    platform: options.platform,
-    arch: options.arch,
-    verbose: options.verbose,
-  });
+  if (preparedMonitor) {
+    yield* fs.copy(
+      path.join(preparedMonitor, "resource-monitor"),
+      path.join(stageResourcesDir, "resource-monitor"),
+    );
+  } else {
+    yield* prepareMonitor(stageResourcesDir);
+  }
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({
@@ -4466,7 +4752,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
       options.platform === "mac" ? yield* macOfficeUnpackPatterns(repoRoot, stageAppDir) : [],
-      { branded: true },
+      { branded: true, localFastCompression: options.localFastCompression },
     ),
     dependencies: stageDependencies,
     devDependencies: {
@@ -4493,39 +4779,46 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* fs.copy(path.join(repoRoot, "patches"), path.join(stageAppDir, "patches"));
   }
 
-  yield* Effect.log("[desktop-artifact] Installing staged production dependencies...");
-  const installCommand = yield* resolveSpawnCommand("vp", [...STAGE_INSTALL_ARGS]);
-  yield* runCommand(
-    ChildProcess.make(installCommand.command, installCommand.args, {
-      cwd: stageAppDir,
-      shell: installCommand.shell,
-    }),
-    { label: "vp install --prod", verbose: options.verbose },
-  );
-  yield* verifyStageInstallVersions(stageAppDir, stagePins);
-  yield* stageClerkPasskeyNativeBinaries(stageAppDir, options.platform, options.arch);
-  yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
-  if (options.platform !== "win") {
-    yield* pruneOnnxBindings(stageAppDir, options.platform, options.arch);
-    yield* pruneCursorSdkBuilds(stageAppDir);
-  }
-
-  if (options.platform === "win" && windowsServerAsarPath) {
-    yield* stageWindowsServerSidecar({
-      stageRoot,
-      repoRoot,
-      serverDistDir: distDirs.serverDist,
-      arch: options.arch,
-      appVersion,
-      runtimeExternalDependencies: resolvedServerRuntimeExternalDependencies,
-      fffNodeVersion: serverPackageJson.dependencies["@ff-labs/fff-node"],
-      allowBuilds: workspaceAllowBuilds,
-      patchedDependencies: workspacePatchedDependencies,
-      overrides: resolvedOverrides,
-      asarPath: windowsServerAsarPath,
-      verbose: options.verbose,
-    });
-  }
+  const installStageDependencies = Effect.gen(function* () {
+    yield* Effect.log("[desktop-artifact] Installing staged production dependencies...");
+    const installCommand = yield* resolveSpawnCommand("vp", [...STAGE_INSTALL_ARGS]);
+    yield* runCommand(
+      ChildProcess.make(installCommand.command, installCommand.args, {
+        cwd: stageAppDir,
+        shell: installCommand.shell,
+      }),
+      { label: "vp install --prod", verbose: options.verbose },
+    );
+    yield* verifyStageInstallVersions(stageAppDir, stagePins);
+    yield* stageClerkPasskeyNativeBinaries(stageAppDir, options.platform, options.arch);
+    yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
+    if (options.platform !== "win") {
+      yield* pruneOnnxBindings(stageAppDir, options.platform, options.arch);
+      yield* pruneCursorSdkBuilds(stageAppDir);
+    }
+  });
+  const stageServerSidecar =
+    options.platform === "win" && windowsServerAsarPath
+      ? stageWindowsServerSidecar({
+          stageRoot,
+          repoRoot,
+          serverDistDir: distDirs.serverDist,
+          arch: options.arch,
+          appVersion,
+          runtimeExternalDependencies: resolvedServerRuntimeExternalDependencies,
+          fffNodeVersion: serverPackageJson.dependencies["@ff-labs/fff-node"],
+          allowBuilds: workspaceAllowBuilds,
+          patchedDependencies: workspacePatchedDependencies,
+          overrides: resolvedOverrides,
+          asarPath: windowsServerAsarPath,
+          verbose: options.verbose,
+        })
+      : Effect.void;
+  // Safe to overlap: the sidecar only adds server.asar to the app stage, which the install ignores.
+  yield* Effect.all([installStageDependencies, stageServerSidecar], {
+    concurrency: options.localFastCompression ? 2 : 1,
+    discard: true,
+  });
   yield* stageCursorSdkPlatformPackages(
     path.join(
       options.platform === "win" ? path.join(stageRoot, "server") : stageAppDir,
@@ -4593,6 +4886,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     ];
     buildEnv.DEBUG = [buildEnv.DEBUG, ...debugNamespaces].filter(Boolean).join(",");
   }
+  const builderEnv = resolveElectronBuilderEnv(buildEnv, options.localFastCompression);
 
   yield* Effect.log(
     `[desktop-artifact] Building ${options.platform}/${options.target} (arch=${options.arch}, version=${appVersion})...`,
@@ -4610,11 +4904,11 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     "--publish",
     "never",
   ];
-  const builderCommand = yield* resolveSpawnCommand("vp", builderArgs, { env: buildEnv });
+  const builderCommand = yield* resolveSpawnCommand("vp", builderArgs, { env: builderEnv });
   yield* runCommand(
     ChildProcess.make(builderCommand.command, builderCommand.args, {
       cwd: repoRoot,
-      env: buildEnv,
+      env: builderEnv,
       shell: builderCommand.shell,
     }),
     {
@@ -4676,7 +4970,12 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   options: ResolvedBuildOptions,
 ) {
   const repoRoot = yield* RepoRoot;
-  return yield* withDesktopBuildLock(repoRoot, buildDesktopArtifactUnlocked(options));
+  const logLocalBuild = options.localFastCompression
+    ? Effect.log("[desktop-artifact] This installer is a local build and must not be published.")
+    : Effect.void;
+  yield* logLocalBuild;
+  yield* withDesktopBuildLock(repoRoot, buildDesktopArtifactUnlocked(options));
+  yield* logLocalBuild;
 });
 
 export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(function* (
@@ -4781,12 +5080,22 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
     ),
     Flag.optional,
   ),
+  localFastCompression: Flag.Boolean("local-fast-compression").pipe(
+    Flag.withDescription(
+      "Build an unsigned Windows installer for this computer only, with fast compression, into release-local. Never publish it (deliberately has no environment variable).",
+    ),
+    Flag.optional,
+  ),
 }).pipe(
   Command.withDescription("Build a codeQomposer desktop artifact."),
   Command.withHandler((input) => Effect.flatMap(resolveBuildOptions(input), buildDesktopArtifact)),
 );
 
-const cliRuntimeLayer = Layer.mergeAll(Logger.layer([Logger.consolePretty()]), NodeServices.layer);
+const cliRuntimeLayer = Layer.mergeAll(
+  Logger.layer([Logger.consolePretty()]),
+  NodeServices.layer,
+  NodePlatformCrypto.layer,
+);
 
 if (import.meta.main) {
   Command.run(buildDesktopArtifactCli, { version: "0.0.0" }).pipe(

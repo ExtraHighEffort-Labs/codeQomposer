@@ -11,6 +11,8 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
+import { useFeatureKeys } from "../features/useFeatureControls";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
 import {
@@ -36,6 +38,7 @@ export function useHasTelemetryReceiver() {
 
 export function useAvailableSettingsSearchItems() {
   const { environments } = useEnvironments();
+  const supportedFeatures = useFeatureKeys(useOptionalSettingsScope()?.environment?.environmentId);
   // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.
   const hasEnvironment = environments.some(({ serverConfig }) => serverConfig !== null) === true;
   const hasProviderSettingsEnvironment =
@@ -100,6 +103,7 @@ export function useAvailableSettingsSearchItems() {
 
   // codeQomposer does not offer upstream's device and simulator tools.
   return filterAvailableSettingsSearchItems({
+    supportedFeatures,
     localEnvironmentDisabled,
     hasCloudPublicConfig: cloudPublicConfig,
     hasEnvironment,

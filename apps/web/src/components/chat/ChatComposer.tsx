@@ -412,6 +412,7 @@ import {
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { TimelineScrollKey } from "./pageScrollController";
 import { usePanelAnimationSettings } from "../../panelAnimations";
+import { useFeatures } from "~/state/features";
 import { readHostEnvironmentId } from "../../state/primaryEnvironment";
 import {
   readEnvironmentScope,
@@ -435,7 +436,7 @@ import {
 import { useComposerProviderModel } from "./useComposerProviderModel";
 import { useComposerImageGroups } from "./useComposerImageGroups";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
-import { KnowledgeComposer, useComposerKnowledge } from "./KnowledgeComposer";
+import { KnowledgeComposer, KnowledgeNoteButton, useComposerKnowledge } from "./KnowledgeComposer";
 import { ComposerRunUpdates, TicketDispatchOption } from "./ComposerRunOptions";
 import { useTicketLead } from "./useTicketsMode";
 import { DesignStudioContext } from "../design/designStudio";
@@ -1702,7 +1703,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const ticketLead = useTicketLead(routeKind === "server" ? routeThreadRef : null);
+  const features = useFeatures(environmentId);
   const offerTickets =
+    (features.swarm || ticketLead || composerDraft.tickets !== undefined) &&
     canOperateThread &&
     activeProjectId !== null &&
     !projectSelectionRequired &&
@@ -1752,15 +1755,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     thread: routeThreadRef,
     target: composerDraftTarget,
     draft: composerDraft.knowledge,
-    prompt,
     enabled:
+      features.knowledge &&
       canOperateThread &&
       activePendingProgress === null &&
       !activePendingApproval?.supportsFeedback &&
       !projectSelectionRequired,
-    automatic:
-      !isEditingQueuedMessage &&
-      (!threadHasStarted(activeThread) || studio?.mode === "design" || !!startTickets),
     query: composerTrigger?.kind === "path" ? composerTrigger.query : null,
     cancelHeldSend,
   });
@@ -6006,7 +6006,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               !speechInput.setup.open ? null : (
               <div
                 data-chat-composer-footer="true"
-                className="mh-composer-footer flex min-w-0 flex-wrap items-center overflow-visible"
+                className="mh-composer-footer flex min-w-0 items-center overflow-visible"
               >
                 {homeSlot && <div data-home-picker="" ref={homeSlot} />}
                 {composerAttachButton}
@@ -6019,6 +6019,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           type="button"
                           size="icon-sm"
                           variant="ghost-muted"
+                          data-composer-mention=""
                           aria-label={gt`Mention a file or add context`}
                           onClick={() =>
                             insertComposerTextStable("@", "cursor", {
@@ -6032,6 +6033,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     </TooltipTrigger>
                     <TooltipPopup>{gt`Mention a file or add context`}</TooltipPopup>
                   </Tooltip>
+                )}
+                {!reviewing && !speechInput.freezesEditor && (
+                  <KnowledgeNoteButton key={knowledge.key} model={knowledge} />
                 )}
                 {!inlineDelivery && sendDetails}
                 <div

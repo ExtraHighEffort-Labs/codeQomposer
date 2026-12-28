@@ -5,6 +5,7 @@ import * as React from "react";
 
 import { cn } from "~/lib/utils";
 import { Toggle as ToggleComponent, type toggleVariants } from "~/components/ui/toggle";
+import { glidePressedToggle } from "~/components/ui/toggle-glide";
 
 const ToggleGroupContext = React.createContext<VariantProps<typeof toggleVariants>>({
   size: "default",
@@ -25,12 +26,15 @@ function ToggleGroup({
   return (
     <ToggleGroupPrimitive
       className={cn(
-        "flex w-fit *:focus-visible:z-10 dark:*:[[data-slot=separator]:has(+[data-slot=toggle]:hover)]:before:bg-input/64 dark:*:[[data-slot=separator]:has(+[data-slot=toggle][data-pressed])]:before:bg-input dark:*:[[data-slot=toggle]:hover+[data-slot=separator]]:before:bg-input/64 dark:*:[[data-slot=toggle][data-pressed]+[data-slot=separator]]:before:bg-input",
+        "flex w-fit dark:*:[[data-slot=separator]:has(+[data-slot=toggle]:hover)]:before:bg-input/64 dark:*:[[data-slot=separator]:has(+[data-slot=toggle][data-pressed])]:before:bg-input dark:*:[[data-slot=toggle]:hover+[data-slot=separator]]:before:bg-input/64 dark:*:[[data-slot=toggle][data-pressed]+[data-slot=separator]]:before:bg-input",
         orientation === "horizontal"
           ? "*:pointer-coarse:after:min-w-auto"
           : "*:pointer-coarse:after:min-h-auto",
         variant === "segmented"
-          ? "gap-0.5 rounded-lg bg-muted p-0.5"
+          ? "isolate gap-0.5 rounded-lg bg-muted p-0.5"
+          : "*:focus-visible:z-10",
+        variant === "segmented"
+          ? undefined
           : variant === "default"
             ? "gap-0.5"
             : orientation === "horizontal"
@@ -42,6 +46,7 @@ function ToggleGroup({
       data-slot="toggle-group"
       data-variant={variant}
       orientation={orientation}
+      ref={variant === "segmented" ? glidePressedToggle : undefined}
       {...props}
     >
       <ToggleGroupContext value={value}>{children}</ToggleGroupContext>
@@ -64,6 +69,8 @@ function Toggle({
   return (
     <ToggleComponent
       className={className}
+      // A segment with a look of its own marks its choice itself.
+      data-glides={resolvedVariant === "segmented" && !className ? "" : undefined}
       data-size={resolvedSize}
       data-variant={resolvedVariant}
       size={resolvedSize}

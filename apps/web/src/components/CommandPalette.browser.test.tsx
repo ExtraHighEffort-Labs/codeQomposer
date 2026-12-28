@@ -1,4 +1,10 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  ALL_FEATURES,
+  EnvironmentId,
+  FOCUSED_FEATURES,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -17,6 +23,23 @@ const entities = vi.hoisted(() => ({
   activeThread: undefined as Thread | undefined,
   handleNewThread: vi.fn(async () => undefined),
   preloadThreadPullRequestsPanel: vi.fn(),
+}));
+const useFeatureStore = await vi.hoisted(async () => {
+  const [{ create }, contracts] = await Promise.all([
+    import("zustand"),
+    import("@t3tools/contracts"),
+  ]);
+  return create(() => contracts.ALL_FEATURES);
+});
+vi.mock("../state/features", () => ({
+  useFeaturesEnvironmentId: (id?: EnvironmentId) => id ?? EnvironmentId.make("local"),
+  useFeatures: () => useFeatureStore(),
+  useFeatureSettings: () => ({
+    features: useFeatureStore(),
+    canEdit: true,
+    pending: false,
+    save: useFeatureStore.setState,
+  }),
 }));
 vi.mock("./chat/rightPanelSurfacePreload", async (original) => ({
   ...(await original<typeof import("./chat/rightPanelSurfacePreload")>()),
@@ -53,7 +76,15 @@ vi.mock("../state/entities", async (original) => ({
   usePaletteThreadShells: () => entities.threads,
   readVisibleThreadShells: () => entities.threads,
   useServerConfigs: () =>
-    new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} } }]]),
+    new Map([
+      [
+        EnvironmentId.make("local"),
+        {
+          environment: { capabilities: { agentRoles: true } },
+          settings: { projectSettingsOverrides: {} },
+        },
+      ],
+    ]),
 }));
 
 function setup(state: Partial<typeof entities> = {}) {
@@ -61,6 +92,7 @@ function setup(state: Partial<typeof entities> = {}) {
   // that is not listed here hides the default "New thread in <project>" row.
   removeLocalStorageItem(LAST_USED_PROJECT_STORAGE_KEY);
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+  useFeatureStore.setState(ALL_FEATURES);
   entities.projects = state.projects ?? [];
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
@@ -130,6 +162,47 @@ describe("CommandPalette open intents", () => {
     await expect
       .element(page.getByRole("option", { name: /^New thread in\.\.\./ }))
       .toHaveAttribute("aria-selected", "true");
+  });
+
+  it("offers to enable a feature that is off only when it is searched for", async () => {
+    setup({ projects: [makeProject("Acme")] });
+    useFeatureStore.setState(FOCUSED_FEATURES);
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    const search = page.getByRole("combobox", { name: "Search workspace" });
+    await expect.element(search).toHaveFocus();
+    const offers = page.getByRole("option", { name: /^Enable / });
+    await userEvent.click(page.getByRole("button", { name: "Commands", exact: true }));
+    await expect.element(page.getByRole("option", { name: /^New thread in\.\.\./ })).toBeVisible();
+    await expect.element(offers).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("option", { name: /^Open (workflows|automations)/ }))
+      .not.toBeInTheDocument();
+
+    for (const [query, feature] of [
+      ["mockups", "Design"],
+      ["specs", "Swarm"],
+      ["headroom", "Swarm"],
+      ["notes", "Knowledge"],
+      ["handoffs", "Agent Team"],
+      ["releases", "Workflows"],
+      ["production", "Workflows"],
+      ["schedules", "Automations"],
+    ] as const) {
+      await userEvent.fill(search, query);
+      await expect
+        .element(page.getByRole("option", { name: new RegExp(`^Enable ${feature}`) }))
+        .toBeVisible();
+    }
+
+    await page.getByRole("option", { name: /^Enable Automations/ }).click();
+    await expect
+      .element(page.getByRole("option", { name: /^Automations & Devices enabled/ }))
+      .toBeVisible();
+    await expect.element(page.getByRole("option", { name: /^Open automations/ })).toBeVisible();
+    await expect.element(search).toHaveValue("schedules");
+    expect(useFeatureStore.getState()).toEqual({ ...FOCUSED_FEATURES, automations: true });
   });
 
   it("opens the searched project overview and restores the highlighted result on Back", async () => {

@@ -4,6 +4,8 @@ import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/uti
 import {
   STATIC_KEYBINDING_COMMANDS,
   type EnvironmentId,
+  type FeatureKey,
+  type FeatureSettings,
   type KeybindingCommand,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -17,6 +19,7 @@ import { getLocale, mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
+import { FEATURE_OPTIONS } from "../features/featureOptions";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -60,9 +63,12 @@ export interface SettingsSearchItem {
   readonly webPushOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
+  /** The optional feature it belongs to. Search still finds it while that is off, to offer it. */
+  readonly feature?: FeatureKey;
 }
 
 export interface SettingsSearchAvailability {
+  readonly supportedFeatures?: readonly FeatureKey[];
   readonly localEnvironmentDisabled?: boolean;
   readonly hasCloudPublicConfig: boolean;
   readonly hasEnvironment: boolean;
@@ -89,6 +95,7 @@ export const SETTINGS_SECTION_LABELS = {
   "/settings/projects": msg("Workspace"),
   "/settings/tools": msg("Tools & MCP"),
   "/settings/general": msg("General"),
+  "/settings/features": msg("Features"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Composer and messages"),
   "/settings/keybindings": msg("Keyboard shortcuts"),
@@ -117,6 +124,7 @@ export const SETTINGS_SECTION_LABELS = {
 /** One line under each page's title: what a person finds there. */
 export const SETTINGS_PAGE_DESCRIPTIONS: Readonly<Record<SettingsPath, string>> = {
   "/settings/general": msg("Startup, notifications, sidebar, confirmations, time and updates."),
+  "/settings/features": msg("Choose which tools show alongside your conversations."),
   "/settings/knowledge": msg("Markdown vaults, project folders, pinned notes and write access."),
   "/settings/appearance": msg("Color, themes, type and layout on this device."),
   "/settings/keybindings": msg("Every shortcut, and when it applies."),
@@ -183,6 +191,7 @@ export const SETTINGS_NAV_GROUPS = [
     heading: msg("Preferences"),
     entries: [
       pageEntry("/settings/general"),
+      pageEntry("/settings/features"),
       pageEntry("/settings/threads", "/settings/chat", "/settings/voice", "/settings/archived"),
       pageEntry("/settings/appearance"),
       pageEntry("/settings/keybindings"),
@@ -279,6 +288,42 @@ export function countSettingsNavResults(results: ReadonlyArray<SettingsSearchIte
     }
   }
   return counts;
+}
+
+/** The feature's own row on the Features page. */
+export function featureSettingId<Key extends FeatureKey>(feature: Key) {
+  return `feature-${feature}` as const;
+}
+
+const PAGE_FEATURES: ReadonlyMap<string, FeatureKey> = new Map([
+  ["/settings/knowledge", "knowledge"],
+  ["/settings/devices", "automations"],
+  ["/settings/scheduled-tasks", "automations"],
+]);
+
+export function settingsItemFeature(item: SettingsSearchItem): FeatureKey | null {
+  return item.feature ?? PAGE_FEATURES.get(item.to) ?? null;
+}
+
+/** The feature that must be on for the page, or for the setting `anchor` names on it, to show. */
+export function settingsTargetFeature(pathname: string, anchor: string): FeatureKey | null {
+  const path = pathname.replace(/\/+$/, "");
+  // The Features page is where they are turned on, so it always shows.
+  if (path === "/settings/features") return null;
+  const pageFeature = PAGE_FEATURES.get(path);
+  if (pageFeature) return pageFeature;
+  const item = SEARCH_TARGETS.get(anchor.replace(/^#/, ""));
+  return item?.to === path ? (item.feature ?? null) : null;
+}
+
+/** Whether navigation lists the page. The open page stays listed even when its feature is off. */
+export function isSettingsPageListed(
+  page: SettingsPath,
+  features: FeatureSettings,
+  shownPage: string,
+) {
+  const feature = PAGE_FEATURES.get(page);
+  return feature === undefined || features[feature] || page === shownPage;
 }
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -390,6 +435,7 @@ const diagnosticDetail = settingsPage("/settings/diagnostics", { secondary: true
 const diagnostics = settingsPage("/settings/diagnostics");
 const diff = settingsPage("/settings/source-control", { scope: null });
 const environmentMaintenance = settingsPage("/settings/maintenance", environmentDefaults);
+const features = settingsPage("/settings/features");
 const general = settingsPage("/settings/general");
 const hostSetting = settingsPage("/settings/source-control", { environmentOnly: true });
 const hostWritingSetting = settingsPage("/settings/source-control", {
@@ -416,6 +462,42 @@ const workspace = settingsPage("/settings/projects", projectDefaults);
 const worktree = settingsPage("/settings/worktrees", projectDefaults);
 
 export const SETTINGS_SEARCH_ITEMS = [
+  features(
+    featureSettingId("design"),
+    FEATURE_OPTIONS.design.label,
+    msg("design mode visual canvas pins prototypes mockups sketches wireframes start focused"),
+    { feature: "design" },
+  ),
+  features(
+    featureSettingId("swarm"),
+    FEATURE_OPTIONS.swarm.label,
+    msg("swarm specs multi-agent parallel workers headroom tickets capacity start focused"),
+    { feature: "swarm" },
+  ),
+  features(
+    featureSettingId("knowledge"),
+    FEATURE_OPTIONS.knowledge.label,
+    msg("knowledge vaults notes pins obsidian markdown wiki memory start focused"),
+    { feature: "knowledge" },
+  ),
+  features(
+    featureSettingId("roles"),
+    FEATURE_OPTIONS.roles.label,
+    msg("agent team roles roster specialists teammates personas handoffs start focused"),
+    { feature: "roles" },
+  ),
+  features(
+    featureSettingId("workflows"),
+    FEATURE_OPTIONS.workflows.label,
+    msg("workflows releases production pipelines deployments deploys start focused"),
+    { feature: "workflows" },
+  ),
+  features(
+    featureSettingId("automations"),
+    FEATURE_OPTIONS.automations.label,
+    msg("automations schedules webhooks recurring cron devices simulators emulators start focused"),
+    { feature: "automations" },
+  ),
   knowledge(
     "knowledge-vaults",
     msg("Knowledge vaults"),
@@ -469,6 +551,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     msg("agent profile behavior response defaults"),
   ),
   instructions("agent-delegation", msg("Agent delegation"), msg("subagents delegate workers")),
+  instructions(
+    "resource-management",
+    msg("Resource management"),
+    msg("headroom memory cpu ram limit parallel agents builds tests heavy jobs waiting swarm"),
+    { ...environmentDefaults, feature: "swarm" },
+  ),
   workspace(
     "workspace-layout",
     msg("Workspace layout"),
@@ -793,13 +881,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     "workflows-beta",
     msg("Workflows"),
     msg("beta workflow durable runs automation steps schedule webhook folder"),
+    { feature: "workflows" },
   ),
   lab(
     "workflow-skipped-runs",
     msg("Skipped runs kept"),
     msg("workflow history retention delete old skipped runs webhook"),
     // Shown only while workflows are on, so search lands on the switch that turns them on.
-    { targetId: "workflows-beta" },
+    { targetId: "workflows-beta", feature: "workflows" },
   ),
   lab(
     "background-compaction-beta",
@@ -1780,9 +1869,11 @@ export function useSearchableSetting() {
 export function filterAvailableSettingsSearchItems(
   availability: SettingsSearchAvailability,
 ): ReadonlyArray<SettingsSearchItem> {
-  return catalog.filter(
-    (item) => checksByItem.get(item)?.every((check) => check(availability)) ?? true,
-  );
+  return catalog.filter((item) => {
+    const feature = settingsItemFeature(item);
+    if (feature && availability.supportedFeatures?.includes(feature) === false) return false;
+    return checksByItem.get(item)?.every((check) => check(availability)) ?? true;
+  });
 }
 
 const PAGES_WITH_SETTINGS: ReadonlySet<SettingsPath> = new Set(catalog.map((item) => item.to));

@@ -7,8 +7,13 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  composerPullRequestLookup,
   findProjectOnChangeRequestHost,
+  matchesComposerPullRequestProject,
   projectChangeRequestUrl,
+  projectPullRequestRepository,
+  pullRequestCheckoutProject,
+  resolvePullRequestCheckout,
   pullRequestReferenceHostTarget,
   resolveChangeRequestLinkTarget,
   resolvePullRequestPreviewTarget,
@@ -63,6 +68,37 @@ describe("resolveChangeRequestLinkTarget", () => {
   const loaded = () => true;
   const url = "https://github.com/acme/app/pull/7";
 
+  it("keeps the server's tracked project and folder together and rejects a borrowed checkout", () => {
+    const root = "/ws/studio";
+    const workspace = {
+      id: ProjectId.make("workspace"),
+      environmentId: local,
+      workspaceRoot: "/ws",
+      trackedFolders: [{ path: root }],
+    };
+    const candidates = [{ ...sibling, workspaceRoot: "/other" }, workspace];
+    const detail = {
+      projectId: workspace.id,
+      workspaceRoot: root,
+      checkoutAvailable: true,
+      url,
+    };
+    expect(resolvePullRequestCheckout(candidates, local, detail)).toEqual({
+      projectId: workspace.id,
+      workspaceRoot: root,
+    });
+    expect(resolvePullRequestCheckout(candidates, remote, detail)).toBeNull();
+    expect(resolvePullRequestCheckout(candidates, local, null)).toBeNull();
+    expect(
+      resolvePullRequestCheckout(candidates, local, { ...detail, workspaceRoot: "/removed" }),
+    ).toBeNull();
+    const borrowed = { projectId: sibling.id, workspaceRoot: "/other", url };
+    expect(resolvePullRequestCheckout(candidates, local, borrowed)).toBeNull();
+    expect(
+      resolvePullRequestCheckout(candidates, local, { ...borrowed, checkoutAvailable: false }),
+    ).toBeNull();
+  });
+
   it("opens a mirror's link in its own environment under a project on the link's host", () => {
     expect(
       resolveChangeRequestLinkTarget({
@@ -74,6 +110,60 @@ describe("resolveChangeRequestLinkTarget", () => {
         lendHostProject: true,
       }),
     ).toEqual({ project: sibling, host: "github.com", repository: "acme/app", number: 7 });
+  });
+
+  it("opens and previews the requested fork checkout even with a same-host sibling and another copy", () => {
+    const upstream = project("studio", local, "github.com/pingdotgg/t3code");
+    const fork = {
+      ...upstream,
+      repositoryIdentity: {
+        ...upstream.repositoryIdentity,
+        origin: { canonicalKey: "github.com/Acme/App" },
+      },
+    };
+    const input = {
+      projects: [sibling, fork, elsewhere],
+      configLoaded: loaded,
+      environmentId: local,
+      projectId: fork.id,
+      lendHostProject: true,
+      pullRequestsEnabled: true,
+      url,
+    };
+    const repository = projectPullRequestRepository(fork.repositoryIdentity);
+    expect(repository).toBe("acme/app");
+    const entry = { projectId: fork.id, number: 7, repository: "Acme/App", title: "Fix search" };
+    const upstreamEntry = { ...entry, repository: "pingdotgg/t3code" };
+    const matches = [upstreamEntry, entry, { ...entry, projectId: sibling.id }].filter((row) =>
+      matchesComposerPullRequestProject(row, fork.id, repository),
+    );
+    expect(matches).toEqual([entry]);
+    const ref = { ...entry, host: "github.com", projectId: sibling.id };
+    expect(pullRequestCheckoutProject(input.projects, local, ref)).toBe(fork);
+    expect(pullRequestCheckoutProject(input.projects, remote, ref)).toBe(elsewhere);
+    expect(
+      pullRequestCheckoutProject(input.projects, local, { ...ref, repository: "org/public" }),
+    ).toBe(sibling);
+    expect(
+      composerPullRequestLookup(fork.id, repository, 7, [
+        upstreamEntry,
+        { ...entry, projectId: sibling.id },
+      ]),
+    ).toEqual({ projectId: fork.id, repository: "acme/app", number: 7 });
+    expect(composerPullRequestLookup(fork.id, repository, 7, [entry])).toBeNull();
+    expect(resolveChangeRequestLinkTarget({ ...input, projectId: sibling.id })?.project).toBe(fork);
+    expect(
+      resolvePullRequestPreviewTarget({
+        ...input,
+        projects: [project("copy", local, "github.com/acme/app"), ...input.projects],
+      })?.input,
+    ).toEqual({ projectId: fork.id, host: "github.com", repository: "acme/app", number: 7 });
+    expect(
+      resolvePullRequestPreviewTarget({
+        ...input,
+        url: "https://github.com/pingdotgg/t3code/pull/7",
+      })?.input.repository,
+    ).toBe("pingdotgg/t3code");
   });
 
   it("finds the checked-out repository in any environment that reads change requests", () => {

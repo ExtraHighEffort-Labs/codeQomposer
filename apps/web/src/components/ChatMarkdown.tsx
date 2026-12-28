@@ -123,6 +123,7 @@ import {
   resolveExternalWebLinkHost,
   showExternalLinkContextMenu,
 } from "./chat/externalLinkContextMenu";
+import { KnowledgeNoteLink } from "./knowledge/KnowledgeReplies";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -269,6 +270,8 @@ const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 interface ChatMarkdownProps {
   renderInsights?: boolean;
   speechOffsets?: boolean;
+  /** Opens `[[note]]` links; needs a KnowledgeRepliesProvider above. */
+  noteLinks?: boolean;
   previewMarkdownFences?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -1415,7 +1418,7 @@ const ChatMarkdownTextContext = React.createContext("");
 const MarkdownSkillsContext = React.createContext<
   Pick<
     ReturnType<typeof useChatMarkdownState>["componentState"],
-    "skills" | "threadRef" | "environmentId"
+    "skills" | "threadRef" | "environmentId" | "isStreaming"
   >
 >(null!);
 
@@ -1513,6 +1516,20 @@ const CHAT_MARKDOWN_COMPONENTS = {
       <p {...props}>
         {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
       </p>
+    );
+  },
+  button: function MarkdownNoteLink({ node, children }) {
+    const { isStreaming } = use(MarkdownSkillsContext);
+    const { dataNoteTarget, dataNoteLabel, dataNoteUnsettled } = node?.properties ?? {};
+    return (
+      <KnowledgeNoteLink
+        target={String(dataNoteTarget ?? "")}
+        label={String(dataNoteLabel ?? "")}
+        source={node ? hastPlainTextDeep(node) : ""}
+        unsettled={isStreaming && dataNoteUnsettled === true}
+      >
+        {children}
+      </KnowledgeNoteLink>
     );
   },
   blockquote: function MarkdownBlockquote({ node: _node, children, ...props }) {
@@ -2379,7 +2396,7 @@ function parseOptions(
 ): MarkdownParseOptions {
   let byFlags = markdownOptions.get(extensions);
   if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}`;
+  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}${+flags.noteLinks}`;
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
   return options;
@@ -2447,6 +2464,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     isIsland: (node) => {
       switch (node.tagName) {
         case "a":
+        case "button":
         case "img":
         case "pre":
         case "details":
@@ -2581,6 +2599,7 @@ function ChatMarkdown({
   extensions = NO_EXTENSIONS,
   renderInsights = false,
   speechOffsets = false,
+  noteLinks = false,
   ...props
 }: ChatMarkdownProps) {
   const { isStreaming, streamingId } = props;
@@ -2616,6 +2635,7 @@ function ChatMarkdown({
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
     speechOffsets,
+    noteLinks,
     questions: renderInsights,
     insights:
       renderInsights &&
@@ -2668,6 +2688,7 @@ function ChatMarkdown({
             skills: componentState.skills,
             threadRef: componentState.threadRef,
             environmentId: componentState.environmentId,
+            isStreaming: componentState.isStreaming,
           }}
         >
           {sources}

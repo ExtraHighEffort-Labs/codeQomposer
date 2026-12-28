@@ -174,6 +174,21 @@ describe("buildThreadActionItems", () => {
     ]);
     expect(labels("up")).toEqual(["Actions", "Threads"]);
     expect(labels("pnpm up")).toEqual(["Threads"]);
+
+    // Commands are cut to a few rows beside matching threads; features that are off never are.
+    const features = ["design", "swarm", "knowledge", "workflows", "automations"].map((key) =>
+      action(`action:enable-feature:${key}`, `Upgrade ${key}`),
+    );
+    const enable = (query: string) =>
+      filterCommandPaletteGroups({
+        activeGroups: [{ value: "features", label: "Features", items: features }],
+        query,
+        isInSubmenu: false,
+        projectSearchItems: [],
+        threadSearchItems,
+      }).find((group) => group.value === "features")?.items.length;
+    expect(enable("upgrade")).toBe(5);
+    expect(enable(">upgrade")).toBe(5);
   });
 
   it("lists every match on the Projects tab and leaves threads out", () => {

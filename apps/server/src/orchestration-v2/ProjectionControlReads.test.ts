@@ -1,6 +1,9 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
+  type KnowledgeSelection,
   MessageId,
   NodeId,
   ProjectId,
@@ -13,10 +16,13 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { estimateTextTokens } from "@t3tools/provider-core/server/handoffBudget";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -27,13 +33,24 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
+import * as Config from "../config.ts";
+import * as Settings from "../serverSettings.ts";
+import * as KnowledgeIndex from "../knowledge/KnowledgeIndex.ts";
+import * as KnowledgeVaultService from "../knowledge/KnowledgeVaultService.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
+import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
-import { makeProviderSession } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeProviderSession,
+  makeTurnItem,
+  messageUpdatedEvent,
+  runEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 
 const threadId = ThreadId.make("thread:control-reads");
@@ -253,6 +270,311 @@ it.effect("finds the active root turn without an attempt reverse link", () =>
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
 
+function controlSessions(getSession: () => ProviderAdapter.ProviderAdapterSessionRuntime) {
+  return Layer.succeed(
+    ProviderSessionManager.ProviderSessionManagerV2,
+    ProviderSessionManager.ProviderSessionManagerV2.of({
+      shutdown: Effect.void,
+      checkCompatible: () => Effect.void,
+      open: () => Effect.die("Unexpected open in ProjectionControlReads"),
+      get: () => Effect.succeedSome(getSession()),
+      isLive: () => Effect.succeed(true),
+      close: () => Effect.void,
+      closeInstance: () => Effect.void,
+      release: () => Effect.void,
+      detach: () => Effect.void,
+      otherWorkingThreads: () => Effect.succeed([]),
+      releaseUnlessBusy: () => Effect.succeed(true),
+      forgetLoadedProviderThread: () => Effect.void,
+      holdForTurnStart: (_input, effect) => effect,
+      subscribePromptSuggestion: () => Stream.empty,
+      suppliesPromptSuggestions: () => Effect.succeed(false),
+      offerPromptSuggestion: () => Effect.void,
+    }),
+  );
+}
+
+const layerVault = KnowledgeVaultService.layer.pipe(
+  Layer.provide(KnowledgeIndex.layer),
+  Layer.provideMerge(Settings.layerTest()),
+  Layer.provide(Config.layerTest(".", { prefix: "cq-steer-" })),
+  Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+);
+
+function steerItem(now: DateTime.Utc) {
+  return makeTurnItem(threadId, TurnItemId.make("item:steer"), now, {
+    type: "user_message",
+    runId,
+    messageId,
+    providerThreadId,
+    providerTurnId,
+    inputIntent: "steer",
+    text: "Use the smaller fix.",
+    attachments: [],
+    createdBy: "user",
+    creationSource: "web",
+  });
+}
+
+it.effect("distinguishes a silent steer from a pending or rejected one when the run ends", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const run = fixtureEvents(now).find((event) => event.type === "run.created")!.payload;
+    const item = steerItem(now);
+    const pending = turnItemUpdatedEvent("pending", {
+      ...item,
+      status: "pending",
+      completedAt: null,
+    });
+    const cancelled = turnItemUpdatedEvent("cancelled", { ...item, status: "cancelled" });
+    const completed = turnItemUpdatedEvent("completed", item);
+    const ended = runEvent("ended", "run.updated", {
+      ...run,
+      status: "completed",
+      completedAt: now,
+    });
+    const restarted = runEvent("restart", "run.updated", {
+      ...run,
+      activeAttemptId: RunAttemptId.make("replacement"),
+    });
+    const accepted = (...events: OrchestrationV2DomainEvent[]) =>
+      ProviderTurnControlService.awaitSteerAcceptance(
+        Stream.fromArray(events.map((event, sequence) => ({ commandId: null, sequence, event }))),
+        { runId, attemptId, messageId, pending: false },
+      );
+    assert.isTrue(yield* accepted(ended));
+    assert.isFalse(yield* accepted(pending, ended));
+    assert.isFalse(yield* accepted(pending, cancelled, ended));
+    assert.isFalse(yield* accepted(pending, restarted, completed));
+    assert.isTrue(yield* accepted(pending, completed, ended));
+  }),
+);
+
+it.effect("records only the attached Knowledge notes after steer acceptance", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const sink = yield* EventSink.EventSinkV2;
+    const events = fixtureEvents(now);
+    yield* sink.write({ events });
+    const message = events.find((event) => event.type === "message.updated")!.payload;
+    const { projectId } = events.find((event) => event.type === "thread.created")!.payload;
+    const vault = yield* KnowledgeVaultService.KnowledgeVaultService;
+    const settings = yield* Settings.ServerSettingsService;
+    const capture = (title: string) =>
+      vault.write({ projectId, threadId, title, content: title + " guidance for a smaller fix." });
+    const orchard = yield* capture("Orchard");
+    const rules = yield* capture("Rules");
+    const auto = yield* capture("Automatic");
+    const hidden = yield* capture("Hidden");
+    yield* settings.updateSettings({
+      knowledgeRootsBase: [],
+      projectSettingsBase: {},
+      projectSettingsOverrides: {
+        [projectId]: {
+          knowledge: {
+            mappings: [],
+            pins: [rules.noteId, hidden.noteId],
+            policy: "balanced",
+            budget: 400,
+          },
+        },
+      },
+    });
+    const sources = vault
+      .changes({ projectId, threadId, receiptRunIds: [runId] })
+      .pipe(Stream.map((state) => state.turnReceipts?.[0]));
+    const calls: string[] = [];
+    const session = makeControlSession(now, calls);
+    let declined = false;
+    let reportsSteerAcceptance = false;
+    const sessions = controlSessions(() => ({
+      ...session,
+      reportsSteerAcceptance,
+      steerTurn: (input) =>
+        declined
+          ? Effect.fail(
+              new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver,
+                providerThreadId,
+                providerTurnId,
+              }),
+            )
+          : session.steerTurn(input),
+    }));
+    const services = yield* Layer.build(
+      ProviderTurnControlService.layer.pipe(
+        Layer.provide(Layer.merge(sessions, McpAppModelContext.layerEmpty)),
+      ),
+    );
+    const control = Context.get(services, ProviderTurnControlService.ProviderTurnControlServiceV2);
+    const steer = control.steer({
+      threadId,
+      providerThreadId,
+      providerTurnId,
+      providerSessionId,
+      messageId,
+    });
+    yield* steer;
+    assert.deepEqual(calls, [message.text]);
+    const attach = (id: string, knowledge: KnowledgeSelection) =>
+      sink.write({
+        events: [
+          messageUpdatedEvent(id, { ...message, context: { version: 1, records: [], knowledge } }),
+        ],
+      });
+    yield* attach("control:knowledge", {
+      include: [orchard.noteId, rules.noteId, hidden.noteId, auto.noteId],
+      explicitCount: 3,
+      exclude: [hidden.noteId],
+    });
+    declined = true;
+    assert.isTrue((yield* Effect.flip(steer)).steerDeclined);
+    assert.isUndefined((yield* yield* Stream.toPull(sources))[0]);
+    declined = false;
+    yield* steer;
+    const sent = calls.at(-1)!;
+    assert.include(sent, "Orchard guidance");
+    assert.include(sent, "Rules guidance");
+    assert.include(sent, message.text);
+    assert.notInclude(sent, "<note_index>");
+    assert.notInclude(sent, "Automatic guidance");
+    assert.notInclude(sent, "Hidden guidance");
+    const item = steerItem(now);
+    const pending = { ...item, status: "pending" as const, completedAt: null };
+    // Some adapters queue a steer without advertising reportsSteerAcceptance.
+    yield* sink.write({ events: [turnItemUpdatedEvent("control:pending", pending)] });
+    assert.isUndefined((yield* yield* Stream.toPull(sources))[0]);
+    yield* sink.write({ events: [turnItemUpdatedEvent("control:delivered", item)] });
+    const [receipt] = yield* yield* Stream.toPull(
+      sources.pipe(Stream.filter((source) => source !== undefined)),
+    );
+    assert.equal(receipt.runId, runId);
+    assert.equal(receipt.mapTokens, 0);
+    assert.equal(receipt.deliveredTokens, estimateTextTokens(sent.split("\n\nUser message:")[0]!));
+    assert.sameDeepMembers(
+      receipt.notes.map(({ noteId, via }) => [noteId, via]),
+      [
+        [orchard.noteId, "explicit"],
+        [rules.noteId, "explicit"],
+      ],
+    );
+    reportsSteerAcceptance = true;
+    yield* attach("control:manual", { include: [auto.noteId], exclude: [] });
+    yield* sink.write({ events: [turnItemUpdatedEvent("control:queued", pending)] });
+    yield* steer;
+    assert.deepEqual((yield* yield* Stream.toPull(sources))[0], receipt);
+    yield* sink.write({ events: [turnItemUpdatedEvent("control:accepted", item)] });
+    const [accepted] = yield* yield* Stream.toPull(
+      sources.pipe(
+        Stream.filter((source) => (source?.deliveredTokens ?? 0) > receipt.deliveredTokens),
+      ),
+    );
+    assert.sameMembers(
+      accepted!.notes.map(({ noteId }) => noteId),
+      [orchard.noteId, rules.noteId, auto.noteId],
+    );
+  }).pipe(Effect.provide(Layer.merge(Layer.fresh(layerPersistence), layerVault))),
+);
+
+it.effect("resolves pending steer attachments alongside the replacement's own selection", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const events = fixtureEvents(now);
+    const prior = events.find((event) => event.type === "run-attempt.created")!.payload;
+    const message = events.find((event) => event.type === "message.updated")!.payload;
+    const { projectId } = events.find((event) => event.type === "thread.created")!.payload;
+    const vault = yield* KnowledgeVaultService.KnowledgeVaultService;
+    const { noteId } = yield* vault.write({
+      projectId,
+      threadId,
+      title: "Orchard",
+      content: "Check the orchard.",
+    });
+    const replacement = yield* vault.write({
+      projectId,
+      threadId,
+      title: "Rules",
+      content: "Check the rules.",
+    });
+    const pending = turnItemUpdatedEvent("restart:pending", {
+      ...steerItem(now),
+      status: "pending",
+      completedAt: null,
+      context: {
+        version: 1,
+        records: [],
+        knowledge: {
+          include: [noteId, "vault/Hidden.md", "vault/Auto.md"],
+          explicitCount: 2,
+          exclude: ["vault/Hidden.md"],
+        },
+      },
+    });
+    const sink = yield* EventSink.EventSinkV2;
+    yield* sink.write({ events: [...events, pending] });
+    const replacementAttemptId = RunAttemptId.make("replacement");
+    const prompt = yield* restartSteerPrompt({
+      attempt: {
+        ...prior,
+        id: replacementAttemptId,
+        reason: "steering_restart",
+        attemptOrdinal: 2,
+      },
+      attempts: [prior],
+      manualResume: false,
+      session: { ...makeControlSession(now, []), supportsRestartSteerReceipts: () => true },
+      providerMessage: {
+        ...message,
+        id: MessageId.make("replacement"),
+        text: "Continue.",
+        context: {
+          version: 1,
+          records: [],
+          knowledge: { include: [replacement.noteId], exclude: [] },
+        },
+      },
+    });
+    assert.equal(prompt.carriedKnowledgeMessageId, messageId);
+    assert.sameMembers([...prompt.knowledgeSelection!.include], [noteId, replacement.noteId]);
+    const lookup = yield* vault.lookup({
+      projectId,
+      query: prompt.promptText,
+      selection: prompt.knowledgeSelection!,
+    });
+    assert.sameMembers(
+      lookup.matches.map(({ note }) => note.id),
+      [noteId, replacement.noteId],
+    );
+    const afterSequence = yield* sink.latestSequence({ threadId });
+    const target = {
+      runId,
+      attemptId: replacementAttemptId,
+      messageId: prompt.carriedKnowledgeMessageId!,
+      pending: true,
+    };
+    const run = events.find((event) => event.type === "run.created")!.payload;
+    const ended = runEvent("restart:ended", "run.updated", {
+      ...run,
+      activeAttemptId: replacementAttemptId,
+      status: "completed",
+      completedAt: now,
+    });
+    assert.isFalse(
+      yield* ProviderTurnControlService.awaitSteerAcceptance(
+        Stream.make({ event: ended, sequence: 1, commandId: null }),
+        target,
+      ),
+    );
+    yield* sink.write({ events: [turnItemUpdatedEvent("restart:accepted", steerItem(now))] });
+    assert.isTrue(
+      yield* ProviderTurnControlService.awaitSteerAcceptance(
+        sink.stream({ threadId, afterSequence }),
+        target,
+      ),
+    );
+  }).pipe(Effect.provide(Layer.merge(Layer.fresh(layerPersistence), layerVault))),
+);
+
 it.effect("controls and replies read only their exact durable targets", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -352,27 +674,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
 
     const calls: string[] = [];
     const controlSession = makeControlSession(now, calls);
-    const layerSessions = Layer.succeed(
-      ProviderSessionManager.ProviderSessionManagerV2,
-      ProviderSessionManager.ProviderSessionManagerV2.of({
-        shutdown: Effect.void,
-        checkCompatible: () => Effect.void,
-        open: () => Effect.die("Unexpected open in ProjectionControlReads"),
-        get: () => Effect.succeedSome(controlSession),
-        isLive: () => Effect.succeed(true),
-        close: () => Effect.void,
-        closeInstance: () => Effect.void,
-        release: () => Effect.void,
-        detach: () => Effect.void,
-        otherWorkingThreads: () => Effect.succeed([]),
-        releaseUnlessBusy: () => Effect.succeed(true),
-        forgetLoadedProviderThread: () => Effect.void,
-        holdForTurnStart: (_input, effect) => effect,
-        subscribePromptSuggestion: () => Stream.empty,
-        suppliesPromptSuggestions: () => Effect.succeed(false),
-        offerPromptSuggestion: () => Effect.void,
-      }),
-    );
+    const layerSessions = controlSessions(() => controlSession);
     // Each pull is announced, so a second pull proves Stop evaluated the first event and kept waiting.
     const pulls = yield* Queue.unbounded<void>();
     const layerEvents = Layer.succeed(

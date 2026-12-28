@@ -8,8 +8,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { vi } from "vite-plus/test";
 
@@ -91,12 +94,55 @@ it("accepts a committed update and rejects reversed version order", () => {
   );
 });
 
-const unitPlan = (root: string, version: string) => ({
-  program: [`${root}/runtime/versions/${version}/t3`, "__service-launcher"],
-  baseDir: root,
-  logPath: `${root}/logs/boot-service.log`,
-  unitPath: `${root}/unit/t3code.service`,
+const unitPlan = (root: string, version: string) => {
+  // systemd refuses a path with a backslash; Windows reads either separator.
+  const baseDir = root.replaceAll("\\", "/");
+  return {
+    program: [`${baseDir}/runtime/versions/${version}/t3`, "__service-launcher"],
+    baseDir,
+    logPath: `${baseDir}/logs/boot-service.log`,
+    unitPath: `${baseDir}/unit/t3code.service`,
+  };
+};
+
+/** Windows starts `t3.exe`, which cannot be a script, so it is Node running the `t3` beside it. */
+class WindowsRuntime extends Context.Service<
+  WindowsRuntime,
+  Option.Option<{ readonly executable: string; readonly nodeOptions: string }>
+>()("t3/serviceLauncher.test/WindowsRuntime") {}
+
+// The launcher stops a Windows child over IPC, so a fake treats that message as SIGTERM.
+const WINDOWS_RUNTIME_PRELOAD = `
+import { registerHooks } from "node:module";
+import { pathToFileURL } from "node:url";
+delete process.env.NODE_OPTIONS;
+const url = pathToFileURL(process.execPath.replace(/\\.exe$/, "")).href;
+registerHooks({
+  resolve: (specifier, context, next) =>
+    context.parentURL === undefined ? { url, shortCircuit: true } : next(specifier, context),
 });
+process.on("message", (message) => {
+  if (message?.type === "stop") setImmediate(() => process.emit("SIGTERM") || process.exit(0));
+});
+process.once("disconnect", () => process.exit(0));
+`;
+
+const layerWindowsRuntime = Layer.effect(
+  WindowsRuntime,
+  Effect.gen(function* () {
+    if (!(yield* HostProcess.isWindows)) return Option.none();
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-runtime-" });
+    // Runtimes hard-link this copy: Windows cannot delete a link to the Node that runs the tests.
+    const executable = path.join(directory, "t3.exe");
+    yield* fs.copyFile(yield* HostProcess.ExecutablePath, executable);
+    const preload = path.join(directory, "preload.mjs");
+    yield* fs.writeFileString(preload, WINDOWS_RUNTIME_PRELOAD);
+    const preloadUrl = yield* path.toFileUrl(preload);
+    return Option.some({ executable, nodeOptions: `--import=${preloadUrl.href}` });
+  }),
+);
 
 const writeFakeRuntime = (
   fs: FileSystem.FileSystem,
@@ -109,12 +155,26 @@ const writeFakeRuntime = (
     yield* fs.makeDirectory(versionDir, { recursive: true });
     yield* fs.writeFileString(entryPath, `#!${process.execPath}\n${childSource}`);
     yield* fs.chmod(entryPath, 0o755);
+    const windows = yield* WindowsRuntime;
+    if (Option.isSome(windows)) {
+      yield* fs.link(windows.value.executable, path.join(versionDir, "t3.exe"));
+      vi.stubEnv("NODE_OPTIONS", windows.value.nodeOptions);
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+    }
     yield* fs.writeFileString(
       path.join(versionDir, ".install-complete"),
       `${path.basename(versionDir)}\n`,
     );
     return entryPath;
   });
+
+const stopAfterTest = (launcher: Launcher, running: Promise<void>) =>
+  Effect.addFinalizer(() =>
+    Effect.promise(async () => {
+      await launcher.stop("SIGTERM");
+      await running;
+    }),
+  );
 
 const runLauncher = async (root: string) => {
   vi.stubEnv("T3CODE_HOME", root);
@@ -151,7 +211,9 @@ const fakeServiceUnit = (
     return unit;
   });
 
-it.layer(NodeServices.layer)("service state persistence", (it) => {
+const layerTest = layerWindowsRuntime.pipe(Layer.provideMerge(NodeServices.layer));
+
+it.layer(layerTest)("service state persistence", (it) => {
   it.effect.each([
     "startup",
     "log write fails",
@@ -296,14 +358,9 @@ setInterval(() => {}, 1_000);
         },
       );
       const running = launcher.run();
-      yield* Effect.addFinalizer(() =>
-        Effect.promise(async () => {
-          await launcher.stop("SIGTERM");
-          await running;
-        }),
-      );
+      yield* stopAfterTest(launcher, running);
       if (scenario === "stop") {
-        yield* Effect.promise(() => probing.promise);
+        yield* Effect.promise(() => Promise.race([probing.promise, running]));
         const stopping = launcher.stop("SIGTERM");
         capacityResult.resolve();
         yield* Effect.promise(() => stopping);
@@ -761,12 +818,13 @@ process.exit(0);
       const running = launcher.run().finally(() => {
         completed = true;
       });
-      yield* Effect.promise(() => refused.promise);
+      yield* stopAfterTest(launcher, running);
+      yield* Effect.promise(() => Promise.race([refused.promise, running]));
       assert.isFalse(completed);
       // An idle launcher must not make an SSH launch wait for a server it is not starting.
       assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
       otherOwner.close();
-      yield* Effect.promise(() => owned.promise);
+      yield* Effect.promise(() => Promise.race([owned.promise, running]));
       assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);
@@ -854,7 +912,8 @@ process.exit(0);
           },
         );
         const running = launcher.run();
-        yield* Effect.promise(() => refused.promise);
+        yield* stopAfterTest(launcher, running);
+        yield* Effect.promise(() => Promise.race([refused.promise, running]));
         interruptCleanup = false;
         const idle = yield* Effect.promise(() => readServiceState(statePath));
         const backupPublished = yield* fs.exists(backupDir);
@@ -863,7 +922,7 @@ process.exit(0);
         yield* fs.writeFileString(databasePath, "written by the other owner");
         yield* fs.remove(`${databasePath}-wal`);
         otherOwner.close();
-        yield* Effect.promise(() => active.promise);
+        yield* Effect.promise(() => Promise.race([active.promise, running]));
         yield* Effect.promise(() => launcher.stop("SIGTERM"));
         yield* Effect.promise(() => running);
 
@@ -888,7 +947,11 @@ process.exit(0);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service 100% & <test>-" });
+      const windows = yield* HostProcess.isWindows;
+      // Windows names cannot hold angle brackets, and systemd refuses quotes.
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: windows ? "t3-service 100% & test-" : "t3-service 100% & <test>-",
+      });
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "state.sqlite");
       const activatedPath = path.join(root, "activated");
@@ -976,7 +1039,7 @@ if (context.update?.status === "pending") {
           yield* Effect.promise(() => fresh.stop("SIGTERM"));
           yield* Effect.promise(() => running);
         });
-      return { fs, root, unit, recover };
+      return { fs, root, unit, recover, executableName: windows ? "t3.exe" : "t3" };
     });
 
   it.effect.each([
@@ -1014,15 +1077,20 @@ if (context.update?.status === "pending") {
           homeDir: "/Users/test & <user>",
           environmentPath: "/usr/bin:/custom/runtime/versions/1.0.0",
         });
-      const { fs, root, unit, recover } = yield* commitUpdate(render);
+      const { fs, root, unit, recover, executableName } = yield* commitUpdate(render);
+      const plan = unitPlan(root, "1.1.0");
       const expected = render({
-        ...unitPlan(root, "1.1.0"),
-        program: [`${root}/runtime/launcher/t3`, "__service-launcher"],
+        ...plan,
+        program: [`${plan.baseDir}/runtime/launcher/t3`, "__service-launcher"],
       });
       assert.equal(yield* fs.readFileString(unit.path), expected);
-      assert.equal(
-        yield* fs.readFileString(`${root}/runtime/launcher/t3`),
-        yield* fs.readFileString(`${root}/runtime/versions/1.1.0/t3`),
+      assert.strictEqual(
+        Buffer.compare(
+          yield* fs.readFile(`${root}/runtime/launcher/${executableName}`),
+          yield* fs.readFile(`${root}/runtime/versions/1.1.0/${executableName}`),
+        ),
+        0,
+        "the fixed launcher must match the 1.1.0 executable byte for byte",
       );
       assert.equal(
         yield* fs.readFileString(`${root}/runtime/launcher/.install-complete`),
@@ -1041,11 +1109,15 @@ if (context.update?.status === "pending") {
           { ...plan, program: [`${plan.baseDir}/runtime/launcher/t3`, "__service-launcher"] },
           { homeDir: "/Users/test", environmentPath: "/usr/bin" },
         );
-      const { fs, root, unit } = yield* commitUpdate(render);
+      const { fs, root, unit, executableName } = yield* commitUpdate(render);
       assert.equal(yield* fs.readFileString(unit.path), render(unitPlan(root, "1.0.0")));
-      assert.equal(
-        yield* fs.readFileString(`${root}/runtime/launcher/t3`),
-        yield* fs.readFileString(`${root}/runtime/versions/1.1.0/t3`),
+      assert.strictEqual(
+        Buffer.compare(
+          yield* fs.readFile(`${root}/runtime/launcher/${executableName}`),
+          yield* fs.readFile(`${root}/runtime/versions/1.1.0/${executableName}`),
+        ),
+        0,
+        "the fixed launcher must match the 1.1.0 executable byte for byte",
       );
       assert.equal(
         yield* fs.readFileString(`${root}/runtime/launcher/.install-complete`),
@@ -1148,14 +1220,9 @@ setInterval(() => {}, 1_000);
         },
       );
       const running = launcher.run();
-      yield* Effect.addFinalizer(() =>
-        Effect.promise(async () => {
-          await launcher.stop("SIGTERM");
-          await running;
-        }),
-      );
+      yield* stopAfterTest(launcher, running);
       const receive = async () => {
-        const message = await next.promise;
+        const message = await Promise.race([next.promise, running]);
         next = Promise.withResolvers<string>();
         return message;
       };
@@ -1777,7 +1844,8 @@ setInterval(() => {}, 1_000);
         },
       );
       const running = launcher.run();
-      yield* Effect.promise(() => replied.promise);
+      yield* stopAfterTest(launcher, running);
+      yield* Effect.promise(() => Promise.race([replied.promise, running]));
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);
 
@@ -1844,6 +1912,7 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.dat
         },
       );
       const running = launcher.run();
+      yield* stopAfterTest(launcher, running);
       yield* Effect.promise(() => Promise.race([serving.promise, running]));
 
       assert.isTrue(yield* Effect.promise(() => serviceLauncherIsRunning(lockPath)));
@@ -1928,6 +1997,7 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: databaseP
         },
       );
       const running = launcher.run();
+      yield* stopAfterTest(launcher, running);
       yield* Effect.promise(() => Promise.race([copying.promise, running]));
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);

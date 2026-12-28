@@ -1,3 +1,4 @@
+import { ALL_FEATURES, FOCUSED_FEATURES } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
 
@@ -6,6 +7,7 @@ import {
   countSettingsNavResults,
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
+  isSettingsPageListed,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
   searchSettings,
@@ -13,6 +15,7 @@ import {
   SETTINGS_SEARCH_ITEMS,
   SETTINGS_SECTION_LABELS,
   settingsPlace,
+  settingsTargetFeature,
   type SettingsSearchAvailability,
   type SettingsSearchItem,
 } from "./settingsSearch";
@@ -180,6 +183,12 @@ describe("searchSettings", () => {
   });
 
   it("hides settings whose controls are unavailable", () => {
+    const olderHost = filterAvailableSettingsSearchItems({
+      ...REMOTE_ENVIRONMENT,
+      supportedFeatures: ["knowledge"],
+    }).map((item) => item.id);
+    expect(olderHost).toContain("feature-knowledge");
+    expect(olderHost).not.toContain("feature-roles");
     const available = filterAvailableSettingsSearchItems({
       ...REMOTE_ENVIRONMENT,
       hasEnvironment: false,
@@ -245,6 +254,7 @@ describe("settings navigation", () => {
   it("maps old links and every search result to a settings destination", () => {
     expect(NAV_ENTRIES.map((entry) => entry.to)).toEqual([
       "/settings/general",
+      "/settings/features",
       "/settings/threads",
       "/settings/appearance",
       "/settings/keybindings",
@@ -300,6 +310,42 @@ describe("settings navigation", () => {
       );
     }
     expect(activeSettingsNavEntry("/settings/nowhere")).toBeNull();
+  });
+});
+
+describe("optional features", () => {
+  it("finds each feature by name, whether or not it is on", () => {
+    for (const [query, id] of [
+      ["design", "feature-design"],
+      ["swarm", "feature-swarm"],
+      ["knowledge vault", "feature-knowledge"],
+      ["agent team", "feature-roles"],
+      ["production", "feature-workflows"],
+      ["devices", "feature-automations"],
+    ] as const) {
+      expect(searchSettings(query)[0]?.id, query).toBe(id);
+    }
+  });
+
+  it("asks for a feature only on the pages and settings that need it", () => {
+    for (const [path, anchor, feature] of [
+      ["/settings/knowledge", "", "knowledge"],
+      ["/settings/instructions", "resource-management", "swarm"],
+      ["/settings/instructions", "", null],
+      ["/settings/labs", "workflows-beta", "workflows"],
+      ["/settings/labs", "thread-groups", null],
+      ["/settings/features", "feature-swarm", null],
+    ] as const) {
+      expect(settingsTargetFeature(path, anchor), `${path}#${anchor}`).toBe(feature);
+    }
+  });
+
+  it("leaves a page out of navigation while its feature is off, unless it is open", () => {
+    const page = "/settings/knowledge";
+    expect(isSettingsPageListed(page, ALL_FEATURES, "/settings/general")).toBe(true);
+    expect(isSettingsPageListed(page, FOCUSED_FEATURES, "/settings/general")).toBe(false);
+    expect(isSettingsPageListed(page, FOCUSED_FEATURES, page)).toBe(true);
+    expect(isSettingsPageListed("/settings/features", FOCUSED_FEATURES, page)).toBe(true);
   });
 });
 

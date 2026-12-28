@@ -23,6 +23,7 @@ import { lazy, Suspense, useEffect, useEffectEvent, useId, useRef, useState } fr
 import { isElectron } from "../../env";
 import { getLocalStorageItem, useLocalStorage } from "../../hooks/useLocalStorage";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
+import { FeatureChecklist } from "../features/FeatureChecklist";
 import { BetaPrivacy } from "../settings/BetaPrivacy";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { completeOnboarding } from "../../onboarding/firstRun";
@@ -440,6 +441,18 @@ export function WelcomePage({
                     onFolderError={setFolderError}
                   />
                 </div>
+                {agents.serverConfig && !reviewProjects ? (
+                  <div className="s2-a01-row" data-row="features">
+                    <div className="s2-a01-featurehead">
+                      <h2 className="s2-a01-phonetitle">{gt`Choose your features`}</h2>
+                      <p>{gt`Start simple and add more whenever you like in Settings → Features.`}</p>
+                    </div>
+                    <FeatureChecklist
+                      environmentId={environmentId}
+                      label={gt`Choose your features`}
+                    />
+                  </div>
+                ) : null}
                 {agents.serverConfig && showPairing ? (
                   <div className="s2-a01-row" data-row="phone">
                     <PairingSection key={environmentId} environmentId={environmentId} />

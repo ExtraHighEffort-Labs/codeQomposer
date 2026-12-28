@@ -8,9 +8,13 @@ import {
   type PullRequestListResult,
 } from "@t3tools/contracts";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import { isCodeQomposerUpstream } from "@t3tools/shared/sourceControl";
 import * as Schema from "effect/Schema";
 
-import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
+import {
+  pullRequestFilterProjects,
+  pullRequestInboxRepositoryKey,
+} from "./pullRequestProjectFilter.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -199,7 +203,7 @@ export function pullRequestListCoveredRepositories(
     readonly id: string;
     readonly environmentId: string;
     readonly isScratch?: true;
-    readonly repositoryIdentity?: { readonly canonicalKey?: string | null } | null;
+    readonly repositoryIdentity?: FilterProject["repositoryIdentity"];
   }[],
   connectedEnvironmentIds: ReadonlySet<string>,
 ): ReadonlyMap<string, ReadonlySet<string>> {
@@ -207,7 +211,7 @@ export function pullRequestListCoveredRepositories(
   for (const source of answeredHeads) {
     if (!connectedEnvironmentIds.has(source.environmentId)) continue;
     const resolveProject = (project: (typeof projects)[number]) => {
-      const rawCanonicalKey = project.repositoryIdentity?.canonicalKey?.toLowerCase();
+      const rawCanonicalKey = pullRequestInboxRepositoryKey(project);
       if (!rawCanonicalKey) return null;
       const slash = rawCanonicalKey.indexOf("/");
       if (slash <= 0) return null;
@@ -298,6 +302,7 @@ export function filterPullRequestList<
   const included = filters.labels?.map((group) => group.map(normalize));
   const excluded = filters.excludedLabels?.map(normalize);
   const filtered = entries.filter((entry) => {
+    if (isCodeQomposerUpstream(`${entry.host}/${entry.repository}`)) return false;
     if (controls.state !== "all" && entry.state !== controls.state) return false;
     if (controls.projectId && entry.projectId !== controls.projectId) return false;
     if (controls.projectEnvironmentId && entry.environmentId !== controls.projectEnvironmentId)

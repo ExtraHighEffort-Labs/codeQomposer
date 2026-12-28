@@ -725,7 +725,9 @@ export function filterCommandPaletteGroups(
 
   let baseGroups = [...input.activeGroups];
   if (isActionsFilter) {
-    baseGroups = baseGroups.filter((group) => group.value === "actions");
+    baseGroups = baseGroups.filter(
+      (group) => group.value === "actions" || group.value === "features",
+    );
   } else if (!input.isInSubmenu) {
     baseGroups = baseGroups.filter((group) => group.value !== "recent-threads");
   }
@@ -804,7 +806,8 @@ export function filterCommandPaletteGroups(
     const limit =
       group.value === "threads-search"
         ? PALETTE_THREAD_LIMIT
-        : group.value === "nested-search" || (searchesEverything && threadsMatch)
+        : group.value === "nested-search" ||
+            (searchesEverything && threadsMatch && group.value !== "features")
           ? PALETTE_SECONDARY_LIMIT
           : entries.length;
     // Hints are built only for the rows shown.
@@ -966,6 +969,8 @@ export function getCommandPaletteMode(input: {
 export function buildRootGroups(
   input: {
     actionItems: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
+    /** Features that are off. Their own group, so matching commands cannot crowd them out. */
+    featureItems: ReadonlyArray<CommandPaletteActionItem>;
     recentThreadItems: ReadonlyArray<CommandPaletteActionItem>;
   },
   resolve: MessageResolver = mSource,
@@ -973,6 +978,9 @@ export function buildRootGroups(
   const groups: CommandPaletteGroup[] = [];
   if (input.actionItems.length > 0) {
     groups.push({ value: "actions", label: resolve(msg("Actions")), items: input.actionItems });
+  }
+  if (input.featureItems.length > 0) {
+    groups.push({ value: "features", label: resolve(msg("Features")), items: input.featureItems });
   }
   if (input.recentThreadItems.length > 0) {
     groups.push({

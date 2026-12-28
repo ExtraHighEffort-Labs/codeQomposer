@@ -28,6 +28,17 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { AppSidebarLayout } from "../AppSidebarLayout";
 
+const useFeatureStore = await vi.hoisted(async () => {
+  const [{ create }, contracts] = await Promise.all([
+    import("zustand"),
+    import("@t3tools/contracts"),
+  ]);
+  return create(() => contracts.ALL_FEATURES);
+});
+vi.mock("../../state/features", async (original) => ({
+  ...(await original<typeof import("../../state/features")>()),
+  useFeatures: () => useFeatureStore(),
+}));
 vi.mock("@dnd-kit/sortable", { spy: true });
 vi.mock("../../hooks/useNowMinute", { spy: true });
 vi.mock(
@@ -113,6 +124,16 @@ it("keeps sidebar choices across routes and panels without re-indexing unchanged
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
     expect(renders(), name).toBe(before);
   }
+
+  const optional = rail.getByRole("button", { name: /^(Workflows|Automations)$/ });
+  await act(() => useFeatureStore.setState({ workflows: false, automations: false }));
+  await expect.element(optional).not.toBeInTheDocument();
+  await expect
+    .element(rail.getByRole("button", { name: "Conversations", exact: true }))
+    .toBeVisible();
+  await expect.element(row).toBeVisible();
+  await act(() => useFeatureStore.setState({ workflows: true, automations: true }));
+  await vi.waitFor(() => expect(optional.elements()).toHaveLength(2));
 
   await row.click();
   await expect.element(row).toHaveAttribute("aria-current", "page");

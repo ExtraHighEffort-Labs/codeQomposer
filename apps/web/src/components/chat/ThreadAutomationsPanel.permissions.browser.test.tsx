@@ -1,7 +1,24 @@
 import { EnvironmentId, ThreadId, ScheduledTaskId, type ScheduledTask } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ allowed: true, toggle: vi.fn(), run: vi.fn() }));
+const state = vi.hoisted(() => ({
+  allowed: true,
+  automations: true,
+  enabled: true,
+  toggle: vi.fn(),
+  run: vi.fn(),
+}));
+vi.mock(import("~/state/features"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatures: () => ({
+    design: true,
+    swarm: true,
+    knowledge: true,
+    roles: false,
+    workflows: true,
+    automations: state.automations,
+  }),
+}));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => state.allowed,
@@ -25,7 +42,10 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
 });
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironmentQuery: (() => ({ data: { tasks: [task] }, error: null })) as never,
+  useEnvironmentQuery: (() => ({
+    data: { tasks: [{ ...task, enabled: state.enabled }] },
+    error: null,
+  })) as never,
 }));
 
 import { act, render as renderUi } from "../../../test/render";
@@ -43,6 +63,8 @@ const task = {
 
 async function setup() {
   state.allowed = true;
+  state.automations = true;
+  state.enabled = true;
   state.toggle.mockReset().mockResolvedValue({ _tag: "Success" });
   state.run.mockReset().mockResolvedValue({ _tag: "Success" });
 
@@ -71,4 +93,16 @@ it.each([true, false])("runs scheduled work only with task permission (%s)", asy
   await renderPanel();
   await act(async () => byLabel("Run Daily review now").click());
   expect(state.run).toHaveBeenCalledTimes(allowed ? 1 : 0);
+});
+
+it("keeps only a live schedule in reach while Automations is off", async () => {
+  await using fixture = await setup();
+  const { renderPanel, byLabel } = fixture;
+  state.automations = false;
+  await renderPanel();
+  await act(async () => byLabel("Pause Daily review").click());
+  expect(state.toggle).toHaveBeenCalledTimes(1);
+  state.enabled = false;
+  await renderPanel();
+  expect(byLabel("Resume Daily review")).toBeNull();
 });

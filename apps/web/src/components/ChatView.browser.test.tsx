@@ -710,6 +710,7 @@ it("the live composer keeps Stop and the draft attached to their own thread", as
   await insertText("Keep the gift-card amount");
   await expect.element(picker).not.toBeInTheDocument();
   const queued = page.getByText("Check the receipt email", { exact: true });
+  await userEvent.click(page.getByRole("button", { name: "Live details" }));
   await expect.element(queued).toBeVisible();
   await expect.element(stop).toBeVisible();
   const switchThread = async (threadId: ThreadId) => {
@@ -774,6 +775,7 @@ it("a send leaves a queued message alone that was opened for an edit before it e
   const draftKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
   addPreparingComposerImages(draftKey, [image]);
   await userEvent.keyboard("{Enter}");
+  await userEvent.click(page.getByRole("button", { name: "Live details" }));
   await userEvent.click(page.getByLabelText("Edit queued message"));
   // The placeholder of a queued run whose message is not loaded.
   await expect.element(editor).toHaveTextContent("Queued message");

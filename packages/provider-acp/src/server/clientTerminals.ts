@@ -12,6 +12,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeBuffer from "node:buffer";
+import {
+  HEAVY_RUN_ENV,
+  isHeavyCommand,
+  leaseShellCommand,
+} from "@t3tools/provider-core/server/heavyCommand";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { gitForWindowsBash, SpawnExecutableResolution } from "@t3tools/shared/shell";
 
@@ -90,6 +95,7 @@ function terminalExitSignal(error: unknown): string | null {
 }
 
 export interface AcpTerminalOutputSnapshot {
+  readonly cwd: string;
   readonly output: string;
   readonly truncated: boolean;
   readonly exitStatus: EffectAcpSchema.TerminalExitStatus | undefined;
@@ -99,6 +105,7 @@ interface ManagedAcpTerminal {
   readonly terminalId: string;
   readonly sessionId: string;
   readonly commandLine: string;
+  readonly cwd: string;
   readonly buffer: OutputBufferState;
   readonly exit: Deferred.Deferred<EffectAcpSchema.WaitForTerminalExitResponse>;
   readonly kill: Effect.Effect<void>;
@@ -148,12 +155,12 @@ function acpTerminalCommand(input: {
   readonly shellCommands?: boolean | undefined;
   /** Windows only: the shell source runs here instead of Node's cmd.exe. */
   readonly posixShell: string | undefined;
-  readonly defaultCwd: string;
+  readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly forceKillAfter: Duration.Input;
 }) {
   const options = {
-    cwd: input.request.cwd ?? input.defaultCwd,
+    cwd: input.cwd,
     env: input.environment,
     forceKillAfter: input.forceKillAfter,
   };
@@ -192,7 +199,34 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
   const forceKillAfter = options.forceKillAfter ?? "5 seconds";
   const isWindows = yield* HostProcess.isWindows;
   const resolveExecutable = yield* SpawnExecutableResolution;
+  const platform = yield* HostProcess.Platform;
   const creationPermit = yield* Semaphore.make(1);
+
+  const leaseTerminalRequest = Effect.fnUntraced(function* (
+    request: EffectAcpSchema.CreateTerminalRequest,
+    input: {
+      readonly helper: string | undefined;
+      readonly hasPosixShell: boolean;
+      readonly environment: NodeJS.ProcessEnv;
+    },
+  ) {
+    if (input.helper === undefined) return request;
+    const args = request.args ?? [];
+    if (options.shellCommands === true && args.length === 0) {
+      const command = input.hasPosixShell ? leaseShellCommand(request.command, "posix") : undefined;
+      return command === undefined ? request : { ...request, command };
+    }
+    // The Windows helper is a batch file, which Node does not start without a shell.
+    if (isWindows || !isHeavyCommand([request.command, ...args])) return request;
+    const executable = yield* Effect.promise(async () =>
+      resolveExecutable(request.command, platform, input.environment),
+    );
+    // A command that does not exist must still fail to start, as it does unleased.
+    return executable === undefined
+      ? request
+      : { ...request, command: input.helper, args: ["--", request.command, ...args] };
+  });
+
   const terminals = new Map<string, ManagedAcpTerminal>();
   let nextTerminalNumber = 1;
 
@@ -275,15 +309,22 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
               : undefined;
           const posixShell =
             gitExecutable === undefined ? undefined : gitForWindowsBash(gitExecutable);
+          const cwd = request.cwd ?? options.defaultCwd;
+          // T3 allowed this terminal already, so the agent's own request is what was checked and shown.
+          const launched = yield* leaseTerminalRequest(request, {
+            helper: sessionEnvironment?.[HEAVY_RUN_ENV],
+            hasPosixShell: !isWindows || posixShell !== undefined,
+            environment,
+          });
           const terminalScope = yield* Scope.make();
           const child = yield* restore(
             spawner
               .spawn(
                 acpTerminalCommand({
-                  request,
+                  request: launched,
                   shellCommands: options.shellCommands,
                   posixShell,
-                  defaultCwd: options.defaultCwd,
+                  cwd,
                   environment,
                   forceKillAfter,
                 }),
@@ -304,6 +345,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
           const record: ManagedAcpTerminal = {
             terminalId,
             sessionId: request.sessionId,
+            cwd,
             commandLine: [request.command, ...(request.args ?? [])].join(" "),
             buffer: {
               chunks: [],
@@ -407,6 +449,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
     const terminal = terminals.get(terminalId);
     if (terminal === undefined || terminal.sessionId !== sessionId) return undefined;
     return {
+      cwd: terminal.cwd,
       output: readOutput(terminal.buffer),
       truncated: terminal.buffer.truncated,
       exitStatus: terminal.exitStatus,

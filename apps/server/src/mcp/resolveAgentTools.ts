@@ -4,6 +4,7 @@ import {
   type AgentToolsSkill,
   mcpServerTransportSummary,
   type ProjectId,
+  type ProjectRole,
   type ProviderInstanceId,
   type ResolvedMcpServer,
   type ServerProvider,
@@ -19,22 +20,32 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
 
+/** The external servers a thread's project role may reach. Null for a thread without a role. */
+export type RoleMcpScope = Pick<ProjectRole, "permissionMode" | "allowedMcpServers"> | null;
+
+/** A read-only role reaches none, whatever it lists: a server's tools can change things. */
+export const roleAllowsMcpServer = (role: RoleMcpScope, name: string) =>
+  role === null ||
+  (role.permissionMode !== "read-only" && (role.allowedMcpServers?.includes(name) ?? true));
+
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
- * the thread's own, disabled servers dropped. The fingerprint covers the full
- * config (a rotated secret counts) and is only compared, never sent.
+ * the thread's own, without disabled servers and those its role leaves out. The
+ * fingerprint covers the full config (a rotated secret counts) and is only
+ * compared, never sent.
  */
 export function resolveAgentTools(
   settings: ServerSettings,
   projectId: ProjectId | null,
   threadOverrides?: ThreadToolOverrides,
+  role: RoleMcpScope = null,
 ): McpProviderSessionTools {
   const effective = applyThreadToolOverrides(
     resolveProjectSettings(settings, projectId).settings,
     threadOverrides,
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
-    .filter(([, server]) => server.enabled)
+    .filter(([name, server]) => server.enabled && roleAllowsMcpServer(role, name))
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
   // A server T3 itself gives the agent has its own switch; the list only reaches the agent's own.

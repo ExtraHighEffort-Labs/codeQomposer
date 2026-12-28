@@ -13,6 +13,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type RoleCardDraft,
   ProviderThreadId,
   type ResolvedMcpServer,
   RunId,
@@ -24,6 +25,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -34,6 +36,9 @@ import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as RoleFixtures from "../../testkit/RoleFixtures.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import { RoleStore } from "../roles/RoleStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
@@ -372,13 +377,18 @@ const handlerFor = (
     | EventSink.EventSinkV2
     | IdAllocator.IdAllocatorV2
   >,
-  options: { readonly enabled: boolean; readonly servers: ReadonlyArray<ResolvedMcpServer> },
+  options: {
+    readonly enabled: boolean;
+    readonly servers: ReadonlyArray<ResolvedMcpServer>;
+    readonly layerRoles?: Layer.Layer<never>;
+  },
 ) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const layerServices = Layer.succeedContext(services);
       return HttpRouter.toWebHandler(
         McpGatewayHttp.layer.pipe(
+          Layer.provide(options.layerRoles ?? Layer.empty),
           Layer.provide(layerServices),
           Layer.provide(registry),
           Layer.provide(McpSignInNotices.layer.pipe(Layer.provide(layerServices))),
@@ -586,7 +596,7 @@ it.live("checks Design reads on the registered ordinary gateway route for this c
       tools,
     };
     const inspect = (tool: string, server = "logs", config = session, enabled = true) =>
-      gateway.designMcpReadOnly(config, server, tool).pipe(
+      gateway.designMcpReadOnly(config, server, tool, Option.none()).pipe(
         Effect.provide(
           Layer.mergeAll(
             Layer.succeedContext(services),
@@ -663,7 +673,9 @@ it.live("checks Design reads on the registered ordinary gateway route for this c
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
     upstream.refused.clear();
     assert.isTrue(yield* inspect("echo"));
-    yield* gateway.policyChanged(DEFAULT_SERVER_SETTINGS).pipe(Effect.provide(services));
+    yield* gateway
+      .policyChanged(DEFAULT_SERVER_SETTINGS, Option.none())
+      .pipe(Effect.provide(services));
     assert.isUndefined(id());
     yield* route();
     assert.isString(id());
@@ -868,7 +880,9 @@ it.live("ends open streams when the credential is revoked or settings change", (
     yield* route();
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     const changed = yield* openHeldStream(handler);
-    yield* gateway.policyChanged(DEFAULT_SERVER_SETTINGS).pipe(Effect.provide(services));
+    yield* gateway
+      .policyChanged(DEFAULT_SERVER_SETTINGS, Option.none())
+      .pipe(Effect.provide(services));
     assert.isTrue((yield* Effect.promise(() => changed.reader.read())).done);
 
     // A sign-out ends only that server's relays.
@@ -879,6 +893,62 @@ it.live("ends open streams when the credential is revoked or settings change", (
     yield* gateway.serverChanged("logs");
     assert.isFalse(yield* relay!.active);
     assert.isTrue((yield* Effect.promise(() => kept.reader.read())).done);
+  }).pipe(Effect.scoped),
+);
+
+it.live("applies a role's current limits to each request and to calls already open", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:gateway-test");
+    const roleEnvironment = yield* Layer.build(
+      RoleFixtures.setup(undefined, { projectId, threadIds: [threadA] }),
+    );
+    const roles = Context.get(roleEnvironment, RoleStore);
+    const card = { ...RoleFixtures.draft("qa"), permissionMode: "full-access" as const };
+    const save = (expectedRevision: number | null, role: RoleCardDraft) =>
+      roles.save({ projectId, role, expectedRevision });
+    yield* save(null, card);
+    yield* roles.bind({ projectId, roleId: "qa", threadId: threadA, primary: true });
+    const layerRoles = Layer.succeed(RoleStore, roles);
+    const { route, services, gateway, servers, upstream } = yield* setup;
+    yield* route();
+    const { handler } = yield* handlerFor(services, { enabled: true, servers, layerRoles });
+    const status = () =>
+      call(handler, "/mcp/up/logs", { bearer: "session-a" }).pipe(
+        Effect.map((response) => response.status),
+      );
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpGatewayEnabled: true,
+      mcpServers: Object.fromEntries(
+        servers.map(({ name, transport }) => [name, { enabled: true, transport }]),
+      ),
+    };
+    const changed = gateway
+      .rolesChanged(settings, ProjectId.make("project:gateway-test"), roles)
+      .pipe(Effect.provide(services));
+    assert.strictEqual(yield* status(), 200);
+
+    const relay = yield* gateway.upstream(scopeOf(threadA, "credential-a"), "logs");
+    yield* changed;
+    assert.isTrue(yield* relay!.active);
+
+    const held = yield* openHeldStream(handler);
+    yield* save(1, { ...card, allowedMcpServers: ["docs"] });
+    yield* changed;
+    assert.isTrue((yield* Effect.promise(() => held.reader.read())).done);
+
+    const reached = upstream.hits.length;
+    assert.strictEqual(yield* status(), 404);
+    yield* save(2, { ...card, permissionMode: "read-only", allowedMcpServers: ["logs"] });
+    assert.strictEqual(yield* status(), 404);
+    const sql = Context.get(roleEnvironment, SqlClient.SqlClient);
+    yield* sql`ALTER TABLE cq_roles RENAME TO unavailable_roles`;
+    assert.strictEqual(yield* status(), 404);
+    assert.strictEqual(upstream.hits.length, reached);
+
+    yield* sql`ALTER TABLE unavailable_roles RENAME TO cq_roles`;
+    yield* save(3, { ...card, allowedMcpServers: ["logs"] });
+    assert.strictEqual(yield* status(), 200);
   }).pipe(Effect.scoped),
 );
 
@@ -1410,13 +1480,16 @@ it.live(
       const held = yield* hold(6);
       const settings = { ...DEFAULT_SERVER_SETTINGS, mcpGatewayEnabled: true };
       yield* gateway
-        .policyChanged({
-          ...settings,
-          mcpServers: { files: { enabled: true, transport: local.transport } },
-        })
+        .policyChanged(
+          {
+            ...settings,
+            mcpServers: { files: { enabled: true, transport: local.transport } },
+          },
+          Option.none(),
+        )
         .pipe(Effect.provide(services));
       assert.isTrue(routes.has("~files"));
-      yield* gateway.policyChanged(settings).pipe(Effect.provide(services));
+      yield* gateway.policyChanged(settings, Option.none()).pipe(Effect.provide(services));
       const stopped = yield* Fiber.join(held);
       assert.include(yield* Effect.promise(() => stopped.text()), "error");
       assert.isTrue((yield* Effect.promise(() => reader.read())).done);

@@ -1,6 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -25,6 +26,7 @@ import {
   paceRemainingPercent,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
+  resolveRoleModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
 
@@ -68,6 +70,41 @@ describe("new thread model fallback", () => {
   const available = provider({
     instanceId: fallback.instanceId,
     driver: ProviderDriverKind.make("claudeAgent"),
+  });
+
+  it("uses the first provider's visible model for a role before defaults on other providers", () => {
+    const model = (slug: string, isDefault: boolean) => ({
+      slug,
+      name: slug,
+      isDefault,
+      isCustom: false,
+      capabilities: null,
+    });
+    const input = {
+      projectId: ProjectId.make("role-project"),
+      now,
+      settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: null },
+      explicitSelection: null,
+      providers: [
+        provider({
+          instanceId: ProviderInstanceId.make("codex-work"),
+          models: [model("work", false)],
+        }),
+        {
+          ...available,
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          models: [model(fallback.model, true)],
+        },
+        provider({ models: [model(selection.model, false)] }),
+      ],
+    };
+    expect(resolveRoleModelSelection(input)).toEqual(selection);
+    expect(
+      resolveRoleModelSelection({
+        ...input,
+        settings: { ...input.settings, defaultModelSelection: fallback },
+      }),
+    ).toEqual(fallback);
   });
 
   const defaults = {

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isSwarmNote } from "@t3tools/client-runtime/state/swarm-knowledge";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
@@ -6,6 +7,7 @@ import {
   KNOWLEDGE_INTERNAL_ROOT_ID,
   hasKnowledgeMapping,
   type KnowledgeMapping,
+  type KnowledgeNote,
   type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -21,7 +23,10 @@ export interface KnowledgeTarget {
   readonly draft?: boolean;
 }
 
-export function useKnowledgePanel({ threadRef, projectId, draft }: KnowledgeTarget) {
+export function useKnowledgePanel(
+  { threadRef, projectId, draft }: KnowledgeTarget,
+  options?: { readonly includeLinkTargets: boolean },
+) {
   const { environmentId, threadId } = threadRef;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
@@ -35,7 +40,7 @@ export function useKnowledgePanel({ threadRef, projectId, draft }: KnowledgeTarg
     project
       ? knowledgeEnvironment.state({
           environmentId,
-          input: draft ? { projectId } : { projectId, threadId },
+          input: { projectId, ...(!draft && { threadId }), ...options },
         })
       : null,
   );
@@ -44,7 +49,11 @@ export function useKnowledgePanel({ threadRef, projectId, draft }: KnowledgeTarg
   return { canRead, settings, project, query, state, capture };
 }
 
-export function writableNote(mappings: readonly KnowledgeMapping[], id: string) {
+export function writableNote(
+  mappings: readonly KnowledgeMapping[],
+  { id, roleGuidance }: KnowledgeNote,
+) {
+  if (isSwarmNote({ id }) || roleGuidance) return false;
   if (id.startsWith(KNOWLEDGE_INTERNAL_ROOT_ID + "/")) return true;
   let closest: KnowledgeMapping | undefined;
   let length = -1;

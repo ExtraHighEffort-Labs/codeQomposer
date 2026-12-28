@@ -1,16 +1,30 @@
 import {
+  isPassingTicketCheck,
+  isTicketSettled,
+  needsReconciliation,
   type NodeId,
   type RunId,
   TICKET_FIX_LIMIT,
+  TICKET_LIMIT,
   type ThreadId,
+  type TicketAction,
+  type TicketEdit,
   TicketError,
+  type TicketIntegration,
   type TicketMessage,
   TicketPlan,
   type TicketRecord,
+  type TicketReview,
+  type TicketReviewer,
   type TicketSpec,
   type TicketState,
+  type TicketVerification,
+  type TicketWalkthroughEntry,
+  ticketScopePath,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export type TicketMutation =
@@ -29,8 +43,44 @@ export type TicketMutation =
       readonly artifactVersion: number;
     }
   | { readonly type: "create"; readonly ticket: TicketPlan }
+  | {
+      readonly type: "edit";
+      readonly ticketId: string;
+      readonly edit: TicketEdit;
+      readonly planVersion?: number;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "cancel";
+      readonly ticketId: string;
+      readonly planVersion?: number;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "reconcile";
+      readonly specVersion: number;
+      readonly tickets: Extract<TicketAction, { type: "ticket_reconcile" }>["tickets"];
+    }
+  | { readonly type: "reworked"; readonly ticketId: string; readonly specVersion: number }
+  | { readonly type: "reviewer"; readonly reviewer: TicketReviewer | null }
+  | {
+      readonly type: "reviewIssue";
+      readonly ticketId: string;
+      readonly issue: NonNullable<TicketRecord["reviewIssue"]>;
+    }
+  | { readonly type: "review"; readonly ticketId: string; readonly review: TicketReview }
+  | {
+      readonly type: "integration";
+      readonly ticketId: string;
+      readonly integration: TicketIntegration;
+    }
   | { readonly type: "resume" }
-  | { readonly type: "prepare"; readonly ticketId: string; readonly specVersion: number }
+  | {
+      readonly type: "prepare";
+      readonly ticketId: string;
+      readonly specVersion: number;
+      readonly reviewBaseSha?: string;
+    }
   | {
       readonly type: "bind";
       readonly ticketId: string;
@@ -62,28 +112,77 @@ export type TicketMutation =
   | {
       readonly type: "verify";
       readonly ticketId: string;
-      readonly evidence: string;
       readonly specVersion: number;
+      readonly verification: TicketVerification;
+      readonly evidence?: string;
     }
   | { readonly type: "fix"; readonly ticketId: string; readonly message: string }
   | { readonly type: "recover"; readonly ticketId: string; readonly issue: string }
-  | { readonly type: "block"; readonly ticketId: string; readonly issue: string };
+  | { readonly type: "block"; readonly ticketId: string; readonly issue: string }
+  | {
+      readonly type: "walkthrough";
+      readonly entry: Omit<TicketWalkthroughEntry, "stale">;
+      /** Includes the competing briefs even when only one task is shown. */
+      readonly tickets: readonly TicketRecord[];
+    };
 
 const historyLimit = 200;
-const validPlan = Schema.is(TicketPlan);
+const walkthroughLimit = 20;
+const decodePlan = Schema.decodeUnknownOption(Schema.toType(TicketPlan));
+
+function clearReviewIssue(ticket: TicketRecord) {
+  if (!ticket.reviewIssue) return ticket;
+  const { reviewIssue: _reviewIssue, ...rest } = ticket;
+  return rest;
+}
 
 function pending(ticket: TicketRecord): TicketRecord {
   const {
     evidence: _evidence,
     summary: _summary,
     submittedRunId: _submittedRunId,
+    submittedAt: _submittedAt,
     issue: _issue,
+    verification: _verification,
+    verifiedSpecVersion: _verifiedSpecVersion,
+    unaffectedAtSpecVersion,
+    unaffectedReason: _unaffectedReason,
+    review: _review,
+    reviewIssue: _reviewIssue,
+    integration: _integration,
     ...rest
   } = ticket;
   return {
     ...rest,
+    // The Lead already accepted the task for that version, so clearing the note must not ask again.
+    specVersion: unaffectedAtSpecVersion ?? ticket.specVersion,
     status: ticket.childThreadId ? "working" : "queued",
     checklist: ticket.checklist.map(({ text }) => ({ text, done: false })),
+  };
+}
+
+/** Discards results the changed brief outdates. Dispatch later tells a bound child why. */
+function reopen(ticket: TicketRecord, reason: string, specVersion: number): TicketRecord {
+  const submitted = ticket.status === "reviewing" || ticket.status === "verified";
+  const undelivered = ticket.rework?.sent === false ? ticket.rework : undefined;
+  return {
+    ...pending(ticket),
+    ...(!submitted && {
+      status: ticket.status,
+      checklist: ticket.checklist,
+      ...(ticket.issue !== undefined && { issue: ticket.issue }),
+    }),
+    ...(ticket.childThreadId && {
+      rework: {
+        specVersion,
+        reason:
+          undelivered && undelivered.reason !== reason
+            ? `${undelivered.reason}\n${reason}`
+            : reason,
+        review: submitted || undelivered?.review === true,
+        sent: false,
+      },
+    }),
   };
 }
 
@@ -94,63 +193,295 @@ export function isLocalTicketTarget(board: TicketState, target: TicketPlan["targ
   );
 }
 
+const checkPlan = Effect.fn("TicketStore.checkPlan")(function* (
+  state: TicketState,
+  id: string,
+  input: TicketPlan,
+): Effect.fn.Return<TicketPlan, TicketError> {
+  // Only plan fields may flow back into the record, never server-owned review metadata.
+  const plan = Option.getOrUndefined(decodePlan(input));
+  if (!plan) {
+    return yield* new TicketError({
+      message: `Check the title, task, acceptance checklist, scope and target of ${id}.`,
+    });
+  }
+  if (!isLocalTicketTarget(state, plan.target)) {
+    return yield* new TicketError({
+      message: `Choose a target for ${id} in the Lead's project and environment.`,
+    });
+  }
+  const dependsOn = plan.dependsOn ?? [];
+  if (new Set(dependsOn).size !== dependsOn.length) {
+    return yield* new TicketError({ message: `List each dependency of ${id} only once.` });
+  }
+  const { scope: declared, ...rest } = plan;
+  const scope = new Set<string>();
+  for (const value of declared ?? []) {
+    const path = ticketScopePath(value);
+    if (!path) {
+      return yield* new TicketError({
+        message: `Give the scope of ${id} as files or folders relative to the repository, not "${value}".`,
+      });
+    }
+    scope.add(path);
+  }
+  return { ...rest, ...(scope.size > 0 && { scope: Array.from(scope) }) };
+});
+
+const checkDependencies = Effect.fn("TicketStore.checkDependencies")(function* (
+  tickets: readonly TicketRecord[],
+): Effect.fn.Return<void, TicketError> {
+  const live = tickets.filter((ticket) => ticket.status !== "cancelled");
+  const remaining = new Set(live.map((ticket) => ticket.id));
+  for (const { id, dependsOn } of live) {
+    const unusable = dependsOn.find(
+      (dependency) => dependency === id || !remaining.has(dependency),
+    );
+    if (unusable === undefined) continue;
+    const problem =
+      unusable === id
+        ? `${id} can't depend on itself.`
+        : tickets.some((ticket) => ticket.id === unusable)
+          ? `${id} can't depend on ${unusable}, because it is cancelled.`
+          : `${unusable} is not on this board.`;
+    return yield* new TicketError({
+      message: `${problem} Choose another dependency for ${id} or remove it.`,
+    });
+  }
+  while (remaining.size) {
+    const before = remaining.size;
+    for (const ticket of live) {
+      if (ticket.dependsOn.every((id) => !remaining.has(id))) remaining.delete(ticket.id);
+    }
+    if (remaining.size === before) {
+      return yield* new TicketError({
+        message: `Remove the circular dependency between ${Array.from(remaining).join(", ")}.`,
+      });
+    }
+  }
+});
+
 const addPlans = Effect.fn("TicketStore.addPlans")(function* (
   state: TicketState,
   plans: readonly TicketPlan[],
   specVersion: number,
 ): Effect.fn.Return<readonly TicketRecord[], TicketError> {
   const result = [...state.tickets];
-  for (const plan of plans) {
-    if (!isLocalTicketTarget(state, plan.target)) {
-      return yield* new TicketError({
-        message: "Tickets must run in the lead's project and environment.",
-      });
-    }
-    if (!validPlan(plan)) {
-      return yield* new TicketError({
-        message: "Check the ticket title, task, acceptance checklist and target.",
-      });
-    }
-    const dependsOn = plan.dependsOn ?? [];
-    if (new Set(dependsOn).size !== dependsOn.length) {
-      return yield* new TicketError({ message: "List each dependency only once." });
-    }
+  if (result.length + plans.length > TICKET_LIMIT) {
+    return yield* new TicketError({
+      message: `A Swarm holds up to ${TICKET_LIMIT} tasks. Edit an existing task or start another Swarm in a new chat.`,
+    });
+  }
+  for (const input of plans) {
+    const id = `T-${result.length + 1}`;
+    const plan = yield* checkPlan(state, id, input);
     result.push({
-      id: `T-${result.length + 1}`,
+      id,
       title: plan.title,
       task: plan.task,
       checklist: plan.checklist.map((text) => ({ text, done: false })),
-      dependsOn,
+      dependsOn: plan.dependsOn ?? [],
       mode: plan.mode ?? "code",
       isolation: plan.isolation ?? "worktree",
       ...(plan.target && { target: plan.target }),
+      ...(plan.scope && { scope: plan.scope }),
       status: "queued",
       specVersion,
       fixes: 0,
     });
   }
-  const remaining = new Set(result.map((ticket) => ticket.id));
-  if (result.some((ticket) => ticket.dependsOn.some((id) => !remaining.has(id)))) {
-    return yield* new TicketError({ message: "Use a dependency ID from this board." });
-  }
-  while (remaining.size) {
-    const before = remaining.size;
-    for (const ticket of result) {
-      if (ticket.dependsOn.every((id) => !remaining.has(id))) remaining.delete(ticket.id);
-    }
-    if (remaining.size === before) {
-      return yield* new TicketError({ message: "Remove the circular ticket dependency." });
-    }
-  }
+  yield* checkDependencies(result);
   return result;
 });
+
+/** Returns the same record when the edit changes nothing. The caller checks the graph. */
+const editTicket = Effect.fn("TicketStore.editTicket")(function* (
+  state: TicketState,
+  ticket: TicketRecord,
+  edit: TicketEdit,
+): Effect.fn.Return<{ ticket: TicketRecord; requirement: boolean }, TicketError> {
+  const before = {
+    title: ticket.title,
+    task: ticket.task,
+    checklist: ticket.checklist.map(({ text }) => text),
+    dependsOn: ticket.dependsOn,
+    mode: ticket.mode,
+    isolation: ticket.isolation,
+    ...(ticket.scope && { scope: ticket.scope }),
+  };
+  const { target: requested, ...fields } = edit;
+  const target = requested === undefined ? ticket.target : requested;
+  const plan = yield* checkPlan(state, ticket.id, {
+    ...before,
+    ...fields,
+    ...(target && { target }),
+  });
+  // Reordered dependencies or paths ask for the same work.
+  const dependsOn = Equal.equals(new Set(plan.dependsOn), new Set(ticket.dependsOn))
+    ? ticket.dependsOn
+    : (plan.dependsOn ?? []);
+  const rescoped = !Equal.equals(new Set(plan.scope), new Set(ticket.scope));
+  const { scope: _planned, ...unscoped } = plan;
+  const scope = rescoped ? plan.scope : ticket.scope;
+  const after = { ...unscoped, dependsOn, ...(scope && { scope }) };
+  if (Equal.equals(after, { ...before, ...(ticket.target && { target: ticket.target }) })) {
+    return { ticket, requirement: false };
+  }
+  const brief =
+    rescoped || after.task !== before.task || !Equal.equals(after.checklist, before.checklist);
+  if (
+    ticket.childThreadId &&
+    (after.mode !== ticket.mode ||
+      after.isolation !== ticket.isolation ||
+      !Equal.equals(after.target, ticket.target))
+  ) {
+    return yield* new TicketError({
+      message: `${ticket.id} has already started, so its mode, isolation and target can't change. Edit its brief or create a new task.`,
+    });
+  }
+  const { target: _target, scope: _scope, dispatchedSpecVersion, ...rest } = ticket;
+  const previous = [...ticket.checklist];
+  return {
+    requirement: brief || dependsOn !== ticket.dependsOn,
+    ticket: {
+      ...rest,
+      ...after,
+      checklist: after.checklist.map((text) => {
+        const index = previous.findIndex((item) => item.text === text);
+        const [same] = index < 0 ? [] : previous.splice(index, 1);
+        return same ?? { text, done: false };
+      }),
+      planVersion: (ticket.planVersion ?? 1) + 1,
+      // A child launched but not bound yet got the old brief, so binding must send the current one.
+      ...(dispatchedSpecVersion !== undefined &&
+        (ticket.childThreadId || !brief) && { dispatchedSpecVersion }),
+    },
+  };
+});
+
+/** Checks the graph as a whole, then reopens finished work below a changed task at any depth. */
+const reopenDependents = Effect.fn("TicketStore.reopenDependents")(function* (
+  tickets: readonly TicketRecord[],
+  changed: ReadonlySet<string>,
+  affect: (ticket: TicketRecord, reason: string) => TicketRecord,
+): Effect.fn.Return<readonly TicketRecord[], TicketError> {
+  yield* checkDependencies(tickets);
+  const dependencies = new Map(tickets.map((ticket) => [ticket.id, ticket.dependsOn] as const));
+  return tickets.map((ticket) => {
+    if (ticket.status !== "reviewing" && ticket.status !== "verified") return ticket;
+    const upstream = new Set(ticket.dependsOn);
+    for (const id of upstream) {
+      for (const dependency of dependencies.get(id) ?? []) upstream.add(dependency);
+    }
+    const sources = Array.from(upstream).filter((id) => changed.has(id));
+    return sources.length
+      ? affect(ticket, `${sources.join(", ")} changed. Check this task against the new result.`)
+      : ticket;
+  });
+});
+
+/** Each message takes its own board revision, so IDs stay unique and ordered in the archive. */
+function addMessages(
+  board: TicketState,
+  added: readonly Pick<TicketMessage, "ticketId" | "from" | "text">[],
+): TicketState {
+  if (!added.length) return board;
+  const messages = [
+    ...board.messages,
+    ...added.map((entry, index) => ({
+      ...entry,
+      id: `message-${board.revision + index}`,
+      createdAt: board.updatedAt,
+    })),
+  ];
+  const dropped = Math.max(0, messages.length - historyLimit);
+  const archivedMessages = (board.archivedMessages ?? 0) + dropped;
+  return {
+    ...board,
+    revision: board.revision + added.length - 1,
+    messages: messages.slice(dropped),
+    ...(archivedMessages > 0 && { archivedMessages }),
+  };
+}
+
+/** The finished tasks a walkthrough covers, or why it has to wait. */
+export const walkthroughTickets = Effect.fn("TicketStore.walkthroughTickets")(function* (
+  state: TicketState,
+  ticketId: string | undefined,
+): Effect.fn.Return<readonly TicketRecord[], TicketError> {
+  const version = state.spec?.version ?? 0;
+  const covered = state.tickets.filter((ticket) =>
+    ticketId ? ticket.id === ticketId : ticket.status !== "cancelled",
+  );
+  if (!covered.length) {
+    return yield* new TicketError({ message: "There is no finished work to walk through." });
+  }
+  const open = covered.filter((ticket) => !isTicketSettled(version, ticket)).map(({ id }) => id);
+  if (open.length || (!ticketId && state.reconciliation)) {
+    return yield* new TicketError({
+      message: `Wait until ${open.length > 5 ? `${open.length} tasks are` : open.length ? `${open.join(", ")} ${open.length === 1 ? "is" : "are"}` : "the Swarm is"} verified against Spec v${version}, then ask for a walkthrough.`,
+    });
+  }
+  return covered;
+});
+
+// A task's patch is local to its receipt, but the matcher compares every live brief.
+// Reuse this comparison on save so a late build can't undo an invalidation.
+function sameWalkthroughInputs(
+  before: readonly TicketRecord[],
+  after: readonly TicketRecord[],
+  ticketId: string | undefined,
+) {
+  if (before === after) return true;
+  if (before.length !== after.length) return false;
+  if (ticketId === undefined) return Equal.equals(before, after);
+
+  const files = before.find((ticket) => ticket.id === ticketId)?.verification?.files;
+  const overlaps = (ticket: TicketRecord) =>
+    ticket.verification?.files.some((file) => files?.includes(file)) ?? false;
+  return before.every((ticket, index) => {
+    const next = after[index];
+    if (ticket === next) return true;
+    if (!next || ticket.id !== next.id) return false;
+    if (ticket.id === ticketId) return Equal.equals(ticket, next);
+    if (ticket.status === "cancelled" || next.status === "cancelled") {
+      return ticket.status === next.status;
+    }
+    return (
+      ticket.title === next.title &&
+      ticket.task === next.task &&
+      ticket.checklist.length === next.checklist.length &&
+      ticket.checklist.every(({ text }, i) => text === next.checklist[i]?.text) &&
+      (ticket.verification === next.verification || overlaps(ticket) === overlaps(next))
+    );
+  });
+}
+
+export function outdateWalkthroughs(before: TicketState, after: TicketState): TicketState {
+  const revised = before.spec?.version !== after.spec?.version;
+  if (!after.walkthroughs || (!revised && before.tickets === after.tickets)) return after;
+  return {
+    ...after,
+    walkthroughs: after.walkthroughs.map((entry) =>
+      entry.stale ||
+      (!revised && sameWalkthroughInputs(before.tickets, after.tickets, entry.ticketId))
+        ? entry
+        : { ...entry, stale: true },
+    ),
+  };
+}
+
+const receiptSummary = ({ checks, headSha, waiverReason }: TicketVerification) =>
+  waiverReason
+    ? `Verified without commands: ${waiverReason}`
+    : `Verified with ${checks.length} passing ${checks.length === 1 ? "check" : "checks"} on ${headSha.slice(0, 7)}.`;
 
 export const reduceTicketState = Effect.fn("TicketStore.reduce")(function* (
   state: TicketState,
   action: TicketMutation,
   now: string,
 ): Effect.fn.Return<TicketState, TicketError> {
-  const next = { ...state, revision: state.revision + 1, updatedAt: now };
+  const next: TicketState = { ...state, revision: state.revision + 1, updatedAt: now };
   const spec = state.spec;
   if (action.type === "spec" || action.type === "artifact") {
     if (action.expectedVersion !== (spec?.version ?? 0)) {
@@ -205,49 +536,215 @@ export const reduceTicketState = Effect.fn("TicketStore.reduce")(function* (
         ? state
         : { ...next, spec: updated };
     }
+    const { reconciliation, ...settled } = next;
     return {
-      ...next,
+      ...settled,
       spec: updated,
-      tickets: state.tickets.map((ticket) => {
-        const reset = pending(ticket);
-        return {
-          ...reset,
-          ...(!ticket.childThreadId && { specVersion: version }),
-          ...(ticket.status === "blocked" && {
-            status: ticket.status,
-            ...(ticket.issue && { issue: ticket.issue }),
-          }),
-        };
+      tickets: state.tickets.map(clearReviewIssue),
+      ...(state.tickets.some((ticket) => needsReconciliation(version, ticket)) && {
+        reconciliation: reconciliation ?? { fromVersion: spec?.version ?? version },
       }),
     };
   }
   if (!spec) return yield* new TicketError({ message: "Write the spec first." });
+  if (action.type === "walkthrough") {
+    const { entry, tickets } = action;
+    yield* walkthroughTickets(state, entry.ticketId);
+    if (
+      entry.specVersion !== spec.version ||
+      !sameWalkthroughInputs(tickets, state.tickets, entry.ticketId)
+    ) {
+      return yield* new TicketError({
+        message: "The work changed while its walkthrough was being prepared. Ask for it again.",
+      });
+    }
+    const others = state.walkthroughs?.filter(({ ticketId }) => ticketId !== entry.ticketId) ?? [];
+    // The oldest task walkthroughs make room. The one of the whole board always stays.
+    const excess = others.length + 1 - walkthroughLimit;
+    let dropped = 0;
+    const kept = others.filter(({ ticketId }) => ticketId === undefined || dropped++ >= excess);
+    return { ...next, walkthroughs: [...kept, { ...entry, stale: false }] };
+  }
   if (action.type === "resume") return state.paused ? { ...next, paused: false } : state;
   if (action.type === "create") {
     const tickets = yield* addPlans(state, [action.ticket], spec.version);
     return { ...next, tickets };
   }
+  if (action.type === "reviewer") {
+    const { reviewer: current, ...rest } = next;
+    if (Equal.equals(current ?? null, action.reviewer)) return state;
+    if (!action.reviewer) {
+      // Nobody can ask for another review now, so only requested changes still hold a task back.
+      const tickets = state.tickets.map((item) => {
+        const clean = clearReviewIssue(item);
+        const { review, ...unreviewed } = clean;
+        return item.status === "reviewing" && review?.verdict !== "changes_requested"
+          ? unreviewed
+          : clean;
+      });
+      return { ...rest, tickets };
+    }
+    if (!isLocalTicketTarget(state, action.reviewer.target)) {
+      return yield* new TicketError({
+        message: "Choose a reviewer in the Lead's project and environment.",
+      });
+    }
+    return { ...rest, reviewer: action.reviewer, tickets: state.tickets.map(clearReviewIssue) };
+  }
+  if (action.type === "reconcile") {
+    const { version } = spec;
+    if (action.specVersion !== version) {
+      return yield* new TicketError({
+        message: `Spec v${version} is current. Read it and call ticket_reconcile again with specVersion ${version}.`,
+      });
+    }
+    const open = state.tickets.flatMap((item) =>
+      needsReconciliation(version, item) ? [item.id] : [],
+    );
+    if (!open.length) return state;
+    const listed = action.tickets.map((answer) => answer.ticketId);
+    const answers = new Map(action.tickets.map((answer) => [answer.ticketId, answer] as const));
+    const repeated = Array.from(answers.keys()).filter(
+      (id) => listed.indexOf(id) !== listed.lastIndexOf(id),
+    );
+    const extra = Array.from(answers.keys()).filter((id) => !open.includes(id));
+    const missing = open.filter((id) => !answers.has(id));
+    if (repeated.length || extra.length || missing.length) {
+      const fixes = [
+        ...(repeated.length ? [`List ${repeated.join(", ")} only once.`] : []),
+        ...(extra.length ? [`Leave out ${extra.join(", ")}, which can't be reconciled.`] : []),
+        ...(missing.length ? [`Add ${missing.join(", ")}.`] : []),
+      ];
+      return yield* new TicketError({ message: `Nothing was saved. ${fixes.join(" ")}` });
+    }
+    const affect = (item: TicketRecord, reason: string): TicketRecord => ({
+      ...reopen(item, reason, version),
+      specVersion: version,
+    });
+    const affected = new Set<string>();
+    const notes: Pick<TicketMessage, "ticketId" | "from" | "text">[] = [];
+    const tickets: TicketRecord[] = [];
+    for (const item of state.tickets) {
+      const answer = answers.get(item.id);
+      if (!answer) {
+        tickets.push(item);
+        continue;
+      }
+      const { edit, reason } = answer;
+      if (answer.affected) {
+        const edited = edit ? (yield* editTicket(state, item, edit)).ticket : item;
+        tickets.push(affect(edited, reason));
+        affected.add(item.id);
+        if (!item.childThreadId) notes.push({ ticketId: item.id, from: "lead", text: reason });
+        continue;
+      }
+      if (edit) {
+        return yield* new TicketError({
+          message: `Nothing was saved. Mark ${item.id} as affected to edit it, or leave out its edit.`,
+        });
+      }
+      tickets.push({
+        ...item,
+        unaffectedAtSpecVersion: version,
+        unaffectedReason: reason,
+        ...(item.rework?.sent === false && { rework: { ...item.rework, specVersion: version } }),
+      });
+    }
+    const revised = yield* reopenDependents(tickets, affected, affect);
+    const { reconciliation: _reconciliation, ...settled } = next;
+    return addMessages({ ...settled, tickets: revised }, notes);
+  }
 
   const ticket = state.tickets.find((item) => item.id === action.ticketId);
   if (!ticket) return yield* new TicketError({ message: "Choose a ticket on this board." });
-  const update = (
-    record: TicketRecord,
-    from?: TicketMessage["from"],
-    text?: string,
-  ): TicketState => {
-    const messages =
-      from && text
-        ? [
-            ...state.messages,
-            { id: `message-${next.revision}`, ticketId: ticket.id, from, text, createdAt: now },
-          ].slice(-historyLimit)
-        : state.messages;
+  const replace = (record: TicketRecord) =>
+    state.tickets.map((item) => (item === ticket ? record : item));
+  const update = (record: TicketRecord, from?: TicketMessage["from"], text?: string) =>
+    addMessages(
+      { ...next, tickets: replace(record) },
+      from && text ? [{ ticketId: ticket.id, from, text }] : [],
+    );
+  const planVersion = ticket.planVersion ?? 1;
+  if (action.type === "cancel") {
+    if (ticket.status === "cancelled") return state;
+    if ((action.planVersion ?? planVersion) !== planVersion) {
+      return yield* new TicketError({ message: "This task changed. Read it again and retry." });
+    }
+    if (ticket.childThreadId || (ticket.status !== "queued" && ticket.status !== "blocked")) {
+      return yield* new TicketError({
+        message: `${ticket.id} has already started, so it can't be cancelled. Message its worker or block it instead.`,
+      });
+    }
+    const dependents = state.tickets.flatMap((item) =>
+      item.status !== "cancelled" && item.dependsOn.includes(ticket.id) ? [item.id] : [],
+    );
+    if (dependents.length) {
+      return yield* new TicketError({
+        message: `Remove ${ticket.id} from the dependencies of ${dependents.join(", ")} before cancelling it.`,
+      });
+    }
+    const { reconciliation, ...settled } = update(
+      { ...ticket, status: "cancelled" },
+      "lead",
+      action.reason?.trim(),
+    );
+    // Cancelling the last unanswered task leaves nothing for ticket_reconcile to list.
     return {
-      ...next,
-      messages,
-      tickets: state.tickets.map((item) => (item === ticket ? record : item)),
+      ...settled,
+      ...(reconciliation &&
+        settled.tickets.some((item) => needsReconciliation(spec.version, item)) && {
+          reconciliation,
+        }),
     };
-  };
+  }
+  if (ticket.status === "cancelled") {
+    return yield* new TicketError({
+      message: `${ticket.id} is cancelled. Create a new task for further work.`,
+    });
+  }
+  if (action.type === "edit") {
+    const edited = yield* editTicket(state, ticket, action.edit);
+    if (edited.ticket === ticket) return state;
+    if ((action.planVersion ?? planVersion) !== planVersion) {
+      return yield* new TicketError({ message: "This task changed. Read it again and retry." });
+    }
+    const affect = (item: TicketRecord, reason: string) => reopen(item, reason, spec.version);
+    const reason = action.reason?.trim() || `The brief of ${ticket.id} changed.`;
+    const tickets = yield* reopenDependents(
+      replace(edited.requirement ? affect(edited.ticket, reason) : edited.ticket),
+      new Set(edited.requirement ? [ticket.id] : []),
+      affect,
+    );
+    return { ...next, tickets };
+  }
+  if (action.type === "reviewIssue") {
+    if (!state.reviewer || ticket.status !== "reviewing" || ticket.reviewIssue === action.issue) {
+      return state;
+    }
+    return update({ ...ticket, reviewIssue: action.issue });
+  }
+  if (action.type === "review") {
+    const { review } = action;
+    if (!ticket.reviewIssue && Equal.equals(ticket.review, review)) return state;
+    if (
+      ticket.status !== "reviewing" ||
+      review.submittedRunId !== ticket.submittedRunId ||
+      review.specVersion < (ticket.review?.specVersion ?? 1)
+    ) {
+      return yield* new TicketError({
+        message: `This review is for older work on ${ticket.id}. Review its latest submission instead.`,
+      });
+    }
+    return update({ ...clearReviewIssue(ticket), review });
+  }
+  if (action.type === "integration") {
+    if (ticket.status !== "reviewing") {
+      return yield* new TicketError({
+        message: `Wait for ${ticket.id} to be submitted before checking its integration.`,
+      });
+    }
+    return update({ ...ticket, integration: action.integration });
+  }
   const working = ticket.status === "working" || ticket.status === "talking_to_lead";
   const requestFix = (message: string) => {
     if (ticket.fixes >= TICKET_FIX_LIMIT) {
@@ -283,13 +780,20 @@ export const reduceTicketState = Effect.fn("TicketStore.reduce")(function* (
     return update({ ...ticket, status }, action.from, action.text);
   }
   if (state.paused) return yield* new TicketError({ message: "Resume the paused board first." });
+  const { reconciliation } = state;
+  if (reconciliation && action.type !== "bind") {
+    return yield* new TicketError({
+      message: `Spec v${spec.version} is not reconciled yet. The Lead must call ticket_reconcile before ${ticket.id} can continue.`,
+    });
+  }
+  // A child launched before the edit was ready against the version that was settled then.
+  const settledVersion = reconciliation?.fromVersion ?? spec.version;
+  const rebinding = action.type === "bind" && ticket.childThreadId !== undefined;
   if (
+    !rebinding &&
     ticket.dependsOn.some(
       (id) =>
-        !state.tickets.some(
-          (item) =>
-            item.id === id && item.status === "verified" && item.specVersion === spec.version,
-        ),
+        !state.tickets.some((item) => item.id === id && isTicketSettled(settledVersion, item)),
     )
   ) {
     return yield* new TicketError({
@@ -302,7 +806,12 @@ export const reduceTicketState = Effect.fn("TicketStore.reduce")(function* (
     }
     return ticket.dispatchedSpecVersion === action.specVersion
       ? state
-      : update({ ...ticket, dispatchedSpecVersion: action.specVersion });
+      : update({
+          ...ticket,
+          dispatchedSpecVersion: action.specVersion,
+          ...(!ticket.reviewBaseSha &&
+            action.reviewBaseSha && { reviewBaseSha: action.reviewBaseSha }),
+        });
   }
   if (action.type === "bind") {
     const { taskId, childThreadId, worktree } = action;
@@ -318,12 +827,17 @@ export const reduceTicketState = Effect.fn("TicketStore.reduce")(function* (
       }
       return worktree && !ticket.worktree ? update({ ...ticket, worktree }) : state;
     }
+    const version = reconciliation
+      ? (ticket.dispatchedSpecVersion ?? reconciliation.fromVersion)
+      : spec.version;
     if (
       childThreadId === state.threadId ||
-      action.specVersion !== spec.version ||
+      action.specVersion !== version ||
       (ticket.status !== "queued" && ticket.status !== "blocked")
     ) {
-      return yield* new TicketError({ message: "Bind a new child on the latest spec." });
+      return yield* new TicketError({
+        message: `Bind a new child of ${ticket.id} on spec v${version}.`,
+      });
     }
     return update({
       ...pending(ticket),
@@ -337,13 +851,30 @@ export const reduceTicketState = Effect.fn("TicketStore.reduce")(function* (
   }
   if (!ticket.childThreadId || !ticket.taskId)
     return yield* new TicketError({ message: "Dispatch this ticket first." });
-  if (
-    (action.type === "progress" || action.type === "submit") &&
-    action.specVersion !== spec.version
-  ) {
-    return yield* new TicketError({
-      message: "The spec changed. Check your work against the latest spec before reporting.",
-    });
+  if (action.type === "reworked") {
+    // A blocked child receives no messages, so its change waits until a human steers it.
+    if (ticket.rework?.sent || ticket.status === "blocked") return state;
+    if (!ticket.rework || action.specVersion !== spec.version) {
+      return yield* new TicketError({
+        message: `${ticket.id} has no change to deliver for this spec version. Read the board again.`,
+      });
+    }
+    return update({ ...ticket, rework: { ...ticket.rework, sent: true } });
+  }
+  if (action.type === "progress" || action.type === "submit") {
+    const unaffected =
+      ticket.unaffectedAtSpecVersion === spec.version && action.specVersion === ticket.specVersion;
+    if (action.specVersion !== spec.version && !unaffected) {
+      return yield* new TicketError({
+        message: `The spec changed. Check your work against Spec v${spec.version}, then report with that version.`,
+      });
+    }
+    // Checklist positions and results from before the change would count for the new brief.
+    if (ticket.rework?.sent === false) {
+      return yield* new TicketError({
+        message: `The brief of ${ticket.id} changed. Ask the Lead to call ticket_dispatch, then read the update before reporting.`,
+      });
+    }
   }
   if (action.type === "progress") {
     if (
@@ -367,7 +898,7 @@ export const reduceTicketState = Effect.fn("TicketStore.reduce")(function* (
       action.message,
     );
   }
-  if (ticket.specVersion !== spec.version || !ticket.checklist.every((item) => item.done)) {
+  if (needsReconciliation(spec.version, ticket) || !ticket.checklist.every((item) => item.done)) {
     return yield* new TicketError({
       message: "Complete the checklist against the latest spec before review.",
     });
@@ -377,7 +908,13 @@ export const reduceTicketState = Effect.fn("TicketStore.reduce")(function* (
       return yield* new TicketError({ message: "Submit a working ticket with a review summary." });
     }
     return update(
-      { ...ticket, status: "reviewing", summary: action.summary, submittedRunId: action.runId },
+      {
+        ...ticket,
+        status: "reviewing",
+        summary: action.summary,
+        submittedRunId: action.runId,
+        submittedAt: now,
+      },
       "child",
       action.summary,
     );
@@ -388,15 +925,58 @@ export const reduceTicketState = Effect.fn("TicketStore.reduce")(function* (
     });
   }
   if (action.type === "verify") {
-    if (action.specVersion !== spec.version || !action.evidence.trim()) {
+    const { verification } = action;
+    if (
+      action.specVersion !== spec.version ||
+      verification.submittedRunId !== ticket.submittedRunId
+    ) {
       return yield* new TicketError({
-        message: "Provide verification evidence for the current spec version.",
+        message: `Verify the latest submission of ${ticket.id} against Spec v${spec.version}.`,
       });
     }
+    if (
+      !verification.headSha.trim() ||
+      Boolean(verification.waiverReason?.trim()) === Boolean(verification.checks.length) ||
+      verification.checks.some(
+        (check) => !isPassingTicketCheck(check) || !check.itemId.trim() || !check.command.trim(),
+      )
+    ) {
+      return yield* new TicketError({
+        message: "Require a passing command receipt or a reason for waiving checks.",
+      });
+    }
+    const recorded =
+      ticket.review?.submittedRunId === ticket.submittedRunId ? ticket.review : undefined;
+    const { review } = verification;
+    if (
+      (state.reviewer || recorded || review) &&
+      (recorded?.verdict !== "pass" ||
+        review?.verdict !== "pass" ||
+        review.threadId !== recorded.threadId ||
+        review.taskId !== recorded.taskId ||
+        review.specVersion !== recorded.specVersion ||
+        review.submittedRunId !== recorded.submittedRunId ||
+        review.headSha !== verification.headSha ||
+        review.headSha !== recorded.headSha ||
+        review.specVersion !== spec.version)
+    ) {
+      return yield* new TicketError({
+        message: `${ticket.id} needs a passing review of this submission against Spec v${spec.version}. Call ticket_review and wait for its verdict.`,
+      });
+    }
+    const { rework: _rework, ...reviewed } = clearReviewIssue(ticket);
+    const evidence = action.evidence?.trim() ? action.evidence : undefined;
     return update(
-      { ...ticket, status: "verified", evidence: action.evidence },
+      {
+        ...reviewed,
+        status: "verified",
+        verification,
+        verifiedSpecVersion: spec.version,
+        ...(review && { review }),
+        ...(evidence && { evidence }),
+      },
       "lead",
-      action.evidence,
+      evidence ?? receiptSummary(verification),
     );
   }
   if (!action.message.trim())

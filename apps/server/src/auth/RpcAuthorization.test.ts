@@ -17,6 +17,8 @@ import {
   ProjectAgentSetupError,
   ProjectId,
   IssueTrackerKind,
+  RoleError,
+  HeadroomError,
   KnowledgeError,
   TicketError,
   SecretProviderId,
@@ -1230,17 +1232,32 @@ it.effect("checks project metadata, file access and release privileges before di
   }),
 );
 
-it.effect("checks every Knowledge and Tickets grant before reaching the service", () =>
+it.effect("checks every Agent Team, Knowledge and Tickets grant before reaching the service", () =>
   Effect.gen(function* () {
     const reads = [AuthOrchestrationReadScope, AuthFilesystemReadScope] as const;
     const writes = [...reads, AuthOrchestrationOperateScope, AuthFilesystemWriteScope] as const;
     const controls = [AuthOrchestrationOperateScope, AuthOrchestrationReadScope] as const;
     const cases = [
+      [WS_METHODS.headroomSubscribe, [AuthOrchestrationReadScope]],
+      [WS_METHODS.headroomRunNow, controls],
+      [WS_METHODS.headroomFocus, controls],
       [WS_METHODS.ticketSubscribe, [AuthOrchestrationReadScope]],
       [WS_METHODS.ticketDiff, reads],
+      [WS_METHODS.ticketWalkthrough, [...controls, AuthFilesystemReadScope]],
       [WS_METHODS.ticketEdit, controls],
       [WS_METHODS.ticketResume, controls],
       [WS_METHODS.ticketSteer, controls],
+      [WS_METHODS.ticketTaskEdit, controls],
+      [WS_METHODS.ticketTaskCancel, controls],
+      [WS_METHODS.ticketReviewer, controls],
+      [WS_METHODS.roleSubscribe, reads],
+      [WS_METHODS.roleSave, [AuthSettingsWriteScope, ...writes]],
+      [WS_METHODS.roleArchive, [AuthSettingsWriteScope, ...writes]],
+      [WS_METHODS.roleOpen, [...controls, AuthFilesystemReadScope]],
+      [WS_METHODS.rolePropose, [...controls, AuthFilesystemReadScope]],
+      [WS_METHODS.roleDecide, [...controls, AuthFilesystemReadScope]],
+      [WS_METHODS.roleRead, [...controls, AuthFilesystemReadScope]],
+      [WS_METHODS.roleRefresh, [...controls, AuthFilesystemReadScope]],
       [WS_METHODS.knowledgeSubscribe, reads],
       [WS_METHODS.knowledgeBrowse, [AuthSettingsWriteScope, AuthFilesystemReadScope]],
       [WS_METHODS.knowledgeImport, [AuthSettingsWriteScope, ...writes]],
@@ -1256,14 +1273,31 @@ it.effect("checks every Knowledge and Tickets grant before reaching the service"
           !cases.some(([method]) => method === tag),
       ),
     );
+    const team = new RoleError({ message: "Reached the team." });
     const reached = new KnowledgeError({ message: "Reached the vault." });
     const board = new TicketError({ message: "Reached the board." });
+    const resources = new HeadroomError({ message: "Reached Headroom." });
     const handlers = group.toLayer({
+      [WS_METHODS.headroomSubscribe]: () => Stream.fail(resources),
+      [WS_METHODS.headroomRunNow]: () => Effect.fail(resources),
+      [WS_METHODS.headroomFocus]: () => Effect.fail(resources),
       [WS_METHODS.ticketSubscribe]: () => Stream.fail(board),
       [WS_METHODS.ticketDiff]: () => Effect.fail(board),
+      [WS_METHODS.ticketWalkthrough]: () => Effect.fail(board),
       [WS_METHODS.ticketEdit]: () => Effect.fail(board),
       [WS_METHODS.ticketResume]: () => Effect.fail(board),
       [WS_METHODS.ticketSteer]: () => Effect.fail(board),
+      [WS_METHODS.ticketTaskEdit]: () => Effect.fail(board),
+      [WS_METHODS.ticketTaskCancel]: () => Effect.fail(board),
+      [WS_METHODS.ticketReviewer]: () => Effect.fail(board),
+      [WS_METHODS.roleSubscribe]: () => Stream.fail(team),
+      [WS_METHODS.roleSave]: () => Effect.fail(team),
+      [WS_METHODS.roleArchive]: () => Effect.fail(team),
+      [WS_METHODS.roleOpen]: () => Effect.fail(team),
+      [WS_METHODS.rolePropose]: () => Effect.fail(team),
+      [WS_METHODS.roleDecide]: () => Effect.fail(team),
+      [WS_METHODS.roleRead]: () => Effect.fail(team),
+      [WS_METHODS.roleRefresh]: () => Effect.fail(team),
       [WS_METHODS.knowledgeSubscribe]: () => Stream.fail(reached),
       [WS_METHODS.knowledgeBrowse]: () => Effect.fail(reached),
       [WS_METHODS.knowledgeImport]: () => Effect.fail(reached),
@@ -1281,9 +1315,31 @@ it.effect("checks every Knowledge and Tickets grant before reaching the service"
       rootId: "vault",
       source: "/vault",
       noteId: "vault/Rules.md",
+      role: {
+        slug: "editor",
+        name: "Editor",
+        shortLabel: "ED",
+        instructions: "Check copy.",
+        permissionMode: "approval-required" as const,
+        workspaceMode: "code" as const,
+        sessionCadence: "continuous" as const,
+        autoRefreshMemory: true,
+        modelSelection: null,
+      },
+      expectedRevision: 1,
+      roleId: "editor",
+      archived: true,
+      handoffId: "handoff",
+      handoffIds: ["handoff"],
+      decision: "approve" as const,
+      targetRoleId: "reviewer",
+      summary: "Review the changes",
       ticketId: "T-1",
       message: "Check the tests",
       expectedVersion: 1,
+      planVersion: 1,
+      edit: {},
+      reviewer: null,
       title: "Rules",
       revision: "original",
       content: "Updated",
@@ -1298,16 +1354,28 @@ it.effect("checks every Knowledge and Tickets grant before reaching the service"
         );
         const call: Effect.Effect<
           unknown,
-          KnowledgeError | TicketError | EnvironmentAuthorizationError
+          RoleError | HeadroomError | KnowledgeError | TicketError | EnvironmentAuthorizationError
         > =
-          method === WS_METHODS.knowledgeSubscribe
+          method === WS_METHODS.roleSubscribe
             ? Stream.runDrain(client[method](input))
-            : method === WS_METHODS.ticketSubscribe
+            : method === WS_METHODS.knowledgeSubscribe
               ? Stream.runDrain(client[method](input))
-              : client[method](input);
+              : method === WS_METHODS.headroomSubscribe
+                ? Stream.runDrain(client[method](input))
+                : method === WS_METHODS.ticketSubscribe
+                  ? Stream.runDrain(client[method](input))
+                  : client[method](input);
         expect(yield* call.pipe(Effect.asVoid, Effect.flip)).toMatchObject(
           missing === undefined
-            ? { _tag: method.startsWith("ticket.") ? "TicketError" : "KnowledgeError" }
+            ? {
+                _tag: method.startsWith("role.")
+                  ? "RoleError"
+                  : method.startsWith("ticket.")
+                    ? "TicketError"
+                    : method.startsWith("headroom.")
+                      ? "HeadroomError"
+                      : "KnowledgeError",
+              }
             : { _tag: "EnvironmentAuthorizationError", requiredPermission: missing },
         );
       }

@@ -6,10 +6,13 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   type PullRequestDetail,
+  PullRequestFilterOptionsInput,
   PullRequestListResult,
   resolvePullRequestAuthorFilter,
 } from "./pullRequest.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
+
+const decodeFilterOptions = Schema.decodeUnknownSync(PullRequestFilterOptionsInput);
 
 // Clients decode the detail inside the RPC's Exit, as the JSON serialization does.
 const decodeDetailExit = Schema.decodeUnknownSync(
@@ -122,6 +125,16 @@ describe("PullRequestCapabilities", () => {
       viewerPermissions: { ...options, comment: true, resolve: true, requestReviewers: true },
     };
     const decoded = decodeDetail(detail);
+    expect(decoded.checkoutAvailable).toBeUndefined();
+    expect(decodeDetail({ ...detail, checkoutAvailable: false }).checkoutAvailable).toBe(false);
+    const completion = {
+      projectId: decoded.projectId,
+      repository: decoded.repository,
+      host: "github.com",
+      kind: "references",
+      sigil: "#",
+    };
+    expect(decodeFilterOptions(completion)).toEqual(completion);
 
     expect(decoded.capabilities).toEqual({
       ...base,

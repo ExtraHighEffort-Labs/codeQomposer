@@ -63,6 +63,9 @@ import * as KnowledgeIndex from "../knowledge/KnowledgeIndex.ts";
 import * as KnowledgeVault from "../knowledge/KnowledgeVaultService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as RoleService from "../roles/RoleService.ts";
+import * as RoleFixtures from "../../testkit/RoleFixtures.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
 import { TicketOrchestrationService } from "../tickets/TicketOrchestrationService.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
 import { ticketAccess } from "./ticketAccess.ts";
@@ -2229,6 +2232,25 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const tickets = yield* seedTicketFollowup().pipe(Effect.provide(support));
       const actions: TicketAction[] = [];
       const threads = Context.get(support, ThreadManagementService.ThreadManagementService);
+      const roleServices = yield* Layer.build(
+        RoleService.layer.pipe(
+          Layer.provideMerge(
+            RoleFixtures.setup(undefined, { projectId, threadIds: [threadId, planId, fencedId] }),
+          ),
+          Layer.provide(RoleFixtures.gatewayLayer),
+          Layer.provide(Layer.succeedContext(support)),
+        ),
+      );
+      const roleStore = Context.get(roleServices, RoleStore);
+      const layerRoles = Layer.merge(
+        Layer.succeed(RoleStore, roleStore),
+        Layer.succeed(RoleService.RoleService, Context.get(roleServices, RoleService.RoleService)),
+      );
+      const builder = {
+        ...RoleFixtures.draft("builder"),
+        name: "Builder",
+        permissionMode: "auto" as const,
+      };
       const serverLayer = McpHttpServer.layerMcpTransport(
         Layer.mergeAll(
           McpHttpServer.layerTicketsToolkit.pipe(
@@ -2236,8 +2258,19 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               Layer.succeed(TicketOrchestrationService, {
                 execute: (_, action) => {
                   actions.push(action);
-                  return Effect.succeed(tickets.board);
+                  const { board } = tickets;
+                  return Effect.succeed(
+                    action.type === "spec_update"
+                      ? {
+                          ...board,
+                          spec: { version: 2, content: action.content },
+                          reconciliation: { fromVersion: 1 },
+                        }
+                      : board,
+                  );
                 },
+                read: (_, { view }) =>
+                  Effect.succeed({ view, specVersion: 1, text: "Saved", offset: 0, total: 5 }),
               }),
             ),
           ),
@@ -2254,10 +2287,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           ),
           McpHttpServer.layerDeviceToolkit,
           McpHttpServer.layerKnowledgeToolkit,
+          McpHttpServer.layerRolesToolkit,
           McpHttpServer.layerToolSearch,
         ),
       ).pipe(
         Layer.provide(layerDevice),
+        Layer.provide(layerRoles),
         Layer.provide(
           Layer.succeed(ThreadManagementService.ThreadManagementService, {
             ...threads,
@@ -2376,9 +2411,14 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "delegate_task",
         "spec_update",
         "spec_write",
+        "ticket_cancel",
         "ticket_create",
         "ticket_dispatch",
+        "ticket_edit",
+        "ticket_read",
+        "ticket_reconcile",
         "ticket_reply",
+        "ticket_review",
         "ticket_sync_spec",
         "ticket_update",
         "ticket_verify",
@@ -2388,10 +2428,21 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "delegate_task",
         "ticket_message_lead",
         "ticket_progress",
+        "ticket_read",
         "ticket_submit_for_review",
         "tool_call",
         "tool_search",
       ]);
+      for (const reader of [lead, worker]) {
+        const page = yield* reader.call("ticket_read", { view: "messages" });
+        expect(page.result?.structuredContent, JSON.stringify(page)).toEqual({
+          view: "messages",
+          specVersion: 1,
+          text: "Saved",
+          offset: 0,
+          total: 5,
+        });
+      }
       expect(
         (yield* worker.call("tool_call", { name: "spec_write", arguments: {} })).error?.message,
       ).toContain("not found");
@@ -2406,6 +2457,11 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       yield* worker.call("ticket_progress", { specVersion: 1, completed: [0], ticketId: "T-2" });
       yield* lead.call("ticket_reply", { ticketId: "T-1", message: "Use the sample" });
+      const revised = yield* lead.call("spec_update", { content: "New spec", expectedVersion: 1 });
+      expect(revised.result?.structuredContent, JSON.stringify(revised)).toMatchObject({
+        version: 2,
+        reconcile: { fromVersion: 1, toVersion: 2, tickets: ["T-1"], diff: "Saved" },
+      });
       yield* tickets.finish;
       expect(yield* worker.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
       expect(
@@ -2414,6 +2470,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(actions).toEqual([
         { type: "ticket_progress", specVersion: 1, completed: [0] },
         { type: "ticket_reply", ticketId: "T-1", message: "Use the sample" },
+        { type: "spec_update", content: "New spec", expectedVersion: 1 },
       ]);
       expect(yield* direct.listed).toEqual([
         "delegate_task",
@@ -2488,7 +2545,24 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         content: "Grid",
       });
       const vault = Context.get(support, KnowledgeVault.KnowledgeVaultService);
-      const [state] = yield* yield* Stream.toPull(vault.changes({ projectId, threadId }));
+      const [state] = yield* yield* Stream.toPull(
+        vault.changes({ projectId, threadId, receiptRunIds: [shell.activeRunId!] }),
+      );
+      expect(state.turnReceipts).toEqual([
+        expect.objectContaining({
+          runId: shell.activeRunId,
+          notes: [
+            {
+              noteId,
+              title: "Rules",
+              revision,
+              citation: "[[Rules]]",
+              via: "tool",
+              snippet: "Body",
+            },
+          ],
+        }),
+      ]);
       expect(state.receipts).toHaveLength(2);
       expect(yield* fs.readFileString(`${root}/App/New.md`)).toBe("Draft");
       expect(yield* fs.readFileString(`${root}/App/Rules.md`)).toBe("Body");
@@ -2532,6 +2606,109 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(disconnected.error?.message).toContain("not found");
       const stale = yield* linked.call("tool_call", proxyEdit);
       expect(stale.error?.message).toContain("not found");
+
+      // Role tools follow the calling thread's binding, access and the Agent Team feature.
+      yield* roleStore.save({ projectId, role: builder, expectedRevision: null });
+      yield* roleStore.save({
+        projectId,
+        role: { ...RoleFixtures.draft("qa-review"), name: "Reviewer" },
+        expectedRevision: null,
+      });
+      for (const id of [threadId, planId, fencedId]) {
+        yield* roleStore.bind({
+          projectId,
+          threadId: id,
+          roleId: "builder",
+          primary: id === threadId,
+        });
+      }
+      const proposals = roleStore
+        .team({ projectId, threadId })
+        .pipe(Effect.map((team) => team.handoffs));
+      const roleSession = (subagent: boolean, id = threadId) =>
+        issueVault(subagent, id).pipe(Effect.flatMap((token) => session(token)));
+      const roleTools = (caller: Pick<typeof deferring, "listed">) =>
+        caller.listed.pipe(Effect.map((names) => names.filter((name) => name.startsWith("role_"))));
+      yield* settings.updateSettings({ features: { roles: true } });
+      const bound = yield* roleSession(false);
+      expect(yield* roleTools(bound)).toEqual(["role_list", "role_propose_handoff"]);
+      expect(yield* roleTools(design)).toEqual([]);
+      for (const reader of [
+        yield* roleSession(true),
+        yield* roleSession(false, planId),
+        yield* roleSession(false, fencedId),
+      ]) {
+        expect(yield* roleTools(reader)).toEqual(["role_list"]);
+        const refused = yield* reader.call("role_propose_handoff", {
+          targetRoleId: "qa-review",
+          summary: "Check it.",
+        });
+        expect(refused.error?.message).toContain("not found");
+      }
+      const team = yield* bound.call("role_list", {});
+      expect(team.result?.structuredContent, JSON.stringify(team)).toEqual({
+        current: "builder",
+        roles: [
+          { id: "builder", name: "Builder" },
+          { id: "qa-review", name: "Reviewer" },
+        ],
+      });
+      const handoff = { targetRoleId: "qa-review", summary: "Check the retry backoff." };
+      const invalid = yield* bound.call("role_propose_handoff", {
+        ...handoff,
+        projectId: "other",
+        threadId: "other",
+        origin: "human",
+        status: "sent",
+      });
+      expect(invalid.error?.message).toContain("Unknown arguments");
+      expect(yield* proposals).toHaveLength(0);
+      const proposed = yield* bound.call("role_propose_handoff", handoff);
+      expect(proposed.result?.structuredContent, JSON.stringify(proposed)).toEqual({
+        handoffId: expect.any(String),
+        targetRoleId: "qa-review",
+        status: "pending",
+      });
+      expect(yield* proposals).toMatchObject([
+        {
+          ...handoff,
+          projectId,
+          threadId,
+          origin: "agent",
+          status: "pending",
+          targetThreadId: null,
+        },
+      ]);
+      yield* roleStore.save({
+        projectId,
+        role: { ...builder, permissionMode: "read-only" },
+        expectedRevision: 1,
+      });
+      expect(yield* roleTools(bound)).toEqual(["role_list"]);
+      expect(yield* bound.listed).toEqual(["role_list"]);
+      yield* settings.updateSettings({ features: { roles: false } });
+      expect(yield* bound.listed).toEqual([]);
+      yield* settings.updateSettings({ features: { roles: true } });
+      yield* roleStore.archive({
+        projectId,
+        roleId: "builder",
+        expectedRevision: 2,
+        archived: true,
+      });
+      expect(yield* roleTools(bound)).toEqual([]);
+      yield* roleStore.archive({
+        projectId,
+        roleId: "builder",
+        expectedRevision: 3,
+        archived: false,
+      });
+      yield* roleStore.save({ projectId, role: builder, expectedRevision: 4 });
+      yield* settings.updateSettings({ features: { roles: false } });
+      expect(yield* roleTools(bound)).toEqual([]);
+      const off = yield* bound.call("role_propose_handoff", handoff);
+      expect(off.error?.message).toContain("not found");
+      expect(yield* proposals).toHaveLength(1);
+
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
       expect(yield* other.listed).toEqual([

@@ -11,7 +11,7 @@ import type {
   ProjectionStoreV2Shape,
 } from "../orchestration-v2/ProjectionStore.ts";
 import type { TicketStore } from "../workflows/TicketStore.ts";
-import { ticketRequest } from "../tickets/TicketPrompt.ts";
+import { isSwarmOpen, ticketRequest } from "../tickets/TicketPrompt.ts";
 
 type Access = "tickets" | "ticket-child" | "design-child";
 
@@ -64,9 +64,7 @@ export const ticketAccess = Effect.fn("mcp.ticketAccess")(
       )
         return undefined;
       if (ticketRequest({ thread, run, message })) return "tickets";
-      return board && (!board.spec || board.tickets.some((item) => item.status !== "verified"))
-        ? "tickets"
-        : undefined;
+      return board && isSwarmOpen(board) ? "tickets" : undefined;
     }
 
     if (!ticket || !parentThreadId || thread.forkedFrom?.type !== "node") return undefined;

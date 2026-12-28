@@ -58,6 +58,7 @@ import {
   type SourceControlRepositoryInfo,
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
+  hasKnowledgeMapping,
   type Project,
   resolveEnvironmentMachineKind,
   type ScopedProjectRef,
@@ -68,6 +69,7 @@ import {
   AppWindowIcon,
   ArrowLeftIcon,
   BlocksIcon,
+  BookOpenIcon,
   CalendarClockIcon,
   BotIcon,
   BugIcon,
@@ -105,6 +107,7 @@ import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload"
 import { useTicketsMode } from "./chat/useTicketsMode";
 import { openTickets } from "./tickets/openTickets";
 import { useMainDesignStudio } from "./design/designStudio";
+import { openKnowledge } from "./knowledge/openKnowledge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -154,7 +157,6 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
-import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import { useNewProject } from "../hooks/useNewProject";
@@ -289,6 +291,7 @@ import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
+import { useCommandPaletteFeatures } from "./CommandPaletteFeatureItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { QuickPalette } from "./QuickPalette";
 import {
@@ -648,7 +651,6 @@ function OpenCommandPaletteDialog(props: {
           project.id === activeCopyThreadOrDraft.projectId,
       )
     : undefined;
-  const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -1013,6 +1015,13 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
+  const { features, items: featureItems } = useCommandPaletteFeatures(
+    query.replace(/^>/u, "").trim().length > 0,
+  );
+  const knowledgeConfig =
+    currentProjectEnvironmentId === null
+      ? undefined
+      : serverConfigs.get(currentProjectEnvironmentId);
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
   const supportsTriage = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
@@ -1900,11 +1909,27 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (
+    previewPanelThreadRef &&
+    features.knowledge &&
+    knowledgeConfig &&
+    currentProjectId !== null &&
+    hasKnowledgeMapping(knowledgeConfig.settings, currentProjectId)
+  ) {
+    actionItems.push({
+      kind: "action",
+      value: "action:open-knowledge",
+      searchTerms: ["knowledge", "notes", "vault", "obsidian", "wiki"],
+      title: gt`Open Knowledge`,
+      icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openKnowledge(previewPanelThreadRef),
+    });
+  }
   if (previewPanelThreadRef && swarmAvailable) {
     actionItems.push({
       kind: "action",
       value: "action:open-swarm",
-      searchTerms: ["swarm", "tasks", "subagents", "spec", "tickets"],
+      searchTerms: ["swarm", "tasks", "subagents", "specs", "tickets"],
       title: gt`Open Swarm`,
       icon: <OrbitIcon className={ITEM_ICON_CLASS} />,
       run: async () => openTickets(previewPanelThreadRef, "tickets"),
@@ -2189,7 +2214,7 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  if (workflowsReachable) {
+  if (features.workflows) {
     actionItems.push({
       kind: "action",
       value: "action:workflows",
@@ -2249,23 +2274,26 @@ function OpenCommandPaletteDialog(props: {
       openWorkspaceDestination("machines");
     },
   });
-  actionItems.push({
-    kind: "action",
-    value: "action:automations",
-    searchTerms: [
-      "almanac",
-      "automations",
-      "webhooks",
-      "scheduled tasks",
-      "calendar",
-      "background runs",
-    ],
-    title: gt`Open automations`,
-    icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      openWorkspaceDestination("automations");
-    },
-  });
+  if (features.automations) {
+    actionItems.push({
+      kind: "action",
+      value: "action:automations",
+      searchTerms: [
+        "almanac",
+        "automations",
+        "webhooks",
+        "schedules",
+        "scheduled tasks",
+        "calendar",
+        "background runs",
+      ],
+      title: gt`Open automations`,
+      icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openWorkspaceDestination("automations");
+      },
+    });
+  }
 
   if (activeThread) {
     actionItems.push({
@@ -2416,7 +2444,14 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:project-overview",
-      searchTerms: ["project", "overview", "needs you", "working", "results"],
+      searchTerms: [
+        "project",
+        "overview",
+        "needs you",
+        "working",
+        "results",
+        ...(features.workflows ? ["releases", "production"] : []),
+      ],
       title: gt`Project overview`,
       description: contextualProjectGroup.displayName,
       icon: <LayoutListIcon className={ITEM_ICON_CLASS} />,
@@ -2456,7 +2491,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...workspaceActions);
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const rootGroups = buildRootGroups({ actionItems, featureItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =

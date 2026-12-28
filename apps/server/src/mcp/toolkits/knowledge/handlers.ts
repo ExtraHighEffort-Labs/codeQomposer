@@ -43,7 +43,7 @@ const caller = Effect.fn("KnowledgeToolkit.caller")(function* (
       scope.knowledgeWrite === "capture" || (run === null ? pill : run.design?.mode) === "design";
     if (design && operation !== "capture") return yield* denied();
   }
-  return { projectId: thread.projectId, threadId: thread.id, design };
+  return { projectId: thread.projectId, threadId: thread.id, runId: thread.activeRunId, design };
 });
 
 const unavailable = () =>
@@ -71,9 +71,11 @@ const make = Effect.gen(function* () {
   const write = Effect.fn("KnowledgeToolkit.write")(function* (
     input: Omit<KnowledgeWriteInput, "projectId" | "threadId">,
   ) {
-    const { design, ...target } = yield* caller(input.noteId === undefined ? "capture" : "edit");
+    const { design, projectId, threadId } = yield* caller(
+      input.noteId === undefined ? "capture" : "edit",
+    );
     const { noteId, title, status } = yield* vault
-      .write({ ...input, ...target }, design ? { design: true } : undefined)
+      .write({ ...input, projectId, threadId }, design ? { design: true } : undefined)
       .pipe(Effect.mapError(unavailable));
     return { noteId, title, status };
   });
@@ -82,9 +84,9 @@ const make = Effect.gen(function* () {
     knowledge_list: McpToolAccess.readsAsCaller(({ limit }) => search("", limit)),
     knowledge_read: McpToolAccess.readsAsCaller(({ noteId }) =>
       Effect.gen(function* () {
-        const { projectId } = yield* caller("read");
+        const { projectId, threadId, runId } = yield* caller("read");
         const { note, revision, content } = yield* vault
-          .read({ projectId, noteId })
+          .readForTurn({ projectId, threadId, runId, noteId })
           .pipe(Effect.mapError(unavailable));
         return {
           noteId: note.id,

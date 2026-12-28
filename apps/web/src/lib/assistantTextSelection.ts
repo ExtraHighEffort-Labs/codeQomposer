@@ -40,7 +40,9 @@ export function findAssistantCitationSourceAnchor(
   return range ? { source, range, viewport } : null;
 }
 
-const CONTROL_SELECTOR = "button, input, textarea, select, [role=button], [contenteditable]";
+/** A note link is a control too, but its label is part of the sentence. */
+const CONTROL_SELECTOR =
+  "button:not([data-note-link]), input, textarea, select, [role=button], [contenteditable]";
 /** A formatted card laid out from the reply. Citations quote the reply as written instead. */
 const DISPLAY_SELECTOR = "[data-citation-display]";
 /** The reply as written behind such a card. It counts even while folded away. */

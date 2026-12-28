@@ -8,12 +8,14 @@ import {
   AuthAccessWriteScope,
   AuthTerminalOperateScope,
   EnvironmentId,
+  FOCUSED_FEATURES,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type AgentSessionProjectCandidate,
   type AuthEnvironmentScope,
   type AuthSessionState,
+  type FeatureSettings,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -51,6 +53,9 @@ const state = vi.hoisted(() => ({
   openTerminal: vi.fn(),
   writeTerminal: vi.fn(),
   closeTerminal: vi.fn(),
+  features: null as unknown,
+  canEditFeatures: true,
+  saveFeatures: vi.fn(),
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
@@ -102,6 +107,18 @@ vi.mock(import("../../state/entities"), async (original) => {
     useProjects: (() => useAtomValue(state.projects as Atom.Atom<Project[]>)) as never,
     readProjects: (() => appAtomRegistry.get(state.projects as Atom.Atom<Project[]>)) as never,
     waitForProject: ((ref: unknown) => state.waitForProject(ref)) as never,
+  };
+});
+vi.mock(import("../../state/features"), async (original) => {
+  const { useAtomValue } = await import("@effect/atom-react");
+  return {
+    ...(await original()),
+    useFeatureSettings: () => ({
+      features: useAtomValue(state.features as Atom.Atom<FeatureSettings>),
+      canEdit: state.canEditFeatures,
+      pending: false,
+      save: state.saveFeatures,
+    }),
   };
 });
 vi.mock(import("../../state/projects"), async (original) => ({
@@ -352,9 +369,68 @@ function setup() {
   for (const command of [state.openTerminal, state.writeTerminal, state.closeTerminal]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
+  const features = Atom.make<FeatureSettings>(FOCUSED_FEATURES).pipe(Atom.keepAlive);
+  state.features = features;
+  state.canEditFeatures = true;
+  state.saveFeatures.mockReset().mockImplementation((patch: Partial<FeatureSettings>) => {
+    appAtomRegistry.set(features, { ...appAtomRegistry.get(features), ...patch });
+  });
   localStorage.removeItem(welcomeImportSelectionKey(primaryId));
   return now;
 }
+
+function connectHost() {
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    environment: { platform: { os: "darwin" } },
+    settings: { providerInstances: {} },
+  });
+}
+
+const FEATURE_NAMES = [
+  "Design Mode",
+  "Swarm",
+  "Knowledge Vault",
+  "Agent Team",
+  "Workflows, Releases & Production",
+  "Automations & Devices",
+];
+
+function checkedFeatures() {
+  return FEATURE_NAMES.filter(
+    (name) =>
+      page.getByRole("checkbox", { name }).element().getAttribute("aria-checked") === "true",
+  );
+}
+
+it("starts focused, then turns features on one by one or all at once", async () => {
+  using _now = setup();
+  connectHost();
+  await using _screen = await mountWelcome();
+  expect(checkedFeatures()).toEqual([]);
+
+  await page.getByRole("checkbox", { name: "Swarm" }).click();
+  expect(state.saveFeatures).toHaveBeenLastCalledWith({ swarm: true });
+  await vi.waitFor(() => expect(checkedFeatures()).toEqual(["Swarm"]));
+
+  await click("Enable all");
+  await vi.waitFor(() => expect(checkedFeatures()).toEqual(FEATURE_NAMES));
+  await click("Start focused");
+  await vi.waitFor(() => expect(checkedFeatures()).toEqual([]));
+  expect(state.completeOnboarding).not.toHaveBeenCalled();
+});
+
+it("shows features without offering to change them on a read-only connection", async () => {
+  using _now = setup();
+  connectHost();
+  state.canEditFeatures = false;
+  await using _screen = await mountWelcome();
+  await expect.element(page.getByText("This connection cannot change features.")).toBeVisible();
+  await expect
+    .element(page.getByRole("checkbox", { name: "Swarm" }))
+    .toHaveAttribute("aria-disabled", "true");
+  expect(button("Enable all").disabled).toBe(true);
+  expect(button("Start focused").disabled).toBe(true);
+});
 
 it("reads no agent history until Scan history is pressed, which can also allow usage stats", async () => {
   using _now = setup();
@@ -362,10 +438,7 @@ it("reads no agent history until Scan history is pressed, which can also allow u
     sessionAtom(primaryId),
     AsyncResult.success(session([AuthOrchestrationOperateScope, AuthProvidersManageScope])),
   );
-  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
-    environment: { platform: { os: "darwin" } },
-    settings: { providerInstances: {} },
-  });
+  connectHost();
   await using _screen = await mountWelcome();
   expect(state.scan).not.toHaveBeenCalled();
   await page.getByRole("checkbox", { name: /Also show my usage stats/ }).click();

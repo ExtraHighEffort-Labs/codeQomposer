@@ -63,7 +63,9 @@ function SelectTrigger({
     >
       {children}
       <SelectPrimitive.Icon data-slot="select-icon">
-        {icon ?? <ChevronDownIcon className="-me-1 size-3.5 opacity-70" />}
+        {icon ?? (
+          <ChevronDownIcon className="-me-1 size-3.5 opacity-70 motion-chevron in-data-popup-open:rotate-180" />
+        )}
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
@@ -88,7 +90,10 @@ function SelectButton({
       children: (
         <>
           <span className="min-w-0 flex-1 truncate text-left">{children}</span>
-          <ChevronDownIcon aria-hidden className="-me-1 size-3.5 shrink-0 opacity-70" />
+          <ChevronDownIcon
+            aria-hidden
+            className="-me-1 size-3.5 shrink-0 opacity-70 motion-chevron in-data-popup-open:rotate-180"
+          />
         </>
       ),
     },

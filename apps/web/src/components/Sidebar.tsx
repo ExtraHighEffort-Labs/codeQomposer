@@ -74,6 +74,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import {
   parseScopedThreadKey,
+  scopedProjectKey,
   scopeProjectRef,
   scopeThreadRef,
   scopedThreadKey,
@@ -149,6 +150,7 @@ import {
   resolveSidebarProjectScopeKey,
   getSidebarProjectSettingsKey,
   projectKeyToPath,
+  sidebarTeamLabels,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
@@ -295,6 +297,9 @@ import { reportThreadFailure, runThreadBatch, threadActionOutcome } from "./side
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut } from "../shortcuts/dispatcher";
+import { TeamRoster } from "~/components/roles/TeamRoster";
+import { sidebarTeamsAtom } from "~/state/roles";
+import { isContinuousRoleChat } from "@t3tools/client-runtime/state/role-cards";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { Button } from "./ui/button";
 import {
@@ -652,6 +657,7 @@ function useSidebarFolderOptions(input: {
     // An archived project keeps a folder for its active threads, below the rest.
     folderGroups: scoped ?? [...pickableProjectGroups(groups), ...groups.filter((g) => g.archived)],
     isNewProjectFolder,
+    projectsWithConversations,
     draftsByProject,
     keepEmptyFolders: (group: SidebarProjectSnapshot) =>
       filter === "all" &&
@@ -688,6 +694,8 @@ function useProjectRecents(
           threads: EnvironmentThreadShell[];
           pinned: boolean;
         };
+        chats: readonly EnvironmentThreadShell[];
+        primary: readonly EnvironmentThreadShell[];
         normal: readonly EnvironmentThreadShell[];
         older: readonly EnvironmentThreadShell[];
         collapsed: boolean;
@@ -701,8 +709,8 @@ function useProjectRecents(
   const projectFolders =
     folderTrees
       ?.filter(({ folder }) => showProjectFolder(folder, keepEmpty))
-      .map(({ folder, collapsed, family, normal, older }) => {
-        const rows = family?.rows ?? folder.threads;
+      .map(({ folder, collapsed, family, normal, older, chats, primary }) => {
+        const rows = family?.rows ?? chats;
         const recent =
           family &&
           normal !== rows &&
@@ -719,6 +727,7 @@ function useProjectRecents(
             : recent;
         return {
           group: folder.group,
+          primary,
           collapsed,
           family,
           showingAll,
@@ -764,6 +773,8 @@ function useSidebarThreads(input: {
   readonly departingThreadKey: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
+  readonly teamKeys: string;
+  readonly showTeams: boolean;
   readonly pinExpanded: boolean;
   readonly filtering: boolean;
   readonly activityFilter: "attention" | "working" | null;
@@ -904,19 +915,28 @@ function useSidebarThreads(input: {
     folderGroups === null
       ? null
       : groupSidebarThreadsByProject(folderGroups, activeThreads, allPins);
+  const teams = useAtomValue(sidebarTeamsAtom(input.teamKeys));
   const folderTrees = folderRows?.map((folder) => {
     const collapsed = isCollapsed(folder.group);
+    const primary = input.showTeams
+      ? folder.threads.filter((thread) => {
+          return isContinuousRoleChat(teams.byThread(thread), thread.id);
+        })
+      : EMPTY_THREADS;
+    const chats = primary.length
+      ? folder.threads.filter((thread) => !primary.includes(thread))
+      : folder.threads;
     const family =
       !activityFilter && !collapsed
-        ? projectThreadTree(folder.threads, foldedFamilies, familyRevealKey)
+        ? projectThreadTree(chats, foldedFamilies, familyRevealKey)
         : null;
+    const rows = family?.rows ?? chats;
     const normal =
       family && !input.filtering
         ? recentProjectThreads(family.rows, family.parentById, null)
-        : (family?.rows ?? folder.threads);
-    const rows = family?.rows ?? folder.threads;
+        : rows;
     const older = normal === rows ? EMPTY_THREADS : rows.filter((t) => !normal.includes(t));
-    return { folder, collapsed, family, normal, older };
+    return { folder, collapsed, family, normal, older, chats, primary };
   });
   const { projectFolders, toggleProjectRecents } = useProjectRecents(
     folderTrees,
@@ -979,6 +999,7 @@ function useSidebarThreads(input: {
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
+    teams,
     projectFolders,
     toggleProjectRecents,
     foldedFamilies,
@@ -1782,15 +1803,20 @@ const SidebarContents = memo(function SidebarContents({
   const draftIds = showDrafts ? scopedDrafts.draftIds : EMPTY_DRAFT_IDS;
   const draftProjectKeys = showDrafts ? scopedDrafts.draftProjectKeys : EMPTY_PROJECT_KEYS;
   const visibleDraftSessionCount = draftProjectKeys.length;
-  const { folderGroups, keepEmptyFolders, isNewProjectFolder, draftsByProject } =
-    useSidebarFolderOptions({
-      groups: projectGroups,
-      scoped: scopedProjectGroups.length === 0 ? null : scopedProjectGroups,
-      threads,
-      projectByKey,
-      draftProjectKeys,
-      filter,
-    });
+  const {
+    folderGroups,
+    keepEmptyFolders,
+    isNewProjectFolder,
+    draftsByProject,
+    projectsWithConversations,
+  } = useSidebarFolderOptions({
+    groups: projectGroups,
+    scoped: scopedProjectGroups.length === 0 ? null : scopedProjectGroups,
+    threads,
+    projectByKey,
+    draftProjectKeys,
+    filter,
+  });
   const activeDraftKey = useComposerDraftStore((store) => {
     const session = routeDraftIdForRows && store.draftThreadsByThreadKey[routeDraftIdForRows];
     return session && session.promotedTo == null
@@ -1936,7 +1962,23 @@ const SidebarContents = memo(function SidebarContents({
     },
   );
 
+  const showTeams = showThreadList && !selectionMode && filter === "all" && projectFoldersEnabled;
+  const teamKeys = folderGroups
+    .filter(
+      (group) =>
+        keepEmptyFolders(group) ||
+        group.memberProjectRefs.some((ref) => projectsWithConversations.has(scopedProjectKey(ref))),
+    )
+    .flatMap((group) =>
+      group.memberProjects
+        .filter(
+          (project) => !isScratchProject(project, scratchWorkspaceRoots.get(project.environmentId)),
+        )
+        .map((project) => scopedProjectKey(scopeProjectRef(project.environmentId, project.id))),
+    )
+    .join("\n");
   const {
+    teams,
     pinnedThreads,
     pinCount,
     visibleSettledThreads,
@@ -1991,6 +2033,8 @@ const SidebarContents = memo(function SidebarContents({
     delegatedUnderParent,
     routeRowThreadKey: activityFilter ? routeThreadKey : routeRowThreadKey,
     departingThreadKey,
+    teamKeys,
+    showTeams,
     folderGroups: projectFoldersEnabled || activityFilter ? folderGroups : null,
     keepEmptyFolders,
   });
@@ -4436,6 +4480,26 @@ const SidebarContents = memo(function SidebarContents({
   ]);
 
   const viewed = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
+  const teamRef = useRef<HTMLDivElement>(null);
+  const teamProject = viewed
+    ? projectByKey.get(`${viewed.environmentId}:${viewed.projectId}`)
+    : (projectGroups.find((group) => projectKeyToPath(group.projectKey) === overviewProject) ??
+      (scopedProjectGroups.length === 1 ? scopedProjectGroups[0] : undefined));
+  const teamKey =
+    teamProject && scopedProjectKey(scopeProjectRef(teamProject.environmentId, teamProject.id));
+  const teamFolder =
+    showTeams && teamKey && teams.available.has(teamKey)
+      ? projectFolders?.find(({ group }) =>
+          group.memberProjectRefs.some((ref) => scopedProjectKey(ref) === teamKey),
+        )
+      : undefined;
+  const showTeam = useStableCallback(() => {
+    if (teamFolder?.collapsed) onToggleProject(teamFolder.group);
+    requestAnimationFrame(() => {
+      teamRef.current?.scrollIntoView({ block: "nearest" });
+      teamRef.current?.querySelector("button")?.focus({ preventScroll: true });
+    });
+  });
   const canReuseCurrentProject = shouldCreateNewThreadInCurrentProject(
     hasEnvironmentFilter,
     scopeGroups.length,
@@ -4645,6 +4709,7 @@ const SidebarContents = memo(function SidebarContents({
     return (
       <SortableThreadRow
         key={threadKey}
+        roleIdentity={teams.byThread(thread)}
         defer={largeList && !eager && dragState === null && !selectionMode && !request}
         {...rowActions}
         sortableId={threadKey}
@@ -5012,6 +5077,7 @@ const SidebarContents = memo(function SidebarContents({
                 }}
               >
                 <SidebarThreadSearchResults
+                  rolesByThread={teams.byThread}
                   listRef={searchResultsListRef}
                   results={threadSearchResults}
                   resultKeys={searchResultKeys}
@@ -5277,6 +5343,20 @@ const SidebarContents = memo(function SidebarContents({
                           const memberKeys = group.memberProjectRefs.map(
                             (ref) => `${ref.environmentId}:${ref.projectId}`,
                           );
+                          const teamMembers =
+                            showTeams && !folder.collapsed
+                              ? group.memberProjects.filter((member) =>
+                                  teams.available.has(
+                                    scopedProjectKey(
+                                      scopeProjectRef(member.environmentId, member.id),
+                                    ),
+                                  ),
+                                )
+                              : [];
+                          const teamLabels = sidebarTeamLabels(teamMembers);
+                          const primary = folder.primary.find(
+                            (thread) => threadShellKey(thread) === routeRowThreadKey,
+                          );
                           const draftCount = memberKeys.reduce(
                             (count, key) => count + (draftsByProject.get(key) ?? 0),
                             0,
@@ -5319,7 +5399,33 @@ const SidebarContents = memo(function SidebarContents({
                               active={
                                 overviewProject === projectKeyToPath(group.projectKey) ||
                                 currentDraft ||
+                                primary !== undefined ||
                                 activeRow !== null
+                              }
+                              teams={
+                                teamMembers.length > 0
+                                  ? teamMembers.map((member, index) => {
+                                      const key = scopedProjectKey(
+                                        scopeProjectRef(member.environmentId, member.id),
+                                      );
+                                      return (
+                                        <div key={key} ref={key === teamKey ? teamRef : undefined}>
+                                          <TeamRoster
+                                            sidebar
+                                            environmentId={member.environmentId}
+                                            projectId={member.id}
+                                            {...(teamLabels[index]
+                                              ? { label: teamLabels[index] }
+                                              : {})}
+                                            {...(routeThreadRef?.environmentId ===
+                                            member.environmentId
+                                              ? { threadId: routeThreadRef.threadId }
+                                              : {})}
+                                          />
+                                        </div>
+                                      );
+                                    })
+                                  : null
                               }
                               machineLabel={label}
                               workingCount={workingCount}
@@ -5536,7 +5642,11 @@ const SidebarContents = memo(function SidebarContents({
             }
           />
         ))}
-      <SidebarChromeFooter isElectron={isElectron} onNewProject={showAddProject} />
+      <SidebarChromeFooter
+        isElectron={isElectron}
+        onNewProject={showAddProject}
+        onShowTeam={teamFolder ? showTeam : undefined}
+      />
       {actionsDialog}
       {illustratingProject && (
         <Suspense fallback={null}>

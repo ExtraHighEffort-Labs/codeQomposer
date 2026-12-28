@@ -165,7 +165,8 @@
   text-overflow: ellipsis;
 }
 
-[data-header-actions] {
+[data-header-actions],
+[data-role-actions] {
   display: flex;
   align-items: center;
   padding: 5px 6px;

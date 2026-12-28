@@ -1129,6 +1129,14 @@ export function summarizeT3ToolCalls(
         ? resolve(msg`Submitted project note changes`)
         : resolve(msg`Tried to submit project note changes`);
       break;
+    case "role-read":
+      label = done
+        ? resolve(msg`Checked the agent team`)
+        : resolve(msg`Tried to check the agent team`);
+      break;
+    case "role-handoff":
+      label = done ? resolve(msg`Proposed a handoff`) : resolve(msg`Tried to propose a handoff`);
+      break;
     case "design-read": {
       const count = selected.length;
       label = done

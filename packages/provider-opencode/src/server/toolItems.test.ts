@@ -7,7 +7,7 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 
-import { openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
+import { openCodeCommandFields, openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
 
 describe("openCodeToolOutput", () => {
   it("preserves inline raster file content and leaves other files unserved", () => {
@@ -45,6 +45,50 @@ describe("openCodeToolOutput", () => {
 });
 
 describe("openCodeToolTurnItem", () => {
+  it.each([false, true])("tracks OpenCode 2 shell input (replayed=%s)", (replayed) => {
+    const base = {
+      id: TurnItemId.make("shell"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      title: "shell",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+    };
+    const update = (input: Record<string, unknown>, exit?: number) => {
+      const turnItem = openCodeToolTurnItem(
+        { ...base, status: exit === undefined ? "running" : "completed" },
+        {
+          name: "shell",
+          input,
+          output: exit === undefined ? undefined : "OK",
+          completedMetadata: { exit },
+        },
+      );
+      return {
+        turnItem,
+        ...openCodeCommandFields(turnItem, "/repo", { input, replayed }),
+      };
+    };
+    const start = update({});
+    expect(start.turnItem).toMatchObject({ input: "{}", status: "running" });
+    expect(start.commandOutcomeUnconfirmed).toBe(replayed || undefined);
+    const input = { command: "vp test", workdir: "./packages/app" };
+    const called = update(input);
+    expect(called.commandCwd).toBe("/repo/packages/app");
+    expect(called.commandOutcomeUnconfirmed).toBe(replayed || undefined);
+    const result = update(input, 0);
+    expect(result.commandOutcomeUnconfirmed).toBeUndefined();
+    expect(result.commandCwd).toBe(called.commandCwd);
+    expect(result.turnItem).toMatchObject({ input: "vp test", output: "OK", exitCode: 0 });
+  });
+
   it.each([
     {
       name: "deletion",

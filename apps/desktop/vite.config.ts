@@ -89,13 +89,20 @@ const pageWorldFunction = (): Rolldown.Plugin => ({
   },
 });
 
+const buildCommand =
+  "node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && vp pack && vp build --config ../web/vite/firstLight.ts";
+
 export default defineConfig({
   run: {
     tasks: {
       build: {
-        command:
-          "node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && vp pack && vp build --config ../web/vite/firstLight.ts",
+        command: buildCommand,
         dependsOn: ["t3#build"],
+        cache: false,
+      },
+      // The local packager starts both bundles after it has verified the web client.
+      "build:local": {
+        command: buildCommand,
         cache: false,
       },
       // CI bundle jobs skip the Linux browser secret helper; packaging stages one per arch.

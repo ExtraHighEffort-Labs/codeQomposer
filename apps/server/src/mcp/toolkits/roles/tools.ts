@@ -1,0 +1,45 @@
+import { OrchestratorMcpFailure, ProposeRoleHandoffInput, RoleHandoff } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+
+import { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const common = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [McpInvocationContext.McpInvocationContext, ThreadManagementService],
+};
+
+export const RolesToolkit = Toolkit.make(
+  Tool.make("role_list", {
+    ...common,
+    description: "Project roles. current is yours.",
+    success: Schema.Struct({
+      current: Schema.String,
+      roles: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+    }),
+  })
+    .annotate(Tool.Readonly, true)
+    .annotate(Tool.Destructive, false)
+    .annotate(Tool.Idempotent, true)
+    .annotate(Tool.OpenWorld, false)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutRole),
+  Tool.make("role_propose_handoff", {
+    ...common,
+    description:
+      "Propose a self-contained handoff to another role_list ID. Only user approval sends it. Cite only known commits, verified Swarm tasks and notes.",
+    parameters: ProposeRoleHandoffInput.mapFields(Struct.omit(["projectId", "threadId"])),
+    success: Schema.Struct({
+      handoffId: Schema.String,
+      targetRoleId: Schema.String,
+      status: RoleHandoff.fields.status,
+    }),
+  })
+    .annotate(Tool.Readonly, false)
+    .annotate(Tool.Destructive, false)
+    .annotate(Tool.Idempotent, false)
+    .annotate(Tool.OpenWorld, false)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutRoleHandoff),
+);

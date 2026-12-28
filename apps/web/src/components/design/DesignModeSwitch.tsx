@@ -38,6 +38,10 @@ interface ModeMenuProps {
   readonly shortcut: string | null;
 }
 
+/** Phones can leave Design, or a chat left in it could not reach the project from there. */
+const offersDesign = (studio: DesignStudio) =>
+  studio.mode === "design" || (studio.available && studio.viewOnly !== "device");
+
 /** The mode the user chose for the next message. */
 export function DesignModeSwitch({
   threadRef,
@@ -47,8 +51,7 @@ export function DesignModeSwitch({
   if (
     studio === null ||
     studio.viewOnly === "access" ||
-    // Phones can leave Design, or a chat left in it could not reach the project from there.
-    (!props.tickets && studio.viewOnly === "device" && studio.mode === "code") ||
+    (!props.tickets && !offersDesign(studio)) ||
     scopedThreadKey(studio.threadRef) !== scopedThreadKey(threadRef)
   )
     return null;
@@ -105,7 +108,7 @@ function ModeMenu({
   ] as const;
   const modes = options.filter(({ id }) => {
     if (id === "tickets") return !!tickets;
-    return id !== "design" || studio.viewOnly !== "device" || mode === "design";
+    return id !== "design" || offersDesign(studio);
   });
   const current = modes.find(({ id }) => id === selected)!;
   const Icon = current.icon;
@@ -155,8 +158,13 @@ function ModeMenu({
           }
         >
           <Icon aria-hidden="true" className="size-3.5 text-current" />
-          <span aria-live="polite">{current.label}</span>
-          <ChevronDownIcon aria-hidden="true" className="size-3 text-current opacity-75" />
+          <span aria-live="polite" data-composer-mode-label="">
+            {current.label}
+          </span>
+          <ChevronDownIcon
+            aria-hidden="true"
+            className="mh-mode-chevron size-3 text-current opacity-75"
+          />
         </SharedTooltipTrigger>
         <MenuPopup side="top" align="start" aria-label={label} {...composerFloatingLayerProps}>
           <div className="w-80 max-w-[calc(100vw-3rem)]">

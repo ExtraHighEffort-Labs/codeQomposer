@@ -195,6 +195,8 @@ export interface McpInvocationScope {
   readonly forge?: boolean;
   readonly knowledgeWrite?: "capture" | "all" | undefined;
   readonly ticketDesignChild?: boolean;
+  /** Set while Agent Team is on and the calling thread is bound to a role; read per request. */
+  readonly roles?: "read" | "propose" | undefined;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -285,6 +287,18 @@ export const hiddenWithoutKnowledgeWrite = (): boolean => {
   return scope?.knowledgeWrite === "all" && canCaptureKnowledge(scope);
 };
 
+export const hiddenWithoutRole = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread !== undefined && scope.roles !== undefined;
+};
+
+export const hiddenWithoutRoleHandoff = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread !== undefined && scope.roles === "propose";
+};
+
 export const hiddenWithoutTickets = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
@@ -296,6 +310,9 @@ export const hiddenWithoutTicketChild = (): boolean => {
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.thread?.subagent === true && scope.capabilities.has("ticket-child");
 };
+
+export const hiddenWithoutTicketAccess = (): boolean =>
+  hiddenWithoutTickets() || hiddenWithoutTicketChild();
 
 export const isDesignTicketChild = (scope: McpInvocationScope) =>
   scope.thread?.subagent === true &&

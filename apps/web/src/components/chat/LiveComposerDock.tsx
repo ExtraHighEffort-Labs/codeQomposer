@@ -28,23 +28,14 @@ import {
   SquareTerminal,
   TriangleAlert,
 } from "lucide-react";
-import {
-  useId,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent,
-  type ReactNode,
-} from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { useClientSettings } from "../../hooks/useSettings";
 import { tickTextContent } from "../../lib/tickTextContent";
-import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   dockActionLabel,
   dockDetails,
@@ -55,14 +46,10 @@ import {
   type LiveDockWork,
 } from "./LiveComposerDock.logic";
 import type { LiveAgentStatus } from "./LiveRunDetails.logic";
+import { keepFocus, LiveStrip, workFacts, type StripWork } from "./LiveStrip";
 import { liveClock, type LiveTab } from "./liveTimeline.logic";
 import { StopToolCallButton, useCanStopToolCalls } from "./StopToolCallButton";
 import { V2ItemInspector } from "./V2ItemInspector";
-
-/** Keeps the caret, and a phone's keyboard, in the composer while its dock is used. */
-function keepFocus(event: PointerEvent) {
-  event.preventDefault();
-}
 
 /** A stopped command takes its button away; without this the keyboard would lose its place. */
 function keepFocusInDock(node: HTMLSpanElement) {
@@ -70,7 +57,7 @@ function keepFocusInDock(node: HTMLSpanElement) {
     if (!node.contains(document.activeElement)) return;
     node
       .closest("[data-live-dock-head]")
-      ?.querySelector<HTMLElement>("[data-live-controls] button")
+      ?.querySelector<HTMLElement>("[data-live-strip-toggle]")
       ?.focus({ preventScroll: true });
   };
 }
@@ -228,7 +215,7 @@ function Action({
   );
 }
 
-/** The queue stays mounted while the dock shows the live step. */
+/** The strip while this thread's own run is live. The queue stays mounted while it is folded. */
 export function LiveComposerDock({
   projection,
   runId,
@@ -239,7 +226,9 @@ export function LiveComposerDock({
   totalSteps,
   queueCount,
   queue,
-  agentRuns,
+  work = null,
+  open,
+  onOpenChange,
   stopRef,
   environmentId,
   openQueueFor,
@@ -257,7 +246,9 @@ export function LiveComposerDock({
   queueCount: number;
   /** The queue's rows. This header already counts and folds them. */
   queue: ReactNode;
-  agentRuns?: ReactNode;
+  work?: StripWork | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   stopRef: (node: HTMLDivElement | null) => void;
   /** Times the run by its own machine's clock. Without it, by this one's. */
   environmentId?: EnvironmentId | null | undefined;
@@ -377,6 +368,13 @@ export function LiveComposerDock({
     } else if (tab) {
       selected.current?.focus({ preventScroll: true });
       choose(null);
+    } else if (open && event.currentTarget.hasAttribute("data-live-controls")) {
+      // A focused tooltip trigger consumes Escape before the outer strip's bubbling handler.
+      event.currentTarget
+        .closest("[data-live-dock]")
+        ?.querySelector<HTMLButtonElement>("[data-live-strip-toggle]")
+        ?.focus({ preventScroll: true });
+      onOpenChange(false);
     } else return;
     event.stopPropagation();
     event.preventDefault();
@@ -398,9 +396,71 @@ export function LiveComposerDock({
         <ArrowUpRight size={14} aria-hidden />
       </button>
     );
+  const queued = gt`${plural(
+    { count: queueCount },
+    {
+      one: part`${{ count: queueCount }} queued`,
+      other: part`${{ count: queueCount }} queued`,
+    },
+  )}`;
+  const facts = [
+    ...(failedCount > 0
+      ? [{ key: "failed", text: gt`${{ count: failedCount }} failed`, status: "failed" as const }]
+      : []),
+    ...workFacts(work, gt),
+    ...(queueCount > 0 ? [{ key: "queue", text: queued, status: "idle" as const }] : []),
+  ];
   return (
-    <div data-live-dock="">
-      {agentRuns}
+    <LiveStrip
+      work={work}
+      status={status}
+      title={title}
+      clock={
+        start &&
+        Number.isFinite(Date.parse(start)) && (
+          <time
+            ref={tickTextContent(
+              (now) =>
+                liveClock(
+                  start,
+                  run?.completedAt
+                    ? DateTime.toEpochMillis(run.completedAt)
+                    : environmentId
+                      ? toServerClock(environmentId, now)
+                      : now,
+                ) ?? "",
+              live,
+            )}
+          />
+        )
+      }
+      steps={
+        totalSteps > 0 && (
+          <Steps completed={completedSteps} total={totalSteps} running={stepRunning} />
+        )
+      }
+      facts={facts}
+      actions={
+        <>
+          {canStop && environmentId && stoppable && (
+            <span
+              key={stoppable.item.id}
+              ref={keepFocusInDock}
+              data-live-stop-step=""
+              onPointerDown={keepFocus}
+            >
+              <StopToolCallButton environmentId={environmentId} row={stoppable} standalone />
+            </span>
+          )}
+          <div ref={stopRef} data-live-dock-stop="" />
+        </>
+      }
+      expandable={
+        rows.length > 0 || queueCount > 0 || Boolean(openQueueFor || work?.busy || emptyPanel)
+      }
+      open={open}
+      onOpenChange={onOpenChange}
+    >
       {queueCount > 0 && (
         <div data-live-queue="">
           <button
@@ -412,13 +472,7 @@ export function LiveComposerDock({
             onClick={() => setQueueOpen(!queueOpen)}
           >
             <ListOrdered size={14} aria-hidden />
-            {gt`${plural(
-              { count: queueCount },
-              {
-                one: part`${{ count: queueCount }} queued`,
-                other: part`${{ count: queueCount }} queued`,
-              },
-            )}`}
+            {queued}
             <ChevronDown size={13} aria-hidden />
           </button>
           {(queueHeld || live) && <span>{queueHeld ? gt`On hold` : gt`After this reply`}</span>}
@@ -469,111 +523,74 @@ export function LiveComposerDock({
           {tab === "checks" && !details.checks && (
             <p>{gt`Checks appear here when this task runs them.`}</p>
           )}
-          {tab === "activity" && details.visible.length === 0 && failures.length === 0 && (
-            <p>
-              {visibility === "showAll"
-                ? gt`Actions appear here as the agent works.`
-                : gt`No actions to show. Your tool call setting may hide some.`}
-            </p>
-          )}
           {(allFailures ? failures : failures.slice(-1)).map(action)}
         </div>
       </div>
-      {(extra > 0 || details.earlier > 0 || failures.length > 1) && (
-        <div data-live-earlier="" onKeyDown={escape}>
-          {(extra > 0 || details.earlier > 0) && (
-            <button
-              type="button"
-              data-live-dock-toggle=""
-              ref={earlier}
-              aria-expanded={extra > 0}
-              aria-controls={logId}
-              onPointerDown={keepFocus}
-              onClick={toggleEarlier}
-            >
-              <Ellipsis size={16} aria-hidden />
-              {extra
-                ? gt`Hide earlier actions`
-                : gt`${plural(
-                    { count: details.earlier },
-                    {
-                      one: part`Show ${n} earlier action`,
-                      other: part`Show ${n} earlier actions`,
-                    },
-                  )}`}
-            </button>
-          )}
-          {extra > 0 && details.earlier > 0 && (
-            <button
-              type="button"
-              data-live-dock-toggle=""
-              onPointerDown={keepFocus}
-              onClick={() => setExtra(extra + LIVE_DOCK_LOG_LIMIT)}
-            >
-              {gt`Show more`}
-            </button>
-          )}
-          {failures.length > 1 && (
-            <button
-              type="button"
-              data-live-dock-toggle=""
-              data-live-failures=""
-              ref={failuresToggle}
-              aria-expanded={allFailures}
-              aria-controls={logId}
-              onPointerDown={keepFocus}
-              onClick={toggleFailures}
-            >
-              {gt`${plural(
-                { count: failures.length - 1 },
-                {
-                  one: part`${n} earlier failure`,
-                  other: part`${n} earlier failures`,
-                },
-              )}`}
-              <ChevronDown size={13} aria-hidden />
-            </button>
-          )}
-        </div>
-      )}
-      <div data-live-dock-head="" onKeyDown={escape}>
-        <div data-live-task="" data-status={status} ref={observeVisibleAnimation}>
-          <Tooltip>
-            <TooltipTrigger render={<b role="status" dir="auto" />}>{title}</TooltipTrigger>
-            <TooltipPopup>{title}</TooltipPopup>
-          </Tooltip>
-          {start && Number.isFinite(Date.parse(start)) && (
-            <time
-              ref={tickTextContent(
-                (now) =>
-                  liveClock(
-                    start,
-                    run?.completedAt
-                      ? DateTime.toEpochMillis(run.completedAt)
-                      : environmentId
-                        ? toServerClock(environmentId, now)
-                        : now,
-                  ) ?? "",
-                live,
-              )}
-            />
-          )}
-        </div>
-        {totalSteps > 0 && (
-          <Steps completed={completedSteps} total={totalSteps} running={stepRunning} />
+      <div data-live-navigation="">
+        {(extra > 0 || details.earlier > 0 || failures.length > 1) && (
+          <div data-live-earlier="" onKeyDown={escape}>
+            {(extra > 0 || details.earlier > 0) && (
+              <button
+                type="button"
+                data-live-dock-toggle=""
+                ref={earlier}
+                aria-expanded={extra > 0}
+                aria-controls={logId}
+                onPointerDown={keepFocus}
+                onClick={toggleEarlier}
+              >
+                <Ellipsis size={16} aria-hidden />
+                {extra
+                  ? gt`Hide earlier actions`
+                  : gt`${plural(
+                      { count: details.earlier },
+                      {
+                        one: part`Show ${n} earlier action`,
+                        other: part`Show ${n} earlier actions`,
+                      },
+                    )}`}
+              </button>
+            )}
+            {extra > 0 && details.earlier > 0 && (
+              <button
+                type="button"
+                data-live-dock-toggle=""
+                onPointerDown={keepFocus}
+                onClick={() => setExtra(extra + LIVE_DOCK_LOG_LIMIT)}
+              >
+                {gt`Show more`}
+              </button>
+            )}
+            {failures.length > 1 && (
+              <button
+                type="button"
+                data-live-dock-toggle=""
+                data-live-failures=""
+                ref={failuresToggle}
+                aria-expanded={allFailures}
+                aria-controls={logId}
+                onPointerDown={keepFocus}
+                onClick={toggleFailures}
+              >
+                {gt`${plural(
+                  { count: failures.length - 1 },
+                  {
+                    one: part`${n} earlier failure`,
+                    other: part`${n} earlier failures`,
+                  },
+                )}`}
+                <ChevronDown size={13} aria-hidden />
+              </button>
+            )}
+          </div>
         )}
-        {canStop && environmentId && stoppable && (
-          <span
-            key={stoppable.item.id}
-            ref={keepFocusInDock}
-            data-live-stop-step=""
-            onPointerDown={keepFocus}
+        {run && rows.length > 0 && (
+          <div
+            data-live-controls=""
+            role="group"
+            aria-label={gt`Run details`}
+            onKeyDownCapture={escape}
           >
-            <StopToolCallButton environmentId={environmentId} row={stoppable} standalone />
-          </span>
-        )}
-        {run && (
-          <div data-live-controls="" role="group" aria-label={gt`Run details`}>
             {controls.map(({ key, label, Icon, count, failed }) =>
               count === null ? null : (
                 <SharedTooltipTrigger
@@ -600,8 +617,7 @@ export function LiveComposerDock({
             )}
           </div>
         )}
-        <div ref={stopRef} data-live-dock-stop="" />
       </div>
-    </div>
+    </LiveStrip>
   );
 }

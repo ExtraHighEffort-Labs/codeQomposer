@@ -40,7 +40,7 @@ The app rejects installers from before 0.1.0, even when the database fingerprint
 
 Use the repository's pinned Node and Vite+ tooling on Windows x64, with the [Windows installer prerequisites](./00_development.md#windows-installer-prerequisites). Run `vp run dist:desktop:codeqomposer` from the repository root. For a portable ZIP, use `vp run dist:desktop:codeqomposer:zip`. Output goes to `release/`. The installer target uses the desktop artifact builder, Electron, the Windows server sidecar and its native payload checks. It omits the optional prewarmed compile cache and bundled Linux/WSL runtime.
 
-On hosts with an existing MSVC Rust toolchain, the packager also supports a prebuilt resource monitor. Use it when the packager's prerequisite check reports Visual Studio components that the monitor build itself does not need. For a separate Cargo output directory:
+On hosts with an existing MSVC Rust toolchain, the packager also supports a prebuilt resource monitor. Use it when the packager's prerequisite check reports Visual Studio components that the monitor build itself does not need. [Faster local installer](#faster-local-installer) builds do not need this manual step. For a separate Cargo output directory:
 
 ```powershell
 $env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'codeQomposer-build/cargo'
@@ -49,6 +49,22 @@ if ($LASTEXITCODE) { throw "Resource monitor build failed" }
 $env:T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR = 'true'
 node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64 --build-version 0.1.0 --output-dir release
 ```
+
+### Faster local installer
+
+For local packaging checks, use fast compression to trade a larger file for a shorter build. Never publish the unsigned local installer.
+
+```powershell
+vp run dist:desktop:codeqomposer --local-fast-compression
+```
+
+It writes `codeQomposer-Local-Setup-0.1.0-x64.exe` to `release-local/`. If only the Visual Studio prerequisite fails, the local builder warns and prepares the resource monitor first. Packaging can then proceed with a verified cached binary or a successful locked Cargo build. All other missing prerequisites still block packaging. The installer is marked as a local build and carries no update feed. `update-signing.ts` refuses it, even under a release name.
+
+Local builds keep verified copies of the web bundle and the resource monitor in `node_modules/.cache/local-desktop-build`. They reuse a copy only when sources, settings, commit, dependencies and toolchain match, so every new commit rebuilds the web bundle. Damaged or mismatched copies are rebuilt automatically. Delete that folder to force a full rebuild, and also after hand-editing files inside `node_modules`, because edits to build tools there are not noticed. Release builds never use it.
+
+The flag has no environment variable. The build stops if you combine it with signing, mock updates, another platform or target, or `T3CODE_DESKTOP_UNTRUSTED_BUNDLE`. It also refuses to run in CI or to write to `release/` or `release-mock/`.
+
+The interactive setup screen requires a release filename and matching `SHA256SUMS.txt`. Test a local installer only in a disposable Windows account or VM. Silent setup (`/S`) replaces the current user's installed app.
 
 ## Release names and versions
 

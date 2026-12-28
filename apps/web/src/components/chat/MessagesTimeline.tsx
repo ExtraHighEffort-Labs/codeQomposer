@@ -99,6 +99,7 @@ import {
   Minimize2Icon,
   ChevronRightIcon,
 } from "lucide-react";
+import { RoleWelcome, type RoleWelcomeProps } from "../roles/RoleWelcome";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -167,6 +168,7 @@ import type { AgentRole } from "./AgentChip";
 import { PlanStateGlyph } from "./PlanStateGlyph";
 import { threadLinkOrigins } from "./MarkdownThreadLink";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
+import { KnowledgeRepliesProvider } from "../knowledge/KnowledgeReplies";
 import {
   WorkGroupSection,
   WorkingTimelineRow,
@@ -425,6 +427,7 @@ interface MessagesTimelineProps {
   onFooterGrow?: () => void;
   findOpen?: boolean;
   hideEmptyPlaceholder?: boolean;
+  roleWelcome?: RoleWelcomeProps | undefined;
   /** Composer space to center the empty state against; held steady through collapse. */
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
@@ -460,13 +463,20 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   );
   return (
     <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
-      <ConversationTimeline
-        {...props}
-        {...find}
-        contentInsetEndAdjustment={contentInsetEndAdjustment}
-        registerTimeline={canvas?.registerTimeline}
-        liveFollowEnabled={!findOpen && props.liveFollowEnabled}
-      />
+      <KnowledgeRepliesProvider
+        environmentId={props.activeThreadEnvironmentId}
+        // A borrowed transcript (a guest page, a linked environment) must not reach this vault.
+        threadRef={props.turnItemSource ? null : parseScopedThreadKey(props.routeThreadKey)}
+        entries={props.timelineEntries}
+      >
+        <ConversationTimeline
+          {...props}
+          {...find}
+          contentInsetEndAdjustment={contentInsetEndAdjustment}
+          registerTimeline={canvas?.registerTimeline}
+          liveFollowEnabled={!findOpen && props.liveFollowEnabled}
+        />
+      </KnowledgeRepliesProvider>
     </McpServerIconsProvider>
   );
 }
@@ -555,6 +565,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onViewportAttach,
   onFooterGrow,
   hideEmptyPlaceholder = false,
+  roleWelcome,
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
@@ -2258,6 +2269,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
 
   if (showsEmptyState) {
+    const emptyChat = (
+      <Empty size="compact">
+        <EmptyMedia variant="icon">
+          <MessageSquareIcon />
+        </EmptyMedia>
+        <EmptyHeader>
+          <EmptyTitle>
+            <T>No messages yet</T>
+          </EmptyTitle>
+          <EmptyDescription>
+            <T>Send a message to start the conversation.</T>
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
     return (
       <>
         {activityAnnouncer}
@@ -2272,20 +2298,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
               {footerStatus}
             </div>
           )}
-          {hideEmptyPlaceholder ? null : (
-            <Empty size="compact">
-              <EmptyMedia variant="icon">
-                <MessageSquareIcon />
-              </EmptyMedia>
-              <EmptyHeader>
-                <EmptyTitle>
-                  <T>No messages yet</T>
-                </EmptyTitle>
-                <EmptyDescription>
-                  <T>Send a message to start the conversation.</T>
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
+          {hideEmptyPlaceholder ? null : roleWelcome ? (
+            <RoleWelcome {...roleWelcome}>{emptyChat}</RoleWelcome>
+          ) : (
+            emptyChat
           )}
         </div>
       </>

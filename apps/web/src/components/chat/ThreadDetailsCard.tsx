@@ -337,7 +337,7 @@ export function ThreadDetailsCard({
                 <span className="td-customize-label">{gt`Customize`}</span>
               </MenuTrigger>
               <MenuPopup align="end">
-                <ThreadDetailsItemsMenuItems />
+                <ThreadDetailsItemsMenuItems environmentId={threadRef.environmentId} />
                 {movable && position !== null ? (
                   <>
                     <MenuSeparator />

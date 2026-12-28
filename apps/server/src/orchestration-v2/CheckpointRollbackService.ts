@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ServerConfig from "../config.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -41,7 +42,11 @@ import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
-import { RuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
+import {
+  RuntimePolicyAboveCeilingError,
+  RuntimePolicyDesignUnsupportedError,
+  RuntimePolicyV2,
+} from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 export const ROLLBACK_FAILED_MESSAGE =
@@ -85,14 +90,16 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
 export const isCheckpointRollbackExecutionError = Schema.is(CheckpointRollbackExecutionError);
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
-const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
+const isRuntimePolicyRefusal = Schema.is(
+  Schema.Union([RuntimePolicyAboveCeilingError, RuntimePolicyDesignUnsupportedError]),
+);
 
 /**
  * Keep internal ids and raw Git output out of the failure shown to clients.
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
   if (error.reason === "unfinished-runs") return error.message;
-  if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
+  if (isRuntimePolicyRefusal(error.cause)) return error.cause.message;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
     ? GIT_INDEX_LOCKED_DETAIL
@@ -143,6 +150,7 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStoreV2;
     const sessions = yield* ProviderSessionManagerV2;
     const runtimePolicy = yield* RuntimePolicyV2;
+    const roles = yield* Effect.serviceOption(RoleStore);
     const fileSystem = yield* FileSystem.FileSystem;
     const projects = yield* ProjectStore.ProjectStoreV2;
     const path = yield* Path.Path;
@@ -447,9 +455,17 @@ export const layer: Layer.Layer<
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
 
       const modelSelection = context.thread.modelSelection;
+      // Rewinding opens the thread's session, which must not run with more access than its role.
+      const role = Option.isSome(roles)
+        ? yield* roles.value.forThread({
+            projectId: context.thread.projectId,
+            threadId: input.threadId,
+          })
+        : null;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
         thread: context.thread,
         modelSelection,
+        role,
       });
       const existingSession = context.providerSession;
       const session = yield* sessions.open({

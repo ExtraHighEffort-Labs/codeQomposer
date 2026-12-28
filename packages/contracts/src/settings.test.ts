@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
+import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
+import { WS_METHODS } from "./rpc.ts";
 import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
 import {
@@ -10,10 +12,13 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  ALL_FEATURES,
   ClientServerSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
+  FEATURE_KEYS,
+  FOCUSED_FEATURES,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
   requiredScopesForServerSettingsPatch,
@@ -46,8 +51,42 @@ const decodeOlderServerSettingsPatch = Schema.decodeUnknownSync(
 );
 const decodeClientServerSettingsPatch = Schema.decodeUnknownSync(ClientServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
+const encodeSavedSettings = Schema.encodeUnknownSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
+
+it("saves a preset alone and restores omitted machine limits without changing patch semantics", () => {
+  const patch = { headroom: { preset: "custom" } };
+  expect(decodeServerSettingsPatch(patch)).toEqual(patch);
+  expect(encodeSavedSettings(patch).headroom).toEqual(patch.headroom);
+  expect(decodeServerSettings(patch).headroom).toEqual({
+    ...DEFAULT_SERVER_SETTINGS.headroom,
+    preset: "custom",
+  });
+  expect(() => decodeServerSettingsPatch({ headroom: { maxAgents: 0 } })).toThrow();
+});
+
+describe("feature settings", () => {
+  it("shows every feature without a choice and keeps the choices made", () => {
+    expect(decodeServerSettings({}).features).toEqual(ALL_FEATURES);
+    expect(decodeServerSettings({ features: { swarm: false } }).features).toEqual({
+      ...ALL_FEATURES,
+      swarm: false,
+    });
+    expect(decodeServerSettings({ features: FOCUSED_FEATURES }).features).toEqual(FOCUSED_FEATURES);
+    expect(FEATURE_KEYS.toSorted()).toEqual(Object.keys(FOCUSED_FEATURES).toSorted());
+  });
+
+  it("patches only the features sent, and only with permission to change settings", () => {
+    const patch = decodeServerSettingsPatch({ features: { swarm: false } });
+    expect(patch).toEqual({ features: { swarm: false } });
+    expect(clientRpcRequiredScopes(WS_METHODS.serverUpdateSettings, { patch })).toEqual([
+      "settings:write",
+    ]);
+    expect(requiredScopesForServerSettingsPatch(patch)).toEqual(["settings:write"]);
+    expect(() => decodeServerSettingsPatch({ features: { swarm: "off" } })).toThrow();
+  });
+});
 
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {

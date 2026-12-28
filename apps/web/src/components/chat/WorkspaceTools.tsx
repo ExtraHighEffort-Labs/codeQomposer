@@ -12,14 +12,27 @@ import {
   PanelsTopLeft,
   PenTool,
   TerminalSquare,
+  UserRound,
 } from "lucide-react";
-import { useContext, useState, type KeyboardEvent } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { AgentRunsContext } from "./AgentRuns";
 import { AgentWorkspaceStatus } from "./AgentRunActions";
 import type { vcsEnvironment } from "../../state/vcs";
 import type { RightPanelTabsProps } from "../RightPanelTabs";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { toolFor, workspaceTarget, type WorkspaceTool } from "./WorkspaceTools.logic";
+import {
+  toolFor,
+  workspaceTabs,
+  workspaceTarget,
+  type WorkspaceTool,
+} from "./WorkspaceTools.logic";
 import "./WorkspaceTools.css";
 
 export interface WorkspaceInfo {
@@ -30,7 +43,7 @@ export interface WorkspaceInfo {
   readonly pullRequest: number | null;
 }
 
-function ChangeCount({ status }: { status: NonNullable<WorkspaceInfo["status"]> }) {
+export function ChangeCount({ status }: { status: NonNullable<WorkspaceInfo["status"]> }) {
   const gt = useGT();
   const count = AsyncResult.getOrElse(useAtomValue(status), () => null)?.workingTree.files.length;
   if (!count) return null;
@@ -70,16 +83,65 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
   buttons[index]?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+interface MarkerSpot {
+  readonly left: number;
+  readonly width: number;
+  readonly barWidth: number;
+}
+
+function markerSpot(marker: HTMLElement): MarkerSpot | null {
+  const strip = marker.closest<HTMLElement>("[data-workspace-switcher]");
+  const bar = strip?.parentElement;
+  const { left, width } = marker.getBoundingClientRect();
+  if (!strip || !bar || width === 0) return null;
+  return {
+    left: left - strip.getBoundingClientRect().left + strip.scrollLeft,
+    width,
+    barWidth: bar.clientWidth,
+  };
+}
+
+/** Slides the active tab's underline over from the tab that had it. It rests in plain layout. */
+function useGlidingMarker(current: WorkspaceTool | null) {
+  const markerRef = useRef<HTMLSpanElement>(null);
+  const previous = useRef<MarkerSpot | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the underline and starts its one slide before the commit that moved it paints; cancelled on change or unmount
+  useLayoutEffect(() => {
+    const marker = markerRef.current;
+    const from = previous.current;
+    const to = current && marker ? markerSpot(marker) : null;
+    previous.current = to;
+    // A resized bar may have laid its tabs out anew, so the old spot means nothing.
+    if (!marker || !from || !to || from.barWidth !== to.barWidth) return;
+    const style = getComputedStyle(marker);
+    // Reduced motion sets the token to nothing.
+    const duration = Number.parseFloat(style.transitionDuration) * 1000;
+    if (!(duration > 0)) return;
+    const slide = marker.animate(
+      [
+        { transform: `translateX(${from.left - to.left}px) scaleX(${from.width / to.width})` },
+        { transform: "none" },
+      ],
+      { duration, easing: style.transitionTimingFunction },
+    );
+    return () => slide.cancel();
+  }, [current]);
+  return markerRef;
+}
+
 export function WorkspaceTools({
   panel,
   info,
   expanded,
   toggleTabs,
+  renderOverflow,
 }: {
   panel: RightPanelTabsProps;
   info: WorkspaceInfo;
   expanded: boolean;
   toggleTabs: () => void;
+  /** Draws the menu that holds every tool without a tab. */
+  renderOverflow: (tabs: readonly WorkspaceTool[]) => ReactNode;
 }) {
   const gt = useGT();
   const active = panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId);
@@ -90,14 +152,19 @@ export function WorkspaceTools({
   if (current && active && recent[current] !== active.id) {
     setRecent({ ...recent, [current]: active.id });
   }
+  const [visited, setVisited] = useState<WorkspaceTool | null>(null);
+  const markerRef = useGlidingMarker(current);
   const previewLive = panel.surfaces.some(
     (surface) =>
       surface.kind === "preview" &&
       surface.resourceId !== null &&
       panel.previewSessions[surface.resourceId]?.navStatus._tag === "Success",
   );
+  // An open page keeps its button, even after its feature was turned off.
+  const isOpen = (tool: WorkspaceTool) =>
+    workspaceTarget(panel.surfaces, tool, undefined) !== undefined;
   const actions = [
-    ...(panel.onAddTickets || current === "tickets" || current === "spec"
+    ...(panel.onAddTickets || isOpen("tickets") || isOpen("spec")
       ? ([
           {
             id: "tickets",
@@ -113,7 +180,7 @@ export function WorkspaceTools({
           },
         ] as const)
       : []),
-    ...(panel.onAddDesign || current === "design"
+    ...(panel.onAddDesign || isOpen("design")
       ? ([
           {
             id: "design",
@@ -123,13 +190,23 @@ export function WorkspaceTools({
           },
         ] as const)
       : []),
-    ...(panel.onAddKnowledge || current === "knowledge"
+    ...(panel.onAddKnowledge || isOpen("knowledge")
       ? ([
           {
             id: "knowledge",
             label: gt`Knowledge`,
             icon: BookOpen,
             open: panel.onAddKnowledge ?? null,
+          },
+        ] as const)
+      : []),
+    ...(panel.onAddRole || isOpen("role")
+      ? ([
+          {
+            id: "role",
+            label: gt`Role`,
+            icon: UserRound,
+            open: panel.onAddRole ?? null,
           },
         ] as const)
       : []),
@@ -160,61 +237,89 @@ export function WorkspaceTools({
       open: panel.diffAvailable ? panel.onAddDiff : null,
     },
   ] as const;
-  const entries = actions.map((action) => {
-    const target = workspaceTarget(panel.surfaces, action.id, recent[action.id]);
-    return { ...action, target, enabled: Boolean(target || action.open) };
+  const available = new Set<WorkspaceTool>(
+    actions.flatMap((action) => (action.open || isOpen(action.id) ? [action.id] : [])),
+  );
+  if (current && current !== visited && !workspaceTabs(available, null).includes(current)) {
+    setVisited(current);
+  }
+  const tabs = workspaceTabs(available, visited && isOpen(visited) ? visited : null);
+  const entries = tabs.flatMap((tool) => {
+    const action = actions.find((candidate) => candidate.id === tool);
+    return action
+      ? [{ ...action, target: workspaceTarget(panel.surfaces, tool, recent[tool]) }]
+      : [];
   });
   const selected =
-    entries.find((entry) => entry.id === focused && entry.enabled) ??
-    entries.find((entry) => entry.id === current && entry.enabled) ??
-    entries.find((entry) => entry.enabled);
+    entries.find((entry) => entry.id === focused) ??
+    entries.find((entry) => entry.id === current) ??
+    entries[0];
   const tabLabel = expanded ? gt`Hide open tabs` : gt`Show open tabs`;
   return (
     <>
-      <div
-        data-workspace-switcher
-        role="toolbar"
-        aria-label={gt`Workspace tools`}
-        onKeyDown={moveFocus}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null);
-        }}
-      >
-        {entries.map((entry) => {
-          const Icon = entry.icon;
-          return (
-            <Tooltip key={entry.id}>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    data-workspace-tool={entry.id}
-                    aria-pressed={entry.id === current}
-                    aria-label={entry.label}
-                    aria-description={"status" in entry ? (entry.status ?? undefined) : undefined}
-                    tabIndex={entry === selected ? 0 : -1}
-                    disabled={!entry.enabled}
-                    onFocus={() => setFocused(entry.id)}
-                    onClick={() => {
-                      if (entry.target) {
-                        if (entry.target !== active) panel.onActivate(entry.target);
-                      } else entry.open?.();
-                    }}
-                  />
-                }
-              >
-                <Icon aria-hidden />
-                <span data-tool-label>{entry.label}</span>
-                {"status" in entry && entry.status && <i data-tool-live aria-hidden />}
-                {entry.id === "diff" && info.status && <ChangeCount status={info.status} />}
-              </TooltipTrigger>
-              <TooltipPopup>
-                {entry.label}
-                {"status" in entry && entry.status ? " · " + entry.status : ""}
-              </TooltipPopup>
-            </Tooltip>
-          );
-        })}
+      <div data-workspace-tool-tabs>
+        <div
+          data-workspace-switcher
+          role="toolbar"
+          aria-label={gt`Workspace tools`}
+          onKeyDown={moveFocus}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null);
+          }}
+        >
+          {entries.map((entry) => {
+            const Icon = entry.icon;
+            return (
+              <Tooltip key={entry.id}>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      data-workspace-tool={entry.id}
+                      aria-pressed={entry.id === current}
+                      aria-label={entry.label}
+                      aria-description={"status" in entry ? (entry.status ?? undefined) : undefined}
+                      tabIndex={entry === selected ? 0 : -1}
+                      onFocus={() => setFocused(entry.id)}
+                      onClick={() => {
+                        if (entry.target) {
+                          if (entry.target !== active) panel.onActivate(entry.target);
+                        } else entry.open?.();
+                      }}
+                    />
+                  }
+                >
+                  <Icon aria-hidden />
+                  <span data-tool-label>{entry.label}</span>
+                  {"status" in entry && entry.status && <i data-tool-live aria-hidden />}
+                  {entry.id === "diff" && info.status && <ChangeCount status={info.status} />}
+                  {entry.id === current && <span ref={markerRef} data-tool-marker aria-hidden />}
+                </TooltipTrigger>
+                <TooltipPopup>
+                  {entry.label}
+                  {"status" in entry && entry.status ? " · " + entry.status : ""}
+                </TooltipPopup>
+              </Tooltip>
+            );
+          })}
+        </div>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                data-workspace-tabs-toggle
+                aria-expanded={expanded}
+                aria-label={tabLabel}
+                onClick={toggleTabs}
+              />
+            }
+          >
+            <PanelsTopLeft aria-hidden />
+          </TooltipTrigger>
+          <TooltipPopup>{tabLabel}</TooltipPopup>
+        </Tooltip>
+        {renderOverflow(tabs)}
       </div>
       {agents ? (
         <AgentWorkspaceStatus family={agents} inspecting={active?.kind === "agent-run"} />
@@ -226,22 +331,6 @@ export function WorkspaceTools({
           </span>
         )
       )}
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              data-workspace-tabs-toggle
-              aria-expanded={expanded}
-              aria-label={tabLabel}
-              onClick={toggleTabs}
-            />
-          }
-        >
-          <PanelsTopLeft aria-hidden />
-        </TooltipTrigger>
-        <TooltipPopup>{tabLabel}</TooltipPopup>
-      </Tooltip>
     </>
   );
 }

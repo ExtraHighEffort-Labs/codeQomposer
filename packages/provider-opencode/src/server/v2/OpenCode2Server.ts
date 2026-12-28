@@ -26,6 +26,11 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly external: boolean;
   /** Only owned processes have an authoritative lifetime signal. */
   readonly processExit?: Effect.Effect<void>;
+  /**
+   * What an owned server's shell commands inherit, without its password. A session's own
+   * environment replaces it whole. A configured server's environment is unknown, so it has none.
+   */
+  readonly shellEnvironment?: Readonly<Record<string, string>>;
 }
 
 export class OpenCode2Server extends Context.Service<
@@ -81,6 +86,17 @@ const serverEnvironment = (
   }
   return env;
 };
+
+const shellEnvironmentOf = ({
+  OPENCODE_PASSWORD: _password,
+  OPENCODE_SERVER_PASSWORD: _serverPassword,
+  ...environment
+}: NodeJS.ProcessEnv): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    Object.entries(environment).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    ),
+  );
 
 export const httpFailureOf = (cause: unknown): HttpClientError.HttpClientError | undefined => {
   if (HttpClientError.isHttpClientError(cause)) return cause;
@@ -194,6 +210,7 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   }
 
   const password = yield* generatePassword;
+  const shellEnvironment = shellEnvironmentOf(input.environment);
   const owner = yield* OpenCodeServerOwner.make({
     binaryPath: input.binaryPath,
     directory: input.directory,
@@ -206,7 +223,11 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {
       return owner.withServer((server) =>
         latest?.url === server.url
-          ? use({ ...latest, processExit: server.exitCode.pipe(Effect.asVoid) })
+          ? use({
+              ...latest,
+              processExit: server.exitCode.pipe(Effect.asVoid),
+              shellEnvironment,
+            })
           : Effect.die(new Error("OpenCode 2 server was lent before verification.")),
       );
     }),

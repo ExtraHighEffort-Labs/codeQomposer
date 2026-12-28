@@ -9,6 +9,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import {
   makeAcpClientTerminals,
@@ -47,6 +48,8 @@ describe("AcpClientTerminals", () => {
         expect(output.output).toContain("hello from acp");
         expect(output.truncated).toBe(false);
         expect(output.exitStatus?.exitCode).toBe(3);
+        const snapshot = terminals.readOutputSnapshot("session", created.terminalId);
+        expect(snapshot?.cwd).toBe(process.cwd());
       }),
     ),
   );
@@ -106,6 +109,63 @@ describe("AcpClientTerminals", () => {
       Effect.provideService(HostProcess.Platform, "win32"),
       Effect.provide(NodeServices.layer),
     ),
+  );
+
+  it.effect("runs a heavy terminal command through the session's lease helper", () =>
+    Effect.gen(function* () {
+      const spawned: Array<ReadonlyArray<unknown>> = [];
+      const child = ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        stdin: Sink.drain,
+        stdout: Stream.empty,
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+        unref: Effect.succeed(Effect.void),
+      });
+      const terminals = yield* makeAcpClientTerminals({
+        defaultCwd: process.cwd(),
+        environmentForSession: (sessionId) =>
+          sessionId === "leased" ? { T3_HEAVY_RUN: "/t3/heavy" } : undefined,
+      }).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            Effect.sync(() => {
+              if (command._tag === "StandardCommand") {
+                spawned.push([command.command, ...command.args]);
+              }
+              return child;
+            }),
+          ),
+        ),
+        Effect.provideService(SpawnExecutableResolution, (command) =>
+          command === "npm" ? "/bin/npm" : undefined,
+        ),
+        Effect.provideService(HostProcess.Platform, "linux"),
+      );
+      const run = (sessionId: string, command: string, args: ReadonlyArray<string>) =>
+        terminals.create({ sessionId, command, args: [...args] });
+
+      const leased = yield* run("leased", "npm", ["run", "build", "two words"]);
+      yield* run("leased", "npm", ["run", "dev"]);
+      // Not installed, so it must fail to start as it does without a lease.
+      yield* run("leased", "vitest", ["run"]);
+      yield* run("other", "npm", ["run", "build"]);
+
+      expect(spawned).toEqual([
+        ["/t3/heavy", "--", "npm", "run", "build", "two words"],
+        ["npm", "run", "dev"],
+        ["vitest", "run"],
+        ["npm", "run", "build"],
+      ]);
+      expect(terminals.readCommandLine(leased.terminalId)).toBe("npm run build two words");
+    }),
   );
 
   it.live("runs Devin shell source with arguments, pipes, and session fallback variables", () =>
@@ -337,7 +397,12 @@ describe("resolveEmbeddedTerminalContent", () => {
 
     const resolved = resolveEmbeddedTerminalContent(notification, (sessionId, terminalId) =>
       sessionId === "session" && terminalId === "t3-term-1"
-        ? { output: "compiled 3 files", truncated: false, exitStatus: undefined }
+        ? {
+            cwd: process.cwd(),
+            output: "compiled 3 files",
+            truncated: false,
+            exitStatus: undefined,
+          }
         : undefined,
     );
 

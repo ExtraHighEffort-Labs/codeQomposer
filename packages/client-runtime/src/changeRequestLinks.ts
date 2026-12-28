@@ -1,11 +1,13 @@
 import type {
   EnvironmentId,
   ProjectId,
+  PullRequestDetail,
   PullRequestRef,
   RepositoryIdentity,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
+import { codeQomposerFork } from "@t3tools/shared/sourceControl";
 import type { ChangeRequestLink } from "@t3tools/source-control-core/shared/definition";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -14,6 +16,94 @@ interface ChangeRequestProject {
   readonly id: ProjectId;
   readonly environmentId: EnvironmentId;
   readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+  readonly trackedFolders?: readonly unknown[] | undefined;
+}
+
+interface CheckoutProject extends ChangeRequestProject {
+  readonly workspaceRoot: string;
+  readonly trackedFolders?: readonly { readonly path: string }[] | undefined;
+  readonly archivedAt?: string | null | undefined;
+}
+
+export function isPullRequestCheckoutRoot(
+  project: Pick<CheckoutProject, "workspaceRoot" | "trackedFolders">,
+  root: string,
+) {
+  return (
+    project.workspaceRoot === root ||
+    project.trackedFolders?.some((folder) => folder.path === root) === true
+  );
+}
+
+export function resolvePullRequestCheckout(
+  projects: ReadonlyArray<CheckoutProject>,
+  environmentId: EnvironmentId,
+  detail: Pick<
+    PullRequestDetail,
+    "projectId" | "workspaceRoot" | "checkoutAvailable" | "url"
+  > | null,
+) {
+  if (!detail || detail.checkoutAvailable === false) return null;
+  const project = projects.find(
+    (item) => item.environmentId === environmentId && item.id === detail.projectId,
+  );
+  if (
+    !project ||
+    project.archivedAt != null ||
+    !isPullRequestCheckoutRoot(project, detail.workspaceRoot)
+  ) {
+    return null;
+  }
+  if (detail.checkoutAvailable === undefined) {
+    // Older hosts could return a same-host project for a URL they could read without a checkout.
+    const link = sourceControlClients.parseChangeRequestUrl(detail.url)?.link;
+    if (!link || !findProjectForChangeRequest([project], link)) return null;
+  }
+  return { projectId: detail.projectId, workspaceRoot: detail.workspaceRoot };
+}
+
+export function projectPullRequestRepository(
+  identity: RepositoryIdentity | null | undefined,
+  url?: string,
+) {
+  const fork = codeQomposerFork(identity);
+  if (fork) {
+    const link = url ? sourceControlClients.parseChangeRequestUrl(url)?.link : undefined;
+    if (
+      !link ||
+      `${link.authority ?? link.host}/${link.repository}`.toLowerCase() === fork.canonicalKey
+    ) {
+      return fork.repository;
+    }
+  }
+  return sourceControlClients.repositorySelector(identity);
+}
+
+export function matchesComposerPullRequestProject(
+  entry: Pick<PullRequestRef, "projectId" | "repository">,
+  projectId: ProjectId | null,
+  repository: string | null,
+) {
+  return (
+    entry.projectId === projectId &&
+    entry.repository.trim().toLowerCase() === repository?.trim().toLowerCase()
+  );
+}
+
+export function composerPullRequestLookup(
+  projectId: ProjectId | null,
+  repository: string | null,
+  number: number | null,
+  entries: ReadonlyArray<Pick<PullRequestRef, "projectId" | "repository" | "number">> | undefined,
+): PullRequestRef | null {
+  if (projectId === null || !repository || !number || !Number.isSafeInteger(number) || number < 1) {
+    return null;
+  }
+  const listed = entries?.some(
+    (entry) =>
+      entry.number === number && matchesComposerPullRequestProject(entry, projectId, repository),
+  );
+  return listed ? null : { projectId, repository, number };
 }
 
 /** The project whose own repository holds the change request, not just one on its host. */
@@ -25,9 +115,31 @@ export function findProjectForChangeRequest<Project extends ChangeRequestProject
     const identity = project.repositoryIdentity;
     return (
       identity?.provider !== undefined &&
-      sourceControlClients.get(identity.provider).isChangeRequestInRepository(identity, link)
+      (sourceControlClients.get(identity.provider).isChangeRequestInRepository(identity, link) ||
+        codeQomposerFork(identity)?.canonicalKey ===
+          `${link.authority ?? link.host}/${link.repository}`.toLowerCase())
     );
   });
+}
+
+/** A linked or restored reference can still name a project that only lent its host. */
+export function pullRequestCheckoutProject<Project extends ChangeRequestProject>(
+  projects: ReadonlyArray<Project>,
+  environmentId: EnvironmentId,
+  reference: PullRequestRef,
+) {
+  const own = projects.find(
+    (project) => project.environmentId === environmentId && project.id === reference.projectId,
+  );
+  if (reference.host?.toLowerCase() !== "github.com" || own?.trackedFolders?.length) return own;
+  const link = { host: "github.com", repository: reference.repository, number: reference.number };
+  if (own && findProjectForChangeRequest([own], link)) return own;
+  return (
+    findProjectForChangeRequest(
+      projects.filter((project) => project.environmentId === environmentId),
+      link,
+    ) ?? own
+  );
 }
 
 /** Prefers the project checked out from the link's repository, else lends any project on its host. */
@@ -122,7 +234,9 @@ export function resolvePullRequestPreviewTarget({
   if (!pullRequestsEnabled || environmentId === null) return null;
   const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
   if (parsed === undefined) return null;
-  const candidates = projects.filter((candidate) => candidate.environmentId === environmentId);
+  const candidates = projects
+    .filter((candidate) => candidate.environmentId === environmentId)
+    .sort((left, right) => Number(right.id === projectId) - Number(left.id === projectId));
   const project =
     findProjectForChangeRequest(candidates, parsed) ??
     candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity);
@@ -133,7 +247,7 @@ export function resolvePullRequestPreviewTarget({
       projectId: project.id,
       host: parsed.authority ?? parsed.host,
       repository:
-        sourceControlClients.repositorySelector(project.repositoryIdentity) ?? parsed.repository,
+        projectPullRequestRepository(project.repositoryIdentity, url) ?? parsed.repository,
       number: parsed.number,
     },
   };

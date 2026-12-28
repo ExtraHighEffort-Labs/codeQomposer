@@ -14,7 +14,7 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { openTickets } from "./openTickets";
-import { type BoardProps, type SpecDraft, specEdit } from "./TicketsPanel.logic";
+import { type BoardProps, type SpecDraft, liveTickets, specEdit } from "./TicketsPanel.logic";
 
 const KnowledgeMarkdown = lazy(async () => ({
   default: (await import("../knowledge/KnowledgeMarkdown")).KnowledgeMarkdown,
@@ -124,7 +124,7 @@ export function TicketSpecView(props: BoardProps & { readonly spec: TicketSpec }
           variant="ghost-muted"
           onClick={() => openTickets(threadRef, "tickets")}
         >
-          {gt`Tasks (${board.tickets.length})`}
+          {gt`Tasks (${liveTickets(board.tickets).length})`}
         </Button>
         {!draft && allowed && (
           <Button
@@ -195,7 +195,7 @@ export function TicketSpecView(props: BoardProps & { readonly spec: TicketSpec }
               {gt`Discard draft`}
             </Button>
             <Button type="submit" size="compact" disabled={draft.saving || !allowed || !change}>
-              {draft.saving ? gt`Saving…` : gt`Save & sync to tasks`}
+              {draft.saving ? gt`Saving…` : gt`Save & reconcile`}
             </Button>
           </div>
         </form>

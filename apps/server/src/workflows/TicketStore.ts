@@ -1,16 +1,24 @@
-import { type ThreadId, TicketError, TicketState } from "@t3tools/contracts";
+import {
+  type ThreadId,
+  TicketError,
+  TicketMessage,
+  type TicketRecord,
+  TicketState,
+  TicketWalkthrough,
+} from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
-import { reduceTicketState, type TicketMutation } from "./ticketState.ts";
+import { outdateWalkthroughs, reduceTicketState, type TicketMutation } from "./ticketState.ts";
 
 export type { TicketMutation } from "./ticketState.ts";
 
@@ -22,9 +30,32 @@ export class TicketStore extends Context.Service<
   TicketStore,
   {
     readonly withLeadLock: KeyedLock.KeyedLock<ThreadId>["withLock"];
+    /** One build at a time for each task or board, across all connections. */
+    readonly withWalkthroughLock: <A, E, R>(
+      threadId: ThreadId,
+      ticketId: string | undefined,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
     readonly read: (threadId: ThreadId) => StoreResult<TicketState | null>;
     readonly changes: (threadId: ThreadId) => Stream.Stream<TicketState | null, TicketError>;
     readonly locate: (threadId: ThreadId) => StoreResult<Location | null>;
+    /** The text of the current or an archived version, or null when it was never saved. */
+    readonly spec: (threadId: ThreadId, version: number) => StoreResult<string | null>;
+    /** Archived and board messages, oldest first. */
+    readonly messages: (
+      threadId: ThreadId,
+      ticketId?: string,
+    ) => StoreResult<readonly TicketMessage[]>;
+    /** The saved walkthrough of one task or the whole board, or null when none can be read. */
+    readonly walkthrough: (
+      threadId: ThreadId,
+      ticketId?: string,
+    ) => StoreResult<TicketWalkthrough | null>;
+    /** Pass every task on the original board so competing briefs can be checked at save time. */
+    readonly saveWalkthrough: (
+      walkthrough: TicketWalkthrough,
+      tickets: readonly TicketRecord[],
+    ) => StoreResult<TicketState>;
     readonly start: (input: Start) => StoreResult<TicketState>;
     readonly apply: (
       threadId: ThreadId,
@@ -37,10 +68,19 @@ export class TicketStore extends Context.Service<
 const Board = Schema.fromJsonString(TicketState);
 const decode = Schema.decodeUnknownEffect(Board);
 const encode = Schema.encodeOption(Board);
+const ArchivedMessage = Schema.fromJsonString(TicketMessage);
+const encodeMessage = Schema.encodeEffect(ArchivedMessage);
+const decodeMessages = Schema.decodeUnknownEffect(Schema.Array(ArchivedMessage));
+const WalkthroughBody = Schema.fromJsonString(TicketWalkthrough);
+const encodeWalkthrough = Schema.encodeEffect(WalkthroughBody);
+const decodeWalkthrough = Schema.decodeUnknownOption(WalkthroughBody);
 const damaged = () =>
   new TicketError({
     message: "The saved ticket board is inconsistent. Restore it before retrying.",
   });
+const unreadable = () => new TicketError({ message: "Could not read tickets. Retry the request." });
+const unsaved = () =>
+  new TicketError({ message: "Could not save the walkthrough. Retry the request." });
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -62,7 +102,39 @@ const make = Effect.gen(function* () {
         )
       )
     `;
+    // Text the board no longer carries. The sequence is a message's board revision or a spec version.
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS cq_ticket_history (
+        lead_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('message', 'spec')),
+        sequence INTEGER NOT NULL,
+        body TEXT NOT NULL,
+        PRIMARY KEY (lead_id, kind, sequence)
+      )
+    `;
+    // Patches would make every board read and client update larger. An empty ticket is the board.
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS cq_ticket_walkthroughs (
+        lead_id TEXT NOT NULL,
+        ticket_id TEXT NOT NULL,
+        body TEXT NOT NULL,
+        PRIMARY KEY (lead_id, ticket_id)
+      )
+    `;
     ready = true;
+  });
+
+  const archive = Effect.fn("TicketStore.archive")(function* (
+    leadId: ThreadId,
+    kind: "message" | "spec",
+    sequence: number,
+    body: string,
+  ) {
+    yield* sql`
+      INSERT INTO cq_ticket_history (lead_id, kind, sequence, body)
+      VALUES (${leadId}, ${kind}, ${sequence}, ${body})
+      ON CONFLICT DO NOTHING
+    `;
   });
 
   const lookup = Effect.fn("TicketStore.lookup")(function* (
@@ -92,16 +164,48 @@ const make = Effect.gen(function* () {
       yield* initialize();
       return yield* lookup(threadId);
     },
-    Effect.catchTags({
-      SqlError: () =>
-        Effect.fail(new TicketError({ message: "Could not read tickets. Retry the request." })),
-    }),
+    Effect.catchTags({ SqlError: () => Effect.fail(unreadable()) }),
   );
 
   const read = Effect.fn("TicketStore.read")(function* (threadId: ThreadId) {
     const found = yield* locate(threadId);
     return found?.state.threadId === threadId ? found.state : null;
   });
+
+  const spec = Effect.fn("TicketStore.spec")(
+    function* (threadId: ThreadId, version: number) {
+      const board = yield* read(threadId);
+      if (!board?.spec) return null;
+      if (version === board.spec.version) return board.spec.content;
+      const [row] = yield* sql<{ body: string }>`
+        SELECT body FROM cq_ticket_history
+        WHERE lead_id = ${threadId} AND kind = 'spec' AND sequence = ${version}
+      `;
+      return row?.body ?? null;
+    },
+    Effect.catchTags({ SqlError: () => Effect.fail(unreadable()) }),
+  );
+
+  const messages = Effect.fn("TicketStore.messages")(
+    function* (threadId: ThreadId, ticketId?: string) {
+      const board = yield* read(threadId);
+      if (!board) return [];
+      const rows = yield* sql<{ body: string }>`
+        SELECT body FROM cq_ticket_history
+        WHERE lead_id = ${threadId} AND kind = 'message'
+        ORDER BY sequence
+      `;
+      const archived = yield* decodeMessages(rows.map((row) => row.body)).pipe(
+        Effect.mapError(damaged),
+      );
+      // A message archived after the board was read appears in both.
+      const recent = new Set(board.messages.map((message) => message.id));
+      return [...archived.filter((message) => !recent.has(message.id)), ...board.messages].filter(
+        (message) => ticketId === undefined || message.ticketId === ticketId,
+      );
+    },
+    Effect.catchTags({ SqlError: () => Effect.fail(unreadable()) }),
+  );
 
   const write = Effect.fn("TicketStore.write")(
     function* (
@@ -134,6 +238,15 @@ const make = Effect.gen(function* () {
             `;
           } else {
             yield* sql`UPDATE cq_ticket_threads SET board_json = ${json} WHERE thread_id = ${threadId}`;
+            const dropped = (state.archivedMessages ?? 0) - (previous.archivedMessages ?? 0);
+            for (const message of previous.messages.slice(0, dropped)) {
+              const body = yield* encodeMessage(message).pipe(Effect.mapError(damaged));
+              const revision = Number(message.id.slice("message-".length));
+              yield* archive(threadId, "message", revision, body);
+            }
+            if (previous.spec && previous.spec.version !== state.spec?.version) {
+              yield* archive(threadId, "spec", previous.spec.version, previous.spec.content);
+            }
             for (const [index, ticket] of state.tickets.entries()) {
               if (!ticket.childThreadId || !ticket.taskId || previous.tickets[index]?.childThreadId)
                 continue;
@@ -164,10 +277,64 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  const walkthrough = Effect.fn("TicketStore.walkthrough")(
+    function* (threadId: ThreadId, ticketId?: string) {
+      const board = yield* read(threadId);
+      const entry = board?.walkthroughs?.find((item) => item.ticketId === ticketId);
+      if (!entry) return null;
+      const [row] = yield* sql<{ body: string }>`
+        SELECT body FROM cq_ticket_walkthroughs
+        WHERE lead_id = ${threadId} AND ticket_id = ${ticketId ?? ""}
+      `;
+      const saved = Option.getOrNull(decodeWalkthrough(row?.body));
+      return saved && { ...saved, stale: entry.stale };
+    },
+    Effect.catchTags({ SqlError: () => Effect.fail(unreadable()) }),
+  );
+
+  const saveWalkthrough = Effect.fn("TicketStore.saveWalkthrough")(function* (
+    saved: TicketWalkthrough,
+    tickets: readonly TicketRecord[],
+  ) {
+    const { threadId, ticketId, specVersion, generatedAt } = saved;
+    const body = yield* encodeWalkthrough(saved).pipe(Effect.mapError(unsaved));
+    const entry = { ...(ticketId && { ticketId }), specVersion, generatedAt };
+    return yield* write(threadId, (state, now) =>
+      Effect.gen(function* () {
+        if (!state) return yield* unsaved();
+        const next = yield* reduceTicketState(state, { type: "walkthrough", entry, tickets }, now);
+        // Runs inside the board's transaction, so the entry and its text commit together.
+        yield* Effect.gen(function* () {
+          yield* sql`
+          INSERT INTO cq_ticket_walkthroughs (lead_id, ticket_id, body)
+          VALUES (${threadId}, ${ticketId ?? ""}, ${body})
+          ON CONFLICT (lead_id, ticket_id) DO UPDATE SET body = excluded.body
+        `;
+          const kept = new Set(next.walkthroughs?.map((item) => item.ticketId));
+          for (const { ticketId: id } of state.walkthroughs ?? []) {
+            if (id === undefined || kept.has(id)) continue;
+            yield* sql`DELETE FROM cq_ticket_walkthroughs WHERE lead_id = ${threadId} AND ticket_id = ${id}`;
+          }
+        }).pipe(Effect.mapError(unsaved));
+        return next;
+      }),
+    );
+  });
+
+  const walkthroughLocks = yield* KeyedLock.make<string>();
+
   return TicketStore.of({
+    withWalkthroughLock: Effect.fn("TicketStore.withWalkthroughLock")(
+      (threadId, ticketId, effect) =>
+        walkthroughLocks.withLock(`${threadId}\0${ticketId ?? ""}`, effect),
+    ),
     withLeadLock: (yield* KeyedLock.make<ThreadId>()).withLock,
     read,
     locate,
+    spec,
+    messages,
+    walkthrough,
+    saveWalkthrough,
     changes: (threadId) =>
       Stream.unwrap(
         Effect.map(PubSub.subscribe(changes), (subscription) =>
@@ -214,7 +381,9 @@ const make = Effect.gen(function* () {
               new TicketError({ message: "The ticket board changed. Reload and retry." }),
             );
           }
-          return reduceTicketState(state, action, now);
+          return reduceTicketState(state, action, now).pipe(
+            Effect.map((next) => outdateWalkthroughs(state, next)),
+          );
         }),
     ),
   });

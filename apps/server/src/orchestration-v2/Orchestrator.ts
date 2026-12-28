@@ -11368,6 +11368,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
       });
       const ticket = "ticket" in command ? command.ticket : undefined;
+      const reviewing = "swarmReview" in command && command.swarmReview;
+      if (
+        reviewing &&
+        (command.createdBy !== "agent" ||
+          command.creationSource !== "mcp" ||
+          command.runtimeMode !== "approval-required" ||
+          command.interactionMode !== "plan" ||
+          ticket)
+      )
+        return yield* dispatchError(command, "Review tasks must use supervised, read-only access.");
       if (ticket && (command.createdBy !== "agent" || command.creationSource !== "mcp")) {
         return yield* dispatchError(command, "Only the ticket service can assign a ticket.");
       }
@@ -11388,6 +11398,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(ticket === undefined
           ? {}
           : { lineage: { ...child.lineage, ticket }, design: { mode: ticket.mode } }),
+        ...(reviewing ? { lineage: { ...child.lineage, swarmReview: true as const } } : {}),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
@@ -19293,6 +19304,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
+    if (command.type === "message.dispatch") {
+      const target = yield* ThreadCommandExecutor.MessageTargetCheck;
+      if (target?.commandId === command.commandId && !(yield* target.valid)) {
+        return yield* dispatchError(command, "The receiving chat no longer belongs to this role.");
+      }
+    }
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
     if (limit !== undefined) {

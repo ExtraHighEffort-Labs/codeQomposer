@@ -1,8 +1,10 @@
 import type {
   DesignFileName,
+  DesignState,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2Run,
   RunId,
+  ThreadDesign,
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
 import type {
@@ -125,6 +127,18 @@ export function designBuildState(
     builtSnapshotId: builds.findLast(finished)?.snapshotId ?? null,
   };
 }
+
+/** Hiding Design never hides a chat's own: one designing now, or with a design to go back to. */
+export const designAvailable = (input: {
+  readonly enabled: boolean;
+  readonly stored: ThreadDesign | undefined;
+  readonly runs: readonly Pick<OrchestrationV2Run, "design">[] | undefined;
+  readonly state: Pick<DesignState, "files" | "snapshots"> | null;
+}) =>
+  input.enabled ||
+  input.stored?.mode === "design" ||
+  input.runs?.some((run) => run.design !== undefined) === true ||
+  (input.state !== null && input.state.files.length + input.state.snapshots.length > 0);
 
 export function designActivity(
   run: Pick<OrchestrationV2Run, "id" | "status" | "design" | "activeAttemptId"> | undefined,

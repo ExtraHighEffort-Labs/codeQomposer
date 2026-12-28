@@ -57,9 +57,31 @@
     "deleteOldToolCalls": { "value": false, "locked": true },
     "fastWorktreeCheckout": { "value": false, "locked": true },
     "favorites": { "value": null, "locked": true },
+    "features": {
+      "value": {
+        "design": false,
+        "swarm": false,
+        "knowledge": false,
+        "workflows": false,
+        "automations": false
+      },
+      "locked": true
+    },
     "ghqCloneLayout": { "value": false, "locked": true },
     "githubStarPromptDismissed": { "value": false, "locked": true },
     "guestSharingEnabled": { "value": false, "locked": true },
+    "headroom": {
+      "value": {
+        "preset": "custom",
+        "maxAgents": 6,
+        "maxHeavyJobs": 2,
+        "memoryMiB": 4096,
+        "reservedMiB": 8192,
+        "cpuPercent": 80,
+        "prioritizeActiveProject": true
+      },
+      "locked": true
+    },
     "hiddenThreadTags": { "value": [], "locked": true },
     "hideTaggedThreads": { "value": false, "locked": true },
     "idleCompaction": { "value": "off", "locked": true },

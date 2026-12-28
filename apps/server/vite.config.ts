@@ -116,6 +116,11 @@ export default mergeConfig(
           dependsOn: ["@t3tools/web#build"],
           cache: false,
         },
+        // No web dependency: the local installer supplies a verified web build first.
+        "build:local": {
+          command: "node scripts/cli.ts build",
+          cache: false,
+        },
       },
     },
     pack: {

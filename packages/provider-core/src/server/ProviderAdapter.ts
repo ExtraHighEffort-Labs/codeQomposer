@@ -211,6 +211,12 @@ export const ProviderAdapterEvent = Schema.Union([
     type: Schema.Literal("turn_item.updated"),
     driver: ProviderDriverKind,
     turnItem: OrchestrationV2TurnItem,
+    /** Native shell working directory for integrated Swarm checks. Never persisted in the item. */
+    commandCwd: Schema.optionalKey(Schema.String),
+    /** Turn cleanup can settle a command without observing its final process result. */
+    commandOutcomeUnconfirmed: Schema.optionalKey(Schema.Boolean),
+    /** Explicit native shell success when no numeric exit is available. */
+    commandSuccess: Schema.optionalKey(Schema.Literal("claude")),
     /** A transient 429 can still be a transport error without proof of exhausted quota. */
     rateLimited: Schema.optional(Schema.Boolean),
     /** Native children can retry against a different upstream than their parent. */

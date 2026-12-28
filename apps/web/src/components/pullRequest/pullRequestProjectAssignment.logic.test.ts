@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-list-merge";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
+import { checkoutKey, resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 
 const project = (
   id: string,
@@ -72,11 +72,22 @@ describe("one server per repository", () => {
         project("b1", "env-1", "github.com/acme/tools"),
         project("a2", "env-2", "github.com/acme/app"),
         project("c2", "env-2", "github.com/acme/site"),
+        project("upstream", "env-1", "github.com/pingdotgg/t3code"),
+        {
+          ...project("fork", "env-2"),
+          repositoryIdentity: {
+            canonicalKey: "github.com/PingDotGG/T3Code",
+            origin: { canonicalKey: "github.com/ExampleOrg/CodeQomposer" },
+          },
+        },
       ],
       envs("env-1", "env-2"),
       "env-1" as EnvironmentId,
     );
-    expect(plain(assignment)).toEqual({ "env-1": ["a1", "b1"], "env-2": ["c2"] });
+    expect(plain(assignment)).toEqual({
+      "env-1": ["a1", "b1", "upstream"],
+      "env-2": ["c2", "fork"],
+    });
   });
 
   it("prefers the named server over the first one", () => {
@@ -155,6 +166,63 @@ const on = (environmentId: string, projectId: string) => ({
 });
 
 describe("where a pull request can be acted on", () => {
+  it("offers all copies of the selected fork across machines without lending a sibling fork", () => {
+    const upstream = "github.com/pingdotgg/t3code";
+    const fork = (id: string, env: string, origin: string) => ({
+      ...project(id, env),
+      repositoryIdentity: { canonicalKey: upstream, origin: { canonicalKey: origin } },
+    });
+    const projects = [
+      fork("other", "env-2", "github.com/other/studio"),
+      project("upstream", "env-3", upstream),
+      fork("studio", "env-1", "github.com/Acme/Studio"),
+      project("copy", "env-2", "github.com/acme/studio"),
+      fork("wt", "env-1", "github.com/acme/studio"),
+      fork("studio", "env-4", "github.com/acme/studio"),
+    ];
+    const environments = envs("env-1", "env-2", "env-3", "env-4");
+    expect(plain(assignProjectsToEnvironments(projects, environments))).toEqual({
+      "env-1": ["studio", "wt"],
+      "env-2": ["other"],
+      "env-3": ["upstream"],
+    });
+    const current = on("env-1", "wt");
+    const choices = (repository: string) =>
+      resolvePickableEnvironments(current, projects, connected(...environments), {
+        projectId: current.projectId,
+        host: "github.com",
+        repository,
+        number: 7,
+      });
+    const pickable = choices("Acme/Studio");
+    expect(new Set(pickable.map(checkoutKey)).size).toBe(4);
+    expect(pickable.map((choice) => choice.workspaceRoot)).toEqual([
+      "/srv/env-1/wt",
+      "/srv/env-1/studio",
+      "/srv/env-2/copy",
+      "/srv/env-4/studio",
+    ]);
+    expect(choices("pingdotgg/t3code").map((choice) => choice.projectId)).toEqual([
+      "wt",
+      "upstream",
+    ]);
+    expect(choices("other/studio")).toEqual([]);
+    const tracked = { ...on("env-3", "ws"), workspaceRoot: "/ws/studio" };
+    const fromFolder = resolvePickableEnvironments(
+      tracked,
+      [...projects, { ...project("ws", "env-3"), workspaceRoot: "/ws" }],
+      connected(...environments),
+      { projectId: tracked.projectId, host: "github.com", repository: "acme/studio", number: 7 },
+    );
+    expect(fromFolder.map((choice) => choice.workspaceRoot)).toEqual([
+      "/ws/studio",
+      "/srv/env-1/studio",
+      "/srv/env-1/wt",
+      "/srv/env-2/copy",
+      "/srv/env-4/studio",
+    ]);
+  });
+
   it("offers every server holding the repository, the panel's own first", () => {
     const pickable = resolvePickableEnvironments(
       on("env-2", "a2"),

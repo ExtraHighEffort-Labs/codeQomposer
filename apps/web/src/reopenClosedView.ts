@@ -3,6 +3,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
+import { openRole } from "./components/roles/openRole";
 import {
   rightPanelHostRef,
   type RightPanelSurface,
@@ -172,6 +173,8 @@ export async function reopenClosedView(
     case "linked-thread":
       panels.openLinkedThread(ref, surface);
       break;
+    case "role":
+      return openRole(ref);
     case "workflow-run":
       return false;
     default:

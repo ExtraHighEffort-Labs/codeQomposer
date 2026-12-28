@@ -1,5 +1,10 @@
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  projectPullRequestRepository,
+  resolvePullRequestCheckout,
+} from "@t3tools/client-runtime/change-request-links";
+import { useProjects } from "~/state/entities";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -119,7 +124,7 @@ export function ThreadDetailsPrRow({
   const m = useMessages();
   const serverConfigs = useServerConfigs();
   const supportsPullRequests = serverConfigs.get(environmentId) !== undefined;
-  const repository = sourceControlClients.repositorySelector(project?.repositoryIdentity);
+  const repository = projectPullRequestRepository(project?.repositoryIdentity, pr?.url);
   const reference: PullRequestRef | null =
     supportsPullRequests && project !== null
       ? linkedReference
@@ -187,7 +192,11 @@ export function ThreadDetailsPrRow({
     // A refused merge usually means the row is stale, so show what the host has now.
     onFailure: () => detailQuery.refresh(),
   });
-  const { handoff, startHandoff } = usePullRequestHandoffs({ environmentId, detail });
+  const checkout = resolvePullRequestCheckout(useProjects(), environmentId, detail);
+  const { handoff, startHandoff } = usePullRequestHandoffs({
+    environmentId,
+    detail: checkout ? detail : null,
+  });
   const lastSelectedMergeMethod = useUiStateStore((state) => state.pullRequestMergeMethod);
   const resolveProjectDefaultMergeMethod = usePullRequestDefaultMergeMethodResolver(
     environmentId,
@@ -625,7 +634,13 @@ export function ThreadDetailsPrRow({
                     size="sm"
                     part="action"
                     tone={trailingAction.destructive ? "destructive" : "default"}
-                    disabled={actionPending || handoff !== null}
+                    disabled={
+                      actionPending ||
+                      handoff !== null ||
+                      ((rowAction === "resolve" || rowAction === "fix") &&
+                        composerTarget === undefined &&
+                        checkout === null)
+                    }
                     onClick={trailingAction.onClick}
                   />
                 }

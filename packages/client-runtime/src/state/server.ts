@@ -7,8 +7,12 @@ import {
   withI18nMessage,
 } from "../errors/translatable.ts";
 import {
+  ALL_FEATURES,
   type DesktopUpdateChannel,
   type EnvironmentId,
+  FEATURE_KEYS,
+  type FeatureSettings,
+  isManagedSettingPath,
   type ProjectId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
@@ -1194,6 +1198,31 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:thread-groups-enabled:${environmentId}`),
     ),
   );
+  /** The optional features to show: all of them until the config loads, so none in use disappears. */
+  const featuresAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): FeatureSettings => {
+      const features = get(settingsValueAtom(environmentId))?.features ?? ALL_FEATURES;
+      // A server without Agent Team omits the choice, which decodes as on.
+      return features.roles &&
+        get(configValueAtom(environmentId))?.environment.capabilities.agentRoles !== true
+        ? { ...features, roles: false }
+        : features;
+    }).pipe(
+      // Every settings push decodes a new object; keep equal choices stable.
+      Atom.withEquality(sameData),
+      Atom.withLabel(`environment-data:server:features:${environmentId}`),
+    ),
+  );
+  /** Whether the environment keeps a feature choice and its policy leaves at least one open. */
+  const featuresEditableAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const config = get(configValueAtom(environmentId));
+      return (
+        config?.environment.capabilities.featureSettings === true &&
+        FEATURE_KEYS.some((key) => !isManagedSettingPath(config.managedPolicy, `features.${key}`))
+      );
+    }).pipe(Atom.withLabel(`environment-data:server:features-editable:${environmentId}`)),
+  );
   const usagePricesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const overrides = get(settingsValueAtom(environmentId))?.usagePriceOverrides ?? {};
@@ -1522,6 +1551,8 @@ export function createServerEnvironmentAtoms<R, E>(
     settingsValueAtom,
     hiddenThreadTagsAtom,
     threadGroupsEnabledAtom,
+    featuresAtom,
+    featuresEditableAtom,
     usageModelFilterAtom,
     providersValueAtom,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */

@@ -650,6 +650,8 @@ export type PullRequestFilterOptionKind = typeof PullRequestFilterOptionKind.Typ
 export const PullRequestFilterOptionsInput = Schema.Struct({
   kind: PullRequestFilterOptionKind,
   projectId: Schema.optional(ProjectId),
+  /** A comment or review completes references only in its displayed repository. */
+  repository: Schema.optional(TrimmedNonEmptyString),
   projectIds: Schema.optional(Schema.Array(ProjectId).check(Schema.isMaxLength(100))),
   host: Schema.optional(TrimmedNonEmptyString),
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(100))),
@@ -711,6 +713,8 @@ export const PullRequestDetail = Schema.Struct({
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
+  /** A project lending its forge access to another repository is not a checkout of it. */
+  checkoutAvailable: Schema.optional(Schema.Boolean),
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   title: TrimmedNonEmptyString,

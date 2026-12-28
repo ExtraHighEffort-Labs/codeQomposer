@@ -50,7 +50,18 @@ function acpPathIsWithinRoot(path: string, root: string): boolean {
 
 // Canonicalize existing ancestors for symlink-aware checks of new paths; fail closed on errors.
 function acpCanonicalPathForContainment(path: string): string | undefined {
-  // realpath must resolve symlinks before ..; lexical normalization can hide traversal.
+  // Windows collapses parent segments before realpath. A junction there has two different parents.
+  if (NodePath.sep === "\\" && path.includes("..")) {
+    try {
+      for (const { index } of path.matchAll(/[\\/]\.\.(?=[\\/]|$)/g)) {
+        const directory = NodePath.resolve(path.slice(0, index));
+        if (NodeFS.lstatSync(directory, { throwIfNoEntry: false })?.isSymbolicLink())
+          return undefined;
+      }
+    } catch {
+      return undefined;
+    }
+  }
   let candidate = path;
   const missingSuffix: Array<string> = [];
 

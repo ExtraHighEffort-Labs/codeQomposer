@@ -16,6 +16,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { memo, use, useState } from "react";
 import { type ChatMessage, type TurnDiffSummary } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
+import { KnowledgeSources, useKnowledgeReplies } from "../knowledge/KnowledgeReplies";
 import { ConversationPreviewContext } from "./conversationLayoutContext";
 import {
   GitForkIcon,
@@ -70,6 +71,7 @@ export function AssistantTimelineRow({
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const noteLinks = useKnowledgeReplies();
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
     row.message.streaming ? ctx.threadRef : null,
@@ -80,14 +82,17 @@ export function AssistantTimelineRow({
   const emptyResponse = !row.message.streaming && text.trim().length === 0;
   const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
   const meta = row.showAssistantMeta ? (
-    <AssistantMessageMeta
-      className="-mx-1.5 mt-1.5"
-      projectedItem={row.projectedItem}
-      message={row.message}
-      showCopyButton={row.showAssistantCopyButton}
-      copyStreaming={row.assistantCopyStreaming}
-      latest={latest}
-    />
+    <>
+      <KnowledgeSources runId={row.message.runId} />
+      <AssistantMessageMeta
+        className="-mx-1.5 mt-1.5"
+        projectedItem={row.projectedItem}
+        message={row.message}
+        showCopyButton={row.showAssistantCopyButton}
+        copyStreaming={row.assistantCopyStreaming}
+        latest={latest}
+      />
+    </>
   ) : null;
 
   return (
@@ -120,6 +125,7 @@ export function AssistantTimelineRow({
               className="mh-prose"
               // Adding offsets only at completion replaces static list HTML and clears selections.
               speechOffsets={ctx.readAloudEnabled && !emptyResponse}
+              noteLinks={noteLinks}
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}
@@ -289,17 +295,20 @@ export function AssistantMetaTimelineRow({
   row: Extract<TimelineRow, { kind: "assistant-meta" }>;
 }) {
   return (
-    <div className="-mx-1.5">
-      <AssistantMessageMeta
-        className="mt-0.5"
-        projectedItem={row.projectedItem}
-        message={row.message}
-        showCopyButton={row.showAssistantCopyButton}
-        copyStreaming={row.assistantCopyStreaming}
-        latest={latest}
-        alwaysVisible
-      />
-    </div>
+    <>
+      <KnowledgeSources runId={row.message.runId} />
+      <div className="-mx-1.5">
+        <AssistantMessageMeta
+          className="mt-0.5"
+          projectedItem={row.projectedItem}
+          message={row.message}
+          showCopyButton={row.showAssistantCopyButton}
+          copyStreaming={row.assistantCopyStreaming}
+          latest={latest}
+          alwaysVisible
+        />
+      </div>
+    </>
   );
 }
 

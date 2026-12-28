@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  LOCAL_BUILD_MARK,
   MOCK_UPDATE_BUILD_MARK,
   mockUpdateTrust,
   releaseUpdateTrust,
@@ -149,7 +150,7 @@ it.layer(NodeServices.layer)("update signing", (it) => {
     }),
   );
 
-  it.effect("never takes a test build for a release, or a release for a test build", () =>
+  it.effect("never takes a test or local build for a release, or a release for a test build", () =>
     Effect.gen(function* () {
       const mock = yield* makeRelease(VERSION, MOCK_UPDATE_BUILD_MARK);
       const release = yield* makeRelease();
@@ -162,6 +163,15 @@ it.layer(NodeServices.layer)("update signing", (it) => {
         "is a release build",
       );
       assert.equal((yield* inspectInstaller(mock.installer, "mock")).version, VERSION);
+      // The fixture carries the release name and a matching checksum, like a renamed local build.
+      const local = yield* makeRelease(VERSION, LOCAL_BUILD_MARK);
+      for (const target of ["release", "mock"] as const) {
+        assert.include(
+          (yield* Effect.flip(inspectInstaller(local.installer, target))).message,
+          "--local-fast-compression",
+          target,
+        );
+      }
     }),
   );
 

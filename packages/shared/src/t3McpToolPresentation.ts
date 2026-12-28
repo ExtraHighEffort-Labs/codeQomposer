@@ -100,6 +100,8 @@ export type T3McpToolSummaryAction =
   | "design-save"
   | "knowledge-read"
   | "knowledge-write"
+  | "role-read"
+  | "role-handoff"
   | "spec"
   | "ticket"
   | "create-artifact"
@@ -546,6 +548,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Submit", "Submitting", "Submitted", "a project note edit"],
     "knowledge-write",
   ),
+  role_list: tool(["Check", "Checking", "Checked", "the agent team"], "role-read"),
+  role_propose_handoff: tool(
+    ["Propose", "Proposing", "Proposed", "a role handoff"],
+    "role-handoff",
+  ),
   spec_write: tool(["Write", "Writing", "Wrote", "the spec"], "spec"),
   spec_update: tool(["Update", "Updating", "Updated", "the spec"], "spec"),
   ticket_create: tool(["Create", "Creating", "Created", "a ticket"], "ticket"),
@@ -554,12 +561,17 @@ const T3_MCP_TOOL_DEFINITIONS = {
   ticket_sync_spec: tool(["Sync", "Syncing", "Synced", "the spec"], "spec"),
   ticket_verify: tool(["Verify", "Verifying", "Verified", "a ticket"], "ticket"),
   ticket_update: tool(["Update", "Updating", "Updated", "a ticket"], "ticket"),
+  ticket_edit: tool(["Edit", "Editing", "Edited", "a ticket"], "ticket"),
+  ticket_cancel: tool(["Cancel", "Canceling", "Canceled", "a ticket"], "ticket"),
+  ticket_reconcile: tool(["Reconcile", "Reconciling", "Reconciled", "the spec change"], "ticket"),
+  ticket_review: tool(["Request", "Requesting", "Requested", "a ticket review"], "ticket"),
   ticket_progress: tool(["Report", "Reporting", "Reported", "ticket progress"], "ticket"),
   ticket_message_lead: tool(["Message", "Messaging", "Messaged", "the Lead"], "ticket"),
   ticket_submit_for_review: tool(
     ["Submit", "Submitting", "Submitted", "a ticket for review"],
     "ticket",
   ),
+  ticket_read: tool(["Read", "Reading", "Read", "ticket history"], "task-status"),
   create_artifact: tool(["Create", "Creating", "Created", "an artifact"], "create-artifact"),
   update_artifact: tool(["Update", "Updating", "Updated", "an artifact"], "update-artifact"),
   read_artifact: tool(["Read", "Reading", "Read", "an artifact"], "read-artifact"),

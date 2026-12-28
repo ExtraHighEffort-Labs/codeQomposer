@@ -17,7 +17,7 @@ On web and desktop, reopen a conversation on the same device to continue a saved
 
 ## Work beside a conversation
 
-On web and desktop, switch between Files, Preview, Terminal, Changes and Pull request without leaving the chat. **Show open tabs** returns to a particular file or page.
+On web and desktop, switch between Files, Preview, Terminal, Changes and Pull request without leaving the chat. The panel keeps tabs for the features you use and the tool you opened last. **Add panel surface** (**+**) has every other tool and any open page without a tab. **Show open tabs** returns to a particular file or page.
 
 - **Files**: Select a line to add a note to your draft. Matching letters tie each note to its source.
 - **Changes**: Choose a reply to review its diff. Under **Working tree**, **Stage** and **Unstage** change the Git index; the checkboxes select whole files for the [next commit](./source-control.md#commit-a-reviewed-selection).

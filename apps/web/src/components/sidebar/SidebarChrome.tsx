@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -27,9 +27,11 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
+import { useFeatures } from "../../state/features";
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import { FEATURE_OPTIONS } from "../features/featureOptions";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
@@ -240,34 +242,57 @@ function SidebarUtilityItem({
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   phone,
   onNewProject,
+  onShowTeam,
 }: {
   phone: boolean;
   onNewProject: (() => void) | undefined;
+  onShowTeam: (() => void) | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const destinations = useSidebarDestinations();
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
-  const showsWorkflows = phone && !hiddenEntries.includes("workflows");
+  const features = useFeatures();
+  const showsWorkflows = phone && features.workflows && !hiddenEntries.includes("workflows");
   const workflows = useWorkflowNavigation(showsWorkflows);
 
   return (
     <>
-      {destinations.isOnUtilityPage && (
-        <button type="button" data-chrome-action="" onClick={destinations.goBack}>
-          <ArrowLeftIcon aria-hidden />
-          <T>Back</T>
-        </button>
-      )}
       <div className="mh-side-nav">
-        {onNewProject && (
-          <button type="button" data-chrome-action="" onClick={onNewProject}>
-            <FolderPlusIcon aria-hidden />
-            {gt`Add project`}
+        {destinations.isOnUtilityPage ? (
+          <button type="button" data-chrome-action="" onClick={destinations.goBack}>
+            <ArrowLeftIcon aria-hidden />
+            <T>Back</T>
           </button>
+        ) : (
+          onNewProject && (
+            <button type="button" data-chrome-action="" onClick={onNewProject}>
+              <FolderPlusIcon aria-hidden />
+              {gt`Add project`}
+            </button>
+          )
         )}
+        <SidebarMenu className="min-w-max flex-1 flex-row items-center justify-end empty:hidden">
+          <SidebarUpdatePill />
+          <SidebarHostPressureWarning />
+          {phone && onShowTeam && (
+            <SidebarUtilityItem
+              icon={<FEATURE_OPTIONS.roles.icon />}
+              label={m(FEATURE_OPTIONS.roles.label)}
+              onClick={onShowTeam}
+            />
+          )}
+          {destinations.isOnUtilityPage && onNewProject && (
+            <SidebarUtilityItem
+              icon={<FolderPlusIcon />}
+              label={gt`Add project`}
+              onClick={onNewProject}
+            />
+          )}
+        </SidebarMenu>
         {!hiddenEntries.includes("usage") && (
           <SidebarAccountUsage onOpenUsage={destinations.openUsage} />
         )}
@@ -346,9 +371,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
 export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   isElectron,
   onNewProject,
+  onShowTeam,
 }: {
   isElectron: boolean;
   onNewProject?: (() => void) | undefined;
+  /** Brings the project's Agent Team into view. The phone drawer opens scrolled to the open chat. */
+  onShowTeam?: (() => void) | undefined;
 }) {
   const { isMobile } = useSidebar();
   return (
@@ -358,13 +386,13 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
         <div className="flex flex-col gap-2 [--sidebar-row-content-inset:0px] [&:not(:has(button,[role=alert]))]:hidden">
           <SidebarProviderUpdatePill />
           <SidebarUpdateArchitectureWarning />
-          <SidebarMenu className="flex-row items-center justify-end empty:hidden">
-            <SidebarUpdatePill />
-            <SidebarHostPressureWarning />
-          </SidebarMenu>
         </div>
         <div className={cn(isElectron && "drag-region")}>
-          <SidebarUtilityMenu phone={isMobile} onNewProject={onNewProject} />
+          <SidebarUtilityMenu
+            phone={isMobile}
+            onNewProject={onNewProject}
+            onShowTeam={onShowTeam}
+          />
         </div>
       </SidebarFooter>
     </div>

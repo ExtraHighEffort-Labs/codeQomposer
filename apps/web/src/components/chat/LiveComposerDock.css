@@ -1,27 +1,9 @@
-[data-live-dock] {
-  --dock-line: var(--contrast-border);
-  --dock-tile: var(--card);
-  --dock-ink: var(--foreground);
-  --dock-muted: var(--contrast-muted-foreground);
-  --dock-good: var(--success-foreground);
-  --dock-bad: var(--error-foreground);
-  --dock-tint: color-mix(in srgb, var(--primary) 9%, var(--card));
-  container: live-dock / inline-size;
-  display: flex;
-  flex-direction: column;
-  max-block-size: inherit;
-  color: var(--dock-ink);
-  font-size: 0.93rem;
-  line-height: 1.4;
-}
 [data-live-dock]:has([data-agent-runs="dock"], [data-live-queue]) [data-live-dock-log] {
   min-block-size: 2.86rem;
 }
 [data-live-dock-body="queue"]:not(:empty, [hidden]) {
   min-block-size: 2.86rem;
 }
-[data-live-dock-head],
-[data-live-task],
 [data-live-controls],
 [data-live-queue],
 [data-live-links],
@@ -33,59 +15,6 @@ div[data-live-action] {
   align-items: center;
   gap: 0.57rem;
   min-inline-size: 0;
-}
-[data-live-dock-head] {
-  flex: none;
-  position: sticky;
-  inset-block-end: 0;
-  background: var(--dock-tint);
-  border: 1px solid color-mix(in srgb, var(--primary) 15%, var(--border));
-  border-block-end: 0;
-  border-radius: 1.14rem 1.14rem 0 0;
-  /* The composer overlaps its dock by 16px. */
-  padding: 0.43rem 0.71rem calc(16px + 0.43rem) 1rem;
-}
-[data-live-task] {
-  flex: 1;
-  min-inline-size: 9rem;
-  gap: 0.45rem;
-  color: var(--dock-ink);
-  white-space: nowrap;
-}
-[data-live-task]::before {
-  content: "";
-  flex: none;
-  inline-size: 7px;
-  block-size: 7px;
-  border-radius: 50%;
-  background: var(--dock-good);
-  outline: 4px solid color-mix(in srgb, var(--dock-good) 12%, transparent);
-}
-[data-live-task]:is([data-status="waiting"], [data-status="offline"])::before {
-  background: var(--warning-foreground);
-}
-[data-live-task][data-status="failed"]::before {
-  background: var(--dock-bad);
-  outline-color: color-mix(in srgb, var(--dock-bad) 12%, transparent);
-}
-@media (prefers-reduced-motion: no-preference) {
-  /* Stepped, like .mh-glyph-spin: twelve repaints a cycle instead of a continuous animation. */
-  [data-live-task]:is([data-status="working"], [data-status="preparing"])::before {
-    animation: live-dot-pulse 2s steps(6) infinite;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
-}
-@keyframes live-dot-pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
-[data-live-task] > b {
-  min-inline-size: 0;
-  font-size: 0.86rem;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 [data-live-task] time,
 [data-live-action] time {
@@ -112,7 +41,7 @@ div[data-live-action] {
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
-[data-live-dock-head]:has([data-live-controls] [data-failed]) [data-live-dock-steps] {
+[data-live-dock-head]:has([data-live-facts] > [data-status="failed"]) [data-live-dock-steps] {
   color: var(--warning-foreground);
 }
 [data-live-dock-steps] [data-step-bars] {
@@ -130,14 +59,25 @@ div[data-live-action] {
 [data-live-dock-steps] i[data-step="now"] {
   background: color-mix(in srgb, var(--dock-good) 55%, var(--card));
 }
+[data-live-navigation] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.36rem 0.8rem;
+  padding: 0.15rem 1rem 0.5rem;
+}
+[data-live-navigation]:empty {
+  display: none;
+}
+[data-live-navigation] > [data-live-earlier] + [data-live-controls] {
+  margin-inline-start: auto;
+}
 [data-live-controls] {
   flex: 0 1 auto;
   gap: 0.36rem;
-  /* Very large counts can scroll without pushing Stop out of reach. */
   overflow-x: auto;
   scrollbar-width: thin;
-  padding: 2px;
-  margin: -2px;
+  padding: 0.14rem;
   font: 540 0.79rem/1.15 var(--font-mono);
   color: var(--dock-muted);
 }
@@ -175,6 +115,7 @@ div[data-live-action] {
 }
 [data-live-dock-stop] [data-dock-stop][data-stop] {
   gap: 0.36rem;
+  min-block-size: max(24px, 1.72rem);
   padding-inline: 0.64rem;
   font-size: 0.81rem;
 }
@@ -262,8 +203,7 @@ div[data-live-action] {
   padding: 0.57rem;
 }
 [data-live-earlier] {
-  flex: none;
-  padding: 0 0.36rem 0.29rem;
+  flex: 0 1 auto;
   background: var(--background);
   /* The size of the action rows above it. */
   font-size: 0.86rem;
@@ -378,6 +318,9 @@ div[data-live-action="failed"] > :is([data-action-icon], small) {
   }
 }
 @media (pointer: coarse) {
+  [data-live-dock-stop] [data-dock-stop][data-stop] {
+    min-block-size: 2.5rem;
+  }
   [data-live-controls] [data-live-dock-toggle],
   [data-live-dock-toggle],
   [data-live-action] > summary {
@@ -400,34 +343,21 @@ div[data-live-action="failed"] > :is([data-action-icon], small) {
   }
 }
 @container live-dock (width < 38rem) {
-  [data-live-dock-head] {
-    gap: 0.36rem;
-    padding-inline: 0.71rem;
-  }
   [data-live-controls] {
     gap: 0.21rem;
   }
   [data-live-controls] [data-live-dock-toggle] {
     padding-inline: 0.29rem;
   }
-  [data-live-task] {
-    min-inline-size: 7rem;
-  }
-  [data-live-stop-step] > button {
-    inline-size: min-content;
-    block-size: auto;
-    min-block-size: 2.14rem;
-    line-height: 1.1;
-    white-space: normal;
-  }
-  [data-live-stop-step] > button > svg {
-    display: none;
-  }
   [data-action-output] {
     margin-inline: 0;
   }
 }
 @container live-dock (width < 33rem) {
+  /* The running row in the open strip has its own Stop. */
+  [data-live-dock-head] > [data-live-stop-step] {
+    display: none;
+  }
   [data-live-dock-stop] [data-dock-stop][data-stop] {
     min-inline-size: 2.14rem;
     padding-inline: 0;
@@ -437,48 +367,15 @@ div[data-live-action="failed"] > :is([data-action-icon], small) {
   }
 }
 @container live-dock (width < 28rem) {
-  [data-live-dock-head] {
-    gap: 0.25rem;
-    padding-inline: 0.5rem;
-  }
-  [data-live-task] {
-    display: grid;
-    min-inline-size: 4.86rem;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 0 0.43rem;
-  }
-  [data-live-task]::before {
-    grid-row: 1 / 3;
-  }
   [data-live-dock-steps] {
     flex-basis: 2.86rem;
   }
   [data-live-dock-steps] [data-step-bars] {
     gap: 1px;
   }
-  [data-live-controls] [data-live-dock-toggle] {
-    flex-direction: column;
-    gap: 0.07rem;
-    padding-inline: 0.21rem;
-  }
 }
 @container live-dock (width < 23rem) {
-  [data-live-dock-head] {
-    gap: 0.18rem;
-    padding-inline: 0.36rem;
-  }
-  [data-live-task] {
-    min-inline-size: 3.86rem;
-    grid-template-columns: minmax(0, 1fr);
-  }
-  [data-live-task]::before {
-    display: none;
-  }
   [data-live-dock-steps] {
     flex-basis: 2.14rem;
-  }
-  [data-live-stop-step] > button {
-    padding-inline: 0.14rem;
-    font-size: 0.75rem;
   }
 }

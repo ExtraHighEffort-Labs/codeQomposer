@@ -261,7 +261,13 @@
     "./state/preview-versions": "./src/state/previewVersions.ts",
     "./state/design": "./src/state/design.ts",
     "./state/knowledge": "./src/state/knowledge.ts",
+    "./state/swarm-knowledge": "./src/state/swarmKnowledge.ts",
+    "./state/roles": "./src/state/roles.ts",
+    "./state/role-handoffs": "./src/state/roleHandoffs.ts",
+    "./state/role-cards": "./src/state/roleCards.ts",
     "./state/tickets": "./src/state/tickets.ts",
+    "./state/ticket-walkthrough": "./src/state/ticketWalkthrough.ts",
+    "./state/headroom": "./src/state/headroom.ts",
     "./state/machine-handoff": "./src/state/machineHandoff.ts",
     "./state/machine-handoff-logic": "./src/state/machineHandoffLogic.ts"
   },

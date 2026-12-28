@@ -3,6 +3,7 @@ import { commands } from "vite-plus/test/browser";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
+    resetFile: () => Promise<void>;
     /** Defined in vite.config.ts. Moves Playwright's mouse off the page. */
     resetPointer: () => Promise<void>;
     /** Defined in vite.config.ts. Presses the primary button where the mouse is, without releasing. */
@@ -12,11 +13,8 @@ declare module "vite-plus/test/browser" {
   }
 }
 
-// Files in one browser session share an origin, so storage a previous file persisted (a collapsed
-// sidebar folder, say, or a cached server config) would seed this file's stores when they load.
-// Setup runs before those imports.
-localStorage.clear();
-sessionStorage.clear();
+// The next file has its own iframe and listeners, but a popup can keep an old database open.
+await commands.resetFile();
 await Promise.all(
   (await indexedDB.databases()).map(
     ({ name }) =>

@@ -104,7 +104,7 @@
     padding: var(--mh-space-sm) var(--mh-space-md) 4px 13px;
   }
   .cq-pcf .mh-composer-footer {
-    gap: 4px 6px;
+    gap: 2px;
     padding: 0 10px 7px 8px;
   }
 }

@@ -47,6 +47,7 @@ const RIGHT_PANEL_KINDS = [
   "knowledge",
   "tickets",
   "spec",
+  "role",
   "diff",
   "files",
   "file",
@@ -107,6 +108,7 @@ export type RightPanelSurface =
   | { id: "knowledge"; kind: "knowledge"; noteId?: string }
   | { id: "tickets"; kind: "tickets" }
   | { id: "spec"; kind: "spec" }
+  | { id: "role"; kind: "role" }
   | { id: "diff"; kind: "diff" }
   | {
       id: "files";
@@ -443,6 +445,8 @@ const singletonSurface = (
       return { id: "tickets", kind };
     case "spec":
       return { id: "spec", kind };
+    case "role":
+      return { id: "role", kind };
     case "diff":
       return { id: "diff", kind };
     case "files":
@@ -995,6 +999,8 @@ function sanitizePersistedSurface(raw: unknown): RightPanelSurface | null {
       return id === "tickets" ? { id: "tickets", kind } : null;
     case "spec":
       return id === "spec" ? { id: "spec", kind } : null;
+    case "role":
+      return id === "role" ? { id: "role", kind } : null;
     case "diff":
       return id === "diff" ? { id: "diff", kind: "diff" } : null;
     case "pull-requests":

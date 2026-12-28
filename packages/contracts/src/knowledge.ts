@@ -4,6 +4,7 @@ import {
   IsoDateTime,
   NonNegativeInt,
   ProjectId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -66,6 +67,8 @@ export const KnowledgeProject = Schema.Struct({
 });
 export type KnowledgeProject = typeof KnowledgeProject.Type;
 export const KNOWLEDGE_INTERNAL_ROOT_ID = "cq-internal";
+export const knowledgeRoleNoteId = (roleId: string) =>
+  `${KNOWLEDGE_INTERNAL_ROOT_ID}/roles/${roleId}.md`;
 export const DEFAULT_KNOWLEDGE_PROJECT: KnowledgeProject = {
   mappings: [],
   pins: [],
@@ -114,6 +117,13 @@ export function knowledgeCitation(id: KnowledgeNoteId) {
 
 export const KnowledgeSelection = Schema.Struct({
   include: Schema.Array(KnowledgeNoteId).check(Schema.isMaxLength(64)),
+  /**
+   * Set only by older clients that list automatic notes after the manual ones. Their list is exact.
+   * Without it every entry is a manual attachment and automatic matches are added.
+   */
+  explicitCount: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 64 })),
+  ),
   exclude: Schema.Array(KnowledgeNoteId).check(Schema.isMaxLength(128)),
 });
 export type KnowledgeSelection = typeof KnowledgeSelection.Type;
@@ -125,9 +135,19 @@ export const KnowledgeNote = Schema.Struct({
   links: Schema.Array(Schema.String),
   modifiedAt: Schema.Finite,
   pinned: Schema.Boolean,
+  /** The project has a role card that owns this note. */
+  roleGuidance: Schema.optionalKey(Schema.Literal(true)),
+  /** Present only on Spec snapshots that the server wrote to the internal vault. */
+  swarmThreadId: Schema.optionalKey(ThreadId),
+  swarmSpecVersion: Schema.optionalKey(NonNegativeInt),
 });
 export type KnowledgeNote = typeof KnowledgeNote.Type;
-export const KnowledgeMatch = Schema.Struct({ note: KnowledgeNote, snippet: Schema.String });
+export const KnowledgeMatch = Schema.Struct({
+  note: KnowledgeNote,
+  snippet: Schema.String,
+  /** Hash of the full note the snippet came from. Matches KnowledgeDocument.revision. */
+  revision: Schema.optionalKey(Schema.String),
+});
 export type KnowledgeMatch = typeof KnowledgeMatch.Type;
 export const KnowledgeDocument = Schema.Struct({
   note: KnowledgeNote,
@@ -135,6 +155,26 @@ export const KnowledgeDocument = Schema.Struct({
   revision: Schema.String,
 });
 export type KnowledgeDocument = typeof KnowledgeDocument.Type;
+
+const roleId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+export const KnowledgeCitationRecord = Schema.Struct({
+  noteId: KnowledgeNoteId,
+  title: Schema.String,
+  revision: Schema.String,
+  citation: Schema.String,
+  via: Schema.Literals(["pinned", "auto", "explicit", "tool"]),
+  snippet: Schema.optionalKey(Schema.String),
+});
+export type KnowledgeCitationRecord = typeof KnowledgeCitationRecord.Type;
+/** What one run received. Notes and tokens already in the session are not counted again. */
+export const KnowledgeTurnReceipt = Schema.Struct({
+  runId: RunId,
+  notes: Schema.Array(KnowledgeCitationRecord),
+  mapTokens: NonNegativeInt,
+  deliveredTokens: NonNegativeInt,
+  roleId: Schema.optionalKey(roleId),
+});
+export type KnowledgeTurnReceipt = typeof KnowledgeTurnReceipt.Type;
 
 const receiptId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
 const receipt = {
@@ -159,6 +199,13 @@ export const KnowledgeReceiptInfo = Schema.Struct({
 });
 export type KnowledgeReceiptInfo = typeof KnowledgeReceiptInfo.Type;
 const captureScopeKey = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+export const KNOWLEDGE_NOTE_PAGE_SIZE = 300;
+const KnowledgeLinkTarget = Schema.Struct({
+  id: KnowledgeNote.fields.id,
+  title: KnowledgeNote.fields.title,
+  swarmThreadId: KnowledgeNote.fields.swarmThreadId,
+  swarmSpecVersion: KnowledgeNote.fields.swarmSpecVersion,
+});
 export const KnowledgeState = Schema.Struct({
   connected: Schema.Boolean,
   captureTarget: Schema.optionalKey(
@@ -168,7 +215,10 @@ export const KnowledgeState = Schema.Struct({
   budget,
   mapTokens: NonNegativeInt,
   notes: Schema.Array(KnowledgeNote),
+  /** Only link identities beyond the note browser page, from the same project snapshot. */
+  moreLinkTargets: Schema.optionalKey(Schema.Array(KnowledgeLinkTarget)),
   receipts: Schema.Array(KnowledgeReceiptInfo),
+  turnReceipts: Schema.optionalKey(Schema.Array(KnowledgeTurnReceipt)),
   warnings: Schema.Array(Schema.String),
 });
 export type KnowledgeState = typeof KnowledgeState.Type;
@@ -187,6 +237,8 @@ export class KnowledgeError extends Schema.TaggedError<KnowledgeError>()("Knowle
 export const KnowledgeSubscribeInput = Schema.Struct({
   projectId: ProjectId,
   threadId: Schema.optionalKey(ThreadId),
+  receiptRunIds: Schema.optionalKey(Schema.Array(RunId).check(Schema.isMaxLength(64))),
+  includeLinkTargets: Schema.optionalKey(Schema.Boolean),
 });
 export type KnowledgeSubscribeInput = typeof KnowledgeSubscribeInput.Type;
 export const KnowledgeLookupInput = Schema.Struct({
@@ -194,6 +246,7 @@ export const KnowledgeLookupInput = Schema.Struct({
   query: Schema.String.check(Schema.isMaxLength(32_000)),
   mode: Schema.optionalKey(Schema.Literal("picker")),
   selection: Schema.optionalKey(KnowledgeSelection),
+  roleId: Schema.optionalKey(roleId),
 });
 export type KnowledgeLookupInput = typeof KnowledgeLookupInput.Type;
 export const KnowledgeReadInput = Schema.Struct({ projectId: ProjectId, noteId: KnowledgeNoteId });

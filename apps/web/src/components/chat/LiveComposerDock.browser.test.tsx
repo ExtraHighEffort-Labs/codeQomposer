@@ -6,6 +6,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { ENVIRONMENT_ID, runningRun } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { ComposerDock } from "./ComposerDock";
 import { LiveComposerDock } from "./LiveComposerDock";
 
 const { threadId, runId, base } = makeStreamingTimelineFixture();
@@ -47,6 +48,8 @@ const dock = (count: number) => (
     totalSteps={0}
     queueCount={0}
     queue={null}
+    open
+    onOpenChange={() => {}}
     stopRef={() => {}}
     environmentId={ENVIRONMENT_ID}
   />
@@ -106,5 +109,50 @@ it("opens and closes a long live log without moving its control or the newest ac
   rows()[0]!.focus();
   await userEvent.keyboard("{Escape}");
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect.element(toggle).toHaveFocus();
+});
+
+it("folds the run and its queue into one row until the reader opens it", async () => {
+  await using screen = await render(
+    <ComposerDock
+      live={{
+        projection: commands(3),
+        runId,
+        status: "working",
+        startedAt: "2026-01-01T00:00:00.000Z",
+        currentStep: "Building",
+        completedSteps: 0,
+        totalSteps: 0,
+        queueCount: 1,
+        queue: <p>Check the receipt email</p>,
+        environmentId: ENVIRONMENT_ID,
+      }}
+      stopped={null}
+      delivery={null}
+    >
+      <input aria-label="Message" />
+    </ComposerDock>,
+  );
+  const toggle = screen.getByRole("button", { name: "Live details" });
+  const queue = screen.getByText("Check the receipt email");
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect.element(queue).not.toBeVisible();
+  await expect.element(screen.getByText("1 queued").last()).toBeVisible();
+
+  // Opening it leaves the caret in the message.
+  const message = screen.getByRole("textbox", { name: "Message" });
+  (message.element() as HTMLElement).focus();
+  await toggle.click();
+  await expect.element(queue).toBeVisible();
+  await expect.element(message).toHaveFocus();
+
+  const activity = screen.getByRole("button", { name: "Activity · 3" });
+  await expect.element(activity).toHaveAttribute("aria-pressed", "true");
+  (activity.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(activity).toHaveAttribute("aria-pressed", "false");
+  await expect.element(activity).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(queue).not.toBeVisible();
   await expect.element(toggle).toHaveFocus();
 });

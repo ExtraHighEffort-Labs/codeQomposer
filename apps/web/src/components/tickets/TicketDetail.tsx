@@ -6,20 +6,18 @@ import {
   AuthOrchestrationReadScope,
   TICKET_FIX_LIMIT,
   type TicketDiff,
-  type TicketRecord,
 } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpIcon,
-  ArrowUpRightIcon,
   CircleCheckIcon,
   CircleIcon,
   RefreshCwIcon,
   WrenchIcon,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useStore } from "zustand";
 
 import { observeResize } from "~/lib/observeResize";
@@ -30,18 +28,26 @@ import { useEnvironmentScope } from "~/state/session";
 import { ticketDetailSnapshot } from "~/state/ticketDetailDiff";
 import { ticketEnvironment } from "~/state/tickets";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { buildThreadRouteParams } from "~/threadRoutes";
 import { liveRunActivity } from "../chat/LiveRunDetails.logic";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
+import { TicketActions } from "./TicketActions";
 import { TicketActivity, useTicketAgent } from "./TicketActivity";
-import { type BoardProps, createSteerDrafts, steerDraftKey } from "./TicketsPanel.logic";
+import { TicketEditForm, useTaskDraft } from "./TicketEditForm";
+import { TicketNotes } from "./TicketNotes";
+import { TicketReceipt } from "./TicketReceipt";
+import {
+  type DetailProps,
+  type TaskTab,
+  createSteerDrafts,
+  isVerified,
+  steerDraftKey,
+} from "./TicketsPanel.logic";
 import { MessageAuthor, TicketSummary, ticketTone } from "./TicketSummary";
-
-interface DetailProps extends BoardProps {
-  readonly ticket: TicketRecord;
-}
+import { TicketThreadLink } from "./TicketThreadLink";
+import { TicketWalkthroughButton } from "./TicketWalkthrough";
+import { TicketPatch } from "./TicketWalkthroughPatch";
 
 function TicketWork({ ticket, threadRef, projectId }: DetailProps) {
   const gt = useGT();
@@ -214,6 +220,11 @@ function TicketConversation(props: DetailProps & { readonly active: boolean }) {
             currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop < 24;
         }}
       >
+        {!!board.archivedMessages && (
+          <p className="mb-2.5 px-0.5 text-xs text-muted-foreground">
+            {gt`Earlier Swarm messages are kept but not shown here.`}
+          </p>
+        )}
         <div ref={content} className="grid grid-cols-1 gap-2.5 text-sm leading-relaxed">
           <article className="min-w-0 rounded-xl border border-s-2 border-s-success bg-success/4 px-3.5 py-3">
             <header className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
@@ -289,30 +300,6 @@ function TicketConversation(props: DetailProps & { readonly active: boolean }) {
   );
 }
 
-function TicketPatch({ patch }: { readonly patch: string }) {
-  const gt = useGT();
-  if (!patch) return gt`No text patch available.`;
-  const spans = [];
-  for (const match of patch.matchAll(/^[^\n]*\n|^[^\n]+$/gm)) {
-    if (spans.length === 2000) return patch;
-    const line = match[0];
-    const tone =
-      line.startsWith("@@") || line.startsWith("diff --git ")
-        ? "text-info-foreground"
-        : line.startsWith("+")
-          ? "bg-diff-addition/15"
-          : line.startsWith("-")
-            ? "bg-diff-deletion/15"
-            : undefined;
-    spans.push(
-      <span className={tone} key={match.index}>
-        {line}
-      </span>,
-    );
-  }
-  return spans;
-}
-
 function TicketFile({
   file,
   single,
@@ -382,7 +369,15 @@ function TicketDiffView({
 }: Pick<DetailProps, "ticket"> & ReturnType<typeof useTicketDiff>) {
   const gt = useGT();
   if (!allowed) return <p>{gt`File access is required to view changes.`}</p>;
-  if (!ticket.childThreadId) return <p>{gt`Waiting for a subagent.`}</p>;
+  if (!ticket.childThreadId) {
+    return (
+      <p>
+        {ticket.status === "cancelled"
+          ? gt`Cancelled before a subagent started.`
+          : gt`Waiting for a subagent.`}
+      </p>
+    );
+  }
   return (
     <div className="grid grid-cols-1 gap-2 text-xs" aria-busy={query.isPending}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -415,44 +410,55 @@ function TicketDiffView({
   );
 }
 
-export function TicketDetail(props: DetailProps & { readonly onBack: () => void }) {
+export function TicketDetail(
+  props: DetailProps & { readonly initialTab: TaskTab; readonly onBack: () => void },
+) {
   const gt = useGT();
-  const navigate = useNavigate();
   const { ticket, threadRef, board } = props;
   const childId = ticket.childThreadId;
-  const [tab, setTab] = useState("chat");
-  const changes = useTicketDiff(props, tab === "diff");
-  const version = board.spec?.version ?? 0;
+  const [tab, setTab] = useState<string>(props.initialTab);
+  const saved = useTaskDraft(props);
+  const draft = ticket.status === "cancelled" ? undefined : saved;
+  const changes = useTicketDiff(props, tab === "diff" && !draft);
   const done = ticket.checklist.filter((item) => item.done).length;
   const messages = board.messages.filter((message) => message.ticketId === ticket.id).length;
   const tabs = { chat: gt`Lead ↔ Subagent`, checklist: gt`Checklist`, diff: gt`Diff` };
+
+  function viewDiff({ currentTarget }: MouseEvent<HTMLButtonElement>) {
+    const detail = currentTarget.closest("[data-task-detail]");
+    flushSync(() => setTab("diff"));
+    detail?.querySelector<HTMLElement>('[data-tab="diff"]')?.focus();
+  }
+
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-3xl min-w-0 flex-col gap-3">
-      <div className="flex shrink-0 flex-wrap justify-between gap-2">
-        <Button size="compact" variant="ghost-muted" onClick={props.onBack}>
+    <div
+      data-task-detail=""
+      className="mx-auto flex h-full min-h-0 w-full max-w-3xl min-w-0 flex-col gap-3"
+    >
+      <div className="flex shrink-0 flex-wrap gap-2">
+        <Button size="compact" variant="ghost-muted" className="me-auto" onClick={props.onBack}>
           <ArrowLeftIcon aria-hidden="true" />
           {gt`All tasks`}
         </Button>
+        <TicketActions {...props} />
+        {isVerified(board.spec?.version ?? 0, ticket) && (
+          <TicketWalkthroughButton
+            threadRef={threadRef}
+            projectId={props.projectId}
+            board={board}
+            ticketId={ticket.id}
+          />
+        )}
         {childId && (
-          <Button
-            size="compact"
-            variant="outline"
-            onClick={() =>
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(scopeThreadRef(threadRef.environmentId, childId)),
-              })
-            }
-          >
+          <TicketThreadLink environmentId={threadRef.environmentId} threadId={childId}>
             {ticket.mode === "design" ? gt`Open Design thread` : gt`Open thread`}
-            <ArrowUpRightIcon aria-hidden="true" />
-          </Button>
+          </TicketThreadLink>
         )}
       </div>
       <div
-        className={`shrink-0 rounded-xl border border-s-2 bg-muted/20 p-3 shadow-xs @lg:p-4 ${ticketTone(ticket, version).border}`}
+        className={`shrink-0 rounded-xl border border-s-2 bg-muted/20 p-3 shadow-xs @lg:p-4 ${ticketTone(ticket, board).border}`}
       >
-        <TicketSummary threadRef={threadRef} ticket={ticket} version={version} />
+        <TicketSummary threadRef={threadRef} board={board} ticket={ticket} />
       </div>
       {ticket.issue && (
         <p
@@ -463,10 +469,12 @@ export function TicketDetail(props: DetailProps & { readonly onBack: () => void 
           {ticket.issue}
         </p>
       )}
+      <TicketNotes board={board} ticket={ticket} />
+      {draft && <TicketEditForm {...props} taskDraft={draft} />}
       <Tabs.Root
         value={tab}
         onValueChange={(value) => setTab(String(value))}
-        className="flex min-h-60 min-w-0 flex-1 flex-col gap-3"
+        className={draft ? "hidden" : "flex min-h-60 min-w-0 flex-1 flex-col gap-3"}
       >
         <Tabs.List
           aria-label={gt`Task details`}
@@ -476,6 +484,7 @@ export function TicketDetail(props: DetailProps & { readonly onBack: () => void 
             <Tabs.Tab
               key={value}
               value={value}
+              data-tab={value}
               className="inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-transparent px-2.5 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-active:border-border data-active:bg-background data-active:text-foreground data-active:shadow-xs pointer-coarse:min-h-10"
             >
               {value === "chat" ? (
@@ -504,7 +513,7 @@ export function TicketDetail(props: DetailProps & { readonly onBack: () => void 
           ))}
         </Tabs.List>
         <Tabs.Panel value="chat" keepMounted className="min-h-0 flex-1">
-          <TicketConversation {...props} active={tab === "chat"} />
+          <TicketConversation {...props} active={tab === "chat" && !draft} />
         </Tabs.Panel>
         <Tabs.Panel value="checklist" className="min-h-0 flex-1 overflow-y-auto">
           <ul className="grid grid-cols-1 gap-2">
@@ -540,6 +549,14 @@ export function TicketDetail(props: DetailProps & { readonly onBack: () => void 
               </p>
             </div>
           )}
+          <div className="mt-4 grid grid-cols-1 gap-4 empty:hidden">
+            <TicketReceipt
+              board={board}
+              ticket={ticket}
+              threadRef={threadRef}
+              onViewDiff={viewDiff}
+            />
+          </div>
           {ticket.evidence && (
             <div className="mt-4">
               <h3 className="mb-1 font-semibold">{gt`Review evidence`}</h3>

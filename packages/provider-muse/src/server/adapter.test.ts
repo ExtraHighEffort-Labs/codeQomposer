@@ -1075,7 +1075,7 @@ describe("MuseAdapter", () => {
     Effect.gen(function* () {
       const fake = yield* makeMuse();
       const { harness, thread } = yield* openMuse(fake);
-      const { nativeId: turnId } = yield* startTurn(thread, fake);
+      const { turn, nativeId: turnId } = yield* startTurn(thread, fake);
       const item = { itemId: "shell", turnId, kind: "toolCall" };
       yield* fake.emit("item/started", {
         turnId,
@@ -1089,9 +1089,15 @@ describe("MuseAdapter", () => {
       });
       yield* fake.emit("item/completed", {
         turnId,
-        item: { ...item, revision: 2, status: "completed", visibleOutput: "/workspace" },
+        item: {
+          ...item,
+          revision: 2,
+          status: "completed",
+          visibleOutput: "/workspace",
+          exitCode: 0,
+        },
       });
-      const { turnItem } = yield* harness.awaitEventOf(
+      const { turnItem, commandOutcomeUnconfirmed } = yield* harness.awaitEventOf(
         "turn_item.updated",
         (event) => event.turnItem.status === "completed",
       );
@@ -1100,7 +1106,33 @@ describe("MuseAdapter", () => {
         input: "pwd",
         description: "Show working directory",
         output: "/workspace",
+        exitCode: 0,
       });
+      assert.isUndefined(commandOutcomeUnconfirmed);
+
+      yield* fake.emit("item/started", {
+        turnId,
+        item: {
+          itemId: "unfinished",
+          turnId,
+          kind: "userShell",
+          revision: 1,
+          status: "inProgress",
+          commandText: "exit 1",
+          exitCode: 0,
+        },
+      });
+      yield* fake.emit("turn/completed", { turnId, terminal: "completed" });
+      yield* turn.awaitTerminal();
+      const closed = harness
+        .eventsOf("turn_item.updated")
+        .findLast(
+          (event) =>
+            event.turnItem.type === "command_execution" && event.turnItem.input === "exit 1",
+        );
+      assert.ok(closed);
+      assert.include(closed.turnItem, { status: "completed", exitCode: 0 });
+      assert.isTrue(closed.commandOutcomeUnconfirmed);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 

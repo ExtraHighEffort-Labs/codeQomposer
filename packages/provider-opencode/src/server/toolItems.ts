@@ -1,7 +1,10 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- OpenCode's launch path can use a different OS than the host.
+import * as NodePath from "node:path";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
+import { isAbsolutePath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
   commandDescription,
@@ -91,6 +94,28 @@ function recordString(input: unknown, ...keys: ReadonlyArray<string>): string | 
     if (typeof value === "string" && value.trim().length > 0) return value;
   }
   return undefined;
+}
+
+export function openCodeCommandFields(
+  item: Pick<OrchestrationV2TurnItem, "type" | "status">,
+  directory: string,
+  tool: {
+    readonly input: Record<string, unknown>;
+    readonly replayed?: boolean;
+    readonly cwd?: string | undefined;
+  },
+): { commandCwd?: string; commandOutcomeUnconfirmed?: true } {
+  if (item.type !== "command_execution") return {};
+  const cwd = tool.cwd ?? recordString(tool.input, "workdir", "cwd");
+  const paths = isWindowsAbsolutePath(directory) ? NodePath.win32 : NodePath.posix;
+  return {
+    ...(cwd === undefined
+      ? {}
+      : { commandCwd: isAbsolutePath(cwd) ? cwd : paths.resolve(directory, cwd) }),
+    ...(tool.replayed && (item.status === "pending" || item.status === "running")
+      ? { commandOutcomeUnconfirmed: true }
+      : {}),
+  };
 }
 
 function recordText(input: Record<string, unknown>, ...keys: ReadonlyArray<string>) {

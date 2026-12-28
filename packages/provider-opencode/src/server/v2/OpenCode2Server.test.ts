@@ -139,13 +139,21 @@ describe("OpenCode2Server spawned server", () => {
         serverUrl: "",
         serverPassword: "",
         directory,
-        environment: { ...(yield* HostProcess.Environment), OPENCODE_SERVER_PASSWORD: "ambient" },
+        environment: {
+          ...(yield* HostProcess.Environment),
+          OPENCODE_SERVER_PASSWORD: "ambient",
+          OPENCODE_PASSWORD: "ambient",
+          T3_TEST_INHERITED: "kept",
+        },
       });
       const first = yield* server.withConnection((connection) => Effect.succeed(connection));
       const second = yield* server.withConnection((connection) => Effect.succeed(connection));
       assert.strictEqual(first.version, "2.0.18");
       assert.strictEqual(first.external, false);
       assert.strictEqual(second.client, first.client);
+      assert.strictEqual(first.shellEnvironment?.T3_TEST_INHERITED, "kept");
+      assert.notProperty(first.shellEnvironment, "OPENCODE_PASSWORD");
+      assert.notProperty(first.shellEnvironment, "OPENCODE_SERVER_PASSWORD");
       if (first.processExit === undefined)
         return yield* Effect.die("Missing owned process lifetime");
       return first.processExit;

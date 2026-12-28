@@ -13,6 +13,14 @@ import { subscribePreviewAction } from "./preview/previewActionBus";
 
 const navigateHistory = vi.hoisted(() => vi.fn());
 const showContextMenu = vi.hoisted(() => vi.fn());
+const featuresOn = vi.hoisted(() => ({ current: true }));
+vi.mock(import("~/state/features"), async (original) => ({
+  ...(await original()),
+  useFeatures: () => {
+    const on = featuresOn.current;
+    return { design: on, swarm: on, knowledge: on, roles: on, workflows: on, automations: on };
+  },
+}));
 vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
 vi.mock(import("../localApi"), async (original) => ({
   ...(await original()),
@@ -222,6 +230,97 @@ describe("add surface launcher", () => {
     });
     await expect.element(menu).not.toBeInTheDocument();
   });
+
+  it.each([true, false])("offers Device and Knowledge only while on (%s)", async (on) => {
+    featuresOn.current = on;
+    using _features = { [Symbol.dispose]: () => void (featuresOn.current = true) };
+    const onAddDevice = vi.fn();
+    const onAddKnowledge = vi.fn();
+    const onAddFiles = vi.fn();
+    await using screen = await render(
+      <RightPanelTabs
+        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        open
+        surfaces={[]}
+        activeSurfaceId={null}
+        onAddDevice={onAddDevice}
+        onAddKnowledge={onAddKnowledge}
+        onAddFiles={onAddFiles}
+      >
+        {null}
+      </RightPanelTabs>,
+    );
+
+    await expect.element(screen.getByRole("button", { name: /^Files/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Device/ }).query() !== null).toBe(on);
+    expect(screen.getByRole("button", { name: /^Knowledge/ }).query() !== null).toBe(on);
+    await userEvent.keyboard("mkf");
+    await vi.waitFor(() => expect(onAddFiles).toHaveBeenCalledTimes(1));
+    expect(onAddDevice).toHaveBeenCalledTimes(on ? 1 : 0);
+    expect(onAddKnowledge).toHaveBeenCalledTimes(on ? 1 : 0);
+  });
+});
+
+it("returns to a page whose tool has no tab through the overflow menu", async () => {
+  const swarm: RightPanelSurface = { id: "tickets", kind: "tickets" };
+  const knowledge: RightPanelSurface = { id: "knowledge", kind: "knowledge" };
+  const role: RightPanelSurface = { id: "role", kind: "role" };
+  const notes: RightPanelSurface = {
+    id: "file:docs/notes.md",
+    kind: "file",
+    relativePath: "docs/notes.md",
+    revealLine: null,
+    revealRequestId: 1,
+  };
+  const onActivate = vi.fn();
+  const view = (active: RightPanelSurface) =>
+    panel(active, [notes, swarm, knowledge, role], {
+      workspace: {
+        threadKey: "environment-local:harbor",
+        branch: null,
+        status: null,
+        terminalRunning: false,
+        pullRequest: null,
+      },
+      onAddTickets: vi.fn(),
+      onAddKnowledge: vi.fn(),
+      onAddRole: vi.fn(),
+      onActivate,
+    });
+  await using screen = await render(view(swarm));
+  const tools = screen.getByRole("toolbar", { name: "Workspace tools" });
+  expect(
+    tools
+      .getByRole("button")
+      .elements()
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["Swarm", "Knowledge", "Role"]);
+  await screen.getByRole("button", { name: "Add panel surface", exact: true }).click();
+  await page.getByRole("menuitem", { name: "notes.md", exact: true }).click();
+  expect(onActivate).toHaveBeenCalledExactlyOnceWith(notes);
+  await screen.getByRole("button", { name: "Show open tabs" }).click();
+  for (const surface of [knowledge, role, swarm]) {
+    await screen.rerender(view(surface));
+    await expect.element(screen.getByRole("button", { name: "Close notes.md" })).toBeVisible();
+  }
+});
+
+it("keeps an open Role tab out of sight while its feature is off", async () => {
+  using _features = { [Symbol.dispose]: () => void (featuresOn.current = true) };
+  const role: RightPanelSurface = { id: "role", kind: "role" };
+  const content = page.getByTestId("surface-content");
+  const tab = page.getByRole("button", { name: "Role", exact: true });
+  featuresOn.current = false;
+  {
+    await using _off = await render(panel(role, [role, DIFF_SURFACE], { onAddRole: vi.fn() }));
+    await expect.element(page.getByRole("button", { name: "Diff", exact: true })).toBeVisible();
+    expect(tab.query()).toBeNull();
+    expect(content.query()).toBeNull();
+  }
+  featuresOn.current = true;
+  await using _on = await render(panel(role, [role, DIFF_SURFACE]));
+  await expect.element(tab).toBeVisible();
+  await expect.element(content).toBeVisible();
 });
 
 describe("preview file tab context menu", () => {

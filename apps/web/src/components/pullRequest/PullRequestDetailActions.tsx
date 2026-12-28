@@ -39,7 +39,7 @@ import { toastManager } from "../ui/toast";
 import { readableFailure, type resolvePullRequestPrimaryControl } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { ApprovalNote, type resolvePullRequestState } from "./pullRequestPresentation";
-import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
+import { checkoutKey, type PickableEnvironment } from "./pullRequestProjectAssignment.logic";
 import {
   pullRequestReviewKey,
   usePendingReviewComments,
@@ -62,21 +62,18 @@ export function ActOnEnvironmentPicker({
   disabled,
 }: {
   environments: ReadonlyArray<PickableEnvironment>;
-  value: EnvironmentId;
-  onChange: (environmentId: EnvironmentId) => void;
+  value: string;
+  onChange: (key: string) => void;
   disabled: boolean;
 }) {
   return (
     <>
       <MenuSeparator />
-      <MenuRadioGroup
-        value={value}
-        onValueChange={(environmentId) => onChange(environmentId as EnvironmentId)}
-      >
+      <MenuRadioGroup value={value} onValueChange={onChange}>
         {environments.map((environment) => (
           <MenuRadioItem
-            key={environment.environmentId}
-            value={environment.environmentId}
+            key={checkoutKey(environment)}
+            value={checkoutKey(environment)}
             disabled={disabled}
           >
             <span className="flex min-w-0 items-center gap-2">
@@ -86,6 +83,11 @@ export function ActOnEnvironmentPicker({
               />
               <span dir="auto" className="truncate">
                 {environment.label}
+                {environments.some(
+                  (other) => other !== environment && other.label === environment.label,
+                )
+                  ? ` · ${environment.workspaceRoot}`
+                  : null}
               </span>
             </span>
           </MenuRadioItem>
@@ -102,7 +104,7 @@ export function PullRequestCheckoutMenu({
   canCheckoutHere,
   onCheckout,
   pickableEnvironments,
-  actingEnvironmentId,
+  actingCheckoutKey,
   onActingEnvironmentChange,
   term,
 }: {
@@ -112,8 +114,8 @@ export function PullRequestCheckoutMenu({
   canCheckoutHere: boolean;
   onCheckout: (mode: "worktree" | "local") => void;
   pickableEnvironments: ReadonlyArray<PickableEnvironment>;
-  actingEnvironmentId: EnvironmentId;
-  onActingEnvironmentChange: (environmentId: EnvironmentId) => void;
+  actingCheckoutKey: string;
+  onActingEnvironmentChange: (key: string) => void;
   term: ChangeRequestTermKind;
 }) {
   const gt = useGT();
@@ -175,7 +177,7 @@ export function PullRequestCheckoutMenu({
         {pickableEnvironments.length > 0 ? (
           <ActOnEnvironmentPicker
             environments={pickableEnvironments}
-            value={actingEnvironmentId}
+            value={actingCheckoutKey}
             onChange={onActingEnvironmentChange}
             disabled={handoff !== null}
           />

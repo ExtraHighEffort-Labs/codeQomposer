@@ -568,6 +568,7 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
     ];
     const open = Effect.gen(function* () {
       const routes = new StdioRoutes();
+      const exits: Promise<void>[] = [];
       const env = Object.entries({
         DEBUG: "1",
         HEADLESS: "true",
@@ -598,10 +599,21 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
         unit: undefined,
         spawn: undefined,
         pid: () => undefined,
+        track: () => {
+          const exited = Promise.withResolvers<void>();
+          exits.push(exited.promise);
+          return exited.resolve;
+        },
       });
       assert.isDefined(prepared);
       assert.isUndefined(prepared.settings);
-      yield* Effect.addFinalizer(() => Effect.sync(prepared.close));
+      // Windows holds a child process's cwd open until it exits.
+      yield* Effect.addFinalizer(() =>
+        Effect.gen(function* () {
+          prepared.close();
+          for (const exit of exits) yield* Effect.promise(() => exit);
+        }),
+      );
       const [route] = routes.values();
       assert.isDefined(route);
       const post = (method: string, name?: string) =>
@@ -980,6 +992,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         "mcp__t3-code__ticket_progress",
         "mcp__t3-code__ticket_message_lead",
         "mcp__t3-code__ticket_submit_for_review",
+        "mcp__t3-code__ticket_read",
       ],
     );
 
@@ -1965,6 +1978,79 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       },
     ]);
   });
+
+  it.effect("leases heavy commands only where the user's rules still see the original", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-heavy-" });
+      const h = yield* makeClaudeHarness({
+        environment: { CLAUDE_CONFIG_DIR: home },
+        runtimePolicy: { environment: { T3_HEAVY_RUN: Redacted.make("/t3/heavy") } },
+      });
+      yield* h.startTurn("Test it.");
+      const useShell = (command: string, permission_mode: string) =>
+        Effect.promise(() =>
+          h.claude.latestOptions()!.hooks!.PreToolUse![0]!.hooks[0]!(
+            {
+              hook_event_name: "PreToolUse",
+              tool_name: "Bash",
+              tool_input: { command, timeout: 5_000 },
+              tool_use_id: "tool-heavy",
+              permission_mode,
+              session_id: NATIVE_SESSION,
+              transcript_path: "/transcript.jsonl",
+              cwd: "/workspace",
+            },
+            "tool-heavy",
+            { signal: new AbortController().signal },
+          ),
+        );
+
+      const leased = yield* useShell("npm test", "bypassPermissions");
+      assert.isTrue("hookSpecificOutput" in leased);
+      const output = "hookSpecificOutput" in leased ? leased.hookSpecificOutput : undefined;
+      assert.equal(output?.hookEventName, "PreToolUse");
+      if (output?.hookEventName !== "PreToolUse") return;
+      assert.include(String(output.updatedInput?.command), '"$T3_HEAVY_RUN" -- npm test');
+      assert.equal(output.updatedInput?.timeout, 5_000);
+      // "allow" would skip Claude's own safety checks.
+      assert.isUndefined(output.permissionDecision);
+
+      assert.deepEqual(yield* useShell("npm test", "acceptEdits"), {});
+      assert.deepEqual(yield* useShell("rm -r dist && npm test", "bypassPermissions"), {});
+
+      yield* fileSystem.writeFileString(
+        path.join(home, "settings.json"),
+        encodeJsonString({ permissions: { deny: ["Bash(npm test)"] } }),
+      );
+      assert.deepEqual(yield* useShell("npm test", "bypassPermissions"), {});
+
+      const decision = yield* h.claude
+        .requestToolPermission({
+          toolName: "Bash",
+          toolInput: { command: "npm run build" },
+          toolUseID: "tool-heavy-approved",
+        })
+        .pipe(Effect.forkScoped);
+      const request = yield* h.harness.awaitRequest();
+      const approval = yield* h.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "approval_request",
+      );
+      assert.equal(
+        approval.turnItem.type === "approval_request" ? approval.turnItem.prompt : undefined,
+        "npm run build",
+      );
+      yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision: "accept" });
+      const result = yield* Fiber.join(decision);
+      assert.equal(result?.behavior, "allow");
+      assert.include(
+        String(result?.behavior === "allow" ? result.updatedInput?.command : undefined),
+        '"$T3_HEAVY_RUN" -- npm run build',
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
 
   it.effect("Auto-accept edits asks before a Bash command instead of allowing it", () =>
     Effect.gen(function* () {
@@ -3312,6 +3398,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       );
       const h = yield* makeClaudeHarness({
         environment: { CLAUDE_CONFIG_DIR: configDir },
+        runtimePolicy: { cwd: NodePath.resolve("/workspace") },
         query: { onForkSession: realRunner.forkSession },
       });
       const now = yield* DateTime.now;
@@ -4886,12 +4973,15 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-program-" });
-      const link = NodePath.join(root, "claude");
+      const bin = NodePath.join(root, "current");
+      const program = (yield* HostProcess.Platform) === "win32" ? "claude.exe" : "claude";
+      const link = NodePath.join(bin, program);
       const install = (version: string) => {
-        const file = NodePath.join(root, version);
-        NodeFS.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
-        NodeFS.rmSync(link, { force: true });
-        NodeFS.symlinkSync(file, link);
+        const dir = NodePath.join(root, version);
+        NodeFS.mkdirSync(dir);
+        NodeFS.writeFileSync(NodePath.join(dir, program), "#!/bin/sh\n", { mode: 0o755 });
+        if (NodeFS.existsSync(bin)) NodeFS.unlinkSync(bin);
+        NodeFS.symlinkSync(dir, bin, "junction");
       };
       install("1.0.0");
 
@@ -5308,8 +5398,51 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       );
       yield* h.claude.emitAndWait(
         F.toolResult(
-          { toolUseId: id, content: "README.md" },
-          { toolUseResult: { stdout: "README.md", stderr: "", interrupted: false } },
+          { toolUseId: id, content: "README.md", isError: false },
+          {
+            toolUseResult: {
+              stdout: "README.md",
+              stderr: "",
+              interrupted: false,
+              isImage: false,
+              noOutputExpected: false,
+            },
+          },
+        ),
+      );
+      for (const [index, fields] of [
+        { interrupted: true },
+        { backgroundTaskId: "job-1" },
+        { backgroundedByUser: true },
+        { timedOutAfterMs: 3000 },
+        { returnCodeInterpretation: "No matches" },
+        { exitCode: "unknown" },
+        { exitCode: 2 },
+        { signal: "SIGTERM" },
+      ].entries()) {
+        const otherId = toolName + "-ineligible-" + index;
+        yield* h.claude.emitAndWait(
+          F.assistantToolUse({
+            id: otherId,
+            name: toolName,
+            input: { command: "grep -q text README.md" },
+          }),
+        );
+        yield* h.claude.emitAndWait(
+          F.toolResult(
+            { toolUseId: otherId, content: "success", isError: false },
+            { toolUseResult: { stdout: "success", stderr: "", interrupted: false, ...fields } },
+          ),
+        );
+      }
+      const confirmedId = toolName + "-confirmed";
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id: confirmedId, name: toolName, input: { command: "node --test" } }),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: confirmedId, content: "passed" },
+          { toolUseResult: { stdout: "passed", stderr: "", interrupted: false, exitCode: 0 } },
         ),
       );
       yield* h.finishTurn("Listed");
@@ -5323,6 +5456,23 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         status: "completed",
         input: "Get-ChildItem",
         output: "README.md",
+      });
+      assert.isFalse(item?.type === "command_execution" && item.exitCode === 0);
+      assert.deepEqual(
+        h.harness
+          .eventsOf("turn_item.updated")
+          .filter((event) => event.commandSuccess === "claude")
+          .map((event) => event.turnItem.nativeItemRef?.nativeId),
+        [id],
+      );
+      const confirmed = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((i) => i.nativeItemRef?.nativeId === confirmedId);
+      assert.deepInclude(confirmed, {
+        type: "command_execution",
+        status: "completed",
+        exitCode: 0,
       });
     }).pipe(Effect.provide(layerAdapterTest)),
   );

@@ -469,7 +469,7 @@ export function restorePullRequestList(
     const answer = scope[target.environmentId];
     if (answer !== undefined) answers.push([target.environmentId, answer]);
   }
-  const merged = mergePullRequestLists(answers);
+  const merged = mergePullRequestLists(answers, { inbox: true });
   if (merged === null) return null;
   // Answers kept before the projects were reassigned between environments can overlap.
   const seen = new Set<string>();
@@ -1158,7 +1158,7 @@ export function usePullRequestHostList(
   targets: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>,
 ): MergedPullRequestListView {
   const query = usePullRequestHostListsQuery(targets);
-  const data = mergePullRequestLists(query.values);
+  const data = mergePullRequestLists(query.values, { inbox: true });
   return {
     data,
     error: query.error,

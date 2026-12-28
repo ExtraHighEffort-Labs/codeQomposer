@@ -8,9 +8,14 @@ import {
   TicketError,
   type TicketRecord,
   type TicketResumeInput,
+  type TicketReview,
+  type TicketReviewerInput,
   type TicketState,
   type TicketSteerInput,
   type TicketSubscribeInput,
+  type TicketTaskCancelInput,
+  type TicketTaskEditInput,
+  type TicketWalkthroughInput,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -20,18 +25,35 @@ import * as Stream from "effect/Stream";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { TicketStore } from "../workflows/TicketStore.ts";
-import { ownsChild, recoveryIssue, stoppedChild } from "./TicketDispatch.ts";
+import { walkthroughTickets } from "../workflows/ticketState.ts";
+import { assertNotLaunched, ownsChild, recoveryIssue, stoppedChild } from "./TicketDispatch.ts";
 import { makeTicketDiff } from "./TicketDiff.ts";
+import { reconcileMessage } from "./TicketHistory.ts";
+import { updateResume } from "./TicketMessaging.ts";
 import { repliesIncludedOnSteer } from "./TicketPrompt.ts";
+import { finishedReview } from "./TicketReviewer.ts";
+import { makeTicketWalkthrough } from "./TicketWalkthrough.ts";
 
 const unavailable = () =>
   new TicketError({ message: "This ticket board or thread is no longer available." });
+
+const pausedNotice = "Dispatch stays paused until I resume.";
+
+/** What the Lead has to do next, in the order the board allows it. */
+const nextStep = ({ paused, reconciliation, spec }: TicketState) =>
+  [
+    ...(reconciliation ? [`First settle Spec v${spec?.version} with ticket_reconcile.`] : []),
+    paused
+      ? pausedNotice
+      : "Call ticket_dispatch to deliver saved changes and start eligible tasks.",
+  ].join(" ");
 
 export const makeTicketControl = Effect.gen(function* () {
   const store = yield* TicketStore;
   const threads = yield* ThreadManagementService;
   const projects = yield* ProjectStoreV2;
   const readDiff = yield* makeTicketDiff;
+  const buildWalkthrough = yield* makeTicketWalkthrough;
   const random = yield* SecureRandom.SecureRandom;
 
   const scope = Effect.fn("TicketControl.scope")(function* (
@@ -89,6 +111,18 @@ export const makeTicketControl = Effect.gen(function* () {
           { type: "recover", ticketId: ticket.id, issue },
           board.revision,
         );
+        continue;
+      }
+      if (ticket.status !== "reviewing") continue;
+      const review: TicketReview | undefined = yield* finishedReview(threads, board, ticket).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (review) {
+        board = yield* store.apply(
+          threadId,
+          { type: "review", ticketId: ticket.id, review },
+          board.revision,
+        );
       }
     }
   });
@@ -124,16 +158,23 @@ export const makeTicketControl = Effect.gen(function* () {
     board: TicketState,
     ticket: TicketRecord | null,
     text: string,
+    once?: string,
   ) {
     const target = ticket ? yield* child(board, ticket.id) : null;
     const threadId = target?.threadId ?? (yield* scope(board.threadId, board)).lead.id;
-    const id = yield* random.uuidV4().pipe(Effect.orDie);
+    const fresh = yield* random.uuidV4().pipe(Effect.orDie);
+    let id = `ticket-control:${once ?? fresh}`;
+    if (once !== undefined && (yield* threads.hasReceipt(CommandId.make(id)))) {
+      if (yield* threads.hasAcceptedReceipt(CommandId.make(id))) return;
+      // A refused send keeps its receipt, so the same ID would only fail again.
+      id = `${id}:${fresh}`;
+    }
     yield* threads
       .sendToThread({
         projectId: board.projectId,
         threadId,
-        commandId: CommandId.make(`ticket-control:${id}`),
-        messageId: MessageId.make(`ticket-control:${id}`),
+        commandId: CommandId.make(id),
+        messageId: MessageId.make(id),
         createdBy: "user",
         creationSource: "web",
         mode: target?.cwd === null ? "queue" : "auto",
@@ -167,21 +208,93 @@ export const makeTicketControl = Effect.gen(function* () {
     return board;
   });
 
+  /** Tells the Lead once per key, so repeating a saved change only finishes a lost message. */
+  const wake = Effect.fn("TicketControl.wake")(function* (
+    board: TicketState,
+    key: string,
+    text: string,
+  ) {
+    yield* send(board, null, text, `${board.runId}:${key}`).pipe(
+      Effect.tapError((error) => Effect.logWarning("Swarm Lead notification failed", error._tag)),
+      Effect.mapError(
+        () =>
+          new TicketError({
+            message: "Saved, but the Lead could not be notified. Make the same change again.",
+          }),
+      ),
+    );
+    return board;
+  });
+
+  const remind = Effect.fn("TicketControl.remind")(function* (board: TicketState) {
+    const { lead } = yield* scope(board.threadId, board);
+    yield* updateResume(threads, board, lead.activeRunId !== null);
+  });
+
   const edit = Effect.fn("TicketControl.edit")(function* (input: TicketEditInput) {
     const { threadId, expectedVersion, content } = input;
     const board = yield* current(threadId);
+    const repeated = board.spec?.version === expectedVersion + 1 && board.spec.content === content;
+    const saved = repeated
+      ? board
+      : yield* store.apply(threadId, { type: "spec", expectedVersion, content }, board.revision);
+    const { spec, reconciliation, paused } = saved;
+    if (!spec || (saved.revision === board.revision && !repeated && !reconciliation)) return saved;
+    yield* remind(saved);
+    const text = reconciliation
+      ? `${paused ? `${pausedNotice}\n` : ""}${yield* reconcileMessage(store, saved)}`
+      : `I edited the spec. It is now v${spec.version}. ${nextStep(saved)}`;
+    return yield* wake(saved, `spec:${spec.version}`, text);
+  }, Effect.uninterruptible);
+
+  // The change stays on the board as undelivered until the Lead's dispatch sends it to the child.
+  const taskEdit = Effect.fn("TicketControl.taskEdit")(function* (input: TicketTaskEditInput) {
+    const { threadId, ticketId, planVersion, edit } = input;
+    const board = yield* current(threadId);
+    yield* assertNotLaunched(threads, board, ticketId);
     const saved = yield* store.apply(
       threadId,
-      { type: "spec", expectedVersion, content },
+      { type: "edit", ticketId, planVersion, edit },
       board.revision,
     );
-    if (!saved.spec || saved.revision === board.revision) return saved;
-    const text = `I edited Spec v${saved.spec.version}. Check your work against this version.\n${saved.spec.content}`;
-    const instruction = saved.paused
-      ? "Call ticket_sync_spec to publish the change. Dispatch stays paused until I resume."
-      : "Active tickets are being notified. Call ticket_dispatch to publish the change and start eligible tickets.";
-    const targets = saved.tickets.filter((t) => t.childThreadId && t.status !== "blocked");
-    return yield* notify(saved, `${instruction}\n${text}`, targets, text);
+    const task = saved.tickets.find((t) => t.id === ticketId);
+    const version = task?.planVersion ?? 1;
+    const undelivered = version === planVersion + 1 || task?.rework?.sent === false;
+    if (saved.revision === board.revision && !undelivered) return saved;
+    return yield* wake(
+      saved,
+      `${ticketId}:plan:${version}`,
+      `I edited ${ticketId}. ${nextStep(saved)}`,
+    );
+  }, Effect.uninterruptible);
+
+  const taskCancel = Effect.fn("TicketControl.taskCancel")(function* ({
+    threadId,
+    ticketId,
+    planVersion,
+  }: TicketTaskCancelInput) {
+    const board = yield* current(threadId);
+    yield* assertNotLaunched(threads, board, ticketId);
+    const saved = yield* store.apply(
+      threadId,
+      { type: "cancel", ticketId, planVersion },
+      board.revision,
+    );
+    yield* remind(saved);
+    return yield* wake(
+      saved,
+      `${ticketId}:cancelled`,
+      `I cancelled ${ticketId}. ${nextStep(saved)}`,
+    );
+  }, Effect.uninterruptible);
+
+  const reviewer = Effect.fn("TicketControl.reviewer")(function* (input: TicketReviewerInput) {
+    const board = yield* current(input.threadId);
+    return yield* store.apply(
+      input.threadId,
+      { type: "reviewer", reviewer: input.reviewer },
+      board.revision,
+    );
   }, Effect.uninterruptible);
 
   const resume = Effect.fn("TicketControl.resume")(function* ({
@@ -192,13 +305,12 @@ export const makeTicketControl = Effect.gen(function* () {
     if (board.spec?.version !== expectedVersion) {
       return yield* new TicketError({ message: "Review the latest spec before resuming." });
     }
-    if (!board.paused) return board;
+    if (board.autoDispatch) return board;
     const saved = yield* store.apply(threadId, { type: "resume" }, board.revision);
-    return yield* notify(
+    return yield* wake(
       saved,
-      `I resumed dispatch for Spec v${expectedVersion}. Call ticket_dispatch for eligible tickets.`,
-      [],
-      "",
+      "resume",
+      `I resumed dispatch for Spec v${expectedVersion}. ${nextStep(saved)}`,
     );
   }, Effect.uninterruptible);
 
@@ -288,14 +400,75 @@ export const makeTicketControl = Effect.gen(function* () {
     return result;
   });
 
+  const currentSpec = Effect.fn("TicketControl.currentSpec")(function* ({
+    threadId,
+    expectedVersion,
+  }: TicketWalkthroughInput) {
+    const board = yield* current(threadId);
+    const { spec } = board;
+    if (spec?.version !== expectedVersion) {
+      return yield* new TicketError({
+        message: "The spec changed. Review the latest version, then ask for the walkthrough again.",
+      });
+    }
+    return { ...board, spec };
+  });
+
+  const walkthrough = Effect.fn("TicketControl.walkthrough")(function* (
+    input: TicketWalkthroughInput,
+  ) {
+    const { threadId, ticketId } = input;
+    // A refresh replaces outdated work only, because the same records give the same walkthrough.
+    const usable = store
+      .walkthrough(threadId, ticketId)
+      .pipe(Effect.map((saved) => (saved && !(input.refresh && saved.stale) ? saved : null)));
+    yield* currentSpec(input);
+    const saved = yield* usable;
+    if (saved) return saved;
+    // Every other request for it waits here, on any connection, and then takes the saved copy.
+    return yield* store.withWalkthroughLock(
+      threadId,
+      ticketId,
+      Effect.gen(function* () {
+        const board = yield* currentSpec(input);
+        const finished = yield* usable;
+        if (finished) return finished;
+        const tickets = yield* walkthroughTickets(board, ticketId);
+        const { lead, root } = yield* scope(threadId, board);
+        const { walkthrough: built, complete } = yield* buildWalkthrough(
+          board,
+          tickets,
+          ticketId,
+          lead,
+          lead.worktreePath ?? root,
+        );
+        if (!complete) return built;
+        // Git can take seconds, so only saving holds the Lead's lock.
+        return yield* store.withLeadLock(
+          threadId,
+          Effect.gen(function* () {
+            yield* current(threadId);
+            yield* store.saveWalkthrough(built, board.tickets);
+            return built;
+          }),
+        );
+      }),
+    );
+  });
+
   return {
     changes: ({ threadId }: TicketSubscribeInput) =>
       Stream.unwrap(
         store.withLeadLock(threadId, reconcile(threadId)).pipe(Effect.as(store.changes(threadId))),
       ).pipe(Stream.tap((board) => (board ? scope(threadId, board) : Effect.void))),
     edit: (input: TicketEditInput) => store.withLeadLock(input.threadId, edit(input)),
+    taskEdit: (input: TicketTaskEditInput) => store.withLeadLock(input.threadId, taskEdit(input)),
+    taskCancel: (input: TicketTaskCancelInput) =>
+      store.withLeadLock(input.threadId, taskCancel(input)),
+    reviewer: (input: TicketReviewerInput) => store.withLeadLock(input.threadId, reviewer(input)),
     resume: (input: TicketResumeInput) => store.withLeadLock(input.threadId, resume(input)),
     steer: (input: TicketSteerInput) => store.withLeadLock(input.threadId, steer(input)),
     diff,
+    walkthrough,
   };
 });

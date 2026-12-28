@@ -266,6 +266,18 @@
   user-select: text;
 }
 
+/* Optional features. */
+.s2-a01 .s2-a01-featurehead {
+  display: grid;
+  gap: 2px;
+  margin-block-end: var(--s2-gap-3);
+}
+.s2-a01 .s2-a01-featurehead > p {
+  color: var(--s2-muted);
+  font-size: 0.8125rem;
+  text-wrap: pretty;
+}
+
 /* Private device pairing. */
 .s2-a01 .s2-a01-phonehead {
   display: flex;

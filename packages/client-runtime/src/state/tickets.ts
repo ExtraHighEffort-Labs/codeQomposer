@@ -1,4 +1,5 @@
 import { WS_METHODS } from "@t3tools/contracts";
+import { requestsDispatchHold } from "@t3tools/shared/swarmDispatch";
 import type { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -8,20 +9,6 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
-
-// A hold in the brief takes precedence over the default, including on the first manual Swarm turn.
-export function requestsDispatchHold(prompt: string): boolean {
-  const text = prompt.replace(/\s+/g, " ");
-  return (
-    /\b(?:wait|pause|hold|stop|until|unless)\b/i.test(text) ||
-    /\b(?:before (?:you )?(?:start|dispatch|launch)|only (?:start|dispatch|launch|after)|after I|my (?:approval|go[- ]?ahead|sign[- ]?off)|(?:need|require|await|pending|for|get) (?:approval|confirmation)|(?:ask|let) me|(?:plan|spec) (?:first|only)|auto[- ]?dispatch (?:off|disabled))\b/i.test(
-      text,
-    ) ||
-    /\b(?:no|not|never|don['’]t|without|avoid|disable|stop|skip)\b[^.!?\n]{0,60}\b(?:start|run|dispatch|launch|send|spawn|delegat|swarm|(?:sub[- ]?)?agents?|tasks?|workers?|parallel)/i.test(
-      text,
-    )
-  );
-}
 
 // Only a direct request at the start of a message can enroll a lead and spend provider quota.
 export function swarmRequest(prompt: string) {
@@ -85,6 +72,28 @@ export function createTicketAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentReg
     steer: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:tickets:steer",
       tag: WS_METHODS.ticketSteer,
+      scheduler,
+      concurrency,
+    }),
+    taskEdit: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:tickets:task-edit",
+      tag: WS_METHODS.ticketTaskEdit,
+      scheduler,
+      concurrency,
+    }),
+    taskCancel: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:tickets:task-cancel",
+      tag: WS_METHODS.ticketTaskCancel,
+      scheduler,
+      concurrency,
+    }),
+    walkthrough: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:tickets:walkthrough",
+      tag: WS_METHODS.ticketWalkthrough,
+    }),
+    reviewer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:tickets:reviewer",
+      tag: WS_METHODS.ticketReviewer,
       scheduler,
       concurrency,
     }),

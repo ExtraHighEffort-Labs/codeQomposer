@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
+import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createPackageWithOptions, extractFile } from "@electron/asar";
 import { assert, it } from "@effect/vitest";
@@ -11,12 +12,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
+import { LOCAL_BUILD_MARK } from "@t3tools/shared/updateManifest";
 
 import {
   buildDesktopBundles,
@@ -32,8 +36,10 @@ import {
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
+  resolveBuildOptions,
   resolveDesktopBuildIconAssets,
   resolveDesktopWebAssetBrand,
+  resolveElectronBuilderEnv,
   resolveMockUpdateMetadata,
   StagePackageMutationOutsideStageError,
   TrustedUpdateKeysError,
@@ -46,6 +52,8 @@ import {
   WindowsPackagedPayloadValidationError,
   stageCursorSdkPlatformPackages,
   stageWindowsServerSidecar,
+  preflightWindowsDesktopBuild,
+  stageResourceMonitor,
   WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
   WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
   WINDOWS_SERVER_ASAR_RESOURCE,
@@ -256,6 +264,51 @@ const installSucceeded = ChildProcessSpawner.makeHandle({
   getOutputFd: () => Stream.empty,
 });
 
+/** Answers build tools with `reply`; git runs for real so source listings come from the temp repo. */
+const buildToolSpawner = Effect.fn("test.buildToolSpawner")(function* (
+  reply: (
+    name: string,
+    args: ReadonlyArray<string>,
+  ) => Effect.Effect<{ readonly exitCode?: number; readonly stdout?: string }>,
+) {
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  return ChildProcessSpawner.make((command) => {
+    if (!ChildProcess.isStandardCommand(command)) return spawner.spawn(command);
+    const name = path.basename(command.command).replace(/\.(?:cmd|exe)$/iu, "");
+    if (name === "git") return spawner.spawn(command);
+    return reply(name, command.args.map(String)).pipe(
+      Effect.map(({ exitCode = 0, stdout = "" }) => {
+        const output = Stream.make(new TextEncoder().encode(stdout));
+        return ChildProcessSpawner.makeHandle({
+          ...installSucceeded,
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+          stdout: output,
+          all: output,
+        });
+      }),
+    );
+  });
+});
+
+const makeFixtureRepo = Effect.fn("test.makeFixtureRepo")(function* (
+  root: string,
+  files: Record<string, string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  for (const [relativePath, contents] of Object.entries(files)) {
+    const filePath = path.join(root, relativePath);
+    yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
+    yield* fs.writeFileString(filePath, contents);
+  }
+  const created = yield* spawner.exitCode(
+    ChildProcess.make("git", ["init", "--quiet"], { cwd: root }),
+  );
+  assert.equal(Number(created), 0);
+});
+
 /** Stages the sidecar with an install that only writes the given package versions. */
 const stageSidecarFixture = Effect.fn("test.stageSidecarFixture")(function* (
   installed: Record<string, string>,
@@ -339,7 +392,9 @@ const makeLinuxPackagedAppFixture = Effect.fn("test.makeLinuxPackagedAppFixture"
   },
 );
 
-it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
+const services = Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer);
+
+it.layer(services)("build-desktop-artifact", (it) => {
   it.effect("pins the sidecar's transitive dependencies to the lockfile", () =>
     Effect.gen(function* () {
       const { workspaceYaml } = yield* stageSidecarFixture({});
@@ -446,6 +501,191 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.isFalse(yield* fs.exists(path.join(root, ".desktop-build.lock")));
         assert.equal(yield* fs.readFileString(path.join(root, "package.json")), packageJson);
       }),
+  );
+
+  it.effect("reuses the local installer's web build and still builds the desktop", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-local-web-build-" });
+      const manifest = `{ "version": "0.0.42" }\n`;
+      yield* makeFixtureRepo(root, {
+        ".gitignore": "node_modules/\napps/web/dist/\n",
+        "package.json": manifest,
+        "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+        "pnpm-workspace.yaml": "packages:\n  - apps/*\n",
+        "apps/web/src/main.tsx": "export {};\n",
+        ...Object.fromEntries(releasePackageFiles.map((file) => [file, manifest])),
+      });
+      const calls: string[] = [];
+      const spawner = yield* buildToolSpawner((_name, args) =>
+        Effect.gen(function* () {
+          if (args.some((arg) => arg.endsWith("local-web-build.ts"))) {
+            calls.push("web build");
+            const dist = path.join(root, "apps/web/dist");
+            yield* fs.makeDirectory(dist, { recursive: true });
+            yield* fs.writeFileString(path.join(dist, "index.html"), "web");
+            yield* fs.writeFileString(
+              args.at(-1)!,
+              JSON.stringify([path.join(root, "apps/web/src/main.tsx")]),
+            );
+          } else if (args.includes("build:local")) {
+            calls.push(args.join(" "));
+          }
+          return { stdout: "1.0.0\n" };
+        }).pipe(Effect.orDie),
+      );
+      const build = buildDesktopBundles(root, "0.0.43", false, "0123456789ab").pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+
+      yield* build;
+      yield* build;
+
+      const desktopBuild = "run --filter @t3tools/desktop --filter t3 build:local";
+      assert.deepStrictEqual(calls, ["web build", desktopBuild, desktopBuild]);
+      for (const file of releasePackageFiles) {
+        assert.equal(yield* fs.readFileString(path.join(root, file)), manifest);
+      }
+    }),
+  );
+
+  it.effect("reuses the local resource monitor only while its sources match", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-local-monitor-" });
+      yield* makeFixtureRepo(root, {
+        ".gitignore": "node_modules/\nnative/resource-monitor/target/\nstage-*/\n",
+        "native/resource-monitor/Cargo.toml": '[package]\nname = "t3-resource-monitor"\n',
+        "native/resource-monitor/Cargo.lock": "version = 4\n",
+        "native/resource-monitor/src/main.rs": "fn main() { 1; }\n",
+      });
+      const mainPath = path.join(root, "native/resource-monitor/src/main.rs");
+      const modifiedAt = 1_700_000_000;
+      yield* fs.utimes(mainPath, modifiedAt, modifiedAt);
+      const defaultTargetDir = path.join(root, "native/resource-monitor/target");
+      const calls: ReadonlyArray<string>[] = [];
+      const spawner = yield* buildToolSpawner((name, args) =>
+        Effect.gen(function* () {
+          if (name === "cargo" && (args[0] === "build" || args[0] === "clean")) {
+            calls.push(args);
+          }
+          if (name === "cargo" && args[0] === "build") {
+            const flag = args.indexOf("--target-dir");
+            const release = path.join(
+              flag < 0 ? defaultTargetDir : args[flag + 1]!,
+              "x86_64-pc-windows-msvc/release",
+            );
+            yield* fs.makeDirectory(release, { recursive: true });
+            yield* fs.copyFile(mainPath, path.join(release, "t3-resource-monitor.exe"));
+          }
+          return { stdout: `${name} 1.90.0\nhost: x86_64-pc-windows-msvc\nrelease: 1.90.0\n` };
+        }).pipe(Effect.orDie),
+      );
+      const stage = (folder: string, localFastCompression: boolean, reuse = false) =>
+        Effect.gen(function* () {
+          const stageResourcesDir = path.join(root, folder);
+          yield* stageResourceMonitor({
+            repoRoot: root,
+            stageResourcesDir,
+            platform: "win",
+            arch: "x64",
+            verbose: false,
+            localFastCompression,
+          });
+          return yield* fs.readFileString(
+            path.join(stageResourcesDir, "resource-monitor/t3-resource-monitor.exe"),
+          );
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: reuse ? { T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true" } : {},
+              }),
+            ),
+          ),
+        );
+
+      yield* stage("stage-ordinary", false);
+      assert.deepStrictEqual(calls, [
+        [
+          "build",
+          "--locked",
+          "--release",
+          "--manifest-path",
+          path.join(root, "native/resource-monitor/Cargo.toml"),
+          "--target",
+          "x86_64-pc-windows-msvc",
+        ],
+      ]);
+      assert.isFalse(yield* fs.exists(path.join(root, "node_modules/.cache")));
+      yield* stage("stage-reuse-flag", true, true);
+      assert.equal(calls.length, 1);
+
+      calls.length = 0;
+      const first = yield* stage("stage-first", true);
+      assert.equal(yield* stage("stage-second", true), first);
+      assert.deepStrictEqual(
+        calls.map((args) => args[0]),
+        ["clean", "build"],
+      );
+
+      yield* fs.writeFileString(mainPath, "fn main() { 2; }\n");
+      yield* fs.utimes(mainPath, modifiedAt, modifiedAt);
+      assert.equal(yield* stage("stage-edited", true), "fn main() { 2; }\n");
+      assert.deepStrictEqual(
+        calls.map((args) => args[0]),
+        ["clean", "build", "clean", "build"],
+      );
+    }),
+  );
+
+  it.effect("checks the Windows toolchain unless the resource monitor is supplied", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-windows-preflight-" });
+      const python = path.join(root, "python");
+      yield* fs.writeFileString(python, "");
+      yield* fs.writeFileString(path.join(root, "libstd-fixture.rlib"), "");
+      let visualStudioProbes = 0;
+      const spawner = yield* buildToolSpawner((name) =>
+        Effect.sync(() => {
+          if (name !== "powershell") return { stdout: root };
+          visualStudioProbes += 1;
+          return { exitCode: 1 };
+        }),
+      );
+      const preflight = (prebuilt: boolean) =>
+        preflightWindowsDesktopBuild({
+          arch: "x64",
+          bundlesWslRuntime: false,
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: {
+                  PYTHON: python,
+                  T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: String(prebuilt),
+                },
+              }),
+            ),
+          ),
+        );
+
+      yield* preflight(true);
+      assert.equal(visualStudioProbes, 0);
+      const error = yield* Effect.flip(preflight(false));
+      assert.include(error.message, "Visual Studio Build Tools with C++");
+      assert.equal(visualStudioProbes, 1);
+    }),
   );
 
   it.effect("omits update feeds for pull request preview builds", () =>
@@ -629,6 +869,166 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       });
     }),
   );
+
+  it.effect("refuses a local build that could sign, publish or pass for a release", () =>
+    Effect.gen(function* () {
+      type BuildInput = Parameters<typeof resolveBuildOptions>[0];
+      const repoRoot = NodePath.resolve(import.meta.dirname, "..");
+      const resolve = (options: Partial<BuildInput>, env: Record<string, string> = {}) =>
+        resolveBuildOptions({
+          platform: Option.some("win"),
+          target: Option.none(),
+          arch: Option.some("x64"),
+          buildVersion: Option.some("0.1.0"),
+          outputDir: Option.none(),
+          skipBuild: Option.none(),
+          keepStage: Option.none(),
+          signed: Option.none(),
+          verbose: Option.none(),
+          mockUpdates: Option.none(),
+          mockUpdateServerPort: Option.none(),
+          mockUpdateKey: Option.none(),
+          wslRuntime: Option.none(),
+          localFastCompression: Option.some(true),
+          ...options,
+        }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
+
+      const local = yield* resolve({}, { CI: "false", GITHUB_ACTIONS: "0" });
+      assert.isTrue(local.localFastCompression);
+      assert.equal(NodePath.relative(repoRoot, local.outputDir), "release-local");
+
+      const fs = yield* FileSystem.FileSystem;
+      const alias = NodePath.resolve(yield* fs.makeTempDirectoryScoped());
+      const redirected = yield* resolve({
+        outputDir: Option.some(NodePath.join(alias, "new-output")),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          realPath: (file) =>
+            file === alias ? Effect.succeed(NodePath.join(repoRoot, "release")) : fs.realPath(file),
+        }),
+        Effect.flip,
+      );
+      assert.equal(redirected._tag === "LocalBuildError" && redirected.reason, "release-folder");
+
+      const refusals: ReadonlyArray<
+        readonly [reason: string, options: Partial<BuildInput>, env?: Record<string, string>]
+      > = [
+        ["target", { platform: Option.some("linux") }],
+        ["target", { target: Option.some("zip") }],
+        ["signed", { signed: Option.some(true) }],
+        ["signed", {}, { T3CODE_DESKTOP_SIGNED: "true" }],
+        ["mock-updates", { mockUpdates: Option.some(true) }],
+        ["mock-updates", {}, { T3CODE_DESKTOP_MOCK_UPDATE_KEY: "key" }],
+        ["ci", {}, { CI: "true" }],
+        ["ci", {}, { GITHUB_ACTIONS: "true" }],
+        ["ci", {}, { CODEBUILD_BUILD_ID: "project:1" }],
+        ["untrusted-bundle", {}, { T3CODE_DESKTOP_UNTRUSTED_BUNDLE: "true" }],
+        ["release-folder", { outputDir: Option.some("release") }],
+        ["release-folder", { outputDir: Option.some("release/local") }],
+        [
+          "release-folder",
+          {},
+          { T3CODE_DESKTOP_OUTPUT_DIR: NodePath.join(repoRoot, "release-mock") },
+        ],
+        ...(NodePath.sep === "\\"
+          ? [["release-folder", { outputDir: Option.some("RELEASE") }] as const]
+          : []),
+      ];
+      for (const [reason, options, env] of refusals) {
+        const refused = yield* Effect.flip(resolve(options, env));
+        assert.equal(
+          refused._tag === "LocalBuildError" ? refused.reason : refused._tag,
+          reason,
+          JSON.stringify({ options, env }),
+        );
+      }
+
+      const ordinary = yield* resolve(
+        { localFastCompression: Option.none() },
+        { CI: "true", T3CODE_DESKTOP_SIGNED: "true" },
+      );
+      assert.isFalse(ordinary.localFastCompression);
+      assert.isTrue(ordinary.signed);
+      assert.equal(NodePath.relative(repoRoot, ordinary.outputDir), "release");
+    }),
+  );
+
+  it.effect("names and marks a local installer apart from a release, without a feed", () =>
+    Effect.gen(function* () {
+      const build = (options: {
+        readonly local?: boolean;
+        readonly branded?: boolean;
+        readonly target?: string;
+        readonly signed?: boolean;
+        readonly mockUpdates?: boolean;
+      }) =>
+        createBuildConfig(
+          "win",
+          options.target ?? "nsis",
+          "0.1.0",
+          options.signed ?? false,
+          options.mockUpdates ?? false,
+          undefined,
+          undefined,
+          false,
+          "x64",
+          [],
+          { branded: options.branded ?? true, localFastCompression: options.local ?? false },
+        );
+
+      const local = yield* build({ local: true });
+      const release = yield* build({});
+      assert.equal(local.artifactName, "codeQomposer-Local-Setup-${version}-${arch}.${ext}");
+      assert.equal(release.artifactName, "codeQomposer-Setup-${version}-${arch}.${ext}");
+      assert.isNull(local.publish);
+      assert.isNotNull(release.publish);
+      assert.notProperty(release.win, "legalTrademarks");
+      const { artifactName, publish, win } = release;
+      assert.deepStrictEqual(local.win, {
+        ...(win as Record<string, unknown>),
+        legalTrademarks: LOCAL_BUILD_MARK,
+      });
+      assert.deepStrictEqual({ ...local, artifactName, publish, win }, release);
+
+      for (const [options, reason] of [
+        [{ target: "zip" }, "target"],
+        [{ branded: false }, "unbranded"],
+        [{ signed: true }, "signed"],
+        [{ mockUpdates: true }, "mock-updates"],
+      ] as const) {
+        const refused = yield* Effect.flip(build({ local: true, ...options }));
+        assert.equal(refused._tag === "LocalBuildError" ? refused.reason : refused._tag, reason);
+      }
+    }),
+  );
+
+  it("changes electron-builder's environment only for a local build", () => {
+    const ambient = {
+      Path: "C:\\tools",
+      ELECTRON_BUILDER_COMPRESSION_LEVEL: "5",
+      Electron_Builder_Compression_Level: "9",
+      CSC_LINK: "set",
+      Csc_Key_Password: "set",
+      CSC_IDENTITY_AUTO_DISCOVERY: "true",
+      WIN_CSC_LINK: "set",
+      AZURE_CLIENT_SECRET: "set",
+      GH_TOKEN: "set",
+      github_token: "set",
+      GITLAB_TOKEN: "set",
+      KEYGEN_TOKEN: "set",
+      BITBUCKET_TOKEN: "set",
+      BT_TOKEN: "set",
+    };
+    const before = { ...ambient };
+
+    assert.deepStrictEqual(resolveElectronBuilderEnv(ambient, true), {
+      Path: "C:\\tools",
+      CSC_IDENTITY_AUTO_DISCOVERY: "false",
+      ELECTRON_BUILDER_COMPRESSION_LEVEL: "1",
+    });
+    assert.deepStrictEqual(resolveElectronBuilderEnv(ambient, false), before);
+  });
 
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {

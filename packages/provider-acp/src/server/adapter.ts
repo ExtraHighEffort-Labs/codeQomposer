@@ -1638,6 +1638,30 @@ function acpProjectedCommandExitCode(
   return commandExitCode(rawOutput);
 }
 
+// ACP can send the result and status separately. Running snapshots may carry a placeholder zero,
+// and later terminal text replaces rawOutput, so keep the explicit result apart from display data.
+function rememberCommandResult(
+  results: Map<string, number | "ambiguous">,
+  incoming: AcpToolCallState,
+) {
+  const { toolCallId, status, data } = incoming;
+  if ((status !== undefined && !toolEnded(incoming)) || data.rawOutput === null) {
+    results.delete(toolCallId);
+    return;
+  }
+  const result = unknownRecord(data.rawOutput);
+  if (result === undefined) return;
+  const code = result.exitCode ?? result.exit_code;
+  if (
+    result.signal != null ||
+    (result.exitCode != null && result.exit_code != null && result.exitCode !== result.exit_code)
+  ) {
+    results.set(toolCallId, "ambiguous");
+  } else if (typeof code === "number" && Number.isInteger(code)) {
+    results.set(toolCallId, code);
+  }
+}
+
 function structuredFileChanges(toolCall: AcpToolCallState) {
   const content = toolCall.data.content;
   if (!Array.isArray(content)) return [];
@@ -2164,6 +2188,7 @@ interface ActiveAcpTurn {
   contextUsage: ThreadTokenUsageSnapshot | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState>;
+  readonly commandResults: Map<string, number | "ambiguous">;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
   readonly claimedToolResults: Map<string, unknown>;
   /** Image characters recovered into `claimedToolResults` this turn. */
@@ -3059,6 +3084,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         >();
         const toolCallIdsByAgentTerminalId = new Map<string, Set<string>>();
         const agentTerminalsById = new Map<string, AcpAgentTerminalState>();
+        const terminalIdsForTool = (sessionId: string, toolCallId: string) =>
+          toolCallId.startsWith(ACP_AGENT_TERMINAL_TOOL_PREFIX)
+            ? [toolCallId.slice(ACP_AGENT_TERMINAL_TOOL_PREFIX.length)]
+            : (embeddedTerminalsByToolCallId.get(sessionScopedId(sessionId, toolCallId))
+                ?.terminalIds ?? []);
         /** The requests that stop only this call: its own cancel, else that of its live terminals. */
         const toolCancelRequests = (sessionId: string, tool: AcpToolCallState) => {
           if (toolEnded(tool)) return [];
@@ -3066,11 +3096,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (tool.cancellable === true) {
             return [{ method: "tool_call/cancel", payload: { sessionId, toolCallId } }];
           }
-          const terminalIds = toolCallId.startsWith(ACP_AGENT_TERMINAL_TOOL_PREFIX)
-            ? [toolCallId.slice(ACP_AGENT_TERMINAL_TOOL_PREFIX.length)]
-            : (embeddedTerminalsByToolCallId.get(sessionScopedId(sessionId, toolCallId))
-                ?.terminalIds ?? []);
-          return terminalIds.flatMap((terminalId) => {
+          return terminalIdsForTool(sessionId, toolCallId).flatMap((terminalId) => {
             const terminal = agentTerminalsById.get(sessionScopedId(sessionId, terminalId));
             return terminal?.cancellable === true && terminal.exitStatus === undefined
               ? [{ method: "terminal/cancel", payload: { sessionId, terminalId } }]
@@ -6645,6 +6671,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const merged = mergeToolCallState(previous, incoming);
           const toolCall = flavor.normalizeToolCall?.(merged) ?? merged;
           context.tools.set(toolCall.toolCallId, toolCall);
+          if (rawPayload !== undefined) rememberCommandResult(context.commandResults, incoming);
           // A failure racing Stop needs the provider's cancellation signal before relabeling it.
           const previousStatus = previous === undefined ? undefined : toolStatus(previous.status);
           if (
@@ -6986,7 +7013,49 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ),
             });
           }
-          yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+          if (turnItem.type === "command_execution") {
+            const sessionId = context.nativeThreadId;
+            const ids = terminalIdsForTool(sessionId, toolCall.toolCallId);
+            const terminalId = ids.length === 1 ? ids[0] : undefined;
+            const terminal =
+              terminalId === undefined
+                ? undefined
+                : (clientTerminals?.readOutputSnapshot(sessionId, terminalId) ??
+                  agentTerminalsById.get(sessionScopedId(sessionId, terminalId)));
+            const commandCwd = terminal?.cwd ?? rawInputRecord?.cwd;
+            const ended = status === "completed" || status === "failed";
+            const result = context.commandResults.get(toolCall.toolCallId);
+            const exit = terminal?.exitStatus;
+            const terminalCode = exit?.exitCode;
+            const invalid =
+              result === "ambiguous" ||
+              (exit !== undefined && (exit.signal != null || terminalCode == null));
+            const reported = typeof result === "number" ? result : undefined;
+            const conflict =
+              reported !== undefined && terminalCode != null && reported !== terminalCode;
+            const confirmed =
+              !invalid &&
+              !conflict &&
+              (ids.length === 0 ? reported !== undefined : terminalCode != null);
+            if (ended) {
+              // Never display a wrapper's successful exit over a failed command, or vice versa.
+              const { exitCode: displayed, ...command } = turnItem;
+              const exitCode =
+                conflict && reported !== 0 ? reported : (terminalCode ?? reported ?? displayed);
+              turnItem = invalid || exitCode == null ? command : { ...command, exitCode };
+            }
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver,
+              turnItem,
+              ...(typeof commandCwd === "string" ? { commandCwd } : {}),
+              ...(projectedStatus !== undefined || (ended && !confirmed)
+                ? { commandOutcomeUnconfirmed: true }
+                : {}),
+            });
+          } else {
+            yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+          }
           if (
             projectedStatus === undefined &&
             flavor.subagentsOutlivingPrompt !== undefined &&
@@ -7485,7 +7554,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : undefined) ?? (yield* Ref.get(detachedUnawaitedTools)).get(update.toolCallId);
           if (owner === undefined) return none;
           for (const event of parseSessionUpdateEvent(notification).events) {
-            if (event._tag === "ToolCallUpdated") yield* emitTool(owner, event.toolCall);
+            if (event._tag === "ToolCallUpdated") {
+              yield* emitTool(owner, event.toolCall, undefined, event.rawPayload);
+            }
           }
           const updatedTool = owner.tools.get(update.toolCallId);
           const updatedStatus =
@@ -7624,7 +7695,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const status =
             next.exitStatus === undefined
               ? ("inProgress" as const)
-              : next.exitStatus.exitCode === 0
+              : next.exitStatus.signal == null && next.exitStatus.exitCode === 0
                 ? ("completed" as const)
                 : ("failed" as const);
           const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
@@ -12626,6 +12697,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
+              commandResults: new Map(),
               claimedToolResults: new Map(),
               recoveredImageChars: 0,
               drainedToolResultKeys: new Set(),

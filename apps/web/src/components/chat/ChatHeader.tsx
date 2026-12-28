@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type ProjectId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -42,6 +43,7 @@ import {
   CodeXml,
   CheckCircle2Icon,
   ChevronDownIcon,
+  CornerLeftUpIcon,
   EllipsisVerticalIcon,
   SquarePenIcon,
   PlusIcon,
@@ -53,7 +55,6 @@ import {
   createContext,
   memo,
   use,
-  useEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -77,6 +78,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { useFeatures } from "~/state/features";
+import { RoleHeaderActions, RoleHeaderBadge } from "../roles/RoleHeader";
+import { useRoles } from "../roles/useRoles";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -98,6 +102,7 @@ interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
+  provisionalTitle?: boolean;
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
@@ -530,7 +535,47 @@ export function ConversationActions({
 const selectShellSettled = (shell: EnvironmentThreadShell | null) =>
   shell?.settledOverride === "settled";
 
-export const ChatHeader = memo(function ChatHeader({
+export const ChatHeader = memo(function ChatHeader(props: ChatHeaderProps) {
+  const { roles } = useFeatures(props.activeThreadEnvironmentId);
+  return roles && props.isServerThread && props.activeProject ? (
+    <TeamChatHeader {...props} projectId={props.activeProject.id} />
+  ) : (
+    <ThreadHeader {...props} />
+  );
+});
+
+function TeamChatHeader({ projectId, ...props }: ChatHeaderProps & { projectId: ProjectId }) {
+  const gt = useGT();
+  const threadRef = scopeThreadRef(props.activeThreadEnvironmentId, props.activeThreadId);
+  const controls = useRoles({ ...threadRef, projectId });
+  const { role } = controls;
+  if (!role) return <ThreadHeader {...props} />;
+  const title = props.provisionalTitle
+    ? gt`${{ role: role.name }} · New chat`
+    : props.activeThreadTitle;
+  return (
+    <ThreadHeader
+      {...props}
+      activeThreadTitle={title}
+      roleBadge={
+        <RoleHeaderBadge
+          threadRef={threadRef}
+          role={role}
+          showName={!props.provisionalTitle && title !== role.name}
+        />
+      }
+      roleActions={
+        !role.archived && (
+          <RoleHeaderActions threadRef={threadRef} role={role} controls={controls} />
+        )
+      }
+    />
+  );
+}
+
+function ThreadHeader({
+  roleBadge,
+  roleActions,
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
@@ -547,7 +592,7 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenProjectSettings,
   onFindInThread,
   checkout,
-}: ChatHeaderProps) {
+}: ChatHeaderProps & { roleBadge?: ReactNode; roleActions?: ReactNode }) {
   const gt = useGT();
   const m = useMessages();
   const projects = useProjects();
@@ -557,9 +602,6 @@ export const ChatHeader = memo(function ChatHeader({
       resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings))
     : undefined;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
-  const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
-  const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
-  const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
@@ -594,46 +636,6 @@ export const ChatHeader = memo(function ChatHeader({
       ? renaming.title
       : null;
   const isRenamingTitle = renamingTitle !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the breadcrumb list DOM via ResizeObserver, a frame and font loads to collapse the parent title
-  useEffect(() => {
-    const list = breadcrumbContainerRef.current?.querySelector("ol");
-    if (!list || originTitle === null) return;
-    const measure = () => {
-      const gap = Number.parseFloat(getComputedStyle(list).columnGap) || 0;
-      const width = Array.from(list.children).reduce(
-        (total, item) => {
-          const label = item.querySelector('[data-slot="workspace-breadcrumb-text"]');
-          const ellipsis = item.querySelector("[data-parent-breadcrumb-ellipsis]");
-          return (
-            total +
-            (item.firstElementChild?.getBoundingClientRect().width ?? 0) +
-            (label && getComputedStyle(label).maxWidth === "none"
-              ? label.scrollWidth - label.clientWidth
-              : 0) -
-            (ellipsis?.getBoundingClientRect().width ?? 0)
-          );
-        },
-        gap * (list.children.length - 1),
-      );
-      setCollapseParentTitle(width > list.clientWidth);
-    };
-    measure();
-    const frame = requestAnimationFrame(measure);
-    document.fonts.addEventListener("loadingdone", measure);
-    const stopObserving = observeResize(list, measure);
-    return () => {
-      cancelAnimationFrame(frame);
-      document.fonts.removeEventListener("loadingdone", measure);
-      stopObserving();
-    };
-  }, [
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
-    activeProjectName,
-    activeThreadTitle,
-    originTitle,
-    interfaceFont,
-    isRenamingTitle,
-  ]);
   const renameCommittedRef = useRef(false);
   const titleButtonRef = useRef<HTMLButtonElement>(null);
   const startRename = () => {
@@ -732,22 +734,21 @@ export const ChatHeader = memo(function ChatHeader({
       closeRename();
     }
   };
-  return (
+  const heading = (
     <div
-      ref={breadcrumbContainerRef}
       className={cn(
         "mh-chat-header flex min-w-0 flex-1 items-center gap-2",
         rightPanelOpen ? "pr-10" : "pr-24 max-sm:pr-28",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
+      {roleBadge}
       {!draftHome && (
         <WorkspaceBreadcrumb
           ariaLabel={gt`Thread breadcrumb`}
-          // With a source thread the list's own width decides whether its title fits, so it fills.
           className={cn(
             "overflow-clip [overflow-clip-margin:2px]",
-            originTitle !== null || isRenamingTitle ? "flex-1" : "shrink",
+            originTitle !== null || isRenamingTitle ? "@container/breadcrumb flex-1" : "shrink",
           )}
         >
           {activeProject && !titleOnly ? (
@@ -766,14 +767,14 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
           {originTitle !== null ? (
             <>
-              <WorkspaceBreadcrumbItem>
+              <WorkspaceBreadcrumbItem className="min-w-[max(28px,2rem)] max-w-[40%]">
                 <SharedTooltipTrigger
                   render={
                     <button
                       type="button"
                       aria-label={originDescription ?? originTitle}
                       onClick={onOpenOrigin}
-                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="inline-flex min-h-[max(28px,2rem)] w-full min-w-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     />
                   }
                   label={originDescription ?? originTitle}
@@ -781,15 +782,14 @@ export const ChatHeader = memo(function ChatHeader({
                   <WorkspaceBreadcrumbText
                     aria-hidden
                     dir={textDirection(originTitle)}
-                    className={collapseParentTitle ? "w-0" : undefined}
+                    className="@max-[8rem]/breadcrumb:hidden"
                   >
                     {originTitle}
                   </WorkspaceBreadcrumbText>
-                  {collapseParentTitle ? (
-                    <span aria-hidden data-parent-breadcrumb-ellipsis>
-                      ...
-                    </span>
-                  ) : null}
+                  <CornerLeftUpIcon
+                    aria-hidden
+                    className="hidden size-4 @max-[8rem]/breadcrumb:block"
+                  />
                 </SharedTooltipTrigger>
               </WorkspaceBreadcrumbItem>
               <WorkspaceBreadcrumbSeparator>
@@ -887,6 +887,7 @@ export const ChatHeader = memo(function ChatHeader({
       {!titleOnly && isServerThread && renamingTitle === null ? (
         <ThreadWorkContext checkout={checkout ?? null} />
       ) : null}
+      {!titleOnly && renamingTitle === null && roleActions}
       {!titleOnly && (
         <div
           className={cn(
@@ -910,4 +911,12 @@ export const ChatHeader = memo(function ChatHeader({
       )}
     </div>
   );
-});
+  return titleOnly && roleBadge ? (
+    <div data-role-header="">
+      {heading}
+      {renamingTitle === null && roleActions}
+    </div>
+  ) : (
+    heading
+  );
+}

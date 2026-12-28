@@ -4,6 +4,7 @@ import {
   ModelSelection,
   OrchestrationV2AppThread,
   ProjectId,
+  type ProjectRole,
   ProviderInstanceId,
   type RunDesign,
   RuntimeMode,
@@ -103,6 +104,8 @@ export interface RuntimePolicyV2Shape {
     readonly includeWorkspace?: boolean;
     /** The run's own; the thread's choice can have changed since. */
     readonly design?: RunDesign | undefined;
+    /** The project role this thread works as. It can only tighten the thread's own access. */
+    readonly role?: Pick<ProjectRole, "permissionMode"> | null | undefined;
   }) => Effect.Effect<ProviderAdapter.ProviderAdapterRuntimePolicy, RuntimePolicyV2Error>;
 }
 
@@ -207,10 +210,15 @@ export const layerFromProjectStore: Layer.Layer<
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
         const snapshot = instance === undefined ? undefined : yield* instance.snapshot.getSnapshot;
         const supportedRuntimeModes = snapshot?.supportedRuntimeModes;
+        const reviewing = input.thread.lineage.swarmReview === true;
         const designing = input.design?.mode === "design";
+        const readOnlyRole = input.role?.permissionMode === "read-only";
+        // A Design turn already holds the project read-only and needs T3's design tools.
+        const restricted = reviewing || (readOnlyRole && !designing);
         if (
-          designing &&
+          (designing || restricted) &&
           (snapshot?.design?.available !== true ||
+            ((reviewing || readOnlyRole) && snapshot.design.protection === "checked") ||
             // A provider that promises to hold the project needs the mode that does it.
             (snapshot.design.protection !== "checked" &&
               supportedRuntimeModes?.includes("approval-required") === false))
@@ -218,7 +226,11 @@ export const layerFromProjectStore: Layer.Layer<
           return yield* new RuntimePolicyDesignUnsupportedError({
             threadId: input.thread.id,
             providerInstanceId: input.modelSelection.instanceId,
-            detail: snapshot?.design?.detail,
+            detail:
+              snapshot?.design?.detail ??
+              (readOnlyRole
+                ? "This agent can't keep the project read-only, which this role needs. Choose another agent or change the role's access."
+                : undefined),
           });
         }
         const cwd =
@@ -246,6 +258,14 @@ export const layerFromProjectStore: Layer.Layer<
               }),
             ),
           ));
+        if (restricted) {
+          return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            ...DESIGN_ACCESS,
+            cwd,
+            allowExternalConnectors: false,
+            ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+          });
+        }
         const policy = {
           ...(designing
             ? DESIGN_ACCESS

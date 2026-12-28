@@ -39,6 +39,7 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ProjectIconColor,
+  type ProjectRole,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
@@ -79,7 +80,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
+import { msg, mSource, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -142,6 +143,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
+import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
@@ -314,8 +316,41 @@ export function SidebarProviderStack(props: {
   );
 }
 
+type ThreadRoleIdentity = Pick<ProjectRole, "name" | "shortLabel">;
+
+function threadRowHeading(
+  thread: SidebarThreadSummary,
+  role: ThreadRoleIdentity | undefined,
+  resolve: MessageResolver = mSource,
+) {
+  const { title } = thread;
+  if (!role) return { title, label: title, badge: null };
+
+  const text = title.trim();
+  // Numbered launch placeholders are only provisional until the first message.
+  const numberedPlaceholder =
+    thread.latestUserMessageAt === null && thread.latestRun === null && / thread \d+$/u.test(text);
+  const placeholder =
+    !text || (!thread.source.titleRenamed && (text === "New thread" || numberedPlaceholder));
+  const label = placeholder
+    ? `${role.name} · ${resolve(msg("New chat"))}`
+    : text === role.name
+      ? title
+      : `${role.name} · ${title}`;
+  return {
+    title: placeholder ? label : title,
+    label,
+    badge: (
+      <Badge variant="secondary" aria-hidden="true" dir="auto">
+        {role.shortLabel}
+      </Badge>
+    ),
+  };
+}
+
 function SidebarThreadTooltip({
   thread,
+  title,
   project,
   projectIconFallbacks,
   projectDisplayName,
@@ -331,6 +366,7 @@ function SidebarThreadTooltip({
   terminalProcessCount,
 }: {
   thread: SidebarThreadSummary;
+  title: string;
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
@@ -358,7 +394,7 @@ function SidebarThreadTooltip({
   const m = useMessages();
   return (
     <ThreadHoverCard
-      title={thread.title}
+      title={title}
       footer={
         supportsMultiplePullRequests &&
         thread.pullRequests.some((link) => link.source !== "stack-dismissed") ? (
@@ -686,6 +722,7 @@ export const SortableThreadRow = memo(function SortableThreadRow({
   const inDrawer = props.variant === "slim";
   const inGroup = isOutlineVariant(props.variant);
   const threadRef = scopeThreadRef(props.thread.environmentId, props.thread.id);
+  const heading = threadRowHeading(props.thread, props.roleIdentity);
   return (
     <li
       ref={observe}
@@ -715,6 +752,7 @@ export const SortableThreadRow = memo(function SortableThreadRow({
       <button
         type="button"
         className="block size-full truncate px-2 text-left"
+        aria-label={props.roleIdentity ? heading.label : undefined}
         data-sidebar-row={props.sortableId}
         data-sidebar-parent={props.navigationParent}
         onClick={(event) => props.onThreadClick(event, threadRef)}
@@ -733,7 +771,16 @@ export const SortableThreadRow = memo(function SortableThreadRow({
           }
         }}
       >
-        {props.thread.title}
+        {heading.badge ? (
+          <span className="flex min-w-0 items-center gap-1.5">
+            {heading.badge}
+            <span className="min-w-0 truncate" dir={textDirection(heading.title)}>
+              {heading.title}
+            </span>
+          </span>
+        ) : (
+          heading.title
+        )}
       </button>
     </li>
   );
@@ -1019,6 +1066,7 @@ export function ThreadTopStatusLabel(props: {
 
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
+  roleIdentity?: ThreadRoleIdentity | undefined;
   // "folder" is a one-line row inside a project panel, drawn by PostcardRow.css;
   // "folder-multiline" adds the layout's other line items under it.
   // The outline variants sit under a thread group.
@@ -1380,9 +1428,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(
     scratchMachineLabel !== null && (variant === "folder-pin" || (isArranged && shows("branch")));
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
 
+  const heading = threadRowHeading(thread, props.roleIdentity, messages);
   const detailsTooltip = (
     <SidebarThreadTooltip
       thread={checkoutThread}
+      title={heading.label}
       project={props.project}
       projectIconFallbacks={projectIconFallbacks}
       projectDisplayName={props.projectDisplayName}
@@ -1595,7 +1645,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(
           .join(" · ")
       : props.projectDisplayName;
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: heading.label,
     // The tag is one short word, so the name adds what is needed and any draft behind it.
     statusLabel: inFolder
       ? [
@@ -1631,6 +1681,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(
       className={cn(
         "cq-thread-title text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
+        heading.badge && "min-w-6",
         // Same height reserves the second line for every card.
         titleWraps && layout.keepLines.length > 0 && "min-h-[2lh]",
         shouldRecede ? "font-normal" : "font-medium",
@@ -1660,11 +1711,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(
                       : "text-secondary-label/70",
               ),
       )}
-      dir={textDirection(thread.title)}
+      dir={textDirection(heading.title)}
     >
-      {thread.title}
+      {heading.title}
       {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+        <ActivityShimmerOverlay className="truncate">{heading.title}</ActivityShimmerOverlay>
       ) : null}
     </span>
   );
@@ -1787,7 +1838,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(
           type="button"
           data-thread-fold=""
           data-sidebar-action-for={threadKey}
-          aria-label={gt`Related threads for ${{ title: thread.title }}`}
+          aria-label={gt`Related threads for ${{ title: heading.label }}`}
           aria-expanded={props.familyExpanded}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
@@ -1981,7 +2032,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(
           data-request-toggle=""
           data-sidebar-action-for={threadKey}
           aria-expanded={showReply}
-          aria-label={gt`Needs you · ${{ title: thread.title }}`}
+          aria-label={gt`Needs you · ${{ title: heading.label }}`}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation();
@@ -2019,7 +2070,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(
     const flexClassName = sidebarRowItemFlexClassName(token, titleStretches);
     switch (token.id) {
       case "title":
-        return title;
+        return heading.badge && !isRenaming ? (
+          <>
+            {heading.badge}
+            {title}
+          </>
+        ) : (
+          title
+        );
       case "projectIcon":
         return projectSymbol;
       case "projectName":
@@ -2356,7 +2414,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(
             type="button"
             className="cq-thread-more"
             data-sidebar-action-for={threadKey}
-            aria-label={gt`Actions for ${{ title: thread.title }}`}
+            aria-label={gt`Actions for ${{ title: heading.label }}`}
             aria-haspopup="dialog"
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
@@ -2387,6 +2445,7 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
 export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
   isSettled: boolean;
   thread: SidebarThreadSummary;
+  roleIdentity?: ThreadRoleIdentity | undefined;
   project: EnvironmentProject | null;
   projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
   projectDisplayName: string | null;
@@ -2416,8 +2475,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const thread =
     useQuietThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ??
     props.thread;
+  const heading = threadRowHeading(thread, props.roleIdentity, messages);
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: heading.label,
     statusLabel: null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isRouteActive,
@@ -2497,6 +2557,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         card={
           <SidebarThreadTooltip
             thread={checkoutThread}
+            title={heading.label}
             project={props.project}
             projectIconFallbacks={projectIconFallbacks}
             projectDisplayName={props.projectDisplayName}
@@ -2565,6 +2626,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         ) : null}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2.5">
+            {heading.badge}
             <span
               ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
               className={cn(
@@ -2576,11 +2638,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                     ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
                     : "text-foreground",
               )}
-              dir={textDirection(thread.title)}
+              dir={textDirection(heading.title)}
             >
-              {thread.title}
+              {heading.title}
               {isRegeneratingTitle ? (
-                <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+                <ActivityShimmerOverlay className="truncate">
+                  {heading.title}
+                </ActivityShimmerOverlay>
               ) : null}
             </span>
             <span id={`${props.resultId}-pr`} className="contents">

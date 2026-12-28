@@ -6,7 +6,7 @@ Use a **scheduled task** for a single prompt on a timer or webhook; use a **work
 
 ## Enable workflows
 
-Open **Workflows** in the sidebar and choose **Enable Workflows** on the machine that will run them. You can also use **Settings → Advanced → Labs → Workflows**. Existing runs pause while disabled and resume when re-enabled. The sidebar badge counts runs awaiting a decision, paused runs and failed runs.
+In **Settings → Features**, show **Workflows, Releases & Production**. Open **Workflows** in the sidebar and choose **Enable Workflows** on the machine that will run them. You can also use **Settings → Advanced → Labs → Workflows**. Existing runs pause while disabled and resume when re-enabled. The sidebar badge counts runs awaiting a decision, paused runs and failed runs.
 
 ## Prepare a project release
 

@@ -203,6 +203,7 @@ it("opens the capped worker dock and restores focus before opening requests or n
   const details = page.getByRole("button", { name: "View all", exact: true });
   const tray = page.getByRole("dialog", { name: "Agents" });
   const requests = page.getByRole("complementary", { name: "Requests in chat" });
+  await userEvent.click(page.getByRole("button", { name: "Live details" }));
   await expect.element(details).toBeVisible();
   const log = page.getByRole("group", { name: "Run details" }).last();
   await expect.element(log).toBeVisible();

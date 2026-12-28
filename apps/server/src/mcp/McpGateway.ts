@@ -3,6 +3,7 @@
 // the upstream's token on the last hop (McpGatewayHttp).
 import {
   type McpHttpTransport,
+  type ProjectId,
   type ProviderInstanceId,
   type ResolvedMcpServer,
   type ServerSettings,
@@ -16,14 +17,16 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import type { RoleStore } from "../roles/RoleStore.ts";
 import type * as ServerSettingsService from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import { inspectGatewayTool } from "./McpGatewayCatalog.ts";
 import type * as McpSessionRegistry from "./McpSessionRegistry.ts";
-import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
+import { gatewayStillAllows, readRoleMcpScope } from "./mcpGatewayPolicy.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 import { StdioRoutes } from "./StdioMcp.ts";
@@ -118,6 +121,7 @@ export class McpGateway extends Context.Service<
       session: McpProviderSessionConfig,
       name: string,
       tool: string,
+      roles: Option.Option<RoleStore["Service"]>,
     ) => Effect.Effect<
       boolean,
       never,
@@ -127,9 +131,19 @@ export class McpGateway extends Context.Service<
     >;
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly revokeCredential: (credentialId: string) => Effect.Effect<void>;
-    /** Ends open HTTP relays and stops commands the thread can no longer use. */
+    /**
+     * Ends open HTTP relays and stops commands the thread can no longer use. The gateway is built
+     * before the role store, so callers pass it.
+     */
     readonly policyChanged: (
       settings: ServerSettings,
+      roles: Option.Option<RoleStore["Service"]>,
+    ) => Effect.Effect<void, never, ProjectionStore.ProjectionStoreV2>;
+    /** Does the same after a role's limits or threads change, only where a thread lost a server. */
+    readonly rolesChanged: (
+      settings: ServerSettings,
+      projectId: ProjectId,
+      roles: RoleStore["Service"],
     ) => Effect.Effect<void, never, ProjectionStore.ProjectionStoreV2>;
     /** Ends open relays to one server, such as after T3 signs out of it; others keep running. */
     readonly serverChanged: (name: string) => Effect.Effect<void>;
@@ -338,7 +352,10 @@ const make = Effect.gen(function* () {
     } satisfies McpGatewayRoute;
   });
 
-  const policyChanged = Effect.fn("McpGateway.policyChanged")(function* (settings: ServerSettings) {
+  const policyChanged = Effect.fn("McpGateway.policyChanged")(function* (
+    settings: ServerSettings,
+    roles: Option.Option<RoleStore["Service"]>,
+  ) {
     const fresh = yield* Deferred.make<void>();
     const ended = yield* Ref.getAndSet(policyEpoch, fresh);
     yield* Deferred.succeed(ended, undefined);
@@ -348,12 +365,13 @@ const make = Effect.gen(function* () {
       const thread = settings.mcpGatewayEnabled
         ? yield* projections.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => undefined))
         : null;
+      const role = yield* readRoleMcpScope(roles, thread ?? null);
       for (const name of routeIds.keys()) {
         if (
           !thread ||
           settings.projectSettingsOverrides[thread.projectId]?.workflow?.allowExternalConnectors ===
             false ||
-          !gatewayStillAllows(settings, thread, candidates.get(name)!)
+          !gatewayStillAllows(settings, thread, candidates.get(name)!, role)
         )
           routeIds.delete(name);
       }
@@ -362,7 +380,35 @@ const make = Effect.gen(function* () {
         for (const route of stdio.values()) yield* route.reset;
         continue;
       }
-      stdio.closeWhere((command) => !gatewayStillAllows(settings, thread, command));
+      stdio.closeWhere((command) => !gatewayStillAllows(settings, thread, command, role));
+    }
+  });
+
+  const rolesChanged = Effect.fn("McpGateway.rolesChanged")(function* (
+    settings: ServerSettings,
+    projectId: ProjectId,
+    roles: RoleStore["Service"],
+  ) {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    for (const [threadId, binding] of yield* Ref.get(bindings)) {
+      const thread = yield* projections
+        .getThreadShell(threadId)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      // Each new request checks the projection again.
+      if (thread?.projectId !== projectId) continue;
+      const role = yield* readRoleMcpScope(Option.some(roles), thread);
+      const lost = (server: Parameters<typeof gatewayStillAllows>[2]) =>
+        !gatewayStillAllows(settings, thread, server, role);
+      binding.stdio.closeWhere(lost);
+      const dropped = [...binding.candidates.values()].filter(lost);
+      if (dropped.length === 0) continue;
+      for (const { name } of dropped) binding.routeIds.delete(name);
+      // The binding stays, so servers the thread keeps accept its next request.
+      const revoked = yield* Deferred.make<void>();
+      yield* Ref.update(bindings, (map) =>
+        map.get(threadId) === binding ? new Map(map).set(threadId, { ...binding, revoked }) : map,
+      );
+      yield* Deferred.succeed(binding.revoked, undefined);
     }
   });
 
@@ -376,7 +422,12 @@ const make = Effect.gen(function* () {
     upstream,
     designMcpRouteId,
     designMcpReadOnly: Effect.fn("McpGateway.designMcpReadOnly")(
-      function* (session: McpProviderSessionConfig, name: string, tool: string) {
+      function* (
+        session: McpProviderSessionConfig,
+        name: string,
+        tool: string,
+        roles: Option.Option<RoleStore["Service"]>,
+      ) {
         const { threadId, providerSessionId } = session;
         const id = designMcpRouteId(threadId, providerSessionId, name);
         if (!id) return false;
@@ -385,15 +436,24 @@ const make = Effect.gen(function* () {
         const sessions = binding.sessions.get(name);
         if (sessions && sessions.size > 1) return false;
         const sessionId = sessions?.values().next().value;
-        return yield* inspectGatewayTool(session, name, tool, oauth, upstream, sessionId, () => {
-          const current = binding.sessions.get(name);
-          return (
-            designMcpRouteId(threadId, providerSessionId, name) === id &&
-            (sessionId === undefined
-              ? !current?.size
-              : current?.size === 1 && current.has(sessionId))
-          );
-        });
+        return yield* inspectGatewayTool(
+          session,
+          name,
+          tool,
+          oauth,
+          upstream,
+          roles,
+          sessionId,
+          () => {
+            const current = binding.sessions.get(name);
+            return (
+              designMcpRouteId(threadId, providerSessionId, name) === id &&
+              (sessionId === undefined
+                ? !current?.size
+                : current?.size === 1 && current.has(sessionId))
+            );
+          },
+        );
       },
       Effect.timeout("10 seconds"),
       Effect.orElseSucceed(() => false),
@@ -415,6 +475,7 @@ const make = Effect.gen(function* () {
       yield* removeWhere((_, binding) => binding.credentialId === credentialId);
     }),
     policyChanged,
+    rolesChanged,
     grantChanged: Effect.fn("McpGateway.grantChanged")(function* (server: ResolvedMcpServer) {
       if (server.transport.type !== "http") return;
       for (const binding of (yield* Ref.get(bindings)).values()) {

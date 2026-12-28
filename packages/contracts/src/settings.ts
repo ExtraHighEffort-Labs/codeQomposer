@@ -1,3 +1,4 @@
+import { HeadroomSettings, HeadroomSettingsPatch, DEFAULT_HEADROOM_SETTINGS } from "./headroom.ts";
 import { ReadAloudPreference } from "./readAloud.ts";
 import {
   KNOWLEDGE_INTERNAL_ROOT_ID,
@@ -1638,7 +1639,37 @@ const KnowledgeRoots = Schema.Array(KnowledgeRoot).check(
   ),
 );
 
+// A missing choice comes from settings or a server older than the choice, so the feature stays visible.
+const FeatureVisible = Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true)));
+/** Optional areas clients show. Hiding one never stops or changes what it has configured. */
+export const FeatureSettings = Schema.Struct({
+  design: FeatureVisible,
+  swarm: FeatureVisible,
+  knowledge: FeatureVisible,
+  roles: FeatureVisible,
+  workflows: FeatureVisible,
+  automations: FeatureVisible,
+});
+export type FeatureSettings = typeof FeatureSettings.Type;
+export type FeatureKey = keyof FeatureSettings;
+export const FEATURE_KEYS: ReadonlyArray<FeatureKey> = Struct.keys(FeatureSettings.fields);
+export const ALL_FEATURES: FeatureSettings = Schema.decodeSync(FeatureSettings)({});
+/** What a profile that was never used starts with. */
+export const FOCUSED_FEATURES: FeatureSettings = {
+  design: false,
+  swarm: false,
+  knowledge: false,
+  roles: false,
+  workflows: false,
+  automations: false,
+};
+
 export const ServerSettings = Schema.Struct({
+  /** The server saves `FOCUSED_FEATURES` for a new profile; a missing key means all are visible. */
+  features: FeatureSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  headroom: HeadroomSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_HEADROOM_SETTINGS)),
+  ),
   knowledgeRoots: Schema.optionalKey(KnowledgeRoots),
   /** Wire only. Readers see which mapped roots are linked without learning host paths. */
   knowledgeLinkedRootIds: Schema.optionalKey(Schema.Array(KnowledgeRootId)),
@@ -1992,6 +2023,8 @@ const ENCODED_DEFAULT_SERVER_SETTINGS = encodeServerSettingsJson(
 ) as Readonly<Record<string, unknown>>;
 
 const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
+  "features",
+  "headroom",
   "storageCleanup",
   "agentFeedback",
   "cloudSpeechCredentials",
@@ -2465,6 +2498,18 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  /** Only the features sent change, so two clients editing different ones keep both choices. */
+  features: Schema.optionalKey(
+    Schema.Struct({
+      design: Schema.optionalKey(Schema.Boolean),
+      swarm: Schema.optionalKey(Schema.Boolean),
+      knowledge: Schema.optionalKey(Schema.Boolean),
+      roles: Schema.optionalKey(Schema.Boolean),
+      workflows: Schema.optionalKey(Schema.Boolean),
+      automations: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  headroom: Schema.optionalKey(HeadroomSettingsPatch),
   knowledgeRoots: Schema.optionalKey(
     KnowledgeRoots.check(
       Schema.makeFilter((roots) => roots.every((root) => root.id !== KNOWLEDGE_INTERNAL_ROOT_ID)),

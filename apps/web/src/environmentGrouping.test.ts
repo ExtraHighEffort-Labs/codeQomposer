@@ -6,6 +6,7 @@ import {
   buildSidebarProjectSnapshots,
   filterSidebarProjectScopeKeysByEnvironment,
   resolveSidebarProjectScope,
+  sidebarTeamLabels,
 } from "./sidebarProjectGrouping";
 import type { Project } from "./types";
 
@@ -43,6 +44,25 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 }
 
 describe("environment grouping", () => {
+  it("distinguishes the teams of two checkouts on one machine", () => {
+    const groups = buildSidebarProjectSnapshots({
+      projects: ["work", "review"].map((folder) =>
+        makeProject({
+          id: ProjectId.make(folder),
+          repositoryIdentity,
+          workspaceRoot: `C:\\${folder}\\shared-repo`,
+        }),
+      ),
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => "MyDesktop",
+    });
+    expect(sidebarTeamLabels(groups[0]!.memberProjects).sort()).toEqual([
+      "review/shared-repo · MyDesktop",
+      "work/shared-repo · MyDesktop",
+    ]);
+  });
+
   it("reuses a grouping index only for the same project snapshot and grouping inputs", () => {
     const projects = [
       makeProject({ repositoryIdentity }),

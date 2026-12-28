@@ -11,6 +11,11 @@ const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 const TH32CS_SNAPPROCESS = 0x2;
 // PROCESSENTRY32W on 64-bit Windows: th32ProcessID at 8, th32ParentProcessID at 32.
 const PROCESS_ENTRY_SIZE = 568;
+// JOBOBJECT_EXTENDED_LIMIT_INFORMATION on 64-bit Windows: LimitFlags at 16, JobMemoryLimit at 120.
+const EXTENDED_LIMIT_INFORMATION = 9;
+const EXTENDED_LIMIT_SIZE = 144;
+const JOB_OBJECT_LIMIT_JOB_MEMORY = 0x200;
+const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
 
 let ffi: typeof import("ffi-rs") | undefined;
 
@@ -197,4 +202,72 @@ export function windowsKillJob(pid: number): WindowsKillJob | undefined {
   } catch {
     return undefined;
   }
+}
+
+export interface WindowsMemoryJob {
+  /** Terminates every process in the job except this one; returns how many it found. */
+  readonly stopOthers: () => number;
+}
+
+const setMemoryLimit = (job: bigint, memoryBytes: number) => {
+  const { DataType, load } = loadFfi();
+  const limits = Buffer.alloc(EXTENDED_LIMIT_SIZE);
+  limits.writeUInt32LE(JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 16);
+  limits.writeBigUInt64LE(BigInt(memoryBytes), 120);
+  return (
+    load({
+      library: KERNEL32,
+      funcName: "SetInformationJobObject",
+      retType: DataType.I32,
+      paramsType: [DataType.BigInt, DataType.U32, DataType.U8Array, DataType.U32],
+      paramsValue: [job, EXTENDED_LIMIT_INFORMATION, limits, limits.length],
+    }) !== 0
+  );
+};
+
+const isInJob = (process: bigint, job: bigint) => {
+  const { DataType, load } = loadFfi();
+  const result = Buffer.alloc(4);
+  const ok = load({
+    library: KERNEL32,
+    funcName: "IsProcessInJob",
+    retType: DataType.I32,
+    paramsType: [DataType.BigInt, DataType.BigInt, DataType.U8Array],
+    paramsValue: [process, job, result],
+  });
+  return ok !== 0 && result.readInt32LE(0) !== 0;
+};
+
+/**
+ * Permanently puts THIS process in a new job whose processes share `memoryBytes` of commit, so
+ * every later child is capped from its first instruction. Only a short-lived CLI may call it.
+ * Throws when the cap cannot be applied.
+ */
+export function enterWindowsMemoryJob(memoryBytes: number): WindowsMemoryJob {
+  const job = call("CreateJobObjectW", [0n, 0n], true) as bigint;
+  if (job === 0n) throw new Error("Windows could not create a job object for the memory cap.");
+  const self = openProcess(process.pid);
+  const entered = self !== 0n && setMemoryLimit(job, memoryBytes) && assign(job, self);
+  if (self !== 0n) call("CloseHandle", [self], false);
+  if (!entered) {
+    call("CloseHandle", [job], false);
+    throw new Error("Windows could not apply the memory cap.");
+  }
+  // The handle stays open: closing it kills this process too. Exit closes it and ends stragglers.
+  if (!jobPids(job).includes(process.pid)) {
+    throw new Error("Windows did not confirm the memory cap.");
+  }
+  return {
+    stopOthers: () => {
+      const others = jobPids(job).filter((pid) => pid !== process.pid);
+      for (const pid of others) {
+        const target = openProcess(pid);
+        if (target === 0n) continue;
+        // The pid may have been reused since the job was listed.
+        if (isInJob(target, job)) call("TerminateProcess", [target, 1], false);
+        call("CloseHandle", [target], false);
+      }
+      return others.length;
+    },
+  };
 }

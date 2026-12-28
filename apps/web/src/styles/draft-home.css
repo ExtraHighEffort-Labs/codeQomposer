@@ -798,6 +798,12 @@ button[data-home-primary]:hover {
     margin-inline-end: auto;
   }
 }
+/* The footer stays one row, so the project gives its width to the send controls. */
+@container composer-surface (width < 27rem) {
+  [data-home-picker] {
+    max-width: 24%;
+  }
+}
 @media (max-width: 767px) {
   [data-draft-page-name]::before {
     display: none;

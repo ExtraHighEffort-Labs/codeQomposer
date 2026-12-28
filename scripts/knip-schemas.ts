@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Knip and the TypeScript compiler host use synchronous Node paths.
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";
@@ -115,10 +116,30 @@ function findSchemas({ cwd, configPath, files }: Project) {
   return { sources, files: checked };
 }
 
+interface WorkerInput {
+  readonly projects: ReadonlyArray<Project>;
+  readonly profiled: boolean;
+}
+
+interface WorkerOutput {
+  readonly results: Array<ReturnType<typeof findSchemas>>;
+  readonly memory: NodeJS.MemoryUsage | undefined;
+}
+
+const memoryUsage = () => {
+  try {
+    return process.memoryUsage();
+  } catch {
+    return undefined;
+  }
+};
+
 // The preprocessor loads this file again as each worker.
 if (!NodeWorkerThreads.isMainThread) {
-  const projects: ReadonlyArray<Project> = NodeWorkerThreads.workerData;
-  NodeWorkerThreads.parentPort?.postMessage(projects.map(findSchemas));
+  const { projects, profiled }: WorkerInput = NodeWorkerThreads.workerData;
+  const results = projects.map(findSchemas);
+  const output: WorkerOutput = { results, memory: profiled ? memoryUsage() : undefined };
+  NodeWorkerThreads.parentPort?.postMessage(output);
 }
 
 // Three workers measured fastest. Each one parses Effect again, so more
@@ -131,13 +152,47 @@ const PreprocessorOptions = Schema.Struct({
   exportWorkspaces: Schema.optional(Schema.Array(Schema.String)),
   // Where schema verdicts are kept between runs.
   verdicts: Schema.optional(Schema.String),
+  // Where this process writes its time and memory per phase.
+  profile: Schema.optional(Schema.String),
 });
 const decodeOptions = Schema.decodeUnknownEffect(Schema.fromJsonString(PreprocessorOptions));
 
+// Returns a function that ends the current phase. The first phase starts with
+// the process, so it is Knip's startup and analysis; the last ends at exit.
+// Nothing here may throw: a profile must not change the check's result.
+const startProfile = (file: string) => {
+  const phases: Array<object> = [];
+  let last = 0;
+  const endPhase = (phase: string, workers: ReadonlyArray<NodeJS.MemoryUsage> = []) => {
+    try {
+      const now = performance.now();
+      phases.push({
+        phase,
+        milliseconds: now - last,
+        memory: { ...process.memoryUsage(), peakRss: process.resourceUsage().maxRSS * 1024 },
+        // A worker's rss is the whole process's; its other figures are its own.
+        workers: workers.map(({ rss: _rss, ...heap }) => heap),
+      });
+      last = now;
+    } catch {
+      return;
+    }
+  };
+  process.once("exit", () => {
+    endPhase("remainder");
+    try {
+      NodeFS.writeFileSync(file, JSON.stringify(phases));
+    } catch {
+      return;
+    }
+  });
+  return endPhase;
+};
+
 // One type check's verdicts: whether each export name it was asked about is a
 // schema, with the hash of every file it loaded. They hold while those files
-// are unchanged; knip-check.ts discards the cache when resolution, a tsconfig
-// or an installed package changes.
+// are unchanged; knip-check.ts reuses them only under the same resolution,
+// tsconfigs and installed packages.
 const Verdicts = Schema.Array(
   Schema.Struct({
     sources: Schema.Record(Schema.String, Schema.String),
@@ -161,6 +216,7 @@ const EXPORT_CATEGORIES = [
 const checkProjects = (
   cwd: string,
   projects: Map<string | undefined, Map<string, Set<string>>>,
+  profiled: boolean,
 ) => {
   // Deal the projects out largest first so the workers get similar shares.
   const shares = Array.from({ length: WORKERS }, (): Array<Project> => []);
@@ -175,11 +231,14 @@ const checkProjects = (
     });
   const workers = shares
     .filter((share) => share.length > 0)
-    .map((share) => new NodeWorkerThreads.Worker(new URL(import.meta.url), { workerData: share }));
+    .map((share) => {
+      const workerData: WorkerInput = { projects: share, profiled };
+      return new NodeWorkerThreads.Worker(new URL(import.meta.url), { workerData });
+    });
   return Promise.all(
     workers.map(
       (worker) =>
-        new Promise<Array<ReturnType<typeof findSchemas>>>((resolve, reject) => {
+        new Promise<WorkerOutput>((resolve, reject) => {
           worker.once("message", resolve);
           worker.once("error", reject);
           worker.once("exit", (code) => {
@@ -188,7 +247,10 @@ const checkProjects = (
         }),
     ),
   )
-    .then((results) => results.flat())
+    .then((outputs) => ({
+      results: outputs.flatMap((output) => output.results),
+      memory: outputs.flatMap((output) => output.memory ?? []),
+    }))
     .catch(async (error: unknown) => {
       // knip only sets an exit code on a failed preprocessor, so stop the
       // siblings or the failed run waits for their work.
@@ -203,9 +265,13 @@ const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const digest = yield* Digest.Digest;
-  const { exportWorkspaces, verdicts: verdictsPath } = options.preprocessorOptions
-    ? yield* decodeOptions(options.preprocessorOptions)
-    : {};
+  const {
+    exportWorkspaces,
+    verdicts: verdictsPath,
+    profile,
+  } = options.preprocessorOptions ? yield* decodeOptions(options.preprocessorOptions) : {};
+  const endPhase = profile ? startProfile(profile) : undefined;
+  endPhase?.("analysis");
 
   if (exportWorkspaces) {
     for (const category of EXPORT_CATEGORIES) {
@@ -279,10 +345,15 @@ const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
     }
     if (files.size === 0) projects.delete(configPath);
   }
+  endPhase?.("storedVerdicts");
 
+  let workerMemory: ReadonlyArray<NodeJS.MemoryUsage> = [];
   if (projects.size > 0) {
     const asked = new Map([...projects.values()].flatMap((files) => [...files]));
-    const results = yield* Effect.promise(() => checkProjects(options.cwd, projects));
+    const { results, memory } = yield* Effect.promise(() =>
+      checkProjects(options.cwd, projects, endPhase !== undefined),
+    );
+    workerMemory = memory;
     yield* hashAll(results.flatMap((result) => result.sources));
     for (const result of results) {
       schemas.push(...result.files);
@@ -300,6 +371,7 @@ const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
       });
     }
   }
+  endPhase?.("workers", workerMemory);
   if (verdictsPath && (projects.size > 0 || kept.length !== stored.length)) {
     // Renamed into place so a concurrent run never reads half a file. The
     // cache only saves time, so failing to write it must not fail the check.
@@ -314,6 +386,7 @@ const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
       yield* fs.rename(temp, verdictsPath);
     }).pipe(Effect.scoped, Effect.ignore);
   }
+  endPhase?.("write");
 
   for (const [filePath, names] of schemas) {
     for (const category of categories) {

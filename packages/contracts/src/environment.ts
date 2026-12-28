@@ -132,6 +132,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
   storageCleanup: Schema.optionalKey(Schema.Boolean),
   storageCleanupRun: Schema.optionalKey(Schema.Boolean),
+  /** Keeps the `features` setting; older servers drop it, so offer no feature switches there. */
+  featureSettings: Schema.optionalKey(Schema.Boolean),
+  /** Serves the `role*` methods; hide Agent Team where it is absent. */
+  agentRoles: Schema.optionalKey(Schema.Boolean),
   /** Honors the deleteOldToolCalls setting. */
   deleteOldToolCalls: Schema.optionalKey(Schema.Boolean),
   databaseStorage: Schema.optionalKey(Schema.Boolean),

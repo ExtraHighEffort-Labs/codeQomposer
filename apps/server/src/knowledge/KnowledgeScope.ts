@@ -8,6 +8,7 @@ import {
   DEFAULT_KNOWLEDGE_PROJECT,
   internalKnowledgeEnabled,
   KNOWLEDGE_INTERNAL_ROOT_ID,
+  knowledgeRoleNoteId,
   type KnowledgeMapping,
   type KnowledgePolicy,
   type KnowledgeRoot,
@@ -19,6 +20,39 @@ import {
 export { validSegment };
 
 export const KNOWLEDGE_MAX_NOTE_BYTES = 256_000;
+export const ROLES_FOLDER = "roles";
+
+/** Folder case is ignored because Windows ignores it too. */
+export function inInternalFolder(noteId: string, name: string) {
+  const [root, folder, ...rest] = noteId.split("/");
+  return root === KNOWLEDGE_INTERNAL_ROOT_ID && folder?.toLowerCase() === name && rest.length > 0;
+}
+
+export function roleNotes(slugs: readonly string[], platform: NodeJS.Platform) {
+  const owned = new Set(slugs.map(knowledgeRoleNoteId));
+  const insensitive = platform === "win32" || platform === "darwin";
+  return {
+    key: slugs.join("\0"),
+    has: (id: string) =>
+      id.startsWith(KNOWLEDGE_INTERNAL_ROOT_ID + "/") &&
+      owned.has(insensitive ? id.toLowerCase() : id),
+  };
+}
+export type RoleNotes = ReturnType<typeof roleNotes>;
+
+export interface ReceiptScopes {
+  readonly indexed: ReadonlyMap<string, string>;
+  readonly roleNotes: RoleNotes;
+}
+
+/** Where a role's guidance lives in the built-in vault, unless the role ID cannot name a file. */
+export function roleNoteName(roleId: string) {
+  const file = roleId + ".md";
+  return validSegment(file) ? ROLES_FOLDER + "/" + file : undefined;
+}
+
+// Normalize editor line endings and the trailing newline before checking Role Card limits.
+export const roleNoteText = (content: string) => content.replace(/\r\n?/g, "\n").trim();
 
 export type ResolveInput = { readonly projectId: ProjectId } & (
   | { readonly mode: "read" | "write" | "create" | "recover"; readonly noteId: string }
@@ -31,6 +65,7 @@ export interface Target {
   readonly policy: KnowledgePolicy;
   readonly pinned: boolean;
   readonly scopeKey: string;
+  readonly roleGuidance?: true;
 }
 
 export interface Mapping {
@@ -172,7 +207,7 @@ export async function mappingsFor({ project, roots }: Config) {
   return results.filter((mapping) => mapping !== undefined);
 }
 
-function scopeKey(mapping: Mapping) {
+export function scopeKey(mapping: Mapping) {
   return hash(JSON.stringify([mapping.root, mapping.config.folder, mapping.identity]));
 }
 
@@ -276,6 +311,20 @@ export async function resolveTarget(config: Config, input: ResolveInput): Promis
 
 export function hash(content: string) {
   return NodeCrypto.createHash("sha256").update(content).digest("hex");
+}
+
+/** Reads guidance directly, so index limits or turning off built-in notes cannot drop it. */
+export async function readRoleNote(stateDir: string, projectId: ProjectId, name: string) {
+  const vault = internalPath(await NodeFSP.realpath(stateDir), projectId);
+  const path = NodePath.join(vault, name);
+  try {
+    for (const folder of [NodePath.dirname(vault), vault, NodePath.dirname(path)])
+      await directory(folder);
+    return await readFile(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 export async function* entries(

@@ -1,4 +1,5 @@
 import {
+  type MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2RunAttempt,
   withMessageSenderNote,
@@ -7,6 +8,7 @@ import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/serve
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 
+import { explicitKnowledgeNotes } from "../knowledge/KnowledgeDelivery.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -69,9 +71,39 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       })
       .join("\n\n");
     const promptAttachments = promptMessages.flatMap((part) => part.attachments);
+    let knowledgeSelection = providerMessage.context?.knowledge;
+    let carriedKnowledgeMessageId: MessageId | undefined;
+    if (carriedSteers.length && !providerMessage.context?.guest) {
+      const explicit = new Set(explicitKnowledgeNotes(knowledgeSelection));
+      const exclude = knowledgeSelection?.exclude ?? [];
+      for (const steer of carriedSteers) {
+        if (steer.context?.guest) continue;
+        for (const id of explicitKnowledgeNotes(steer.context?.knowledge)) {
+          if (exclude.includes(id)) continue;
+          carriedKnowledgeMessageId ??= steer.messageId;
+          explicit.add(id);
+        }
+      }
+      if (carriedKnowledgeMessageId !== undefined) {
+        // Older clients put their suggestions after the explicit picks. Keep that boundary intact.
+        const suggestions =
+          knowledgeSelection?.explicitCount === undefined
+            ? []
+            : knowledgeSelection.include
+                .slice(knowledgeSelection.explicitCount)
+                .filter((id) => !explicit.has(id));
+        knowledgeSelection = {
+          include: [...explicit, ...suggestions],
+          ...(suggestions.length ? { explicitCount: explicit.size } : {}),
+          exclude,
+        };
+      }
+    }
     return {
       promptText,
       promptAttachments,
+      knowledgeSelection,
+      carriedKnowledgeMessageId,
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
     };
   },

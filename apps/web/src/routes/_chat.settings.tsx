@@ -15,6 +15,7 @@ import { AppRouteModal, AppRouteModalBack, AppRouteModalClose } from "../compone
 import { WorkspaceNavigation } from "../components/sidebar/WorkspaceNavigationContext";
 import { getAppModalReturnThreadTarget } from "../components/sidebar/mainAppLocation";
 import { useQuietThreadShell } from "../state/entities";
+import { SettingsFeatureGate } from "../components/settings/SettingsFeatureGate";
 import { SettingsFrameProvider } from "../components/settings/SettingsFrameContext";
 import {
   SettingsSidebarNav,
@@ -180,6 +181,9 @@ function SettingsContentLayout() {
   const contentArea = workspaceAreaProps("settings", 1, gt`Settings content`);
   const navPathname = useLocation({ select: (location) => location.pathname });
   const { pathname, overview } = useSettingsPage();
+  const pageHash = useLocation({
+    select: (location) => (location.pathname === pathname ? location.hash : ""),
+  });
   const { search, environment } = useSettingsScope();
   const contentScopeKey =
     pathname === "/settings/diagnostics" || (pathname === "/settings/providers" && !overview)
@@ -279,7 +283,9 @@ function SettingsContentLayout() {
             <div ref={pageRef} className="mh-set-body">
               <div ref={setResultsHost} className="mh-set-results-host" />
               <SettingsScopeBoundary key={`${contentScopeKey}:${restoreSignal}`}>
-                <Outlet />
+                <SettingsFeatureGate pathname={pathname} hash={pageHash}>
+                  <Outlet />
+                </SettingsFeatureGate>
               </SettingsScopeBoundary>
             </div>
           </SettingsFrameProvider>
@@ -300,6 +306,7 @@ function SettingsRouteLayout() {
       singleEnvironment={
         (pathname === "/settings/providers" && !overview) ||
         pathname === "/settings/secrets" ||
+        pathname === "/settings/features" ||
         pathname === "/settings/knowledge"
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}

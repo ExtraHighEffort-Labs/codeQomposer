@@ -275,5 +275,6 @@ it("says why a note stays when its pin cannot come off the picture", async () =>
   await expect
     .element(page.getByRole("alert"))
     .toMatchTextContent(/can’t be taken off the picture/);
+  await expect.element(button("Remove note 1")).toHaveFocus();
   expect(draft().previewAnnotations[0]!.regions).toHaveLength(2);
 });

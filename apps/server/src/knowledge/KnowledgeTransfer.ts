@@ -4,11 +4,11 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as PlatformPath from "@effect/platform-node/NodePath";
-import { KnowledgeError, type KnowledgeRoot } from "@t3tools/contracts";
+import { KNOWLEDGE_INTERNAL_ROOT_ID, KnowledgeError, type KnowledgeRoot } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as Scope from "./KnowledgeScope.ts";
-import { makeWriter } from "./KnowledgeWrite.ts";
+import { isSystemNote, makeWriter } from "./KnowledgeWrite.ts";
 
 const invalid = () => new KnowledgeError({ message: "The vault folder is unavailable or unsafe." });
 
@@ -129,8 +129,13 @@ export const browseVault = Effect.fn("KnowledgeTransfer.browseVault")(function* 
   };
 });
 
-async function prepareTarget(destination: string, identity: string, name: string) {
-  if ((await directory(destination)) !== identity) throw invalid();
+export async function prepareTarget(
+  destination: string,
+  identity: string | undefined,
+  name: string,
+) {
+  const current = await directory(destination);
+  if (identity !== undefined && current !== identity) throw invalid();
   const parts = name.split("/");
   const file = parts.pop()!;
   let parent = destination;
@@ -147,6 +152,7 @@ async function prepareTarget(destination: string, identity: string, name: string
 export const importVault = Effect.fn("KnowledgeTransfer.importVault")(function* (
   source: string,
   destination: string,
+  roleNotes?: Scope.RoleNotes,
 ) {
   const root = { id: "import", name: "Import", path: source };
   const { notes, skipped, truncated, destinationId } = yield* Effect.tryPromise({
@@ -158,6 +164,8 @@ export const importVault = Effect.fn("KnowledgeTransfer.importVault")(function* 
   );
   let imported = 0;
   for (const { name, content } of notes) {
+    const noteId = KNOWLEDGE_INTERNAL_ROOT_ID + "/" + name;
+    if (isSystemNote(noteId, roleNotes?.has(noteId) === true)) continue;
     const result = yield* Effect.gen(function* () {
       const target = yield* Effect.tryPromise({
         try: () => prepareTarget(destination, destinationId, name),

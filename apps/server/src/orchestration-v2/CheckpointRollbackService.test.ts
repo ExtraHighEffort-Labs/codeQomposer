@@ -13,9 +13,11 @@ import {
   RunId,
   CheckpointScopeId,
   ProjectId,
+  type ProjectRole,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  RoleError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -26,6 +28,8 @@ import * as Layer from "effect/Layer";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
+import { makeKnowledgeDelivery } from "../knowledge/KnowledgeDelivery.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import { resolveCodexRollbackTurnCount } from "./Adapters/CodexAdapter.ts";
@@ -56,6 +60,8 @@ const layerCheckpointRollbackService = CheckpointRollbackService.layer.pipe(
     ),
   ),
 );
+
+type RuntimePolicyInput = Parameters<RuntimePolicy.RuntimePolicyV2Shape["resolve"]>[0];
 
 const seedRollbackHistory = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -117,7 +123,7 @@ const seedRollbackHistory = Effect.gen(function* () {
     providerSessionId,
     appThreadId: threadId,
     ownerNodeId: null,
-    nativeThreadRef: null,
+    nativeThreadRef: { driver, nativeId: "unchanged-native", strength: "strong" as const },
     nativeConversationHeadRef: null,
     status: "idle" as const,
     contextUsage: { usedTokens: 180_000, maxTokens: 200_000 },
@@ -198,6 +204,7 @@ const seedRollbackHistory = Effect.gen(function* () {
         providerThreadId,
         providerTurnId: turnId(ordinal),
         reason: "initial",
+        nativeThreadId: providerThread.nativeThreadRef.nativeId,
         status: "completed",
         startedAt: now,
         completedAt: now,
@@ -240,6 +247,10 @@ const seedRollbackHistory = Effect.gen(function* () {
   const restored: CheckpointId[] = [];
   const committed: OrchestrationV2DomainEvent[] = [];
   const duringProviderRewind: OrchestrationV2DomainEvent[] = [];
+  const role: {
+    read: Effect.Effect<ProjectRole | null, RoleError>;
+    readonly applied: Array<RuntimePolicyInput["role"]>;
+  } = { read: Effect.succeed(null), applied: [] };
   const serviceLayer = layerCheckpointRollbackService.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -282,7 +293,14 @@ const seedRollbackHistory = Effect.gen(function* () {
                 }),
             } as never),
         }),
-        Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
+        Layer.mock(RoleStore)({ forThread: () => role.read }),
+        Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+          resolve: (input) =>
+            Effect.sync(() => {
+              role.applied.push(input.role);
+              return {} as never;
+            }),
+        }),
       ),
     ),
   );
@@ -301,6 +319,7 @@ const seedRollbackHistory = Effect.gen(function* () {
     restored,
     committed,
     duringProviderRewind,
+    role,
   };
 });
 
@@ -331,6 +350,72 @@ it.layer(layerProjections)("CheckpointRollbackService", (it) => {
         assert.deepEqual(history.restored, []);
         assert.deepEqual(history.committed, []);
       }
+    }),
+  );
+
+  it.effect("requires the role's access and replays Knowledge after a same-session rewind", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      const { role, store, threadId } = history;
+      const prepare = makeKnowledgeDelivery();
+      const guidance = {
+        note: {
+          id: "project/Review.md",
+          title: "Review",
+          pinned: true,
+          summary: "",
+          links: [],
+          modifiedAt: 1,
+        },
+        snippet: "Review the orchard.",
+        revision: "review-1",
+      };
+      const nextTurn = Effect.gen(function* () {
+        const { thread, runs, providerThreads } = yield* store.getTurnStartContext(
+          threadId,
+          history.runId(3),
+        );
+        const provider = providerThreads.find(
+          (candidate) => candidate.id === thread.activeProviderThreadId,
+        )!;
+        assert.equal(provider.nativeThreadRef?.nativeId, "unchanged-native");
+        return prepare({
+          projectId: thread.projectId,
+          threadId,
+          providerThreadId: provider.id,
+          runs,
+          lookup: { map: "project notes", mapTokens: 4, pins: [guidance], matches: [] },
+          scopeKey: { roleId: "reviewer" },
+          memory: {},
+        });
+      });
+      const initial = yield* nextTurn;
+      const original = initial.context("unchanged-native");
+      assert.include(original, "project notes");
+      assert.include(original, guidance.snippet);
+      const sent = initial.accepted("unchanged-native");
+      assert.deepEqual(
+        sent.notes.map((note) => note.revision),
+        [guidance.revision],
+      );
+      role.read = Effect.fail(new RoleError({ message: "Could not read the team." }));
+      yield* Effect.flip(history.rollback);
+      assert.deepEqual(role.applied, []);
+      assert.deepEqual(history.rollbackCounts, []);
+      assert.deepEqual(history.restored, []);
+      assert.equal((yield* nextTurn).context("unchanged-native"), "");
+
+      const reviewer = { permissionMode: "read-only" } as ProjectRole;
+      role.read = Effect.succeed(reviewer);
+      yield* history.rollback;
+      assert.deepEqual(role.applied, [reviewer]);
+      assert.equal(history.rollbackCounts.length, 1);
+      const replay = yield* nextTurn;
+      assert.equal(replay.context("unchanged-native"), original);
+      assert.deepEqual(replay.accepted("unchanged-native"), sent);
+      const repeat = yield* nextTurn;
+      assert.equal(repeat.context("unchanged-native"), "");
+      assert.isEmpty(repeat.accepted("unchanged-native").notes);
     }),
   );
 

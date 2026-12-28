@@ -10,6 +10,7 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import {
   CommandId,
   hasKnowledgeMapping,
+  hasKnowledgeWriteMapping,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
@@ -25,6 +26,7 @@ import {
   type OrchestrationV2TurnItem,
   isPlanProposalMessage,
   isPlannedTaskMessage,
+  linkOriginIsFenced,
   type ProviderTurnId,
   idleCompactionOf,
   isCompactionCommandMessage,
@@ -72,6 +74,7 @@ import {
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as AgentAdmission from "./AgentAdmission.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
@@ -107,6 +110,7 @@ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { awaitSteerAcceptance } from "./ProviderTurnControlService.ts";
 import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -119,9 +123,12 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as DesignPromptComposer from "../design/DesignPromptComposer.ts";
-import { knowledgeTurnContext } from "../knowledge/KnowledgePrompt.ts";
+import { knowledgeQuery, makeKnowledgeDelivery } from "../knowledge/KnowledgeDelivery.ts";
 import { KnowledgeVaultService } from "../knowledge/KnowledgeVaultService.ts";
-import { prepareTicketPrompt } from "../tickets/TicketPrompt.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
+import * as HeavyLeaseHost from "../headroom/HeavyLeaseHost.ts";
+import { HEADROOM_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { prepareTicketPrompt, type TicketTurnContext } from "../tickets/TicketPrompt.ts";
 import { TicketStore } from "../workflows/TicketStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -474,6 +481,7 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   never,
+  | AgentAdmission.AgentAdmission
   | EffectOutbox.EffectOutboxV2
   | BackgroundCompactionService.BackgroundCompactions
   | DelegateLaunches.DelegateLaunches
@@ -501,6 +509,7 @@ export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
     const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+    const agents = yield* AgentAdmission.AgentAdmission;
     const launches = yield* DelegateLaunches.DelegateLaunches;
     const eventSink = yield* EventSink.EventSinkV2;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
@@ -512,7 +521,11 @@ export const layer: Layer.Layer<
     const projects = yield* ProjectStore.ProjectStoreV2;
     const designPrompt = yield* DesignPromptComposer.DesignPromptComposer;
     const knowledge = yield* Effect.serviceOption(KnowledgeVaultService);
+    const serviceScope = yield* Effect.scope;
+    const prepareKnowledge = makeKnowledgeDelivery();
+    const roles = yield* Effect.serviceOption(RoleStore);
     const ticketStore = yield* Effect.serviceOption(TicketStore);
+    const heavyJobs = yield* Effect.serviceOption(HeavyLeaseHost.HeavyLeaseHost);
     const illustrations = yield* Effect.serviceOption(ProjectIllustrations.ProjectIllustrations);
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     // Optional so the orchestration core keeps running without the provider registry in tests.
@@ -1038,11 +1051,21 @@ export const layer: Layer.Layer<
       if (projection.thread.deletedAt != null || run.status !== "starting") {
         return;
       }
+      const roleResult = yield* (
+        Option.isSome(roles)
+          ? roles.value.forThread({
+              projectId: projection.thread.projectId,
+              threadId: projection.thread.id,
+            })
+          : Effect.succeed(null)
+      ).pipe(Effect.result);
+      const role = roleResult._tag === "Success" ? roleResult.success : null;
       const resolvePolicy = runtimePolicy
         .resolve({
           thread: projection.thread,
           modelSelection: run.modelSelection,
           design: run.design,
+          role,
         })
         .pipe(Effect.result);
       // A project can gain folders while queued. Check the actual grants before any startup
@@ -1578,6 +1601,16 @@ export const layer: Layer.Layer<
       });
       const { isCurrentAttemptInStatus } = runControls;
 
+      // An unread role may be read-only, so the turn never starts with the thread's own access.
+      if (roleResult._tag === "Failure") {
+        yield* settleStartFailure({
+          signal: "role-context-failure",
+          title: "Couldn't load this thread's role",
+          error: roleResult.failure,
+          message: roleResult.failure.message,
+        });
+        return;
+      }
       const resolvedPolicy = sharedPolicy ?? (yield* resolvePolicy);
       if (resolvedPolicy._tag === "Failure") {
         const error = resolvedPolicy.failure;
@@ -1588,7 +1621,9 @@ export const layer: Layer.Layer<
                 signal: "runtime-mode-above-ceiling",
                 title: "Thread mode is above the policy limit",
               }
-            : { signal: "design-unsupported", title: "Design isn't available here" }),
+            : role?.permissionMode === "read-only" && run.design?.mode !== "design"
+              ? { signal: "role-read-only-unsupported", title: "This role needs read-only access" }
+              : { signal: "design-unsupported", title: "Design isn't available here" }),
           error,
           message: error.message,
         });
@@ -1687,17 +1722,21 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
-      let ticketContext = "";
+      let ticket: TicketTurnContext = { text: "" };
       if (
         Option.isSome(ticketStore) &&
         !isSlashCommandMessage(providerMessage) &&
         !slashCommandMessageIds.has(run.userMessageId)
       ) {
-        const result = yield* prepareTicketPrompt(ticketStore.value, {
-          thread: projection.thread,
-          run,
-          message: providerMessage,
-        }).pipe(Effect.result);
+        const result = yield* prepareTicketPrompt(
+          ticketStore.value,
+          {
+            thread: projection.thread,
+            run,
+            message: providerMessage,
+          },
+          Option.getOrUndefined(knowledge),
+        ).pipe(Effect.result);
         if (result._tag === "Failure") {
           yield* settleStartFailure({
             signal: "ticket-start-failure",
@@ -1707,13 +1746,15 @@ export const layer: Layer.Layer<
           });
           return;
         }
-        ticketContext = result.success;
+        ticket = result.success;
       }
+      const ticketContext = ticket.text;
+      const ticketLead =
+        ticketContext !== "" && projection.thread.lineage.relationshipToParent !== "subagent";
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
-          ticketLead:
-            ticketContext !== "" && projection.thread.lineage.relationshipToParent !== "subagent",
+          ticketLead,
           initialTurnAllowsPromptSuggestions: canSuggestPrompt({
             appThread: projection.thread,
             message,
@@ -1987,7 +2028,13 @@ export const layer: Layer.Layer<
                 ? { ...item, text: promptMessage.text }
                 : item,
             );
-      const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
+      const {
+        promptText,
+        promptAttachments,
+        carriedSteerMessageIds,
+        carriedKnowledgeMessageId,
+        knowledgeSelection: selection,
+      } = yield* restartSteerPrompt({
         attempt,
         attempts: projection.attempts,
         providerMessage: promptMessage,
@@ -2133,19 +2180,10 @@ export const layer: Layer.Layer<
       const previousRun = projection.runs.findLast(
         ({ ordinal, startedAt }) => ordinal < run.ordinal && startedAt !== null,
       );
-      const selection = providerMessage.context?.knowledge;
-      const firstInSession =
-        opensThread ||
-        run.freshContext === true ||
-        firstDestination == null ||
-        firstDestination === run.ordinal;
-      let knowledgeContext = "";
+      let knowledgeDelivery: ReturnType<typeof prepareKnowledge> | undefined;
       if (
         Option.isSome(knowledge) &&
-        (firstInSession ||
-          selection ||
-          providerMessage.context?.tickets ||
-          (run.design?.mode === "design" && previousRun?.design?.mode !== "design")) &&
+        !projection.thread.lineage.swarmReview &&
         !providerMessage.context?.guest &&
         !slashCommand &&
         !goalCommand &&
@@ -2155,12 +2193,17 @@ export const layer: Layer.Layer<
         const settings = yield* serverSettings.getSettings.pipe(
           Effect.orElseSucceed(() => undefined),
         );
-        if (settings && hasKnowledgeMapping(settings, projectId)) {
+        // A role's own instructions arrive this way even when the project has no other notes.
+        if (role || (settings && hasKnowledgeMapping(settings, projectId))) {
           const lookup = yield* knowledge.value
             .lookup({
               projectId,
-              query: providerMessage.text.slice(0, 4096),
+              query: knowledgeQuery(
+                carriedKnowledgeMessageId === undefined ? providerMessage.text : promptText,
+                ticket.task,
+              ),
               ...(selection ? { selection } : {}),
+              ...(role ? { roleId: role.id } : {}),
             })
             .pipe(Effect.result);
           if (lookup._tag === "Failure") {
@@ -2172,7 +2215,58 @@ export const layer: Layer.Layer<
             });
             return;
           }
-          knowledgeContext = knowledgeTurnContext(lookup.success, selection);
+          const compaction = yield* projectionStore
+            .getThreadRecords(run.threadId, ["turnItems"], {
+              turnItemTypes: ["compaction"],
+              turnItemStatuses: ["completed"],
+            })
+            .pipe(
+              Effect.map(
+                ({ turnItems }) =>
+                  turnItems.findLast(
+                    (item) =>
+                      item.type === "compaction" &&
+                      item.status === "completed" &&
+                      (item.providerThreadId === providerThread.id ||
+                        item.providerThreadId === null),
+                  )?.id,
+              ),
+              Effect.orElseSucceed(() => undefined),
+            );
+          const { thread } = projection;
+          // Matches who may write Knowledge, so a role is never asked for a save it can't make.
+          const keepsMemory =
+            role?.autoRefreshMemory === true &&
+            role.permissionMode !== "read-only" &&
+            settings !== undefined &&
+            hasKnowledgeWriteMapping(settings, projectId) &&
+            thread.interactionMode !== "plan" &&
+            run.design?.mode !== "design" &&
+            thread.lineage.relationshipToParent !== "subagent" &&
+            !(thread.linkOrigin && linkOriginIsFenced(thread.linkOrigin));
+          const usage =
+            latestNativeContextUsage(projection, providerThread)?.usage ??
+            providerThread.contextUsage;
+          knowledgeDelivery = prepareKnowledge({
+            projectId,
+            threadId: run.threadId,
+            providerThreadId: providerThread.id,
+            lookup: lookup.success,
+            runs: projection.runs,
+            scopeKey: {
+              specVersion: ticket.spec?.version,
+              specArtifactVersion: ticket.spec?.artifactVersion,
+              roleId: role?.id,
+              roleRevision: role?.revision,
+            },
+            ...(keepsMemory
+              ? { memory: { usedTokens: usage?.usedTokens, maxTokens: usage?.maxTokens } }
+              : {}),
+            specNotes: ticket.sources,
+            selection,
+            compaction,
+            fresh: opensThread || run.freshContext === true,
+          });
         }
       }
       const designEnded =
@@ -2214,13 +2308,23 @@ export const layer: Layer.Layer<
           ? ""
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
         scheduledContext,
-        knowledgeContext,
         ticketContext,
+        Option.isSome(heavyJobs) &&
+        (ticketLead || isDelegatedAppThread(projection.thread)) &&
+        (opensThread || run.freshContext === true || providerMessage.context?.tickets) &&
+        projection.thread.interactionMode === "default" &&
+        !projection.thread.lineage.swarmReview &&
+        !providerMessage.context?.guest &&
+        run.design?.mode !== "design" &&
+        !slashCommand
+          ? HEADROOM_INSTRUCTIONS
+          : "",
         designEnded ? DesignPromptComposer.DESIGN_ENDED_TEXT : "",
       ];
       const turnContextFor = ({ nativeThreadRef }: OrchestrationV2ProviderThread) =>
         [
           ...baseTurnContext,
+          knowledgeDelivery?.context(nativeThreadRef?.nativeId ?? null) ?? "",
           nativeThreadRef?.nativeId != null && nativeThreadsWithDesign.has(nativeThreadRef.nativeId)
             ? ""
             : designContext.success,
@@ -3631,6 +3735,22 @@ export const layer: Layer.Layer<
                     ? {}
                     : { inlineContextLength: text.length - userText.length }),
                 });
+          // The replacement prompt's receipt completes its carried steers together.
+          const restartReceipt =
+            knowledgeDelivery && carriedKnowledgeMessageId !== undefined
+              ? awaitSteerAcceptance(
+                  eventSink.stream({
+                    threadId,
+                    afterSequence: yield* eventSink.latestSequence({ threadId }),
+                  }),
+                  {
+                    runId: run.id,
+                    attemptId: attempt.id,
+                    messageId: carriedKnowledgeMessageId,
+                    pending: true,
+                  },
+                )
+              : undefined;
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
@@ -3657,6 +3777,24 @@ export const layer: Layer.Layer<
           yield* inlineDeliveryLock.withPermits(1)(
             Effect.gen(function* () {
               if (promptDroppedOnTerminal) return;
+              if (knowledgeDelivery && Option.isSome(knowledge)) {
+                const delivery = knowledgeDelivery;
+                const nativeId = targetThread.nativeThreadRef?.nativeId ?? null;
+                const save = Effect.suspend(() =>
+                  knowledge.value.recordTurn(
+                    { projectId: projection.thread.projectId, threadId: run.threadId },
+                    { ...delivery.accepted(nativeId), runId: run.id },
+                  ),
+                );
+                if (restartReceipt) {
+                  yield* restartReceipt.pipe(
+                    Effect.flatMap((accepted) => (accepted ? save : Effect.void)),
+                    Effect.forkIn(serviceScope),
+                  );
+                } else {
+                  yield* save;
+                }
+              }
               // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
               const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
               yield* Effect.forEach(
@@ -3820,8 +3958,9 @@ export const layer: Layer.Layer<
               }),
         ),
       );
+      // An unchanged Knowledge turn still records a zero-token receipt after acceptance.
       const deliverySession =
-        carriesPendingContext || illustrationNote !== ""
+        carriesPendingContext || illustrationNote !== "" || knowledgeDelivery !== undefined
           ? makeDeliverySession(session, startWithHandoffs)
           : session;
       const clientSetMode = (yield* ClientModeChanges.ClientModeChanges).take(
@@ -3920,6 +4059,7 @@ export const layer: Layer.Layer<
         },
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
+        ticketLead,
       });
     });
 
@@ -3961,6 +4101,7 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          let agent;
           let admission;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
@@ -3980,13 +4121,40 @@ export const layer: Layer.Layer<
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
-              admission = yield* launches.acquire(
-                run.providerInstanceId,
-                thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
-                run.activeAttemptId,
+              const taskId =
+                run.delegatedTaskId ??
+                (thread.forkedFrom?.type === "node" ? thread.forkedFrom.nodeId : undefined);
+              // Queue for the machine first: a launch grant would hold back the provider's others.
+              agent = yield* agents.admit(
+                {
+                  runId: run.id,
+                  projectId: thread.projectId,
+                  threadId: thread.id,
+                  // A parent in a linked environment is not a thread here.
+                  ...(thread.delegatedFrom == null &&
+                    thread.lineage.parentThreadId !== null && {
+                      parentThreadId: thread.lineage.parentThreadId,
+                    }),
+                  ...(taskId !== undefined && { taskId }),
+                  ...(thread.lineage.ticket && { ticketId: thread.lineage.ticket.ticketId }),
+                },
                 input.launchSlot,
-                run.modelSelection.model,
-                thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
+                projectionStore.getRun(thread.id, run.id).pipe(
+                  Effect.map(
+                    (current) => current?.status === "running" || current?.status === "waiting",
+                  ),
+                  Effect.orElseSucceed(() => false),
+                ),
+              );
+              admission = yield* agent.whileProviderWaits(
+                launches.acquire(
+                  run.providerInstanceId,
+                  thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
+                  run.activeAttemptId,
+                  input.launchSlot,
+                  run.modelSelection.model,
+                  thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
+                ),
               );
             }
           }
@@ -4031,8 +4199,8 @@ export const layer: Layer.Layer<
             (providerTurn && ("retryCheckout" in providerTurn || "worktreeSetup" in providerTurn))
           ) {
             if (providerTurn === RETRY_ADMISSION) {
-              if (!admission) return;
-              yield* admission.retry;
+              if (!agent || !admission) return;
+              yield* agent.whileProviderWaits(admission.retry);
             } else if (providerTurn.retryCheckout !== undefined) {
               thread = providerTurn.retryCheckout.thread;
               // A policy override can name a cwd outside the project. Lease it on retry, but

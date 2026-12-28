@@ -5,6 +5,7 @@ import { ConversationNavigatorOpen } from "./sidebar/conversationNavigatorState"
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
+import { useMobileSidebarSheetMounted } from "./ui/sidebar";
 
 export function RightPanelSheet(props: {
   animationDurationMs: number;
@@ -12,12 +13,13 @@ export function RightPanelSheet(props: {
   open: boolean;
   onClose: () => void;
 }) {
-  // A resize can mount this sheet under Settings or the navigator. Only the top dialog takes focus.
+  // Keep the workspace out of the focus order until the mobile drawer finishes closing.
+  const sidebarMounted = useMobileSidebarSheetMounted();
   const navigating = use(ConversationNavigatorOpen);
   const covered = useLocation({ select: (location) => isAppModalPage(location.pathname) });
   return (
     <Sheet
-      open={props.open && !navigating && !covered}
+      open={props.open && !navigating && !covered && !sidebarMounted}
       onOpenChange={(open, eventDetails) => {
         if (open) return;
         // Base UI's dismiss handler fires on held Esc repeats after a nested popup closes.
@@ -28,7 +30,7 @@ export function RightPanelSheet(props: {
       }}
     >
       <SheetPopup
-        transitionDurationMs={props.animationDurationMs}
+        transitionDurationMs={sidebarMounted ? 0 : props.animationDurationMs}
         side="right"
         showCloseButton={false}
         keepMounted

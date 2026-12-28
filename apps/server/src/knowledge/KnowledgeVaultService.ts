@@ -18,9 +18,13 @@ import {
   type KnowledgeReceiptInput,
   type KnowledgeState,
   type KnowledgeSubscribeInput,
+  type KnowledgeTurnReceipt,
+  type RunId,
+  type ThreadId,
   type KnowledgeWriteInput,
   type ProjectId,
 } from "@t3tools/contracts";
+import { estimateTextTokens } from "@t3tools/provider-core/server/handoffBudget";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -34,6 +38,7 @@ import * as Stream from "effect/Stream";
 
 import { ServerConfig } from "../config.ts";
 import * as Settings from "../serverSettings.ts";
+import { citeKnowledge } from "./KnowledgeDelivery.ts";
 import * as Index from "./KnowledgeIndex.ts";
 import { type Entry, makeReceipts } from "./KnowledgeReceipts.ts";
 import {
@@ -52,6 +57,9 @@ import {
   writable,
 } from "./KnowledgeWrite.ts";
 
+type TurnThread = { readonly projectId: ProjectId; readonly threadId: ThreadId };
+type ToolRead = KnowledgeReadInput & TurnThread & { readonly runId: RunId | null };
+
 export class KnowledgeVaultService extends Context.Service<
   KnowledgeVaultService,
   {
@@ -67,6 +75,8 @@ export class KnowledgeVaultService extends Context.Service<
       input: KnowledgeLookupInput,
     ) => Effect.Effect<KnowledgeLookup, KnowledgeError>;
     readonly read: (input: KnowledgeReadInput) => Effect.Effect<KnowledgeDocument, KnowledgeError>;
+    readonly readForTurn: (input: ToolRead) => Effect.Effect<KnowledgeDocument, KnowledgeError>;
+    readonly recordTurn: (thread: TurnThread, receipt: KnowledgeTurnReceipt) => Effect.Effect<void>;
     readonly receipt: (
       input: KnowledgeReceiptInput,
     ) => Effect.Effect<KnowledgeReceipt, KnowledgeError>;
@@ -137,7 +147,7 @@ const make = Effect.gen(function* () {
             try: () => internalDirectory(stateDir, projectId),
             catch: folderError,
           });
-          return yield* Transfer.importVault(source, path);
+          return yield* Transfer.importVault(source, path, yield* index.roleNotes({ projectId }));
         }),
       )
       .pipe(
@@ -243,19 +253,64 @@ const make = Effect.gen(function* () {
     return (yield* find(input)).receipt;
   }, exclusive);
 
-  const changes = ({ projectId, threadId }: KnowledgeSubscribeInput) =>
-    index.changes({ projectId }).pipe(
+  const recordTurn = Effect.fn("KnowledgeVaultService.recordTurn")(
+    function* (thread: TurnThread, receipt: KnowledgeTurnReceipt) {
+      const visible = yield* index.receiptScopes(thread);
+      yield* receipts.saveTurn(thread, receipt, visible);
+      if (receipt.notes.length) yield* index.refresh(thread);
+    },
+    exclusive,
+    Effect.catchCause(() => Effect.logWarning("Could not save Knowledge sources for this turn.")),
+  );
+
+  const readForTurn = Effect.fn("KnowledgeVaultService.readForTurn")(function* ({
+    projectId,
+    threadId,
+    runId,
+    noteId,
+  }: ToolRead) {
+    const document = yield* index.read({ projectId, noteId });
+    if (runId !== null) {
+      const { note, revision, content } = document;
+      yield* recordTurn(
+        { projectId, threadId },
+        {
+          runId,
+          notes: citeKnowledge({ note, revision, snippet: content }, "tool"),
+          mapTokens: 0,
+          deliveredTokens: estimateTextTokens(content),
+        },
+      );
+    }
+    return document;
+  });
+
+  const changes = (input: KnowledgeSubscribeInput) =>
+    index.changes(input).pipe(
       Stream.mapEffect((state) => {
-        if (threadId === undefined || !state.connected) return Effect.succeed(state);
+        const { projectId, threadId, receiptRunIds } = input;
+        if (threadId === undefined || (!state.connected && !receiptRunIds?.length))
+          return Effect.succeed(state);
         return Effect.gen(function* () {
-          const history = yield* receipts.history({ projectId, threadId });
+          const history = state.connected ? yield* receipts.history({ projectId, threadId }) : [];
           const recent = history.filter(({ info }, i) => i < 50 || info.status === "pending");
           const entries = yield* Effect.forEach(recent, (entry) => Effect.option(visible(entry)), {
             concurrency: 4,
           });
           const visibleEntries = entries.filter(Option.isSome).map(({ value }) => value);
           yield* finalize(history, visibleEntries);
-          return { ...state, receipts: visibleEntries.map((entry) => entry.info) };
+          const turnReceipts = receiptRunIds?.length
+            ? yield* receipts.turns(
+                { projectId, threadId },
+                receiptRunIds,
+                yield* index.receiptScopes({ projectId }),
+              )
+            : undefined;
+          return {
+            ...state,
+            receipts: visibleEntries.map((entry) => entry.info),
+            ...(turnReceipts && { turnReceipts }),
+          };
         }).pipe(exclusive);
       }),
     );
@@ -419,6 +474,8 @@ const make = Effect.gen(function* () {
     search: index.search,
     lookup: index.lookup,
     read: index.read,
+    readForTurn,
+    recordTurn,
     changes,
     receipt,
     write,

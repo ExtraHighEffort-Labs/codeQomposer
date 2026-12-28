@@ -31,6 +31,7 @@ import * as CommandPolicy from "./CommandPolicy.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as AgentAdmission from "./AgentAdmission.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -187,9 +188,11 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
 const layerIllustrations = ProjectIllustrations.layer.pipe(
   Layer.provide(ManagedProjectFolders.layer.pipe(Layer.provide(GitVcsDriver.layer))),
 );
+const layerAgentAdmission = AgentAdmission.layer.pipe(Layer.provide(layerEventSink));
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerAgentAdmission,
       DelegateLaunches.layer,
       BackgroundCompactionService.layer,
       layerIllustrations,
@@ -430,6 +433,7 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
  * Production provides them with `layerLeaves`; tests provide their own, so both run this graph.
  */
 export const layerCore = Layer.mergeAll(
+  layerAgentAdmission,
   DelegateLaunches.layer,
   BackgroundCompactionService.layer,
   WorkspaceIdentity.captureLayer,

@@ -20,9 +20,12 @@ import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ProjectReleaseStartInput } from "./projectReleases.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
+import { ProviderInstanceMutation } from "./providerInstance.ts";
+import { requiredScopesForServerSettingsPatch, ServerSettingsPatch } from "./settings.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
   [WS_METHODS.projectsWriteFile]: AuthFilesystemWriteScope,
   [WS_METHODS.projectsDrawIllustration]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
@@ -43,12 +46,25 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.designCaptureSnapshot]: AuthPreviewOperateScope,
   [WS_METHODS.designCaptureFrame]: AuthPreviewOperateScope,
   [WS_METHODS.designSaveToRepo]: AuthFilesystemWriteScope,
+  [WS_METHODS.roleSave]: AuthSettingsWriteScope,
+  [WS_METHODS.roleArchive]: AuthSettingsWriteScope,
+  [WS_METHODS.roleOpen]: AuthOrchestrationOperateScope,
+  [WS_METHODS.rolePropose]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roleDecide]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roleRead]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roleRefresh]: AuthOrchestrationOperateScope,
   [WS_METHODS.knowledgeImport]: AuthSettingsWriteScope,
   [WS_METHODS.knowledgeWrite]: AuthOrchestrationOperateScope,
   [WS_METHODS.knowledgeDecide]: AuthOrchestrationOperateScope,
+  [WS_METHODS.headroomRunNow]: AuthOrchestrationOperateScope,
+  [WS_METHODS.headroomFocus]: AuthOrchestrationOperateScope,
+  [WS_METHODS.ticketWalkthrough]: AuthOrchestrationOperateScope,
   [WS_METHODS.ticketEdit]: AuthOrchestrationOperateScope,
   [WS_METHODS.ticketResume]: AuthOrchestrationOperateScope,
   [WS_METHODS.ticketSteer]: AuthOrchestrationOperateScope,
+  [WS_METHODS.ticketTaskEdit]: AuthOrchestrationOperateScope,
+  [WS_METHODS.ticketTaskCancel]: AuthOrchestrationOperateScope,
+  [WS_METHODS.ticketReviewer]: AuthOrchestrationOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
@@ -174,10 +190,28 @@ const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
 const decodeRelease = Schema.decodeUnknownSync(ProjectReleaseStartInput);
 
+const SettingsUpdate = Schema.Struct({
+  patch: ServerSettingsPatch,
+  providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
+});
+// The client command and server middleware both authorize the decoded patch.
+const decodeSettingsUpdate = Schema.decodeUnknownSync(Schema.toType(SettingsUpdate));
+
+const requiredScopesForSettingsUpdate = (payload: unknown) => {
+  const input = decodeSettingsUpdate(payload);
+  const scopes = requiredScopesForServerSettingsPatch(input.patch);
+  if (input.providerInstanceMutation === undefined) return scopes;
+  return Object.values(input.patch).every((value) => value === undefined)
+    ? [AuthProvidersManageScope]
+    : [...new Set([...scopes, AuthProvidersManageScope])];
+};
+
 export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.serverUpdateSettings && input !== undefined)
+    return requiredScopesForSettingsUpdate(input);
   if (
     method === WS_METHODS.projectsWriteFile &&
     typeof input === "object" &&
@@ -194,6 +228,24 @@ export function clientRpcRequiredScopes(
   // The answer names the project files that already exist.
   if (method === WS_METHODS.designSaveToRepo) {
     return [AuthFilesystemWriteScope, AuthFilesystemReadScope];
+  }
+  if (method === WS_METHODS.roleSave || method === WS_METHODS.roleArchive) {
+    return [
+      AuthSettingsWriteScope,
+      AuthOrchestrationOperateScope,
+      AuthOrchestrationReadScope,
+      AuthFilesystemWriteScope,
+      AuthFilesystemReadScope,
+    ];
+  }
+  if (
+    method === WS_METHODS.roleOpen ||
+    method === WS_METHODS.roleRead ||
+    method === WS_METHODS.roleRefresh ||
+    method === WS_METHODS.rolePropose ||
+    method === WS_METHODS.roleDecide
+  ) {
+    return [AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthFilesystemReadScope];
   }
   if (
     method === WS_METHODS.knowledgeImport ||
@@ -215,6 +267,9 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.projectAlertHook) {
     return [AuthTerminalOperateScope, AuthOrchestrationOperateScope];
   }
+  if (method === WS_METHODS.ticketWalkthrough) {
+    return [AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthFilesystemReadScope];
+  }
   if (method === WS_METHODS.projectReleaseStart) {
     const scopes: AuthEnvironmentScope[] = [
       AuthOrchestrationOperateScope,
@@ -231,9 +286,14 @@ export function clientRpcRequiredScopes(
   }
   if (
     method === WS_METHODS.modelComparisonBase ||
+    method === WS_METHODS.headroomRunNow ||
+    method === WS_METHODS.headroomFocus ||
     method === WS_METHODS.ticketEdit ||
     method === WS_METHODS.ticketResume ||
     method === WS_METHODS.ticketSteer ||
+    method === WS_METHODS.ticketTaskEdit ||
+    method === WS_METHODS.ticketTaskCancel ||
+    method === WS_METHODS.ticketReviewer ||
     method === WS_METHODS.modelComparisonApply ||
     method === WS_METHODS.modelComparisonReview ||
     method === WS_METHODS.toolGuideApply ||

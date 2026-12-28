@@ -11,3 +11,35 @@ index 26801d4e635efbeed001f766f7b57b9e381c8a62..40f1cc329bd95460f50a7a5f2c50cba3
                  const data = fd?.changed ? undefined : fd?.meta?.data?.[pluginName];
                  if (data && data.configArgsKey === configArgsKey) {
                      if (data.resolveConfig)
+diff --git a/dist/util/file-entry-cache.js b/dist/util/file-entry-cache.js
+--- a/dist/util/file-entry-cache.js
++++ b/dist/util/file-entry-cache.js
+@@ -1,3 +1,4 @@
++import { hash } from 'node:crypto';
+ import fs from 'node:fs';
+ import path from 'node:path';
+ import { deserialize, serialize } from 'node:v8';
+@@ -45,19 +46,21 @@ export class FileEntryCache {
+         let meta = this.cache.get(filePath);
+         const cSize = fstat.size;
+         const cTime = fstat.mtime.getTime();
++        const content = fstat.isFile() ? hash('sha256', fs.readFileSync(filePath)) : undefined;
+         let changed = false;
+         if (meta) {
+-            if (cTime !== meta.mtime || cSize !== meta.size) {
++            if (cTime !== meta.mtime || cSize !== meta.size || content !== meta.content) {
+                 changed = true;
+                 meta.data = undefined;
+             }
+             meta.mtime = cTime;
+             meta.size = cSize;
++            meta.content = content;
+         }
+         else {
+             changed = true;
+-            meta = { size: cSize, mtime: cTime };
++            meta = { size: cSize, mtime: cTime, content };
+             this.cache.set(filePath, meta);
+         }
+         if (changed)
+             this.isDirty = true;

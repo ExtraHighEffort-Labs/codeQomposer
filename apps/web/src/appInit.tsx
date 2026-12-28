@@ -73,6 +73,7 @@ import { getRouter, type AppRouter } from "./router";
 import { useThreadPopoutStore } from "./threadPopoutStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { startActiveProjectTracking } from "./state/activeProjectTracking";
+import { startHeadroomFocus } from "./state/headroom";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
 import { environmentShell } from "./state/shell";
@@ -354,6 +355,7 @@ export function startAppServices(): AppRouter {
   registerOpenFavoriteEditorCommand();
   startThreadOverlayRetention(router);
   startActiveProjectTracking(router);
+  startHeadroomFocus();
   // Drafts promote as their server threads arrive, wherever the user is.
   subscribeDraftThreadPromotion({
     registry: appAtomRegistry,

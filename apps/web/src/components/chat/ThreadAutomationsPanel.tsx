@@ -27,6 +27,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
+import { useFeatures } from "~/state/features";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -82,6 +83,7 @@ export function ThreadAutomationsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
+  const { automations } = useFeatures(props.environmentId);
   const canOperate = useAtomValue(
     serverEnvironment.runScheduledTaskNow.permissionAtom(props.environmentId),
   );
@@ -101,11 +103,17 @@ export function ThreadAutomationsPanel(props: {
   const m = useMessages();
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
 
+  // With the feature off, a schedule that still runs here stays in reach to pause.
   const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
-    (task) => task.threadId === props.threadId,
+    (task) =>
+      task.threadId === props.threadId &&
+      (automations ||
+        task.enabled ||
+        ["running", "queued"].includes(reportedScheduledRunStatus(task))),
   );
+  const loadError = automations ? tasksQuery.error : null;
 
-  if (tasksQuery.error === null && boundTasks.length === 0) return null;
+  if (loadError === null && boundTasks.length === 0) return null;
 
   const reportFailure = (title: string, error: unknown) => {
     toastManager.add(
@@ -283,10 +291,10 @@ export function ThreadAutomationsPanel(props: {
         ))}
       </ul>
       {/* Kept last: the details card treats a section whose last child is empty as empty. */}
-      {tasksQuery.error !== null ? (
+      {loadError !== null ? (
         <p className="px-2.5 py-1.5 text-2xs text-destructive">
           <T>
-            Could not load automations: <Var>{tasksQuery.error}</Var>
+            Could not load automations: <Var>{loadError}</Var>
           </T>
         </p>
       ) : null}

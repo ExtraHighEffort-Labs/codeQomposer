@@ -132,6 +132,7 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -2406,7 +2407,22 @@ function readCodexProtocolPath(value: unknown, ...path: ReadonlyArray<string>): 
 
 /** Codex sets this on every command it starts, to that command's item id. */
 const CODEX_COMMAND_ITEM_ENV = "CODEX_TOOL_CALL_ID";
-const CODEX_THREAD_ENV_CONFIG_KEY = `shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`;
+const CODEX_SHELL_ENV_CONFIG_PREFIX = "shell_environment_policy.set.";
+const CODEX_THREAD_ENV_CONFIG_KEY = `${CODEX_SHELL_ENV_CONFIG_PREFIX}${PortScanner.AGENT_THREAD_ENV}`;
+
+/** The `runtimePolicyEnvironmentKey` of the variables a load's config gives its commands. */
+const codexLoadEnvironmentKey = (config: Readonly<Record<string, Schema.Json>>): string =>
+  ProviderAdapter.runtimePolicyEnvironmentKey({
+    environment: Object.fromEntries(
+      Object.entries(config).flatMap(([name, value]) =>
+        name.startsWith(CODEX_SHELL_ENV_CONFIG_PREFIX) &&
+        name !== CODEX_THREAD_ENV_CONFIG_KEY &&
+        typeof value === "string"
+          ? [[name.slice(CODEX_SHELL_ENV_CONFIG_PREFIX.length), Redacted.make(value)]]
+          : [],
+      ),
+    ),
+  });
 
 /**
  * One app-server serves every Codex thread on an instance, so each frame is routed to the
@@ -2552,6 +2568,7 @@ function isSensitiveCodexProtocolKey(key: string): boolean {
     normalized.endsWith("apikey") ||
     normalized.endsWith("token") ||
     normalized.endsWith("password") ||
+    normalized.endsWith("capability") ||
     normalized.endsWith("secret")
   );
 }
@@ -3122,6 +3139,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             servers: ReadonlySet<string>;
             backgroundCompaction: boolean;
             hasT3Mcp: boolean;
+            environmentKey: string;
             design: CodexDesignState;
             designGatewayKey: string | undefined;
           }
@@ -3135,6 +3153,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
           hasT3Mcp: boolean,
+          environmentKey: string,
           design: CodexDesignState = "off",
         ) => {
           const previous = loadedConfig.get(id);
@@ -3143,6 +3162,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
             hasT3Mcp: previous?.hasT3Mcp ?? hasT3Mcp,
+            environmentKey: previous?.environmentKey ?? environmentKey,
             design: previous?.design ?? design,
             designGatewayKey: previous ? previous.designGatewayKey : names.designGateway?.key,
           });
@@ -3789,6 +3809,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           });
 
         interface ToolCompletion {
+          readonly commandCwd?: string;
           readonly node: OrchestrationV2ExecutionNode;
           readonly turnItem: OrchestrationV2TurnItem;
           readonly sessionScoped?: boolean;
@@ -3796,13 +3817,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // A run checks pending work as soon as its final event arrives, but the process
         // must stay alive through delivery. Late results can reuse a settled item's id.
         const undeliveredResults = new Set<OrchestrationV2TurnItem>();
-        const queueToolCompletion = ({ node, turnItem, sessionScoped }: ToolCompletion) => {
+        const queueToolCompletion = ({
+          node,
+          turnItem,
+          sessionScoped,
+          commandCwd,
+        }: ToolCompletion) => {
           const rejected = Queue.offerAllUnsafe(events, [
             { type: "node.updated", driver: CODEX_PROVIDER, node },
             {
               type: "turn_item.updated",
               driver: CODEX_PROVIDER,
               turnItem,
+              ...(commandCwd === undefined ? {} : { commandCwd }),
               ...(sessionScoped ? { sessionScoped: true } : {}),
             },
           ]);
@@ -7221,6 +7248,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
                 turnItem: artifacts.turnItem,
+                commandCwd: payload.item.cwd,
               });
               yield* reportSubagentProgress(context, payload.item.command);
               return;
@@ -7370,6 +7398,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* Effect.gen(function* () {
                 const turnDrained = yield* clearRunningCommandItem(payload.turnId, item.id, {
                   ...artifacts,
+                  commandCwd: item.cwd,
                   sessionScoped: settledUnknown,
                 });
                 if (
@@ -9350,6 +9379,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   Object.hasOwn(params.config, "features.async_compaction"),
                   design !== undefined ||
                     Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
+                  codexLoadEnvironmentKey(params.config),
                   codexDesignState(response, design),
                 );
               }),
@@ -9533,11 +9563,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     : codexMcpServerNames(config);
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
+            // A load outside a turn has no variables, and a reattached thread's can be revoked.
+            // Reloading ends its background commands, so those keep the old ones until they finish.
+            const environmentChanged =
+              pinned !== undefined &&
+              pinned.environmentKey !==
+                ProviderAdapter.runtimePolicyEnvironmentKey(turnInput.runtimePolicy) &&
+              !(yield* hasPendingBackgroundWorkForThread(turnInput.providerThread));
             // Reloading without the server list would lose the user's disabled MCP overrides.
             const outdated =
               pinned !== undefined &&
               mcpServerNames !== undefined &&
-              (pinned.backgroundCompaction !== asyncCompaction ||
+              (environmentChanged ||
+                pinned.backgroundCompaction !== asyncCompaction ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)));
             const changesMode =
               design === undefined
@@ -9579,7 +9617,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Codex unloads the old copy without saying so, and its terminals end with it.
               yield* settleClosedThread(threadId);
             } else if (mcpServerNames !== undefined && outdated) {
-              // Only a fresh load drops the removed server's override or changes async compaction.
+              // Only a fresh load changes variables or async compaction, or drops a removed server.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
               loadedConfig.delete(threadId);
@@ -9591,7 +9629,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId: turnInput.threadId,
                   mcpSession,
                   mcpServerNames,
-                  ...(restricted ? { runtimePolicy: turnInput.runtimePolicy } : {}),
+                  runtimePolicy: restricted
+                    ? turnInput.runtimePolicy
+                    : { ...turnInput.runtimePolicy, cwd: null },
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));
@@ -10358,6 +10398,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         backgroundCompaction,
                         mcpSession !== undefined &&
                           threadInput.runtimePolicy.allowExternalConnectors !== false,
+                        ProviderAdapter.runtimePolicyEnvironmentKey(threadInput.runtimePolicy),
                         design === undefined ? "off" : "on",
                       );
                     }),
@@ -11896,6 +11937,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 forkBackgroundCompaction,
                 mcpSession !== undefined &&
                   threadInput.runtimePolicy?.allowExternalConnectors !== false,
+                ProviderAdapter.runtimePolicyEnvironmentKey(threadInput.runtimePolicy),
                 // A fork keeps its source's access, and loads for Design with its first turn.
                 isDesigning(threadInput.runtimePolicy)
                   ? "saved"

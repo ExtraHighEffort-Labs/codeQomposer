@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodePathLayer from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -38,6 +39,8 @@ const withFakeSystemd = <A, E>(
     /** Units the journal records as killed by systemd-oomd. */
     readonly oomdKills: Set<string>;
     readonly stateDir: string;
+    /** The PATH folder that holds systemd and the agent. */
+    readonly searchPath: string;
     readonly cgroupRoot: string;
     readonly memory: { total: number; swapKb: number };
   }) => Effect.Effect<A, E>,
@@ -53,10 +56,16 @@ const withFakeSystemd = <A, E>(
   } = {},
 ) =>
   Effect.gen(function* () {
-    const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scope-"));
+    const bin = yield* Effect.acquireRelease(
+      Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scope-"))),
+      (directory) => Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
+    );
     for (const name of ["systemd-run", "systemctl", "agent"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
+    // A Linux PATH splits at a drive's ":"; without the drive, Windows resolves from the cwd's.
+    const { root } = NodePath.parse(bin);
+    const searchPath = bin.slice(root.length - 1).replaceAll(NodePath.sep, "/");
     const cgroupRoot = NodePath.join(bin, "cgroup");
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
@@ -107,9 +116,11 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.TotalMemoryBytes, () => memory.total),
       Effect.provideService(HostProcess.Environment, {
-        PATH: bin,
+        PATH: searchPath,
         XDG_RUNTIME_DIR: "/run/user/1",
       }),
+      // The simulated host is Linux, so its paths are POSIX on Windows too.
+      Effect.provide(NodePathLayer.layerPosix),
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
         // Synchronous, so TestClock.adjust runs a stop from its sleep to its next one.
@@ -134,11 +145,10 @@ const withFakeSystemd = <A, E>(
       failingVerbs,
       oomdKills,
       stateDir,
+      searchPath,
       cgroupRoot,
       memory,
-    }).pipe(
-      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
-    );
+    });
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -244,21 +254,22 @@ describe("AgentScope service", () => {
   it.effect(
     "keeps shared Codex scopes running without attributing their OOM to the launch thread",
     () =>
-      withFakeSystemd(({ scope, units, calls }) =>
+      withFakeSystemd(({ scope, units, calls, searchPath }) =>
         Effect.gen(function* () {
           const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
           expect(agent.args).toContain("--property=OOMPolicy=continue");
           units.set(unitOf(agent), { activeState: "failed", result: "oom-kill" });
           expect(yield* scope.oomKilled("a")).toBe(true);
 
-          const executable = String(agent.args.at(-1));
+          const executable = `${searchPath}/agent`;
+          expect(agent.args.at(-1)).toBe(executable);
           const codex = yield* launchCodex(scope, "a", {
             PATH: NodePath.relative(process.cwd(), NodePath.dirname(executable)),
           });
           // Anchored to the cwd for systemd-run, with its ".." kept; it names the same file.
           const anchored = String(codex.args.at(-2));
           expect(NodePath.isAbsolute(anchored)).toBe(true);
-          expect(NodePath.resolve(anchored)).toBe(executable);
+          expect(NodePath.resolve(anchored)).toBe(NodePath.resolve(executable));
           expect(codex.args).toContain("--property=OOMPolicy=continue");
           expect(codex.args).not.toContain("--property=OOMPolicy=stop");
           expect(codex.args).toContain("--property=TimeoutStopSec=10s");

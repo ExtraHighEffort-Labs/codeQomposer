@@ -7,11 +7,13 @@ import { playwright } from "vite-plus/test/browser-playwright";
 import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
 import "vite-plus/test/config";
 import { defineConfig, type Connect, type Plugin } from "vite-plus";
+import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   distributionDefine,
@@ -121,6 +123,10 @@ function pendingResponsePlugin(): Plugin {
   };
 }
 
+// A failed assertion between pointerDown and pointerUp must not drag into the next test.
+const heldPointers = new WeakSet<object>();
+const collectChromiumHeap = Effect.runSync(HostProcess.isWindows);
+
 const browserTestProject = {
   extends: true,
   plugins: [pendingResponsePlugin()],
@@ -163,6 +169,7 @@ const browserTestProject = {
     hookTimeout: 15_000,
     testTimeout: 15_000,
     setupFiles: ["./test/freshStorage.ts", "./test/browserSetup.ts"],
+    sequence: { setupFiles: "list" },
     api: { port: browserTestApiPort, strictPort: false },
     browser: {
       enabled: true,
@@ -173,15 +180,39 @@ const browserTestProject = {
       commands: {
         // Playwright's mouse outlives each test, so whatever mounts under its last
         // position starts hovered. test/browserSetup.ts parks it off the page before each test.
+        resetFile: async ({ page }) => {
+          // Vitest's automatic Chromium collection only runs on Linux. On Windows a reused
+          // renderer can retain several GiB of detached test frames between ordinary collections.
+          if (collectChromiumHeap) {
+            const cdp = await page.context().newCDPSession(page);
+            try {
+              const { usedSize, embedderHeapUsedSize } = await cdp.send("Runtime.getHeapUsage");
+              if (usedSize + (embedderHeapUsedSize ?? 0) > 560 * 1024 * 1024) {
+                await cdp.send("HeapProfiler.collectGarbage");
+              }
+            } finally {
+              await cdp.detach();
+            }
+          }
+          for (const other of page.context().pages()) {
+            if (other !== page && (await other.opener()) === page) await other.close();
+          }
+        },
         resetPointer: async ({ page }) => {
+          if (heldPointers.has(page)) {
+            await page.mouse.up();
+            heldPointers.delete(page);
+          }
           await page.mouse.move(-1, -1);
         },
         // A press held across a render: userEvent only offers whole clicks.
         pointerDown: async ({ page }) => {
+          heldPointers.add(page);
           await page.mouse.down();
         },
         pointerUp: async ({ page }) => {
           await page.mouse.up();
+          heldPointers.delete(page);
         },
       },
     },

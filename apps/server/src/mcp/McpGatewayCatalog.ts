@@ -2,6 +2,7 @@ import { McpServerName, mcpServerVariableRecord } from "@t3tools/contracts";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Effect from "effect/Effect";
+import type * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   FetchHttpClient,
@@ -11,12 +12,13 @@ import {
 } from "effect/http";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import type { RoleStore } from "../roles/RoleStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type * as McpClientOAuth from "./McpClientOAuth.ts";
 import type * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { readDesignCatalog } from "./designMcpCatalog.ts";
-import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
+import { gatewayStillAllows, readRoleMcpScope } from "./mcpGatewayPolicy.ts";
 
 const isServerName = Schema.is(McpServerName);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -70,6 +72,7 @@ export const inspectGatewayTool = Effect.fn("McpGateway.inspectGatewayTool")(
     tool: string,
     oauth: typeof McpClientOAuth.McpClientOAuth.Service,
     upstream: typeof McpGateway.McpGateway.Service.upstream,
+    roles: Option.Option<RoleStore["Service"]>,
     sessionId: string | undefined,
     current: () => boolean,
   ) {
@@ -119,7 +122,12 @@ export const inspectGatewayTool = Effect.fn("McpGateway.inspectGatewayTool")(
         policy.projectSettingsOverrides[projectId]?.workflow?.allowExternalConnectors !== false &&
         Boolean(policy.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport) ===
           session.mcpProject?.servers.has(name) &&
-        gatewayStillAllows(policy, thread, route.upstream) &&
+        gatewayStillAllows(
+          policy,
+          thread,
+          route.upstream,
+          yield* readRoleMcpScope(roles, thread),
+        ) &&
         (yield* resolve)?.thread.providerSessionId === session.providerSessionId &&
         (yield* route.active) &&
         current()

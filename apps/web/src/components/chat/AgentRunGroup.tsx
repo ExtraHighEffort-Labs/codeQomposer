@@ -9,10 +9,8 @@ import {
   ChevronRightIcon,
 } from "lucide-react";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { useQuietThreadShell, useThreadVisibleTurnItems } from "../../state/entities";
-import { useTickets } from "../tickets/useTickets";
-import { completedChildReply, runsOutsideTickets } from "./agentFamily.logic";
-import { useTicketLead } from "./useTicketsMode";
+import { useThreadVisibleTurnItems } from "../../state/entities";
+import { completedChildReply } from "./agentFamily.logic";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -85,7 +83,7 @@ function RunGroupHeader({
 
 export function DockedAgentRuns({
   family,
-  runs: allRuns,
+  runs,
   onViewAll,
 }: {
   family: AgentActions;
@@ -94,10 +92,6 @@ export function DockedAgentRuns({
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(true);
-  const lead = useTicketLead(family.main);
-  const main = useQuietThreadShell(lead ? family.main : null);
-  const { board } = useTickets(main ? { threadRef: family.main, projectId: main.projectId } : null);
-  const runs = board?.spec ? runsOutsideTickets(allRuns, family.main, board.tickets) : allRuns;
   if (!runs.length) return null;
   const pending = runs.filter((run) => run.needs);
   const pinned = [

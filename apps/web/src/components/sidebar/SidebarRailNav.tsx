@@ -22,6 +22,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { useQuietThreadShells } from "../../state/entities";
+import { useFeatures } from "../../state/features";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { hasMcpFailuresAtom } from "../../state/presentation";
@@ -127,7 +128,8 @@ export function SidebarRailNav(props: {
   const [hiddenEntries] = useHiddenNavigationEntries();
   const showsPullRequests = !hiddenEntries.includes("pullRequests");
   const showsIssues = !hiddenEntries.includes("issues");
-  const showsWorkflows = !hiddenEntries.includes("workflows");
+  const features = useFeatures();
+  const showsWorkflows = features.workflows && !hiddenEntries.includes("workflows");
   const workflows = useWorkflowNavigation(showsWorkflows);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
@@ -186,13 +188,15 @@ export function SidebarRailNav(props: {
       <RailItem label={gt`Library`} current={current === "tools"} onClick={() => go("tools")}>
         <ImagesIcon aria-hidden />
       </RailItem>
-      <RailItem
-        label={m(copy.automations.title)}
-        current={current === "automations"}
-        onClick={() => go("automations")}
-      >
-        <copy.automations.icon aria-hidden />
-      </RailItem>
+      {features.automations && (
+        <RailItem
+          label={m(copy.automations.title)}
+          current={current === "automations"}
+          onClick={() => go("automations")}
+        >
+          <copy.automations.icon aria-hidden />
+        </RailItem>
+      )}
       {(showsPullRequests || showsIssues) && (
         <RailItem
           label={gt`Source Control`}

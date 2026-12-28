@@ -1,0 +1,312 @@
+import {
+  BLANK_ROLE,
+  patchRole,
+  roleDraft,
+  roleDraftProblems,
+  roleInitials,
+  type RolePatch,
+  roleSlug,
+  type RoleTemplate,
+  sameRoleDraft,
+} from "@t3tools/client-runtime/state/role-cards";
+import type { EnvironmentId, ProjectId, ProjectRole } from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import { useState } from "react";
+import { flushSync } from "react-dom";
+
+import { requestConfirmDialog } from "~/confirmDialog";
+import { randomUUID } from "~/lib/utils";
+import { useFeatures } from "~/state/features";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { toastManager } from "../ui/toast";
+import { RoleFields, RoleGuidanceStatus } from "./RoleFields";
+import { RoleTemplates } from "./RoleTemplates";
+import type { useRoles } from "./useRoles";
+
+export type RolesControl = ReturnType<typeof useRoles>;
+
+interface EditorTarget {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly roles: RolesControl;
+}
+
+/** One dialog for creating and editing. Pass null to `edit` for a new role. */
+export function useRoleEditor(target: EditorTarget) {
+  const [session, setSession] = useState<{
+    readonly key: number;
+    readonly role: ProjectRole | null;
+    readonly open: boolean;
+  } | null>(null);
+  return {
+    edit: (role: ProjectRole | null) =>
+      setSession((previous) => ({ key: (previous?.key ?? 0) + 1, role, open: true })),
+    dialog: session && (
+      <RoleEditor
+        key={session.key}
+        {...target}
+        original={session.role}
+        open={session.open}
+        onClose={() => setSession((current) => current && { ...current, open: false })}
+      />
+    ),
+  };
+}
+
+/** Archives with a way back, so it needs no confirmation. */
+export function useRoleArchive(roles: RolesControl) {
+  const gt = useGT();
+  return async (role: ProjectRole) => {
+    const { projectId, id: roleId } = role;
+    const archived = await roles.archive({
+      projectId,
+      roleId,
+      expectedRevision: role.revision,
+      archived: true,
+    });
+    if (!archived) return;
+    toastManager.add({
+      type: "success",
+      title: gt`${{ role: role.name }} archived`,
+      description: gt`Its chats and instructions are kept.`,
+      actionProps: {
+        children: gt`Undo`,
+        onClick: () =>
+          void roles.archive({
+            projectId,
+            roleId,
+            expectedRevision: archived.revision,
+            archived: false,
+          }),
+      },
+    });
+  };
+}
+
+function RoleEditor({
+  environmentId,
+  projectId,
+  roles,
+  original,
+  open,
+  onClose,
+}: EditorTarget & {
+  readonly original: ProjectRole | null;
+  readonly open: boolean;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const features = useFeatures(environmentId);
+  const [base, setBase] = useState(() => (original ? roleDraft(original) : BLANK_ROLE));
+  const [draft, setDraft] = useState(base);
+  const [template, setTemplate] = useState<RoleTemplate["id"] | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [requestId] = useState(randomUUID);
+  const [submittedSlug, setSubmittedSlug] = useState<string>();
+
+  const team = roles.team?.roles ?? [];
+  const current = original && (team.find((role) => role.id === original.id) ?? original);
+  const latest = current ? roleDraft(current) : base;
+  const dirty = !sameRoleDraft(draft, base);
+  // An untouched form follows the saved role. Only real edits can conflict.
+  const moved = !saving && !sameRoleDraft(latest, base);
+  const conflict = moved && dirty;
+  const shown = moved && !dirty ? latest : draft;
+  const role = current
+    ? shown
+    : {
+        ...shown,
+        slug: shown.name.trim()
+          ? roleSlug(
+              shown.name,
+              team.map((candidate) => candidate.id),
+              submittedSlug,
+            )
+          : "",
+      };
+  const problems = roleDraftProblems(role);
+  const readOnly = saving || !roles.canManage;
+
+  function change(patch: RolePatch) {
+    setFailed(false);
+    if (moved && !dirty) setBase(latest);
+    const source = moved && !dirty ? latest : base;
+    if (patch.name !== undefined && patch.name.trim() !== shown.name.trim()) {
+      setSubmittedSlug(undefined);
+    }
+    // A custom badge survives a rename, even if an intermediate name matches it.
+    const customBadge = source.shortLabel !== roleInitials(source.name);
+    const initials =
+      patch.name !== undefined && !customBadge ? { shortLabel: roleInitials(patch.name) } : {};
+    setDraft(patchRole(shown, { ...patch, ...initials }));
+  }
+
+  async function startFrom(next: RoleTemplate | null) {
+    if (dirty) {
+      const replace = await requestConfirmDialog(gt`Replace what you've written so far?`, {
+        confirmLabel: gt`Replace`,
+        cancelLabel: gt`Keep it`,
+      });
+      if (replace === false) return;
+    }
+    const mode = next?.draft.workspaceMode ?? "code";
+    const filled = patchRole(BLANK_ROLE, {
+      ...next?.draft,
+      workspaceMode: mode === "code" || features[mode] ? mode : "code",
+      modelSelection: draft.modelSelection,
+    });
+    setTemplate(next?.id ?? null);
+    setSubmittedSlug(undefined);
+    setChecked(false);
+    setFailed(false);
+    setBase(filled);
+    setDraft(filled);
+  }
+
+  async function requestClose() {
+    if (saving) return;
+    if (dirty) {
+      const discard = await requestConfirmDialog(
+        current ? gt`Discard your changes to this role?` : gt`Discard this new role?`,
+        { confirmLabel: gt`Discard`, cancelLabel: gt`Keep editing` },
+      );
+      if (discard === false) return;
+    }
+    onClose();
+  }
+
+  async function submit(form: HTMLFormElement) {
+    if (readOnly || conflict) return;
+    if (Object.values(problems).some(Boolean)) {
+      flushSync(() => setChecked(true));
+      form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+      return;
+    }
+    if (current && !dirty && !current.guidanceStatus) {
+      onClose();
+      return;
+    }
+    setSaving(true);
+    setFailed(false);
+    if (!current) setSubmittedSlug(role.slug);
+    const saved = await roles.save({
+      projectId,
+      ...(!current ? { requestId } : {}),
+      role: { ...role, name: role.name.trim(), shortLabel: role.shortLabel.trim() },
+      expectedRevision: current?.revision ?? null,
+    });
+    setSaving(false);
+    if (!saved) {
+      setFailed(true);
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: current
+        ? gt`${{ role: saved.name }} saved`
+        : gt`${{ role: saved.name }} joined the team`,
+      ...(current || !roles.canOperate
+        ? {}
+        : {
+            actionProps: {
+              children: gt`Start chat`,
+              onClick: () => void roles.open(saved.id, undefined, saved),
+            },
+          }),
+    });
+    onClose();
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) void requestClose();
+      }}
+    >
+      {/* React sends portal events to the sidebar, whose own menu would open. */}
+      <DialogPopup className="max-w-2xl" onContextMenu={(event) => event.stopPropagation()}>
+        <form
+          noValidate
+          aria-busy={saving}
+          className="flex min-h-0 flex-col light:[--contrast-input:var(--contrast-muted-foreground)]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit(event.currentTarget);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{current ? gt`Edit ${{ role: current.name }}` : gt`New role`}</DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            {!current && (
+              <RoleTemplates
+                selected={template}
+                disabled={readOnly}
+                onSelect={(next) => void startFrom(next)}
+              />
+            )}
+            {conflict && (
+              <div className="grid grid-cols-1 gap-2 rounded-lg border border-warning/40 bg-warning/5 p-3 text-xs">
+                <p role="alert">
+                  {gt`This role changed while you were editing. Keep your version, or load the saved one.`}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="compact" variant="outline" onClick={() => setBase(latest)}>
+                    {gt`Keep my version`}
+                  </Button>
+                  <Button
+                    size="compact"
+                    variant="ghost-muted"
+                    onClick={() => {
+                      setBase(latest);
+                      setDraft(latest);
+                    }}
+                  >
+                    {gt`Load the saved version`}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {current && <RoleGuidanceStatus role={current} editing />}
+            <RoleFields
+              environmentId={environmentId}
+              projectId={projectId}
+              draft={role}
+              invalid={checked ? problems : null}
+              readOnly={readOnly}
+              creating={!current}
+              onChange={change}
+            />
+          </DialogPanel>
+          <DialogFooter>
+            {failed && (
+              <p
+                role="alert"
+                className="me-auto min-w-0 flex-1 self-center text-xs text-destructive-foreground wrap-anywhere"
+              >
+                {roles.error ?? gt`The role couldn't be saved. Try again.`}
+              </p>
+            )}
+            <Button variant="outline" disabled={saving} onClick={() => void requestClose()}>
+              {gt`Cancel`}
+            </Button>
+            <Button type="submit" disabled={readOnly || conflict}>
+              {saving ? gt`Saving…` : current ? gt`Save role` : gt`Create role`}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
+  );
+}
