@@ -531,7 +531,10 @@ function useReadingPosition(positionKey: string, pieces: number) {
       ref: listRef,
       onLoad: () => {
         loaded.current = true;
+        if (!restoring.current) return;
         restore();
+        // A pending initial scroll can retry its estimate after we restore the measured row.
+        listRef.current?.cancelScroll();
       },
       onItemSizeChanged: restore,
       onScroll: record,

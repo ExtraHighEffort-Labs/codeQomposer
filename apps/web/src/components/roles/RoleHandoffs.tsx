@@ -1,3 +1,4 @@
+import { currentRoleChat, isShareableNote } from "@t3tools/client-runtime/state/role-cards";
 import type { ProjectId, RoleHandoff, RoleTeam, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
@@ -8,6 +9,7 @@ import {
   FileTextIcon,
   GitCommitHorizontalIcon,
   ReceiptTextIcon,
+  PlusIcon,
   XIcon,
 } from "lucide-react";
 import { createContext, type ReactNode, use, useEffect, useId, useRef, useState } from "react";
@@ -35,7 +37,7 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
-import { openRole } from "./openRole";
+import { useRoleEditor } from "./RoleEditor";
 import {
   EMPTY_HANDOFF_DRAFT,
   HANDOFF_NOTE_LIMIT,
@@ -44,10 +46,13 @@ import {
   handoffDraftProblems,
   handoffNoteLabel,
   handoffProposal,
+  handoffRecipient,
+  inactiveHandoffRole,
   isIncomingHandoff,
   pastHandoffs,
   visibleHandoffs,
 } from "@t3tools/client-runtime/state/role-handoffs";
+import { useProjectShells } from "./useRoleChats";
 import { useRoles } from "./useRoles";
 import "./role-handoffs.css";
 
@@ -127,6 +132,7 @@ function ThreadHandoffs({ threadRef, projectId }: RoleHandoffsProps) {
   const roles = useRoles({ environmentId, projectId, threadId });
   const [kept, setKept] = useState<ReadonlyMap<string, RoleHandoff>>(() => new Map());
   const seen = useRef(new Set<string>());
+  const [unmarked, setUnmarked] = useState<ReadonlySet<string>>(() => new Set());
   const { team } = roles;
   if (!team || !roles.role) return null;
   const handoffs = visibleHandoffs(team.handoffs, threadId, kept);
@@ -139,14 +145,25 @@ function ThreadHandoffs({ threadRef, projectId }: RoleHandoffsProps) {
       next.delete(id);
       return next;
     });
-  const markSeen = (handoff: RoleHandoff) => {
-    const { id } = handoff;
-    if (seen.current.has(id)) return;
-    seen.current.add(id);
-    keep({ ...handoff, read: true });
-    void roles.markRead([id]).then((marked) => {
-      if (!marked) seen.current.delete(id);
+  const flagUnmarked = (id: string, failed: boolean) =>
+    setUnmarked((current) => {
+      const next = new Set(current);
+      if (failed) next.add(id);
+      else next.delete(id);
+      return next;
     });
+  async function markRead(handoff: RoleHandoff) {
+    flagUnmarked(handoff.id, false);
+    keep({ ...handoff, read: true });
+    if (await roles.markRead([handoff.id])) return;
+    keep(handoff);
+    flagUnmarked(handoff.id, true);
+  }
+  // Every render watches the card again, so one that failed waits for the person to retry it.
+  const markSeen = (handoff: RoleHandoff) => {
+    if (seen.current.has(handoff.id)) return;
+    seen.current.add(handoff.id);
+    void markRead(handoff);
   };
 
   return (
@@ -162,6 +179,8 @@ function ThreadHandoffs({ threadRef, projectId }: RoleHandoffsProps) {
           roles={roles}
           threadRef={threadRef}
           onSeen={markSeen}
+          unmarked={unmarked.has(handoff.id)}
+          onMarkRead={(card) => void markRead(card)}
           onSent={keep}
           onHide={hide}
         />
@@ -176,6 +195,8 @@ function HandoffCard({
   roles,
   threadRef,
   onSeen,
+  unmarked,
+  onMarkRead,
   onSent,
   onHide,
 }: {
@@ -184,6 +205,9 @@ function HandoffCard({
   readonly roles: Roles;
   readonly threadRef: ScopedThreadRef;
   readonly onSeen: (handoff: RoleHandoff) => void;
+  /** Marking this one as read failed. */
+  readonly unmarked: boolean;
+  readonly onMarkRead: (handoff: RoleHandoff) => void;
   readonly onSent: (handoff: RoleHandoff) => void;
   readonly onHide: (id: string) => void;
 }) {
@@ -202,10 +226,9 @@ function HandoffCard({
 
   const pending = handoff.status === "pending";
   const incoming = isIncomingHandoff(handoff, threadRef.threadId);
-  const target = team.roles.find((role) => role.id === handoff.targetRoleId);
   const targetName = roleName(team, handoff.targetRoleId);
   const sourceName = roleName(team, handoff.sourceRoleId);
-  const unavailable = pending && (!target || target.archived);
+  const inactiveRoleId = pending ? inactiveHandoffRole(handoff, team.roles) : null;
   const summary = edit ?? handoff.summary;
   const disabled = roles.busy || !roles.canOperate;
 
@@ -309,9 +332,9 @@ function HandoffCard({
 
       <HandoffLinks handoff={handoff} threadRef={threadRef} />
 
-      {unavailable && (
+      {inactiveRoleId !== null && (
         <p className="text-xs text-warning-foreground">
-          {gt`@${{ role: targetName }} is not on this project's active team. Restore the role to send this.`}
+          {gt`@${{ role: roleName(team, inactiveRoleId) }} is not on this project's active team. Restore the role to send this.`}
         </p>
       )}
       {pending && !roles.canOperate && (
@@ -324,8 +347,27 @@ function HandoffCard({
           {roles.error ?? gt`The handoff was not updated. Try again.`}
         </p>
       )}
+      {incoming && !handoff.read && unmarked && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pointer-coarse:min-h-11">
+          <p role="alert" className="text-xs text-destructive-foreground">
+            {gt`This handoff couldn't be marked as read.`}
+          </p>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!roles.canMarkRead}
+            onClick={() => {
+              // This row goes away with the press.
+              cardRef.current?.focus();
+              onMarkRead(handoff);
+            }}
+          >
+            {gt`Try again`}
+          </Button>
+        </div>
+      )}
 
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 pointer-coarse:gap-y-4">
         <p role="status" className="contents">
           {!pending && !incoming && (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-success-foreground">
@@ -338,7 +380,7 @@ function HandoffCard({
           <>
             <Button
               size="sm"
-              disabled={disabled || unavailable || summary.trim() === ""}
+              disabled={disabled || inactiveRoleId !== null || summary.trim() === ""}
               onClick={() => void decide("approve")}
             >
               {gt`Approve & send`}
@@ -369,7 +411,9 @@ function HandoffCard({
         ) : (
           <OpenRoleChat
             roles={roles}
-            threadId={incoming ? handoff.threadId : handoff.targetThreadId}
+            team={team}
+            roleId={incoming ? handoff.sourceRoleId : handoff.targetRoleId}
+            threadRef={threadRef}
           >
             {gt`Open @${{ role: incoming ? sourceName : targetName }}`}
           </OpenRoleChat>
@@ -379,26 +423,33 @@ function HandoffCard({
   );
 }
 
+/** Goes to the role's chat as it is now. The chat a handoff was sent in can be archived since. */
 function OpenRoleChat({
   roles,
-  threadId,
+  team,
+  roleId,
+  threadRef,
   onOpen,
   children,
 }: {
   readonly roles: Roles;
-  readonly threadId: RoleHandoff["targetThreadId"];
+  readonly team: RoleTeam;
+  readonly roleId: string;
+  readonly threadRef: ScopedThreadRef;
   readonly onOpen?: () => void;
   readonly children: ReactNode;
 }) {
-  if (threadId === null) return null;
+  const shells = useProjectShells(threadRef.environmentId, team.projectId);
+  const chat = currentRoleChat(team, roleId, shells);
   return (
     <Button
-      size="sm"
+      size="sm-multiline"
       variant="outline"
-      disabled={!roles.team?.bindings.some((binding) => binding.threadId === threadId)}
+      disabled={chat === null}
       onClick={() => {
+        if (chat === null) return;
         onOpen?.();
-        void roles.jump(threadId);
+        void roles.visit(roleId, chat);
       }}
     >
       {children}
@@ -523,6 +574,22 @@ function HandoffDialog({ threadRef, projectId, inHeader }: HandoffButtonProps) {
   const [open, setOpen] = useState(false);
   const [added, setAdded] = useState<string | null>(null);
   const [draft, setDraft] = useState<HandoffDraft>(EMPTY_HANDOFF_DRAFT);
+  const formRef = useRef<HTMLDivElement>(null);
+  const [created, setCreated] = useState<string | null>(null);
+  const editor = useRoleEditor({
+    environmentId: threadRef.environmentId,
+    projectId,
+    roles,
+    onCreated: (teammate) => {
+      setCreated(teammate.id);
+      setDraft((current) => ({ ...current, targetRoleId: teammate.id }));
+    },
+    // The new role replaces the button that opened the editor with the form.
+    finalFocus: () => {
+      const form = formRef.current;
+      return form?.querySelector("textarea") ?? form?.querySelector("button") ?? null;
+    },
+  });
   const { role, team } = roles;
   if (!role || role.archived || !team) return null;
   const label = gt`Hand off`;
@@ -541,6 +608,15 @@ function HandoffDialog({ threadRef, projectId, inHeader }: HandoffButtonProps) {
             disabled={!roles.canOperate}
             onClick={() => {
               setAdded(null);
+              setCreated(null);
+              // Whoever the form opens with counts as chosen, so nobody can take their place unseen.
+              setDraft((current) => ({
+                ...current,
+                targetRoleId:
+                  current.targetRoleId ??
+                  handoffRecipient(current, team.roles, role.id).target?.id ??
+                  null,
+              }));
               setOpen(true);
             }}
           />
@@ -571,18 +647,23 @@ function HandoffDialog({ threadRef, projectId, inHeader }: HandoffButtonProps) {
               {gt`This adds a draft to the chat. Nothing is sent until you approve it there.`}
             </DialogDescription>
           </DialogHeader>
-          <HandoffForm
-            draft={draft}
-            onDraft={setDraft}
-            onAdded={setAdded}
-            adding={added !== null}
-            onClose={() => setOpen(false)}
-            roles={roles}
-            team={team}
-            sourceRoleId={role.id}
-            threadRef={threadRef}
-            projectId={projectId}
-          />
+          <div ref={formRef} className="contents">
+            <HandoffForm
+              draft={draft}
+              onDraft={setDraft}
+              onAdded={setAdded}
+              adding={added !== null}
+              onClose={() => setOpen(false)}
+              onNewRole={() => editor.edit(null)}
+              created={created}
+              roles={roles}
+              team={team}
+              sourceRoleId={role.id}
+              threadRef={threadRef}
+              projectId={projectId}
+            />
+          </div>
+          {editor.dialog}
         </DialogPopup>
       </Dialog>
     </>
@@ -595,6 +676,8 @@ function HandoffForm({
   onAdded,
   adding,
   onClose,
+  onNewRole,
+  created,
   roles,
   team,
   sourceRoleId,
@@ -606,6 +689,9 @@ function HandoffForm({
   readonly onAdded: (id: string) => void;
   readonly adding: boolean;
   readonly onClose: () => void;
+  readonly onNewRole: () => void;
+  /** The role just made from this form. The team can list it a moment later. */
+  readonly created: string | null;
   readonly roles: Roles;
   readonly team: RoleTeam;
   readonly sourceRoleId: string;
@@ -616,13 +702,12 @@ function HandoffForm({
   const inFlight = useRef(false);
   const [checked, setChecked] = useState(false);
   const [failed, setFailed] = useState(false);
-  const targets = team.roles.filter((role) => role.id !== sourceRoleId && !role.archived);
-  const picked = targets.find((role) => role.id === draft.targetRoleId);
-  const target = picked ?? (targets.length === 1 ? targets[0] : undefined);
+  const { targets, target, missing } = handoffRecipient(draft, team.roles, sourceRoleId, created);
   const values = { ...draft, targetRoleId: target?.id ?? null };
   const problems = checked ? handoffDraftProblems(values) : null;
   const readOnly = adding || roles.busy || !roles.canOperate;
-  const change = (patch: Partial<HandoffDraft>) => onDraft({ ...draft, ...patch });
+  const change = (patch: Partial<HandoffDraft>) =>
+    onDraft({ ...draft, targetRoleId: draft.targetRoleId ?? values.targetRoleId, ...patch });
 
   async function submit(form: HTMLFormElement) {
     if (inFlight.current || readOnly) return;
@@ -648,23 +733,28 @@ function HandoffForm({
     onAdded(proposed.id);
   }
 
-  if (targets.length === 0) {
+  // A draft that lost its recipient stays open, so nothing written in it goes missing.
+  if (targets.length === 0 && !missing) {
     return (
       <>
         <DialogPanel>
           <p className="text-sm text-muted-foreground">
-            {gt`This project has no other active role yet. Add one to hand work off.`}
+            {roles.canManage
+              ? gt`This project has no other active role yet. Add one to hand work off.`
+              : gt`This project has no other active role yet. Someone who can change this project needs to add one.`}
           </p>
         </DialogPanel>
         <DialogFooter>
-          <Button
-            onClick={() => {
-              onClose();
-              openRole(threadRef);
-            }}
-          >
-            {gt`Open role panel`}
-          </Button>
+          {roles.canManage ? (
+            <Button onClick={onNewRole}>
+              <PlusIcon aria-hidden />
+              {gt`New role`}
+            </Button>
+          ) : (
+            <Button variant="outline" onClick={onClose}>
+              {gt({ context: "button, closes the dialog" })`Close`}
+            </Button>
+          )}
         </DialogFooter>
       </>
     );
@@ -692,8 +782,8 @@ function HandoffForm({
           >
             <SelectTrigger
               id={`${id}-target`}
-              aria-invalid={problems?.target || undefined}
-              aria-describedby={problems?.target ? `${id}-target-error` : undefined}
+              aria-invalid={missing || problems?.target || undefined}
+              aria-describedby={missing || problems?.target ? `${id}-target-error` : undefined}
             >
               <SelectValue>{target ? `@${target.name}` : gt`Choose a role`}</SelectValue>
             </SelectTrigger>
@@ -705,8 +795,28 @@ function HandoffForm({
               ))}
             </SelectPopup>
           </Select>
-          {problems?.target && (
-            <FieldError id={`${id}-target-error`}>{gt`Choose a role.`}</FieldError>
+          {missing ? (
+            <>
+              <div role="alert">
+                <FieldError id={`${id}-target-error`}>
+                  {targets.length > 0
+                    ? gt`@${{ role: roleName(team, draft.targetRoleId ?? "") }} is no longer on this project's active team. Choose who gets this instead.`
+                    : gt`@${{ role: roleName(team, draft.targetRoleId ?? "") }} is no longer on this project's active team, and no other role is active.`}
+                </FieldError>
+              </div>
+              {targets.length === 0 && roles.canManage && (
+                <div className="mt-1">
+                  <Button size="sm" variant="outline" onClick={onNewRole}>
+                    <PlusIcon aria-hidden />
+                    {gt`New role`}
+                  </Button>
+                </div>
+              )}
+            </>
+          ) : (
+            problems?.target && (
+              <FieldError id={`${id}-target-error`}>{gt`Choose a role.`}</FieldError>
+            )
           )}
         </div>
         <div className="grid grid-cols-1 gap-1.5">
@@ -715,6 +825,7 @@ function HandoffForm({
             id={`${id}-summary`}
             rows={4}
             required
+            autoFocus={created !== null}
             maxLength={HANDOFF_SUMMARY_LIMIT}
             readOnly={readOnly}
             placeholder={gt`What is done, what is next, and anything to watch for`}
@@ -801,7 +912,9 @@ function HandoffForm({
               receiptId: handoff.receiptId ?? "",
               noteIds: handoff.noteIds ?? [],
             });
-            form?.querySelector("textarea")?.focus();
+            const available = targets.some((role) => role.id === handoff.targetRoleId);
+            if (available) form?.querySelector("textarea")?.focus();
+            else form?.ownerDocument.getElementById(`${id}-target`)?.focus();
           }}
         />
       </DialogPanel>
@@ -809,7 +922,7 @@ function HandoffForm({
         <Button variant="outline" onClick={onClose}>
           {gt`Cancel`}
         </Button>
-        <Button type="submit" disabled={readOnly}>
+        <Button type="submit" disabled={readOnly || targets.length === 0}>
           {gt`Add draft to chat`}
         </Button>
       </DialogFooter>
@@ -840,7 +953,7 @@ function HandoffNotes({
   const { state } = useKnowledgePanel({ threadRef, projectId });
   const [search, setSearch] = useState("");
   const needle = search.trim().toLowerCase();
-  const notes = state?.notes ?? [];
+  const notes = (state?.notes ?? []).filter(isShareableNote);
   const matches = notes
     .filter((note) => !selected.includes(note.id) && note.title.toLowerCase().includes(needle))
     .slice(0, 30);
@@ -911,13 +1024,16 @@ function PastHandoffs({
   return (
     <section aria-label={gt`Earlier handoffs`} className="border-t pt-3">
       <h3 className="text-sm font-medium">{gt`Earlier handoffs`}</h3>
-      <ul role="list" className="mt-1.5 grid grid-cols-1 gap-2">
+      <ul role="list" className="mt-1.5 grid grid-cols-1 gap-2 pointer-coarse:gap-4">
         {past.map((handoff) => {
           const name = roleName(team, handoff.targetRoleId);
           return (
-            <li key={handoff.id} className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+            <li
+              key={handoff.id}
+              className="flex min-w-0 flex-wrap items-center gap-2 text-xs pointer-coarse:gap-y-4"
+            >
               <span className="min-w-32 flex-1">
-                <span className="block truncate font-medium" dir="auto">
+                <span className="block font-medium wrap-anywhere" dir="auto">
                   @{name} ·{" "}
                   {handoff.status === "sent"
                     ? gt({ context: "handoff was delivered" })`Sent`
@@ -935,9 +1051,17 @@ function PastHandoffs({
               >
                 {gt`Use again`}
               </Button>
-              <OpenRoleChat roles={roles} threadId={handoff.targetThreadId} onOpen={onOpen}>
-                {gt`Open @${{ role: name }}`}
-              </OpenRoleChat>
+              {handoff.status === "sent" && (
+                <OpenRoleChat
+                  roles={roles}
+                  team={team}
+                  roleId={handoff.targetRoleId}
+                  threadRef={threadRef}
+                  onOpen={onOpen}
+                >
+                  {gt`Open @${{ role: name }}`}
+                </OpenRoleChat>
+              )}
             </li>
           );
         })}

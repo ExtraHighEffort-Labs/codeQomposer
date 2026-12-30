@@ -333,6 +333,18 @@ it.effect("gives a worker the notes its spec cites within the spec's budget", ()
     assert.include(crowded, '"omittedCitedNotes":2');
     assert.isAtMost(crowded.length, (yield* prepare(manyLinks)).length + 200);
 
+    // A Lead writes the spec, so no name or ID in it may carry a role's memory to a worker.
+    const later = note("cq-internal/roles/reviewer.memory.md", "Reviewer memory");
+    const memory = { ...later, roleMemory: "reviewer" };
+    const listed = vault([memory], "Private quince");
+    for (const reader of [listed, { ...listed, lookup: vault([later], "").lookup }]) {
+      const cites = "[[cq-internal/roles/reviewer.memory]] [[reviewer.memory]] [[Reviewer memory]]";
+      const refused = yield* prepare(cites, reader);
+      assert.include(refused, '"status":"unavailable or ambiguous"');
+      assert.notInclude(refused, "quince");
+      assert.notInclude(refused, `"noteId":"${memory.id}"`);
+    }
+
     const failing: NoteReader = {
       ...knowledge,
       lookup: () => Effect.fail(new KnowledgeError({ message: "Unavailable" })),

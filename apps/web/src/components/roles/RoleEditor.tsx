@@ -3,11 +3,10 @@ import {
   patchRole,
   roleDraft,
   roleDraftProblems,
-  roleInitials,
+  roleEditState,
   type RolePatch,
   roleSlug,
   type RoleTemplate,
-  sameRoleDraft,
 } from "@t3tools/client-runtime/state/role-cards";
 import type { EnvironmentId, ProjectId, ProjectRole } from "@t3tools/contracts";
 import { useGT } from "gt-react";
@@ -37,6 +36,9 @@ interface EditorTarget {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly roles: RolesControl;
+  readonly onCreated?: (role: ProjectRole) => void;
+  /** Where focus goes on close when the control that opened the editor may be gone. */
+  readonly finalFocus?: () => HTMLElement | null;
 }
 
 /** One dialog for creating and editing. Pass null to `edit` for a new role. */
@@ -95,6 +97,8 @@ function RoleEditor({
   environmentId,
   projectId,
   roles,
+  onCreated,
+  finalFocus,
   original,
   open,
   onClose,
@@ -117,11 +121,8 @@ function RoleEditor({
   const team = roles.team?.roles ?? [];
   const current = original && (team.find((role) => role.id === original.id) ?? original);
   const latest = current ? roleDraft(current) : base;
-  const dirty = !sameRoleDraft(draft, base);
-  // An untouched form follows the saved role. Only real edits can conflict.
-  const moved = !saving && !sameRoleDraft(latest, base);
-  const conflict = moved && dirty;
-  const shown = moved && !dirty ? latest : draft;
+  const edit = roleEditState(base, draft, saving ? base : latest);
+  const { dirty, conflict, shown } = edit;
   const role = current
     ? shown
     : {
@@ -139,16 +140,12 @@ function RoleEditor({
 
   function change(patch: RolePatch) {
     setFailed(false);
-    if (moved && !dirty) setBase(latest);
-    const source = moved && !dirty ? latest : base;
     if (patch.name !== undefined && patch.name.trim() !== shown.name.trim()) {
       setSubmittedSlug(undefined);
     }
-    // A custom badge survives a rename, even if an intermediate name matches it.
-    const customBadge = source.shortLabel !== roleInitials(source.name);
-    const initials =
-      patch.name !== undefined && !customBadge ? { shortLabel: roleInitials(patch.name) } : {};
-    setDraft(patchRole(shown, { ...patch, ...initials }));
+    const next = edit.change(patch);
+    setBase(next.base);
+    setDraft(next.draft);
   }
 
   async function startFrom(next: RoleTemplate | null) {
@@ -220,10 +217,11 @@ function RoleEditor({
         : {
             actionProps: {
               children: gt`Start chat`,
-              onClick: () => void roles.open(saved.id, undefined, saved),
+              onClick: () => void roles.open(saved.id, saved),
             },
           }),
     });
+    if (!current) onCreated?.(saved);
     onClose();
   }
 
@@ -235,7 +233,11 @@ function RoleEditor({
       }}
     >
       {/* React sends portal events to the sidebar, whose own menu would open. */}
-      <DialogPopup className="max-w-2xl" onContextMenu={(event) => event.stopPropagation()}>
+      <DialogPopup
+        className="max-w-2xl"
+        onContextMenu={(event) => event.stopPropagation()}
+        {...(finalFocus && { finalFocus })}
+      >
         <form
           noValidate
           aria-busy={saving}
@@ -290,7 +292,7 @@ function RoleEditor({
             />
           </DialogPanel>
           <DialogFooter>
-            {failed && (
+            {failed && !edit.landed && (
               <p
                 role="alert"
                 className="me-auto min-w-0 flex-1 self-center text-xs text-destructive-foreground wrap-anywhere"

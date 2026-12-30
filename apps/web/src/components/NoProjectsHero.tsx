@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -10,10 +11,12 @@ import {
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { openAddProject } from "./AddProjectToMachineDialog";
 import { isElectron } from "../env";
+import { welcomeAgentState } from "../onboarding/welcomePage.logic";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { SidebarInset } from "./ui/sidebar";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
+import { useWelcomeAgents } from "./onboarding/WelcomeAgents";
 import { Panorama } from "./Panorama";
 import type { EnvironmentId } from "@t3tools/contracts";
 
@@ -79,12 +82,35 @@ function StartChoices({
   );
 }
 
+/** Which agents are ready, judged the way Welcome judges them. */
+function AgentsSummary({ environmentId }: { environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const { serverConfig, checking, firstClass, found } = useWelcomeAgents(environmentId);
+  const ready = [...firstClass, ...found]
+    .filter((provider) => welcomeAgentState(provider, serverConfig?.settings) === "ready")
+    .map(resolveProviderInstanceDisplayName);
+  const shown = ready.slice(0, 3).join(", ");
+  return (
+    <p>
+      {ready.length > 3
+        ? gt`Ready: ${{ agents: shown }} and ${{ count: ready.length - 3 }} more.`
+        : ready.length > 0
+          ? gt`Ready: ${{ agents: shown }}.`
+          : checking
+            ? gt`Checking which agents are ready…`
+            : gt`You can explore your projects and write drafts before you sign in.`}
+    </p>
+  );
+}
+
 export function NoProjectsHero() {
   const gt = useGT();
   const contentArea = workspaceAreaProps("home", 1, gt`Home`);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { scratchEnvironmentId, startScratchThread } = useScratchProject();
   const target = scratchEnvironmentId(primaryEnvironmentId);
+  // Without a local machine, this names the agents of the one a scratch chat would start on.
+  const agentsEnvironmentId = primaryEnvironmentId ?? target;
 
   return (
     <SidebarInset
@@ -105,7 +131,11 @@ export function NoProjectsHero() {
         />
         <section data-start-agents="">
           <h2>{gt`Your agents`}</h2>
-          <p>{gt`You can explore your projects and write drafts before you sign in.`}</p>
+          {agentsEnvironmentId ? (
+            <AgentsSummary environmentId={agentsEnvironmentId} />
+          ) : (
+            <p>{gt`You can explore your projects and write drafts before you sign in.`}</p>
+          )}
           <Link className="cq-draft-link" to="/settings/providers">
             {gt`Providers & models`}
             <ArrowUpRightIcon aria-hidden />

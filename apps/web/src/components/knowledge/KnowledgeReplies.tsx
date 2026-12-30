@@ -3,6 +3,7 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   hasKnowledgeMapping,
+  knowledgeRoleMemoryNoteId,
   knowledgeRoleNoteId,
   type EnvironmentId,
   type KnowledgeCitationRecord,
@@ -17,6 +18,7 @@ import {
   knowledgeReceiptPages,
   sourceExcerpt,
 } from "@t3tools/client-runtime/state/knowledge";
+import { isCitableNote } from "@t3tools/client-runtime/state/role-cards";
 import { noteIndex, resolveNoteLink } from "@t3tools/shared/knowledgeLinks";
 import { part, plural, useGT } from "gt-react";
 import { BookOpenIcon, ChevronDownIcon } from "lucide-react";
@@ -123,7 +125,7 @@ export function KnowledgeRepliesProvider({
   const latest = answer ?? (waiting && held?.scope === scope ? held.state : null);
   const state = latest?.connected ? latest : null;
 
-  const notes = state && pages?.hasLinks ? knowledgeLinkNotes(state) : null;
+  const notes = state && pages?.hasLinks ? knowledgeLinkNotes(state).filter(isCitableNote) : null;
   const turnReceipts = latest?.turnReceipts;
   const links =
     threadRef && notes ? { threadRef, index: noteIndex(notes, threadRef.threadId) } : null;
@@ -284,7 +286,8 @@ function SourceList({
                     onClick={() => {
                       if (
                         receipt.roleId &&
-                        noteId === knowledgeRoleNoteId(receipt.roleId) &&
+                        (noteId === knowledgeRoleNoteId(receipt.roleId) ||
+                          noteId === knowledgeRoleMemoryNoteId(receipt.roleId)) &&
                         openRole(threadRef)
                       )
                         return;

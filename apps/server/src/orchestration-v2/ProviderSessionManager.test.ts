@@ -2640,7 +2640,7 @@ it.effect.each([
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       const now = yield* DateTime.now;
       yield* roleStore.save({ projectId, role, expectedRevision: null });
-      yield* roleStore.bind({ projectId, threadId, roleId: role.slug, primary: true });
+      yield* roleStore.bind({ projectId, threadId, roleId: role.slug });
       const providerSessionId = idAllocator.derive.providerSession({
         providerInstanceId: modelSelection.instanceId,
       });

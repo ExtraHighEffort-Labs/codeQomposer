@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -23,6 +24,41 @@ const makeRecordingSqliteClientLayer = () => {
   });
   return { opened, layer };
 };
+
+it.effect("keeps concurrent and later in-memory databases pristine and writable", () =>
+  Effect.gen(function* () {
+    const open = Layer.build(Layer.fresh(SqlitePersistence.layerMemory)).pipe(
+      Effect.map(Context.get(SqlClient.SqlClient)),
+    );
+    const [first, second] = yield* Effect.all([open, open], { concurrency: 2 });
+    const databases = yield* first`PRAGMA database_list`;
+    yield* first`UPDATE orchestration_v2_projection_metadata SET last_sequence = 99`;
+    yield* first`DELETE FROM effect_sql_migrations`;
+    yield* first`DROP TABLE cq_roles`;
+    yield* first`PRAGMA foreign_keys = OFF`;
+    yield* first`ANALYZE`;
+    for (const sql of [second, yield* open]) {
+      const history = yield* sql<{ migration_id: number; name: string }>`
+        SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
+      `;
+      assert.deepStrictEqual(
+        history.map((row) => [row.migration_id, row.name] as const),
+        migrationManifest,
+      );
+      assert.deepEqual(yield* sql`PRAGMA foreign_keys`, [{ foreign_keys: 1 }]);
+      assert.deepEqual(yield* sql`PRAGMA database_list`, databases);
+      assert.deepEqual(yield* sql`PRAGMA auto_vacuum`, [{ auto_vacuum: 2 }]);
+      assert.deepEqual(yield* sql`PRAGMA temp_store`, [{ temp_store: 2 }]);
+      assert.deepEqual(
+        yield* sql`SELECT last_sequence FROM orchestration_v2_projection_metadata
+          WHERE projection_name = 'thread-projections'`,
+        [{ last_sequence: 0 }],
+      );
+      assert.deepEqual(yield* sql`SELECT * FROM sqlite_schema WHERE name = 'sqlite_stat1'`, []);
+      yield* sql`DROP TABLE cq_roles`;
+    }
+  }),
+);
 
 it.effect("upgrades an existing database on a read-write worker connection", () =>
   Effect.gen(function* () {

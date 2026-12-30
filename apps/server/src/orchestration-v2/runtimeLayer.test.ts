@@ -17,6 +17,7 @@ import * as SourceControlRepositoryService from "../sourceControl/SourceControlR
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import * as TicketStore from "../workflows/TicketStore.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
@@ -5299,6 +5300,8 @@ const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
   ),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(layerProjectDeletionTest),
+  // Exposed so tests can seed what a move must not strand.
+  Layer.provideMerge(TicketStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory))),
 );
 
 it.layer(layerScratchPromotionTest)("turning a No project thread into a project", (it) => {
@@ -5369,7 +5372,11 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         threadId: siblingId,
       });
 
-      const { projectId } = yield* promotion.promote({ threadId });
+      const [{ projectId }, repeated] = yield* Effect.all(
+        [promotion.promote({ threadId }), promotion.promote({ threadId })],
+        { concurrency: 2 },
+      );
+      assert.equal(repeated.projectId, projectId);
 
       const project = yield* projects.getById(projectId);
       assert.equal(Option.getOrUndefined(project)?.workspaceRoot, folder);
@@ -5496,6 +5503,119 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
 
       const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
       assert.match(error.message, /Finish or stop/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a chat in its project while a handoff waits or it has a Swarm board", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const tickets = yield* TicketStore.TicketStore;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const sql = yield* SqlClient.SqlClient;
+      const makeFolder = fileSystem
+        .makeTempDirectoryScoped({ prefix: "t3-thread-bound-" })
+        .pipe(Effect.flatMap(fileSystem.realPath));
+      const destinationId = ProjectId.make("bound-move-destination");
+      yield* projects.create({
+        commandId: CommandId.make("bound-move-project"),
+        projectId: destinationId,
+        title: "Destination",
+        workspaceRoot: yield* makeFolder,
+      });
+      const target = { type: "project", projectId: destinationId } as const;
+      const { folder, createThread } = yield* setup("bound-move");
+      const createdProjects = sql`
+        SELECT project_id FROM projection_projects WHERE workspace_root = ${folder}
+      `;
+      const handoffs = sql`SELECT id, status FROM cq_role_handoffs ORDER BY id`;
+
+      const sender = yield* createThread("sender", folder);
+      const other = yield* createThread("other", `${SCRATCH_ROOT}/2026-01-01-bound-other`);
+      for (const [threadId, role] of [
+        [sender, "lead"],
+        [other, "reviewer"],
+      ] as const) {
+        yield* sql`
+          INSERT INTO cq_roles (project_id, role_id, card_json, revision, primary_thread_id)
+          VALUES (${SCRATCH_PROJECT_ID}, ${role}, '{}', 1, ${threadId})
+        `;
+        yield* sql`INSERT INTO cq_role_threads VALUES (${threadId}, ${SCRATCH_PROJECT_ID}, ${role})`;
+      }
+      for (const [id, threadId, status, targetThreadId] of [
+        ["1-waiting", sender, "pending", null],
+        ["2-sent", sender, "sent", other],
+        ["3-incoming", other, "sent", sender],
+        ["4-elsewhere", other, "pending", null],
+      ] as const) {
+        yield* sql`
+          INSERT INTO cq_role_handoffs (
+            id, project_id, thread_id, source_role_id, target_role_id, request_json, origin,
+            status, target_thread_id, created_at
+          ) VALUES (
+            ${id}, ${SCRATCH_PROJECT_ID}, ${threadId}, ${threadId === sender ? "lead" : "reviewer"},
+            'reviewer', '{}', 'human', ${status}, ${targetThreadId}, ''
+          )
+        `;
+      }
+
+      const waiting = /Approve or dismiss/;
+      const move = workspace.moveWorkspace({ threadId: sender, target });
+      assert.match((yield* Effect.flip(move)).message, waiting);
+      assert.match((yield* Effect.flip(workspace.promote({ threadId: sender }))).message, waiting);
+      assert.deepEqual(yield* createdProjects, []);
+      assert.equal((yield* shellOf(sender))?.projectId, SCRATCH_PROJECT_ID);
+      // A new folder in the same project strands nothing.
+      yield* workspace.moveWorkspace({
+        threadId: sender,
+        target: { type: "directory", path: yield* makeFolder },
+      });
+      yield* sql`UPDATE cq_role_handoffs SET status = 'dismissed' WHERE id = '1-waiting'`;
+      assert.equal((yield* move).projectId, destinationId);
+
+      const lead = yield* createThread("lead", folder);
+      yield* tickets.start({
+        threadId: lead,
+        projectId: SCRATCH_PROJECT_ID,
+        runId: RunId.make("bound-move-run"),
+        autoDispatch: false,
+      });
+      const moveLead = workspace.moveWorkspace({ threadId: lead, target });
+      assert.match((yield* Effect.flip(moveLead)).message, /Swarm board.*new chat/);
+      assert.match(
+        (yield* Effect.flip(workspace.promote({ threadId: lead }))).message,
+        /Swarm board/,
+      );
+      assert.deepEqual(yield* createdProjects, []);
+      assert.equal((yield* shellOf(lead))?.projectId, SCRATCH_PROJECT_ID);
+      // An earlier build could move this chat away from its board. It can still go back.
+      yield* orchestrator.dispatch({
+        type: "thread.workspace.move",
+        commandId: CommandId.make("bound-move-stranded"),
+        threadId: lead,
+        projectId: destinationId,
+        worktreePath: null,
+        expectedProjectId: SCRATCH_PROJECT_ID,
+        expectedWorktreePath: folder,
+      });
+      const back = { type: "project", projectId: SCRATCH_PROJECT_ID } as const;
+      const pastGuard = yield* Effect.flip(
+        workspace.moveWorkspace({ threadId: lead, target: back }),
+      );
+      assert.match(pastGuard.message, /No project folder/);
+
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("bound-move-delete"),
+        threadId: other,
+      });
+      assert.deepEqual(yield* handoffs, [
+        { id: "1-waiting", status: "dismissed" },
+        { id: "2-sent", status: "sent" },
+        { id: "3-incoming", status: "sent" },
+        { id: "4-elsewhere", status: "dismissed" },
+      ]);
     }).pipe(Effect.scoped),
   );
 

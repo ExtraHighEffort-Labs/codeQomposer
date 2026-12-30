@@ -34,7 +34,6 @@ import {
   LayoutGridIcon,
   ListFilterIcon,
   MessagesSquareIcon,
-  PlusIcon,
   SearchIcon,
   SquareTerminalIcon,
   XIcon,
@@ -125,6 +124,7 @@ import {
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { openWorkTarget } from "./openWorkTarget";
+import { ProjectQuickActions } from "./ProjectOverviewPage.quickActions";
 import { usePreviewAvailable } from "../../browser/previewRuntime";
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -539,6 +539,14 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
                   </button>
                 </div>
               )}
+              {member && online && (
+                <ProjectQuickActions
+                  environmentId={member.environmentId}
+                  projectId={member.id}
+                  showTeam={isPickableProjectMember(member) && canRead && canReadFiles}
+                  onNewChat={isPickableProjectMember(member) && canOperate ? start : undefined}
+                />
+              )}
               {!section && member && online && (
                 <div data-workspace-status="">
                   {!canRead ? (
@@ -835,12 +843,6 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
                         </section>
                       )}
                       <div data-project-actions="">
-                        {member && online && isPickableProjectMember(member) && canOperate && (
-                          <button type="button" onClick={start}>
-                            <PlusIcon aria-hidden />
-                            {gt`New conversation`}
-                          </button>
-                        )}
                         {latestRef && canReadFiles && (
                           <button type="button" onClick={openFiles}>
                             <FolderIcon aria-hidden />

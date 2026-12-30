@@ -411,6 +411,9 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
             WS_METHODS.roleDecide,
             WS_METHODS.roleRead,
             WS_METHODS.roleRefresh,
+            WS_METHODS.roleChatReset,
+            WS_METHODS.roleChatRestore,
+            WS_METHODS.roleMemoryRefresh,
           ] as const
         ).map((method) => ({
           method,
@@ -438,7 +441,13 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
             AuthFilesystemReadScope,
           ],
         },
-        ...([WS_METHODS.knowledgeWrite, WS_METHODS.knowledgeDecide] as const).map((method) => ({
+        ...(
+          [
+            WS_METHODS.roleMemorySave,
+            WS_METHODS.knowledgeWrite,
+            WS_METHODS.knowledgeDecide,
+          ] as const
+        ).map((method) => ({
           method,
           required: [
             AuthOrchestrationOperateScope,

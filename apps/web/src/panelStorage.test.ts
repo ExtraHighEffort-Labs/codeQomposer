@@ -2,6 +2,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { useDiffPanelStore } from "./diffPanelStore";
 import {
   combinePanelPersistenceStatuses,
   createPanelPersistController,
@@ -13,6 +14,7 @@ import {
   sanitizePersistedUrl,
   type PanelPersistenceStatus,
 } from "./panelStorage";
+import { useRightPanelStore } from "./rightPanelStore";
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 16;
@@ -322,6 +324,7 @@ describe("panelStorage helpers", () => {
       stubBrowserStorage(rightFake.storage);
       vi.resetModules();
       const mod = await import("./rightPanelStore");
+      expect(mod.useRightPanelStore).not.toBe(useRightPanelStore);
       const unsavedRef: ScopedThreadRef = { environmentId: env2, threadId: ThreadId.make("t2") };
       const unsavedPath = `unsaved-local-${"u".repeat(800)}.ts`;
 
@@ -419,6 +422,7 @@ describe("panelStorage helpers", () => {
       stubBrowserStorage(diffFake.storage);
       vi.resetModules();
       const mod = await import("./diffPanelStore");
+      expect(mod.useDiffPanelStore).not.toBe(useDiffPanelStore);
       const unsavedRef: ScopedThreadRef = { environmentId: env2, threadId: ThreadId.make("t2") };
       const longRef = `unsaved-ref-${"r".repeat(600)}`;
 

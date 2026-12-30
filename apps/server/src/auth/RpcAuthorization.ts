@@ -278,6 +278,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.knowledgeReceipt]: AuthOrchestrationReadScope,
   [WS_METHODS.headroomSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.roleSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.roleMemorySubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.ticketSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.ticketDiff]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribePreviewEvents]: AuthOrchestrationReadScope,
@@ -354,6 +355,7 @@ const requiredScopesForRpcCall = (
   if (
     method === WS_METHODS.projectAgentSetup ||
     method === WS_METHODS.roleSubscribe ||
+    method === WS_METHODS.roleMemorySubscribe ||
     method === WS_METHODS.knowledgeSubscribe ||
     method === WS_METHODS.knowledgeLookup ||
     method === WS_METHODS.knowledgeRead ||

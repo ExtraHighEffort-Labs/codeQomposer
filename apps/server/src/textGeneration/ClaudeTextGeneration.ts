@@ -160,6 +160,7 @@ const toolFreeSystemPrompt = (operation: string): string | undefined =>
           operation === "generateCommitMessage" ||
           operation === "generatePrContent" ||
           operation === "generateProjectIllustration" ||
+          operation === "generateRoleMemory" ||
           operation === "generateTranscriptionPostProcessing"
         ? TOOL_FREE_HELPER_SYSTEM_PROMPT
         : undefined;

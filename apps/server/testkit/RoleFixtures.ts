@@ -1,12 +1,22 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { type ProjectId, type RoleCardDraft, RoleError, type ThreadId } from "@t3tools/contracts";
+import {
+  knowledgeRoleMemoryNoteId,
+  type ProjectId,
+  type RoleCardDraft,
+  RoleError,
+  type RoleRef,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as RoleFiles from "../src/roles/RoleFiles.ts";
+import * as RoleMemory from "../src/roles/RoleMemory.ts";
 import * as RoleStore from "../src/roles/RoleStore.ts";
 
 import * as McpGateway from "../src/mcp/McpGateway.ts";
@@ -35,6 +45,40 @@ export const draft = (slug: string, instructions = `Act as ${slug}.`): RoleCardD
 export type Notes = Map<string, string>;
 export const noteKey = (project: ProjectId, slug: string) => `${project}/${slug}`;
 
+/** Keeps memory in this process and hands each pass to `onPass` instead of reading the chat. */
+export const layerMemory = (onPass: (pass: RoleMemory.MemoryPass) => void = () => {}) =>
+  Layer.sync(RoleMemory.RoleMemory, () => {
+    const saved: Notes = new Map();
+    const read = ({ projectId, roleId }: RoleRef) =>
+      Effect.sync(() => {
+        const content = saved.get(noteKey(projectId, roleId)) ?? null;
+        return {
+          projectId,
+          roleId,
+          path: knowledgeRoleMemoryNoteId(roleId),
+          content: content ?? "",
+          revision: content,
+          updatedAt: null,
+          automatic: true,
+        };
+      });
+    return {
+      read,
+      changes: (role) => Stream.fromEffect(read(role)),
+      save: (input) =>
+        Effect.suspend(() => {
+          saved.set(noteKey(input.projectId, input.roleId), input.content);
+          return read(input);
+        }),
+      refresh: (pass) =>
+        Effect.sync(() => {
+          onPass(pass);
+          return { status: "updated", source: "fallback" };
+        }),
+      capture: (pass) => Effect.sync(() => onPass(pass)),
+    };
+  });
+
 export const seedRoleThreads = Effect.fn("RoleFixtures.seedRoleThreads")(function* (
   projectId: ProjectId,
   threadIds: readonly ThreadId[],
@@ -50,29 +94,48 @@ export const seedRoleThreads = Effect.fn("RoleFixtures.seedRoleThreads")(functio
   }
 });
 
+type SqlHook = Effect.Effect<unknown, SqlError, SqlClient.SqlClient>;
+
+/** `beforeStore` runs once the schema exists, and `afterWrite` once an instructions note is saved. */
 export const setup = (
   notes: Notes = new Map(),
   threads?: { projectId: ProjectId; threadIds: readonly ThreadId[] },
+  hooks: { readonly beforeStore?: SqlHook; readonly afterWrite?: SqlHook } = {},
 ) =>
   RoleStore.layer.pipe(
     Layer.provide(
-      Layer.succeed(RoleFiles.RoleFiles, {
-        invalidate: () => Effect.void,
-        onRoleGuidance: () => Effect.void,
-        read: (input) => Effect.sync(() => notes.get(noteKey(input.projectId, input.slug)) ?? null),
-        write: ({ projectId: project, slug, before, content }) =>
-          Effect.suspend(() => {
+      Layer.effect(
+        RoleFiles.RoleFiles,
+        Effect.map(SqlClient.SqlClient, (sql) => ({
+          invalidate: () => Effect.void,
+          onRoleGuidance: () => Effect.void,
+          readMemory: (input) =>
+            Effect.sync(() => {
+              const content = notes.get(noteKey(input.projectId, `${input.slug}.memory`));
+              return content === undefined ? null : { content, modifiedAt: 0 };
+            }),
+          writeMemory: () => Effect.void,
+          read: (input) =>
+            Effect.sync(() => notes.get(noteKey(input.projectId, input.slug)) ?? null),
+          write: Effect.fnUntraced(function* ({ projectId: project, slug, before, content }) {
             const key = noteKey(project, slug);
             if ((notes.get(key) ?? null) !== before) {
-              return Effect.fail(new RoleError({ message: "changed" }));
+              return yield* new RoleError({ message: "changed" });
             }
             notes.set(key, content);
+            yield* (hooks.afterWrite ?? Effect.void).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+              Effect.orDie,
+            );
             const rollback = Effect.sync(() => {
-              if (notes.get(key) === content) notes.delete(key);
+              if (notes.get(key) !== content) return;
+              if (before === null) notes.delete(key);
+              else notes.set(key, before);
             });
-            return Effect.succeed(before === null ? { rollback } : null);
+            return { rollback };
           }),
-      }),
+        })),
+      ),
     ),
     Layer.provide(NodeCrypto.layer),
     Layer.provideMerge(
@@ -81,6 +144,7 @@ export const setup = (
           Effect.andThen(
             threads ? seedRoleThreads(threads.projectId, threads.threadIds) : Effect.void,
           ),
+          Effect.andThen(hooks.beforeStore ?? Effect.void),
         ),
       ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
     ),

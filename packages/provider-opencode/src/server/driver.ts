@@ -217,7 +217,17 @@ function selectOpenCodeRuntimeTextGeneration(
   v1: ProviderTextGeneration,
   v2: ProviderTextGeneration,
 ): ProviderTextGeneration {
+  const roleMemory = { v1: v1.generateRoleMemory, v2: v2.generateRoleMemory };
   return {
+    ...(roleMemory.v1 && roleMemory.v2
+      ? {
+          generateRoleMemory: (input) =>
+            byOpenCodeRuntime(resolve, {
+              v1: roleMemory.v1!(input),
+              v2: roleMemory.v2!(input),
+            }),
+        }
+      : {}),
     generateCommitMessage: (input) =>
       byOpenCodeRuntime(resolve, {
         v1: v1.generateCommitMessage(input),

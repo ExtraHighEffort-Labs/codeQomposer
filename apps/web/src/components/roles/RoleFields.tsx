@@ -41,11 +41,6 @@ export const WORKSPACE_LABELS: Record<RoleCardDraft["workspaceMode"], string> = 
   swarm: msg("Swarm"),
 };
 
-export const CADENCE_LABELS: Record<RoleCardDraft["sessionCadence"], string> = {
-  continuous: msg("One continuous chat"),
-  "fresh-per-task": msg("A fresh chat for each task"),
-};
-
 function useRolePermissions(environmentId: EnvironmentId) {
   const gt = useGT();
   const m = useMessages();
@@ -297,8 +292,6 @@ export function RoleFields({
       ? gt`Include a letter or number in the name.`
       : null;
   const showCount = draft.instructions.length >= ROLE_INSTRUCTIONS_LIMIT * 0.9;
-  const continuous = gt`Continuous`;
-  const fresh = gt`Fresh per task`;
   const noServers = draft.permissionMode === "read-only";
   const tools =
     noServers || allowedMcpServers?.length === 0
@@ -440,9 +433,7 @@ export function RoleFields({
               id={`${id}-summary`}
               className="col-start-2 min-w-0 truncate text-xs text-muted-foreground group-data-panel-open:hidden sm:col-start-3 sm:text-end"
             >
-              {draft.sessionCadence === "continuous" ? continuous : fresh}
-              {" · "}
-              {draft.autoRefreshMemory ? gt`Fresh notes` : gt`Notes refresh off`}
+              {draft.autoRefreshMemory ? gt`Automatic memory` : gt`Manual memory`}
               {" · "}
               {tools}
             </span>
@@ -450,27 +441,17 @@ export function RoleFields({
         </div>
         <CollapsiblePanel>
           <div className="grid min-w-0 grid-cols-1 gap-4 px-1 pt-3 pb-1">
-            <RoleSegments
-              label={gt`Chats`}
-              value={draft.sessionCadence}
-              options={[
-                { value: "continuous", label: continuous },
-                { value: "fresh-per-task", label: fresh },
-              ]}
-              disabled={readOnly}
-              onChange={(sessionCadence) => onChange({ sessionCadence })}
-            />
             <label className="flex min-h-8 cursor-pointer items-center gap-3 pointer-coarse:min-h-11">
               <span className="grid min-w-0 flex-1 gap-0.5">
-                <span className={fieldLabel}>{gt`Keep project notes fresh`}</span>
+                <span className={fieldLabel}>{gt`Update memory automatically`}</span>
                 <span id={`${id}-memory`} className={hint}>
-                  {gt`Reads the latest notes at handoffs and before a long chat is compacted.`}
+                  {gt`Saves what matters from this role's chat after handoffs and before a long chat is compacted. Uses the project's text generation model.`}
                 </span>
               </span>
               <Switch
                 checked={draft.autoRefreshMemory}
                 disabled={readOnly}
-                aria-label={gt`Keep project notes fresh`}
+                aria-label={gt`Update memory automatically`}
                 aria-describedby={`${id}-memory`}
                 onCheckedChange={(autoRefreshMemory) => onChange({ autoRefreshMemory })}
               />

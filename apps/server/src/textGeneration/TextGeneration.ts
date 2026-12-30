@@ -29,6 +29,8 @@ export type {
   PrContentGenerationInput,
   PrContentGenerationResult,
   PromptSuggestionGenerationInput,
+  RoleMemoryGenerationInput,
+  RoleMemoryGenerationResult,
   ReviewGuideGenerationInput,
   ReviewGuideGenerationResult,
   ThreadTitleGenerationInput,
@@ -48,6 +50,7 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generatePromptSuggestion"
+  | "generateRoleMemory"
   | "generateReviewGuide"
   | "generateTranscriptionPostProcessing";
 
@@ -198,6 +201,25 @@ export const make = Effect.gen(function* () {
         );
       },
     ),
+    generateRoleMemory: Effect.fn("TextGeneration.generateRoleMemory")(function (input) {
+      return shared(
+        helperRequestKey("generateRoleMemory", input),
+        generate(
+          "generateRoleMemory",
+          input.modelSelection,
+          input.projectId,
+          (service, modelSelection) =>
+            service.generateRoleMemory
+              ? service.generateRoleMemory({ ...input, modelSelection })
+              : Effect.fail(
+                  new TextGenerationError({
+                    operation: "generateRoleMemory",
+                    detail: "This model cannot update role memory.",
+                  }),
+                ),
+        ),
+      );
+    }),
     generateProjectIllustration: Effect.fn("TextGeneration.generateProjectIllustration")(
       function (input) {
         return shared(

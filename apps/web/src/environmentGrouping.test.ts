@@ -7,6 +7,7 @@ import {
   filterSidebarProjectScopeKeysByEnvironment,
   resolveSidebarProjectScope,
   sidebarTeamLabels,
+  sidebarTeamNames,
 } from "./sidebarProjectGrouping";
 import type { Project } from "./types";
 
@@ -61,6 +62,35 @@ describe("environment grouping", () => {
       "review/shared-repo · MyDesktop",
       "work/shared-repo · MyDesktop",
     ]);
+  });
+
+  it("gives each listed team its own name once several are listed", () => {
+    const [shared, other, repeated] = buildSidebarProjectSnapshots({
+      projects: [
+        ...["work", "review"].map((folder) =>
+          makeProject({
+            id: ProjectId.make(folder),
+            repositoryIdentity,
+            workspaceRoot: `/${folder}/shared-repo`,
+          }),
+        ),
+        makeProject({ id: ProjectId.make("shop"), title: "Shop", workspaceRoot: "/one/shop" }),
+        makeProject({ id: ProjectId.make("shop-2"), title: "Shop", workspaceRoot: "/two/shop" }),
+      ],
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => "MyDesktop",
+    });
+    const names = (...groups: (typeof shared)[]) =>
+      [...sidebarTeamNames(groups.flatMap((group) => group ?? [])).values()].sort();
+    expect(names(shared, other, repeated)).toEqual([
+      "Shop, one/shop · MyDesktop",
+      "Shop, two/shop · MyDesktop",
+      "shared-repo, review/shared-repo · MyDesktop",
+      "shared-repo, work/shared-repo · MyDesktop",
+    ]);
+    expect(names(shared, other)).toContain("Shop");
+    expect(names(other)).toEqual([]);
   });
 
   it("reuses a grouping index only for the same project snapshot and grouping inputs", () => {

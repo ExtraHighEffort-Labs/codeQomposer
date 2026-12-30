@@ -63,7 +63,7 @@ For a paused run, open **Choose account**, select an available account and model
 
 ## Move a thread on the same machine
 
-Choose **Move to project…** from an idle thread's menu or the command palette. The thread keeps its conversation and link. The next message runs in the destination project folder. Files stay in the folder where you left them.
+Choose **Move to project…** from an idle thread's menu or the command palette. The thread keeps its conversation and link. The next message runs in the destination project folder. Files stay in the folder where you left them. A chat with a handoff waiting can move once you approve or dismiss it. A chat with a Swarm board stays in its project.
 
 If a turn fails because its workspace folder is missing, codeQomposer pauses sending and shows recovery options at the end of the conversation. If you restore the folder yourself, use **Check again** to re-enable sending.
 

@@ -48,6 +48,10 @@ const missingForkSchema = Effect.fn("missingForkSchema")(function* () {
   const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(projection_projects)`;
   if (columns.length === 0) return { illustration: false, roles: false, lifecycle: false };
   const lifecycle = [
+    "cq_role_handoffs_source_detached",
+    "cq_role_handoffs_source_removed",
+    "cq_role_memory_seen",
+    "cq_role_memory_seen_role_removed",
     "cq_roles_create_request_idx",
     "cq_roles_deleted_project_insert",
     "cq_roles_project_deleted",
@@ -138,6 +142,24 @@ const upgradeRoles = Effect.fn("upgradeRoles")(function* () {
         CREATE UNIQUE INDEX IF NOT EXISTS cq_roles_create_request_idx
         ON cq_roles(project_id, create_request_id) WHERE create_request_id IS NOT NULL
       `;
+      // Hashes of what a pass last saw in a role's memory, so an item someone erased stays gone.
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS cq_role_memory_seen (
+          project_id TEXT NOT NULL,
+          role_id TEXT NOT NULL,
+          seen_json TEXT NOT NULL,
+          PRIMARY KEY (project_id, role_id)
+        )
+      `;
+      // Follows the role, so every way a project removes its roles also removes these.
+      yield* sql`
+        CREATE TRIGGER IF NOT EXISTS cq_role_memory_seen_role_removed
+        AFTER DELETE ON cq_roles
+        BEGIN
+          DELETE FROM cq_role_memory_seen
+          WHERE project_id = OLD.project_id AND role_id = OLD.role_id;
+        END
+      `;
       for (const table of ["cq_role_handoffs", "cq_role_threads", "cq_roles"]) {
         yield* sql`
           DELETE FROM ${sql(table)} WHERE NOT EXISTS (
@@ -158,6 +180,15 @@ const upgradeRoles = Effect.fn("upgradeRoles")(function* () {
         WHERE primary_thread_id IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM cq_role_threads b WHERE b.thread_id = cq_roles.primary_thread_id
             AND b.project_id = cq_roles.project_id AND b.role_id = cq_roles.role_id
+        )
+      `;
+      // Earlier builds left these behind when their chat moved or was deleted. No screen reaches them.
+      yield* sql`
+        UPDATE cq_role_handoffs SET status = 'dismissed'
+        WHERE status = 'pending' AND NOT EXISTS (
+          SELECT 1 FROM cq_role_threads b WHERE b.thread_id = cq_role_handoffs.thread_id
+            AND b.project_id = cq_role_handoffs.project_id
+            AND b.role_id = cq_role_handoffs.source_role_id
         )
       `;
 
@@ -203,6 +234,23 @@ const upgradeRoles = Effect.fn("upgradeRoles")(function* () {
       yield* sql`
         CREATE TRIGGER IF NOT EXISTS cq_roles_thread_removed
         AFTER DELETE ON orchestration_v2_projection_threads ${detach}
+      `;
+      // Separate from the triggers above, whose saved bodies IF NOT EXISTS would keep on upgrade.
+      const dismissWaiting = sql`
+        BEGIN
+          UPDATE cq_role_handoffs SET status = 'dismissed'
+          WHERE thread_id = OLD.thread_id AND project_id = OLD.project_id AND status = 'pending';
+        END
+      `;
+      yield* sql`
+        CREATE TRIGGER IF NOT EXISTS cq_role_handoffs_source_detached
+        AFTER UPDATE OF project_id, deleted_at ON orchestration_v2_projection_threads
+        WHEN NEW.project_id <> OLD.project_id OR NEW.deleted_at IS NOT NULL
+        ${dismissWaiting}
+      `;
+      yield* sql`
+        CREATE TRIGGER IF NOT EXISTS cq_role_handoffs_source_removed
+        AFTER DELETE ON orchestration_v2_projection_threads ${dismissWaiting}
       `;
     }),
   );

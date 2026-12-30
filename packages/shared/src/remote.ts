@@ -1,3 +1,4 @@
+import { codeQomposer, isCodeQomposerBuild } from "./releaseResource.ts";
 import * as Schema from "effect/Schema";
 
 import { parseUrl } from "./url.ts";
@@ -6,7 +7,7 @@ const PAIRING_TOKEN_PARAM = "token";
 const HOSTED_PAIRING_HOST_PARAM = "host";
 const HOSTED_PAIRING_LABEL_PARAM = "label";
 const PAIRING_APP_LINK_PARAM = "pairingUrl";
-const APP_LINK_PROTOCOL = /^t3code(?:-[a-z]+)?:$/;
+const APP_LINK_PROTOCOL = /^(?:t3code(?:-[a-z]+)?|codeqomposer):$/;
 const SUPPORTED_REMOTE_BACKEND_PROTOCOLS = new Set(["http:", "https:", "ws:", "wss:"]);
 
 export const readHashParams = (url: URL): URLSearchParams =>
@@ -190,10 +191,23 @@ export const readHostedPairingRequest = (url: URL): HostedPairingRequest | null 
 };
 
 /** Wraps a pairing URL in the `t3code://pair` link that desktop opens and mobile scans. */
-export const buildPairingAppLink = (pairingUrl: string): string =>
-  `t3code://pair?${new URLSearchParams([[PAIRING_APP_LINK_PARAM, pairingUrl]])}`;
+export const buildPairingAppLink = (pairingUrl: string, scheme = "t3code"): string =>
+  `${scheme}://pair?${new URLSearchParams([[PAIRING_APP_LINK_PARAM, pairingUrl]])}`;
 
-/** Reads the pairing URL from a `t3code://pair` link on any app channel scheme. */
+// Packaged codeQomposer desktop only registers its own scheme. T3 Code only knows t3code, and not
+// every phone app opens it, so phones pair with the QR code.
+export const pairingAppLinkLines = (
+  pairingUrl: string,
+  branded: boolean = isCodeQomposerBuild,
+): ReadonlyArray<string> =>
+  branded
+    ? [
+        `App link: ${buildPairingAppLink(pairingUrl, codeQomposer.packageName)}`,
+        `Compatibility link (supported apps only): ${buildPairingAppLink(pairingUrl)}`,
+      ]
+    : [`App link: ${buildPairingAppLink(pairingUrl)}`];
+
+/** Reads the pairing URL from a pairing app link on any app scheme. */
 export const readPairingAppLink = (value: string): string | null => {
   const url = parseUrl(value);
   if (!url) return null;

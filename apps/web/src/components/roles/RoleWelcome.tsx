@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { useFeatures } from "~/state/features";
 import { runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { openKnowledge } from "../knowledge/openKnowledge";
+import { useBuiltInNotes } from "../knowledge/useKnowledgePanel";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { openRole } from "./openRole";
@@ -39,7 +40,9 @@ function Welcome({
 }: RoleWelcomeProps & { role: ProjectRole }) {
   const gt = useGT();
   const m = useMessages();
-  const { knowledge } = useFeatures(threadRef.environmentId);
+  const features = useFeatures(threadRef.environmentId);
+  const builtInNotes = useBuiltInNotes(threadRef.environmentId, role.projectId);
+  const knowledge = features.knowledge && builtInNotes;
   const model = useRoleModelLabel(threadRef.environmentId, role.projectId, selection);
   const readOnly = role.permissionMode === "read-only";
   const ModeIcon = readOnly ? EyeIcon : runtimeModeConfig[runtimeMode].icon;

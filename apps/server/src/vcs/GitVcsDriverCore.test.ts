@@ -528,7 +528,9 @@ const commitInitialRepo = (cwd: string, initArgs: ReadonlyArray<string> = []) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
-    yield* git(cwd, ["init", ...initArgs]);
+    // Skip copying Git's sample hooks into every fixture, but let tests install their own.
+    yield* git(cwd, ["init", "--template=", ...initArgs]);
+    yield* fileSystem.makeDirectory(pathService.join(cwd, ".git", "hooks"), { recursive: true });
     // Newer Git detaches auto-maintenance after commit; its lock file would race the template copy.
     yield* fileSystem.writeFileString(
       pathService.join(cwd, ".git", "config"),
@@ -560,7 +562,7 @@ const repoTemplate = template(
 );
 const bareTemplate = template(
   "bare",
-  makeTmpDir().pipe(Effect.tap((cwd) => git(cwd, ["init", "--bare"]))),
+  makeTmpDir().pipe(Effect.tap((cwd) => git(cwd, ["init", "--bare", "--template="]))),
 );
 
 const copyRepo = (source: string, prefix?: string, origin?: string) =>
@@ -8301,24 +8303,42 @@ it.layer(Layer.merge(layerTest, templates))("GitVcsDriver core integration", (it
         }),
     );
 
+    const pileUpPacks = Effect.fn("test.pileUpPacks")(function* (cwd: string, branch: string) {
+      // Pack the loose objects with the first commit. Each checkpoint then closes one more
+      // pack, and unpackLimit=0 keeps Git from turning those small packs back into loose objects.
+      yield* git(cwd, ["commit", "--allow-empty", "-m", "fetched"]);
+      yield* git(cwd, ["repack", "-d", "-q"]);
+      yield* gitWithStdin(
+        cwd,
+        ["-c", "fastimport.unpackLimit=0", "fast-import", "--quiet", "--date-format=now"],
+        Array.from({ length: 50 }, (_, index) =>
+          [
+            `commit refs/heads/${branch}`,
+            "committer Test <test@test.com> now",
+            "data 7",
+            "fetched",
+            ...(index === 0 ? ["from HEAD"] : []),
+            "checkpoint",
+            "",
+          ].join("\n"),
+        ).join(""),
+      );
+    });
+
+    const repoWithPushedPacks = Effect.gen(function* () {
+      const { cwd, initialBranch } = yield* trackedRepo;
+      yield* pileUpPacks(cwd, initialBranch);
+      yield* git(cwd, ["push", "origin", "HEAD"]);
+      return { cwd, initialBranch };
+    });
+
     it.effect(
       "returns refreshed upstream status while repacking fetched objects",
       (ctx) =>
         Effect.gen(function* () {
           if (!gitAtLeast(41))
             return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
-          const cwd = yield* makeTmpDir();
-          const remote = yield* makeTmpDir("git-vcs-driver-remote-");
-          const { initialBranch } = yield* initRepoWithCommit(cwd);
-          yield* git(remote, ["init", "--bare"]);
-          yield* git(cwd, ["remote", "add", "origin", remote]);
-          yield* git(cwd, ["push", "-u", "origin", initialBranch]);
-          // A fetch of 100 objects or more leaves a pack, as each of these commits does.
-          const pileUpPacks = Effect.forEach(Array.from({ length: 51 }), () =>
-            git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
-              Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
-            ),
-          );
+          const { cwd, initialBranch } = yield* repoWithPushedPacks;
           const packCount = git(cwd, ["count-objects", "-v"]).pipe(
             Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
           );
@@ -8349,8 +8369,6 @@ it.layer(Layer.merge(layerTest, templates))("GitVcsDriver core integration", (it
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           );
 
-          yield* pileUpPacks;
-          yield* git(cwd, ["push", "origin", "HEAD"]);
           yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
           yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
 
@@ -8362,7 +8380,7 @@ it.layer(Layer.merge(layerTest, templates))("GitVcsDriver core integration", (it
           assert.isAtMost(yield* packCount, 2);
 
           // A repack that cannot get under the limit must not run again on every poll.
-          yield* pileUpPacks;
+          yield* pileUpPacks(cwd, initialBranch);
           yield* TestClock.adjust("1 minute");
           yield* driver.statusDetailsRemote(cwd);
           assert.isAtLeast(yield* packCount, 51);
@@ -8380,18 +8398,7 @@ it.layer(Layer.merge(layerTest, templates))("GitVcsDriver core integration", (it
       Effect.gen(function* () {
         if (!gitAtLeast(41) || gitAtLeast(53))
           return ctx.skip("Only Git 2.41 to 2.52 indexes a partial clone's packs.");
-        const cwd = yield* makeTmpDir();
-        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        yield* git(remote, ["init", "--bare"]);
-        yield* git(cwd, ["remote", "add", "origin", remote]);
-        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
-        yield* Effect.forEach(Array.from({ length: 51 }), () =>
-          git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
-            Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
-          ),
-        );
-        yield* git(cwd, ["push", "origin", "HEAD"]);
+        const { cwd } = yield* repoWithPushedPacks;
         yield* git(cwd, ["config", "remote.origin.promisor", "true"]);
 
         // `git repack` names its output this way until every pack is written.
@@ -8437,18 +8444,7 @@ it.layer(Layer.merge(layerTest, templates))("GitVcsDriver core integration", (it
           const ownScore = Number(NodeFS.readFileSync("/proc/self/oom_score_adj", "utf8"));
           if (ownScore >= AGENT_OOM_SCORE_ADJ)
             return ctx.skip("Inheriting this process's score would already pass.");
-          const cwd = yield* makeTmpDir();
-          const remote = yield* makeTmpDir("git-vcs-driver-remote-");
-          const { initialBranch } = yield* initRepoWithCommit(cwd);
-          yield* git(remote, ["init", "--bare"]);
-          yield* git(cwd, ["remote", "add", "origin", remote]);
-          yield* git(cwd, ["push", "-u", "origin", initialBranch]);
-          yield* Effect.forEach(Array.from({ length: 51 }), () =>
-            git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
-              Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
-            ),
-          );
-          yield* git(cwd, ["push", "origin", "HEAD"]);
+          const { cwd, initialBranch } = yield* repoWithPushedPacks;
           yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
           yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
 

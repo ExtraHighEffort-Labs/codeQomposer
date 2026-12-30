@@ -2,6 +2,7 @@ import "~/index.css";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -9,13 +10,16 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  type ProjectRole,
+  type RoleOpenInput,
+  type RoleTeam,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import type { Project } from "../../types";
 import { makeThreadFixture } from "../../test-fixtures";
@@ -31,6 +35,8 @@ const fixture = vi.hoisted(() => ({
   threads: [] as unknown[],
   projects: [] as unknown[],
   delegatedUnderParent: new Set<string>() as ReadonlySet<string>,
+  team: { projectId: "receipts", roles: [], bindings: [], handoffs: [] } as unknown,
+  openRole: vi.fn(async (_input: unknown): Promise<ThreadId> => "role-chat" as ThreadId),
   navigate: vi.fn(async (_options: unknown) => undefined),
   newThread: vi.fn(async (_ref: unknown) => undefined),
   workspace: vi.fn((_destination: string, _ref?: unknown, _projectKey?: string) => undefined),
@@ -81,6 +87,36 @@ vi.mock(import("../../state/projects"), async (original) => {
     AsyncResult.success({ entries: [fixture.directory ? { kind: "directory" as const } : null] }),
   );
   return { ...(await original()), projectFolderMetadata: () => folder };
+});
+vi.mock(import("../../state/roles"), async (original) => {
+  const actual = await original();
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const Effect = await import("effect/Effect");
+  const permitted = Atom.make(true);
+  const { roleEnvironment } = actual;
+  let shown = {
+    team: fixture.team,
+    atom: Atom.make(AsyncResult.success(fixture.team as RoleTeam)),
+  };
+  return {
+    ...actual,
+    roleEnvironment: {
+      ...roleEnvironment,
+      state: () => {
+        const { team } = fixture;
+        if (shown.team !== team) {
+          shown = { team, atom: Atom.make(AsyncResult.success(team as RoleTeam)) };
+        }
+        return shown.atom;
+      },
+      save: { ...roleEnvironment.save, permissionAtom: () => permitted },
+      open: {
+        ...roleEnvironment.open,
+        permissionAtom: () => permitted,
+        run: (_registry, { input }) => Effect.promise(() => fixture.openRole(input)),
+      },
+    },
+  };
 });
 vi.mock(import("../../state/vcs"), async (original) => {
   const actual = await original();
@@ -179,7 +215,28 @@ const thread = (id: string, title: string, extra: Partial<EnvironmentThreadShell
   ...extra,
 });
 
+const role = (id: string, name: string): ProjectRole => ({
+  projectId: RECEIPTS,
+  id,
+  slug: id,
+  name,
+  shortLabel: "RV",
+  modelSelection: null,
+  permissionMode: "read-only",
+  workspaceMode: "code",
+  sessionCadence: "continuous",
+  autoRefreshMemory: false,
+  instructions: "Review receipts.",
+  rolePath: `cq-internal/roles/${id}.md`,
+  revision: 1,
+  primaryThreadId: null,
+  archived: false,
+  unread: 0,
+});
+
 function seed() {
+  fixture.team = { projectId: RECEIPTS, roles: [], bindings: [], handoffs: [] } satisfies RoleTeam;
+  fixture.openRole.mockReset();
   fixture.readable = false;
   fixture.directory = false;
   fixture.workflows = true;
@@ -230,6 +287,89 @@ it("distinguishes a missing checkout from a plain folder and recovers on refresh
   });
 });
 
+it("opens a role chat from the overview unless the person has left", async () => {
+  seed();
+  fixture.readable = true;
+  const prefix = "Receipts and printable statements reviewer for the";
+  const [north, south] = [`${prefix} north shops`, `${prefix} south shops`];
+  fixture.team = {
+    projectId: RECEIPTS,
+    roles: [role("north", north), role("south", south)],
+    bindings: [],
+    handoffs: [],
+  } satisfies RoleTeam;
+  const opening: Array<PromiseWithResolvers<ThreadId>> = [];
+  fixture.openRole.mockImplementation(() => {
+    const request = Promise.withResolvers<ThreadId>();
+    opening.push(request);
+    return request.promise;
+  });
+  await page.viewport(1280, 900);
+  await using screen = await render(ui);
+  const chip = screen.getByRole("button", { name: north, exact: true });
+  // Both names are cut at the same place, so the tooltip tells them apart.
+  await chip.hover();
+  await expect.element(page.getByText(north).nth(1)).toBeVisible();
+
+  await act(() => screen.router?.history.push("/?from=sidebar"));
+  await chip.click();
+  await vi.waitFor(() => expect(opening).toHaveLength(1));
+  await act(async () => {
+    screen.router?.history.back();
+    await vi.waitFor(() => expect(screen.router?.state.location.href).toBe("/"));
+    opening[0]?.resolve(ThreadId.make("late"));
+  });
+  await expect.element(chip).toBeEnabled();
+  expect(fixture.navigate).not.toHaveBeenCalled();
+
+  await screen.getByRole("button", { name: south, exact: true }).click();
+  await vi.waitFor(() => expect(opening).toHaveLength(2));
+  expect(fixture.openRole).toHaveBeenLastCalledWith({
+    projectId: RECEIPTS,
+    roleId: "south",
+    fresh: false,
+  } satisfies RoleOpenInput);
+  await act(() => opening[1]?.resolve(ThreadId.make("south-chat")));
+  await vi.waitFor(() =>
+    expect(fixture.navigate).toHaveBeenCalledExactlyOnceWith({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: LOCAL, threadId: "south-chat" },
+    }),
+  );
+});
+
+it("starts nothing new from an archived checkout", async () => {
+  seed();
+  fixture.readable = true;
+  const archived = project({
+    id: ProjectId.make("receipts-old"),
+    workspaceRoot: "C:\\work\\receipts-old",
+    archivedAt: "2026-11-21T00:00:00.000Z",
+  });
+  fixture.projects = [project({ id: RECEIPTS }), archived];
+  await page.viewport(1280, 900);
+  await using screen = await render(ui);
+  const start = screen.getByRole("button", { name: /^New (chat|role)$/ });
+  await vi.waitFor(() => expect(start.elements()).toHaveLength(2));
+  fixture.team = {
+    projectId: archived.id,
+    roles: [{ ...role("lead", "Lead"), projectId: archived.id }],
+    bindings: [],
+    handoffs: [],
+  } satisfies RoleTeam;
+  await act(() =>
+    screen.router?.history.push("/", {
+      projectOverview: {
+        projectKey: RECEIPTS_KEY,
+        checkout: JSON.stringify([derivePhysicalProjectKey(archived), null]),
+      },
+    } as never),
+  );
+  await expect.element(screen.getByRole("button", { name: /receipts-old/ })).toBeVisible();
+  await expect.element(start).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("list", { name: "Team" })).not.toBeInTheDocument();
+});
+
 it("shows the overview for a saved Releases link while Workflows is off", async () => {
   seed();
   fixture.workflows = false;
@@ -275,7 +415,7 @@ it("keeps every lane readable and in place at phone width", async () => {
     .element(screen.getByRole("button", { name: /^Working\. Ship printable receipts/ }))
     .not.toBeInTheDocument();
   // Widening the window keeps what the person opened.
-  await screen.getByRole("button", { name: "New conversation" }).click();
+  await screen.getByRole("button", { name: "New chat" }).click();
   expect(fixture.newThread).toHaveBeenCalledOnce();
   await page.viewport(1280, 900);
   await expect.element(screen.getByRole("heading", { name: "receipts" })).toBeVisible();
@@ -457,9 +597,7 @@ it("lists what a grouped folder lists, including conversations under a project's
   await using screen = await render(overviewOf(RECEIPTS_KEY));
   await expect.element(screen.getByRole("heading", { level: 1, name: "receipts" })).toBeVisible();
   expect(titles("Conversations").toSorted()).toEqual(folderTitles(RECEIPTS_KEY));
-  await expect
-    .element(screen.getByRole("button", { name: "New conversation" }))
-    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "New chat" })).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Choose machine and checkout" }).click();
   await expect
     .element(page.getByRole("menuitemradio", { name: /studio.*Unavailable/ }))

@@ -30,6 +30,7 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "verifyCheckWithPreview",
   "generateTranscriptionPostProcessing",
   "generatePromptSuggestion",
+  "generateRoleMemory",
 ]);
 
 const openCodeTextGenerationErrorContext = {

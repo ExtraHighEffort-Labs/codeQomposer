@@ -1286,6 +1286,26 @@ export function groupSidebarThreadsByProject<
   return folders;
 }
 
+/**
+ * Takes the chats that a Team row stands for out of a folder. A role counts once, whichever of its
+ * chats are listed.
+ */
+export function splitTeamRowChats<
+  T extends Pick<SidebarThreadSummary, "environmentId" | "projectId">,
+>(
+  threads: readonly T[],
+  roleOf: (thread: T) => { readonly id: string } | undefined,
+): { readonly chats: readonly T[]; readonly roleCount: number } {
+  const chats: T[] = [];
+  const roles = new Set<string>();
+  for (const thread of threads) {
+    const role = roleOf(thread);
+    if (role) roles.add(JSON.stringify([thread.environmentId, thread.projectId, role.id]));
+    else chats.push(thread);
+  }
+  return { chats: roles.size > 0 ? chats : threads, roleCount: roles.size };
+}
+
 // The open draft changes empty-folder visibility without changing the grouped thread tree.
 export function showProjectFolder<T>(
   folder: { group: T; threads: readonly unknown[]; pinned: boolean },

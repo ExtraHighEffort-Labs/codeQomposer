@@ -288,6 +288,35 @@ describe("helper fallback policy", () => {
     }),
   );
 
+  it.effect("never moves a role's conversation to another agent", () =>
+    Effect.gen(function* () {
+      const calls = yield* Ref.make<ReadonlyArray<ModelSelection>>([]);
+      const replyJson = JSON.stringify({ decisions: ["Ship on Friday"], active: [], gotchas: [] });
+      const service = yield* makeService([
+        makeInstance({
+          instanceId: codex,
+          driver: "codex",
+          calls,
+          replyJson,
+          snapshot: { enabled: false, status: "disabled" },
+        }),
+        makeInstance({ instanceId: claude, driver: "claudeAgent", calls, replyJson }),
+      ]);
+      const generate = (instanceId: ProviderInstanceId) =>
+        service.generateRoleMemory!({
+          cwd: "/tmp",
+          role: "Reviewer",
+          memory: "",
+          messages: [{ role: "user", text: "We ship on Friday" }],
+          modelSelection: { instanceId, model: "chat-model" },
+        });
+      const failure = yield* Effect.flip(generate(codex));
+      expect(failure.detail).toContain("did not run this on another agent");
+      expect(yield* Ref.get(calls)).toEqual([]);
+      expect((yield* generate(claude)).decisions).toEqual(["Ship on Friday"]);
+    }),
+  );
+
   it.effect.each(["openrouter", "opencode"] as const)(
     "a review guide aimed at %s says it needs an agent that can read the checkout",
     (writer) =>

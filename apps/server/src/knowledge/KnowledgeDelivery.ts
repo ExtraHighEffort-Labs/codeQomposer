@@ -11,6 +11,7 @@ import {
 import { estimateTextTokens } from "@t3tools/provider-core/server/handoffBudget";
 import * as Hash from "effect/Hash";
 import { knowledgeTurnContext } from "./KnowledgePrompt.ts";
+import { type Passage, PASSAGE_BREAK } from "./KnowledgeSearch.ts";
 
 // Compaction can start without another model turn, so this standing rule must arrive before it.
 export const ROLE_MEMORY_INSTRUCTIONS =
@@ -19,13 +20,31 @@ export const ROLE_MEMORY_NEARLY_FULL =
   "This conversation is nearly full and will be compacted soon. During this turn, also save any earlier lasting decisions that are not in Knowledge yet.";
 const NEARLY_FULL_RATIO = 0.7;
 
+/** Server-only fields that decide what a session still needs. Clients never receive them. */
+export interface KnowledgeContext extends KnowledgeLookup {
+  /** Changes with the notes a map offers, not with the prompt that ordered it. */
+  readonly mapKey?: string;
+  readonly matches: readonly PassageMatch[];
+}
+/** `passages` are the parts of the note in the snippet, so another part of it is still new. */
+interface PassageMatch extends KnowledgeMatch {
+  readonly passages?: readonly Passage[];
+}
+type Span = Pick<Passage, "from" | "to">;
+interface DeliveredNote {
+  readonly revision: string;
+  readonly pinnedLength: number;
+  /** The parts of the note already sent, in order and without overlap. */
+  readonly sent: readonly Span[];
+}
+
 interface Delivered {
   nativeId: string | null;
   compaction: string | undefined;
   rolledBack: number;
   scope: string;
   index: number;
-  revisions: Map<string, { revision: string; pinnedLength: number }>;
+  revisions: Map<string, DeliveredNote>;
   /** 0 not told, 1 told the standing rule, 2 also told the conversation is nearly full. */
   memory: number;
 }
@@ -38,6 +57,16 @@ interface ScopeKey {
 }
 
 const fingerprint = ({ note, revision }: KnowledgeMatch) => revision ?? String(note.modifiedAt);
+
+function mergeSpans(spans: readonly Span[]) {
+  const merged: Span[] = [];
+  for (const { from, to } of spans.toSorted((a, b) => a.from - b.from)) {
+    const last = merged.at(-1);
+    if (!last || from > last.to) merged.push({ from, to });
+    else if (to > last.to) merged[merged.length - 1] = { from: last.from, to };
+  }
+  return merged;
+}
 
 // A match without a revision cannot be cited, because the receipt must name the exact text sent.
 export function citeKnowledge(
@@ -109,7 +138,7 @@ export function makeKnowledgeDelivery() {
     projectId: string;
     threadId: string;
     providerThreadId: string;
-    lookup: KnowledgeLookup;
+    lookup: KnowledgeContext;
     specNotes?: readonly KnowledgeMatch[] | undefined;
     selection?: KnowledgeSelection | undefined;
     compaction?: string | undefined;
@@ -135,7 +164,7 @@ export function makeKnowledgeDelivery() {
     // Turn-start projections retain every rolled-back run, even when the native ID survives a rewind.
     const rolledBack =
       input.runs?.reduce((n, run) => n + Number(run.status === "rolled_back"), 0) ?? 0;
-    const index = Hash.string(lookup.map);
+    const index = Hash.string(lookup.mapKey ?? lookup.map);
     const excluded = new Set(selection?.exclude);
     // Only an older client lists automatic notes itself, so only its list limits the matches.
     const included =
@@ -151,7 +180,7 @@ export function makeKnowledgeDelivery() {
       (match) =>
         visible(match) && !cited.has(match.note.id) && (!included || included.has(match.note.id)),
     );
-    const pinned = new Set(pins);
+    const pinned = new Set<PassageMatch>(pins);
     const session = (nativeId: string | null) =>
       !input.fresh &&
       previous &&
@@ -165,16 +194,24 @@ export function makeKnowledgeDelivery() {
       const current = session(nativeId);
       const known = current?.scope === scope ? current.revisions : undefined;
       const told = current?.scope === scope ? current.memory : 0;
-      const isNew = (match: KnowledgeMatch) => {
+      const unsent = (match: PassageMatch): readonly PassageMatch[] => {
         const prior = known?.get(match.note.id);
-        return (
-          prior?.revision !== fingerprint(match) ||
-          explicit.has(match.note.id) ||
-          (pinned.has(match) && prior.pinnedLength < match.snippet.length)
+        if (prior?.revision !== fingerprint(match) || explicit.has(match.note.id)) return [match];
+        if (pinned.has(match)) return prior.pinnedLength < match.snippet.length ? [match] : [];
+        const { passages = [] } = match;
+        const fresh = passages.filter(
+          ({ from, to }) => !prior.sent.some((span) => span.from <= from && to <= span.to),
         );
+        if (!fresh.length) return [];
+        return [{ ...match, snippet: fresh.map(({ text }) => text).join(PASSAGE_BREAK) }];
       };
       const map = current?.index === index ? "" : lookup.map;
-      const delta = { ...lookup, map, pins: pins.filter(isNew), matches: matches.filter(isNew) };
+      const delta = {
+        ...lookup,
+        map,
+        pins: pins.flatMap(unsent),
+        matches: matches.flatMap(unsent),
+      };
       const unchanged = current && !map && !delta.pins.length && !delta.matches.length;
       const text = [
         unchanged ? "" : knowledgeTurnContext(delta, undefined),
@@ -191,15 +228,25 @@ export function makeKnowledgeDelivery() {
       accepted(nativeId: string | null): Omit<KnowledgeTurnReceipt, "runId"> {
         const { known, delta, text, memory } = plan(nativeId);
         const revisions = new Map(known);
-        for (const match of [...pins, ...matches, ...specNotes]) {
+        const all: readonly PassageMatch[] = [...pins, ...matches, ...specNotes];
+        for (const match of all) {
           const revision = fingerprint(match);
-          const prior = revisions.get(match.note.id);
+          const saved = revisions.get(match.note.id);
+          const prior = saved?.revision === revision ? saved : undefined;
           // Suggestions may start mid-note. Only delivered pins cover a prefix of known length.
-          const covered = prior?.revision === revision ? prior.pinnedLength : 0;
+          const covered = prior?.pinnedLength ?? 0;
+          const pinnedLength = pinned.has(match)
+            ? Math.max(covered, match.snippet.length)
+            : covered;
           revisions.delete(match.note.id);
           revisions.set(match.note.id, {
             revision,
-            pinnedLength: pinned.has(match) ? Math.max(covered, match.snippet.length) : covered,
+            pinnedLength,
+            sent: mergeSpans([
+              ...(prior?.sent ?? []),
+              { from: 0, to: pinnedLength },
+              ...(match.passages ?? []),
+            ]),
           });
           if (revisions.size > 128) revisions.delete(revisions.keys().next().value!);
         }

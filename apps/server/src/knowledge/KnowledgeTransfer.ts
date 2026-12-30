@@ -166,6 +166,7 @@ export const importVault = Effect.fn("KnowledgeTransfer.importVault")(function* 
   for (const { name, content } of notes) {
     const noteId = KNOWLEDGE_INTERNAL_ROOT_ID + "/" + name;
     if (isSystemNote(noteId, roleNotes?.has(noteId) === true)) continue;
+    if (roleNotes?.memoryOf(noteId) !== undefined) continue;
     const result = yield* Effect.gen(function* () {
       const target = yield* Effect.tryPromise({
         try: () => prepareTarget(destination, destinationId, name),

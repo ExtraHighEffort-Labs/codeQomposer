@@ -167,6 +167,8 @@ type PreparationInput = Pick<
   readonly reusedWorktree?: { readonly baseRef: string };
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
+  /** Where the launch claimed the thread. Setup leaves a thread that moved since then alone. */
+  readonly claimedWorkspace?: Orchestrator.MetadataUpdateCommand["onlyInWorkspace"];
 };
 
 export interface ThreadLaunchPreparationInput {
@@ -1092,6 +1094,7 @@ const make = Effect.gen(function* () {
           (worktreePath === null
             ? null
             : yield* git.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null)));
+        const preparedPath = worktreePath;
         yield* threads
           .dispatch({
             type: "thread.metadata.update",
@@ -1099,16 +1102,35 @@ const make = Effect.gen(function* () {
             threadId,
             branch: recordedBranch,
             worktreePath,
+            ...(input.claimedWorkspace === undefined
+              ? {}
+              : { onlyInWorkspace: input.claimedWorkspace }),
           })
           .pipe(
             Effect.mapError(mapError(input, "update-thread", threadId)),
-            Effect.tap(() =>
+            Effect.tap(({ storedEvents }) =>
               Effect.sync(() => {
                 workspaceRecorded = true;
+                if (storedEvents.length > 0) return;
+                // The thread moved, and may use a folder in the new worktree, so that stays on disk.
+                worktreePath = null;
+                branch = null;
+                createdWorktreePath = null;
               }),
             ),
             Effect.uninterruptible,
           );
+        if (tracked && worktreePath === null) {
+          yield* Effect.logWarning("Thread moved during setup, leaving its new worktree unused", {
+            threadId,
+            worktreePath: preparedPath,
+          });
+          yield* setupTracker.update(threadId, (snapshot) => ({
+            ...snapshot,
+            worktreePath: null,
+            branch: null,
+          }));
+        }
       } else {
         workspaceRecorded = true;
       }
@@ -1790,7 +1812,14 @@ const make = Effect.gen(function* () {
       const committedThread = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(verificationError));
-      if (committedThread?.projectId !== input.projectId) {
+      const [claimedThread] = claimed.storedEvents.flatMap(({ event }) =>
+        event.type === "thread.created" || event.type === "thread.metadata-updated"
+          ? [event.payload]
+          : [],
+      );
+      // The thread can move right after a new claim, which does not make it another launch's.
+      const owner = claimed.replayed ? committedThread : (claimedThread ?? committedThread);
+      if (committedThread === null || owner?.projectId !== input.projectId) {
         return yield* verificationError("Project identity changed.");
       }
       let runId: RunId | null = null;
@@ -1927,12 +1956,23 @@ const make = Effect.gen(function* () {
           const commandId = resumesEmptyWorktree
             ? CommandId.make(`${input.commandId}:resume:${yield* randomUuidV4}`)
             : input.commandId;
+          const claimedWorkspace = resumesEmptyWorktree
+            ? { projectId: input.projectId, worktreePath: null }
+            : claimedThread;
           yield* schedulePreparation(
             {
               ...preparation,
               commandId,
               ...askedBy,
               workspaceStrategy: preparationStrategy,
+              ...(claimedWorkspace === undefined
+                ? {}
+                : {
+                    claimedWorkspace: {
+                      projectId: claimedWorkspace.projectId,
+                      worktreePath: claimedWorkspace.worktreePath,
+                    },
+                  }),
               ...(committedThread.linkOrigin === undefined
                 ? {}
                 : { linkOrigin: committedThread.linkOrigin }),

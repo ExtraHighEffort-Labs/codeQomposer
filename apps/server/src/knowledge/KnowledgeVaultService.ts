@@ -10,9 +10,7 @@ import {
   KnowledgeNoteId,
   type KnowledgeDecisionInput,
   type KnowledgeDocument,
-  type KnowledgeLookup,
   type KnowledgeLookupInput,
-  type KnowledgeMatch,
   type KnowledgeReadInput,
   type KnowledgeReceipt,
   type KnowledgeReceiptInput,
@@ -38,10 +36,12 @@ import * as Stream from "effect/Stream";
 
 import { ServerConfig } from "../config.ts";
 import * as Settings from "../serverSettings.ts";
-import { citeKnowledge } from "./KnowledgeDelivery.ts";
+import { citeKnowledge, type KnowledgeContext } from "./KnowledgeDelivery.ts";
 import * as Index from "./KnowledgeIndex.ts";
 import { type Entry, makeReceipts } from "./KnowledgeReceipts.ts";
 import {
+  type AgentReader,
+  canRead,
   captureKey,
   hash,
   internalDirectory,
@@ -51,14 +51,23 @@ import {
 import * as Transfer from "./KnowledgeTransfer.ts";
 import {
   captureFilename,
+  fitsRoleMemory,
   inspectNote,
   makeWriter,
   prepareNote,
+  ROLE_MEMORY_TOO_LONG,
   writable,
 } from "./KnowledgeWrite.ts";
 
 type TurnThread = { readonly projectId: ProjectId; readonly threadId: ThreadId };
-type ToolRead = KnowledgeReadInput & TurnThread & { readonly runId: RunId | null };
+type ToolRead = KnowledgeReadInput &
+  TurnThread & { readonly runId: RunId | null; readonly reader?: AgentReader };
+
+interface WriteOptions {
+  readonly design?: true;
+  /** Set for an agent's write. A person may edit any role's memory. */
+  readonly reader?: AgentReader;
+}
 
 export class KnowledgeVaultService extends Context.Service<
   KnowledgeVaultService,
@@ -66,15 +75,11 @@ export class KnowledgeVaultService extends Context.Service<
     readonly changes: (
       input: KnowledgeSubscribeInput,
     ) => Stream.Stream<KnowledgeState, KnowledgeError>;
-    readonly search: (input: {
-      readonly projectId: ProjectId;
-      readonly query: string;
-      readonly limit?: number;
-    }) => Effect.Effect<readonly KnowledgeMatch[], KnowledgeError>;
+    readonly search: Index.KnowledgeIndex["Service"]["search"];
     readonly lookup: (
       input: KnowledgeLookupInput,
-    ) => Effect.Effect<KnowledgeLookup, KnowledgeError>;
-    readonly read: (input: KnowledgeReadInput) => Effect.Effect<KnowledgeDocument, KnowledgeError>;
+    ) => Effect.Effect<KnowledgeContext, KnowledgeError>;
+    readonly read: Index.KnowledgeIndex["Service"]["read"];
     readonly readForTurn: (input: ToolRead) => Effect.Effect<KnowledgeDocument, KnowledgeError>;
     readonly recordTurn: (thread: TurnThread, receipt: KnowledgeTurnReceipt) => Effect.Effect<void>;
     readonly receipt: (
@@ -88,7 +93,7 @@ export class KnowledgeVaultService extends Context.Service<
     ) => Effect.Effect<KnowledgeImportResult, KnowledgeError>;
     readonly write: (
       input: KnowledgeWriteInput,
-      options?: { readonly design: true },
+      options?: WriteOptions,
     ) => Effect.Effect<KnowledgeReceipt, KnowledgeError>;
     readonly decide: (
       input: KnowledgeDecisionInput,
@@ -101,7 +106,8 @@ const stale = () =>
   new KnowledgeError({ message: "The note changed. Read it again before writing." });
 const validId = Schema.is(KnowledgeNoteId);
 const needsApproval = (target: Target, capture: boolean) =>
-  target.policy === "strict" || (target.policy === "balanced" && (!capture || target.pinned));
+  target.policy === "strict" ||
+  (target.policy === "balanced" && target.roleMemory === undefined && (!capture || target.pinned));
 
 const make = Effect.gen(function* () {
   const index = yield* Index.KnowledgeIndex;
@@ -189,6 +195,21 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(unavailable));
   });
 
+  /** Every path that changes a role's memory ends here, including an approval or undo. */
+  const checkRoleMemory = Effect.fn("KnowledgeVaultService.checkRoleMemory")(function* (
+    projectId: ProjectId,
+    { roleMemory }: Target,
+    content: string | null,
+  ) {
+    if (roleMemory === undefined) return;
+    if ((yield* index.roleNotes({ projectId })).isArchived(roleMemory)) {
+      return yield* new KnowledgeError({ message: "This role is archived. Restore it first." });
+    }
+    if (content !== null && !fitsRoleMemory(content)) {
+      return yield* new KnowledgeError({ message: ROLE_MEMORY_TOO_LONG });
+    }
+  });
+
   const visible = Effect.fn("KnowledgeVaultService.visible")(function* (entry: Entry) {
     // A restart between publishing a note and finishing its receipt must never authorize undo
     // against an unrelated file that merely has the same text.
@@ -268,8 +289,9 @@ const make = Effect.gen(function* () {
     threadId,
     runId,
     noteId,
+    reader = { roleId: null },
   }: ToolRead) {
-    const document = yield* index.read({ projectId, noteId });
+    const document = yield* index.read({ projectId, noteId }, reader);
     if (runId !== null) {
       const { note, revision, content } = document;
       yield* recordTurn(
@@ -333,6 +355,7 @@ const make = Effect.gen(function* () {
       const replacement = undo ? receipt.before : receipt.after;
       const mode = expected === null ? "create" : "write";
       const target = yield* resolve(entry, mode);
+      yield* checkRoleMemory(entry.info.projectId, target, replacement);
       const current = expected === null ? null : yield* inspectNote(target.path);
       const liveVersion = current?.version ?? null;
       if ((current?.content ?? null) !== expected) return yield* stale();
@@ -365,6 +388,7 @@ const make = Effect.gen(function* () {
               ) {
                 return yield* unavailable();
               }
+              yield* checkRoleMemory(entry.info.projectId, fresh, replacement);
               if (expected !== null && (yield* inspectNote(fresh.path)).content !== expected)
                 return yield* stale();
               return yield* writer.publish(fresh.path, liveVersion, staged);
@@ -384,7 +408,7 @@ const make = Effect.gen(function* () {
   }, Effect.scoped);
 
   const write = Effect.fn("KnowledgeVaultService.write")(
-    function* (input: KnowledgeWriteInput, options?: { readonly design: true }) {
+    function* (input: KnowledgeWriteInput, options?: WriteOptions) {
       const { projectId, threadId, title, noteId, revision } = input;
       const capture = noteId === undefined;
       if (options?.design && !capture) return yield* unavailable();
@@ -410,7 +434,11 @@ const make = Effect.gen(function* () {
           message: "The Knowledge destination changed. Confirm the new destination before saving.",
         });
       }
-      if (!validId(target.noteId) || !writable(target, capture)) {
+      if (
+        !validId(target.noteId) ||
+        !writable(target, capture) ||
+        !canRead(options?.reader, target.roleMemory)
+      ) {
         return yield* new KnowledgeError({
           message: "Choose a writable project note or a wiki inbox.",
         });
@@ -418,13 +446,14 @@ const make = Effect.gen(function* () {
       const original = capture ? null : yield* inspectNote(target.path);
       if (original && hash(original.content) !== revision) return yield* stale();
       const before = original?.content ?? null;
-      const after = prepareNote(before, input.content);
+      const after = prepareNote(before, input.content, target.roleMemory !== undefined);
       if (after === undefined) {
         return yield* new KnowledgeError({
           message:
             "Provide a changed Markdown note within the size limit and preserve its frontmatter and wikilinks.",
         });
       }
+      yield* checkRoleMemory(projectId, target, after);
       const draft: KnowledgeReceipt = {
         id: yield* random.uuidV4(),
         projectId,

@@ -118,7 +118,10 @@ it("opens a project's overview from its first draft, before any conversation", a
   await expect
     .element(page.getByText("No conversations yet. Start one in this project."))
     .toBeVisible();
-  await expect.element(page.getByRole("button", { name: "New conversation" })).toBeVisible();
+  const overviewMain = page.getByRole("main", { name: "Project overview", exact: true });
+  await expect
+    .element(overviewMain.getByRole("button", { name: "New chat", exact: true }))
+    .toBeVisible();
 });
 
 it("keeps an ordinary draft editable without the retired planner on an older server", async () => {

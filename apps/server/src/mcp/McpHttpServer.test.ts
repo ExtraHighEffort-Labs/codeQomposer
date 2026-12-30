@@ -3,9 +3,12 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  DEFAULT_KNOWLEDGE_PROJECT,
   DeviceId,
   EnvironmentId,
   EventId,
+  KNOWLEDGE_MAX_NOTE_BYTES,
+  type KnowledgeProject,
   NodeId,
   type OrchestrationV2Subagent,
   type TicketAction,
@@ -16,6 +19,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderInteractionMode,
+  ROLE_MEMORY_LIMIT,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -37,6 +41,7 @@ import { TestClock } from "effect/testing";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import {
@@ -1982,6 +1987,7 @@ it.effect(
 );
 
 const decodeNoteRevision = Schema.decodeUnknownEffect(Schema.Struct({ revision: Schema.String }));
+const decodeNoteContent = Schema.decodeUnknownEffect(Schema.Struct({ content: Schema.String }));
 
 const seedTicketFollowup = Effect.fn("test.seedTicketFollowup")(function* () {
   const events = yield* EventSink.EventSinkV2;
@@ -2238,6 +2244,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             RoleFixtures.setup(undefined, { projectId, threadIds: [threadId, planId, fencedId] }),
           ),
           Layer.provide(RoleFixtures.gatewayLayer),
+          Layer.provide(RoleFixtures.layerMemory()),
           Layer.provide(Layer.succeedContext(support)),
         ),
       );
@@ -2566,6 +2573,15 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(state.receipts).toHaveLength(2);
       expect(yield* fs.readFileString(`${root}/App/New.md`)).toBe("Draft");
       expect(yield* fs.readFileString(`${root}/App/Rules.md`)).toBe("Body");
+      yield* fs.writeFileString(
+        `${root}/App/Long.md`,
+        "a".repeat(KNOWLEDGE_MAX_NOTE_BYTES) + "end",
+      );
+      const long = yield* linked.call("knowledge_read", { noteId: "vault/App/Long.md" });
+      const { content: shown } = yield* decodeNoteContent(long.result?.structuredContent);
+      expect(shown.slice(KNOWLEDGE_MAX_NOTE_BYTES)).toMatch(
+        /^\s+\[This note is longer than one read/,
+      );
       const current = yield* settings.getSettings;
       const readOnly = yield* settings.updateSettings({
         knowledgeRootsBase: current.knowledgeRoots ?? [],
@@ -2614,13 +2630,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         role: { ...RoleFixtures.draft("qa-review"), name: "Reviewer" },
         expectedRevision: null,
       });
-      for (const id of [threadId, planId, fencedId]) {
-        yield* roleStore.bind({
-          projectId,
-          threadId: id,
-          roleId: "builder",
-          primary: id === threadId,
-        });
+      for (const id of [planId, fencedId, threadId]) {
+        yield* roleStore.bind({ projectId, threadId: id, roleId: "builder" });
       }
       const proposals = roleStore
         .team({ projectId, threadId })
@@ -2653,6 +2664,70 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           { id: "qa-review", name: "Reviewer" },
         ],
       });
+
+      // An agent reaches only its own role's memory, and a subagent has no role.
+      const sql = Context.get(support, SqlClient.SqlClient);
+      const internal = `${yield* fs.realPath(Context.get(support, ServerConfig.ServerConfig).stateDir)}/knowledge-vaults`;
+      const [vaultFolder] = yield* fs.readDirectory(internal);
+      yield* fs.makeDirectory(`${internal}/${vaultFolder}/roles`);
+      for (const id of ["builder", "qa-review"]) {
+        yield* sql`
+          INSERT INTO cq_roles (project_id, role_id, card_json, revision)
+          VALUES (${projectId}, ${id}, '{}', 1)
+        `;
+        yield* fs.writeFileString(
+          `${internal}/${vaultFolder}/roles/${id}.memory.md`,
+          `Quince notes of ${id}.`,
+        );
+      }
+      const withKnowledge = Effect.fnUntraced(function* (knowledge: KnowledgeProject) {
+        const saved = yield* settings.getSettings;
+        yield* settings.updateSettings({
+          knowledgeRootsBase: saved.knowledgeRoots ?? [],
+          projectSettingsBase: saved.projectSettingsOverrides,
+          projectSettingsOverrides: { [projectId]: { knowledge } },
+        });
+      });
+      yield* withKnowledge(DEFAULT_KNOWLEDGE_PROJECT);
+      const memoryId = (id: string) => `cq-internal/roles/${id}.memory.md`;
+      const roleChild = yield* roleSession(true);
+      const memories = (caller: Pick<typeof bound, "call">, query: string) =>
+        caller
+          .call("knowledge_search", { query })
+          .pipe(Effect.map((body) => JSON.stringify(body.result?.structuredContent)));
+      for (const query of ["quince", ""]) {
+        expect(yield* memories(bound, query)).toContain(memoryId("builder"));
+        expect(yield* memories(bound, query)).not.toContain(memoryId("qa-review"));
+        expect(yield* memories(roleChild, query)).not.toContain(".memory.md");
+      }
+      for (const [caller, id] of [
+        [bound, "qa-review"],
+        [roleChild, "builder"],
+      ] as const) {
+        const refused = yield* caller.call("knowledge_read", { noteId: memoryId(id) });
+        expect(JSON.stringify(refused)).not.toContain("Quince");
+      }
+      const own = yield* bound.call("knowledge_read", { noteId: memoryId("builder") });
+      expect(own.result?.structuredContent).toMatchObject({ content: "Quince notes of builder." });
+      const memoryEdit = {
+        noteId: memoryId("builder"),
+        revision: (yield* decodeNoteRevision(own.result?.structuredContent)).revision,
+        title: "Memory",
+      };
+      for (const ending of ["m", "\n", "\r\n"]) {
+        const tooLong = yield* bound.call("knowledge_propose_edit", {
+          ...memoryEdit,
+          content: "m".repeat(ROLE_MEMORY_LIMIT) + ending,
+        });
+        expect(JSON.stringify(tooLong)).toContain(`at most ${ROLE_MEMORY_LIMIT} characters`);
+      }
+      const remembered = yield* bound.call("knowledge_propose_edit", {
+        ...memoryEdit,
+        content: "Quince ships Friday.",
+      });
+      expect(remembered.result?.structuredContent).toMatchObject({ status: "applied" });
+      yield* withKnowledge({ ...DEFAULT_KNOWLEDGE_PROJECT, internal: false });
+
       const handoff = { targetRoleId: "qa-review", summary: "Check the retry backoff." };
       const invalid = yield* bound.call("role_propose_handoff", {
         ...handoff,

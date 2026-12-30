@@ -197,6 +197,8 @@ function operationLabel(gt: Gt, operation: string) {
       return gt`Dictation cleanup`;
     case "generatePromptSuggestion":
       return gt`Next prompt suggestion`;
+    case "generateRoleMemory":
+      return gt`Role memory`;
     default:
       return operation;
   }

@@ -496,7 +496,13 @@ import {
   ProposeRoleHandoffInput,
   RoleError,
   RoleHandoff,
+  ResetRoleChatInput,
+  RestoreRoleChatInput,
+  RoleMemory,
+  RoleMemoryRefresh,
   RoleOpenInput,
+  RoleRef,
+  SaveRoleMemoryInput,
   ReadRoleHandoffsInput,
   RoleTeam,
   RoleTeamInput,
@@ -843,6 +849,11 @@ export const WS_METHODS = {
   roleDecide: "role.decide",
   roleRead: "role.read",
   roleRefresh: "role.refresh",
+  roleChatReset: "role.chat.reset",
+  roleChatRestore: "role.chat.restore",
+  roleMemorySubscribe: "role.memory.subscribe",
+  roleMemorySave: "role.memory.save",
+  roleMemoryRefresh: "role.memory.refresh",
 
   deviceConfigure: "device.configure",
   deviceList: "device.list",
@@ -2821,6 +2832,37 @@ const WsRoleRefreshRpc = Rpc.make(WS_METHODS.roleRefresh, {
   error: RoleRpcError,
 });
 
+const WsRoleChatResetRpc = Rpc.make(WS_METHODS.roleChatReset, {
+  payload: ResetRoleChatInput,
+  success: ThreadId,
+  error: RoleRpcError,
+});
+
+const WsRoleChatRestoreRpc = Rpc.make(WS_METHODS.roleChatRestore, {
+  payload: RestoreRoleChatInput,
+  success: ThreadId,
+  error: RoleRpcError,
+});
+
+const WsRoleMemorySubscribeRpc = Rpc.make(WS_METHODS.roleMemorySubscribe, {
+  payload: RoleRef,
+  success: RoleMemory,
+  error: RoleRpcError,
+  stream: true,
+});
+
+const WsRoleMemorySaveRpc = Rpc.make(WS_METHODS.roleMemorySave, {
+  payload: SaveRoleMemoryInput,
+  success: RoleMemory,
+  error: RoleRpcError,
+});
+
+const WsRoleMemoryRefreshRpc = Rpc.make(WS_METHODS.roleMemoryRefresh, {
+  payload: RoleThreadRef,
+  success: RoleMemoryRefresh,
+  error: RoleRpcError,
+});
+
 const KnowledgeRpcError = Schema.Union([KnowledgeError, EnvironmentAuthorizationError]);
 
 const WsKnowledgeSubscribeRpc = Rpc.make(WS_METHODS.knowledgeSubscribe, {
@@ -3786,6 +3828,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsRoleDecideRpc,
   WsRoleReadRpc,
   WsRoleRefreshRpc,
+  WsRoleChatResetRpc,
+  WsRoleChatRestoreRpc,
+  WsRoleMemorySubscribeRpc,
+  WsRoleMemorySaveRpc,
+  WsRoleMemoryRefreshRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,

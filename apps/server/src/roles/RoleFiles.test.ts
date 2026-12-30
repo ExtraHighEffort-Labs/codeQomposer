@@ -111,7 +111,7 @@ it.effect("rejects unsafe role names, unusable text and redirected folders", () 
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("rolls back a new file only while it is still the original publication", () =>
+it.effect("rolls back a save only while its file is still the original publication", () =>
   Effect.gen(function* () {
     const { fs, files, inside } = yield* fixture();
     const file = inside("roles", "reviewer.md");
@@ -124,6 +124,16 @@ it.effect("rolls back a new file only while it is still the original publication
     yield* fs.writeFileString(file, "Edited outside the app.");
     yield* Effect.flip(second!.rollback);
     expect(yield* files.read(role)).toBe("Edited outside the app.");
+
+    const before = "Edited outside the app.";
+    const edit = files.write({ ...role, before, content: "Check docs." });
+    yield* (yield* edit)!.rollback;
+    expect(yield* files.read(role)).toBe(before);
+    const stale = yield* edit;
+    yield* fs.writeFileString(file, "A newer edit.");
+    yield* Effect.flip(stale!.rollback);
+    expect(yield* files.read(role)).toBe("A newer edit.");
+    expect(yield* fs.readDirectory(inside("roles"))).toEqual(["reviewer.md"]);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -137,7 +147,7 @@ it.effect("keeps an open card aligned with delivered guidance before and after a
     const roleId = role.slug;
     yield* seedRoleThreads(projectId, [threadId]);
     yield* store.save({ projectId, role: draft(roleId), expectedRevision: null });
-    yield* store.bind({ ...thread, roleId, primary: true });
+    yield* store.bind({ ...thread, roleId });
     const next = yield* Stream.toPull(store.changes(thread));
     expect((yield* next)[0].roles[0]?.revision).toBe(1);
     const delivered = vault
@@ -203,6 +213,18 @@ it.effect("reserves only role-owned files for edits and imports, even when missi
       expectedRevision: lead.revision,
     });
     yield* fs.remove(inside("roles", "lead.md"));
+    // A note that only looks like a role's memory stays an ordinary note, even one too big to read.
+    const courier = store.save({ projectId, role: draft("courier"), expectedRevision: null });
+    for (const text of ["Parcel prices.", "x".repeat(2_000_000)]) {
+      yield* fs.writeFileString(inside("roles", "courier.memory.md"), text);
+      expect((yield* Effect.flip(courier)).message).toContain("Rename or move that note");
+      expect(yield* fs.readFileString(inside("roles", "courier.memory.md"))).toBe(text);
+      expect(yield* files.read({ projectId, slug: "courier" })).toBeNull();
+    }
+    yield* fs.rename(inside("roles", "courier.memory.md"), inside("Parcels.md"));
+    yield* courier;
+    expect(yield* files.readMemory({ projectId, slug: "courier" })).toBeNull();
+    yield* fs.remove(inside("Parcels.md"));
     const { revision } = yield* vault.read({ projectId, noteId });
     yield* Effect.flip(
       vault.write({

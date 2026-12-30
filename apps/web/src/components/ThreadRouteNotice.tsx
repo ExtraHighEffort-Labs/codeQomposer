@@ -1,3 +1,5 @@
+import { currentRoleChat } from "@t3tools/client-runtime/state/role-cards";
+import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
@@ -5,11 +7,14 @@ import {
   CircleAlertIcon,
   CloudOffIcon,
   LinkIcon,
+  MessageSquareIcon,
   MessageSquareOffIcon,
   RotateCcwIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { useProjectShells } from "./roles/useRoleChats";
+import { useRoles } from "./roles/useRoles";
 import { Button } from "./ui/button";
 
 export type ThreadRouteNoticeKind =
@@ -19,7 +24,12 @@ export type ThreadRouteNoticeKind =
   | { readonly kind: "offline"; readonly server: string }
   /** The server answered: the conversation was deleted or never existed. */
   | { readonly kind: "missing"; readonly server: string }
-  | { readonly kind: "archived"; readonly server: string }
+  | {
+      readonly kind: "archived";
+      readonly server: string;
+      readonly threadRef: ScopedThreadRef;
+      readonly projectId: ProjectId;
+    }
   /** The server is connected but reading the conversation failed. */
   | {
       readonly kind: "failed";
@@ -62,15 +72,7 @@ export function ThreadRouteNotice(props: { notice: ThreadRouteNoticeKind }) {
       );
       break;
     case "archived":
-      icon = <ArchiveIcon />;
-      title = gt`This conversation is archived`;
-      body = gt`Restore it from Archived conversations to open it here again.`;
-      action = (
-        <Button size="sm" variant="outline" render={<Link to="/settings/archived" />}>
-          {gt`Open archived conversations`}
-        </Button>
-      );
-      break;
+      return <ArchivedNotice threadRef={notice.threadRef} projectId={notice.projectId} />;
     case "failed":
       icon = <CircleAlertIcon />;
       title = gt`This conversation could not be loaded`;
@@ -89,13 +91,70 @@ export function ThreadRouteNotice(props: { notice: ThreadRouteNoticeKind }) {
       body = gt`${{ server: notice.server }} has no conversation at this link. It may have been deleted.`;
       break;
   }
+  return <NoticeLayout icon={icon} title={title} body={body} reason={reason} action={action} />;
+}
+
+/** An archived chat of a role also leads to the chat the role uses now, which Back can't reach. */
+function ArchivedNotice({
+  threadRef,
+  projectId,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly projectId: ProjectId;
+}) {
+  const gt = useGT();
+  const { environmentId, threadId } = threadRef;
+  const roles = useRoles({ environmentId, projectId, threadId });
+  const shells = useProjectShells(environmentId, projectId);
+  const { role, team } = roles;
+  const current = role && team && currentRoleChat(team, role.id, shells);
+  return (
+    <NoticeLayout
+      icon={<ArchiveIcon />}
+      title={gt`This conversation is archived`}
+      body={
+        role
+          ? gt`It belongs to ${{ role: role.name }}. Restore it from Archived conversations to open it here again.`
+          : gt`Restore it from Archived conversations to open it here again.`
+      }
+      action={
+        <>
+          {role && current && current !== threadId && (
+            <Button size="sm" onClick={() => void roles.visit(role.id, current)}>
+              <MessageSquareIcon aria-hidden />
+              {gt`Go to the role's chat`}
+            </Button>
+          )}
+          <Button size="sm" variant="outline" render={<Link to="/settings/archived" />}>
+            {gt`Open archived conversations`}
+          </Button>
+        </>
+      }
+    />
+  );
+}
+
+function NoticeLayout({
+  icon,
+  title,
+  body,
+  reason,
+  action,
+}: {
+  readonly icon: ReactNode;
+  readonly title: string;
+  readonly body: string;
+  readonly reason?: string | null;
+  readonly action: ReactNode;
+}) {
+  const gt = useGT();
   return (
     <section className="mh-route-notice" role="status" aria-live="polite">
       <span className="mh-route-notice-mark" aria-hidden>
         {icon}
       </span>
       <h1>{title}</h1>
-      <p>{body}</p>
+      <p className="wrap-anywhere">{body}</p>
       {reason ? <p>{reason}</p> : null}
       <div className="mh-route-notice-actions">
         {action}

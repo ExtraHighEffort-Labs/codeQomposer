@@ -8,8 +8,11 @@ import {
   DEFAULT_KNOWLEDGE_PROJECT,
   internalKnowledgeEnabled,
   KNOWLEDGE_INTERNAL_ROOT_ID,
+  KNOWLEDGE_MAX_NOTE_BYTES,
+  knowledgeRoleMemoryNoteId,
   knowledgeRoleNoteId,
   type KnowledgeMapping,
+  type KnowledgeNote,
   type KnowledgePolicy,
   type KnowledgeRoot,
   type ProjectId,
@@ -17,9 +20,10 @@ import {
   validKnowledgeSegment as validSegment,
 } from "@t3tools/contracts";
 
-export { validSegment };
+export { KNOWLEDGE_MAX_NOTE_BYTES, validSegment };
 
-export const KNOWLEDGE_MAX_NOTE_BYTES = 256_000;
+/** Notes kept in another editor can be longer, so indexing and reading them allow more. */
+export const KNOWLEDGE_MAX_READ_BYTES = 2 * 1024 * 1024;
 export const ROLES_FOLDER = "roles";
 
 /** Folder case is ignored because Windows ignores it too. */
@@ -28,31 +32,56 @@ export function inInternalFolder(noteId: string, name: string) {
   return root === KNOWLEDGE_INTERNAL_ROOT_ID && folder?.toLowerCase() === name && rest.length > 0;
 }
 
-export function roleNotes(slugs: readonly string[], platform: NodeJS.Platform) {
+export function roleNotes(
+  slugs: readonly string[],
+  platform: NodeJS.Platform,
+  archived: readonly string[] = [],
+) {
   const owned = new Set(slugs.map(knowledgeRoleNoteId));
+  const memories = new Map(slugs.map((slug) => [knowledgeRoleMemoryNoteId(slug), slug]));
   const insensitive = platform === "win32" || platform === "darwin";
+  const name = (id: string) =>
+    insensitive && id.startsWith(KNOWLEDGE_INTERNAL_ROOT_ID + "/") ? id.toLowerCase() : id;
   return {
     key: slugs.join("\0"),
-    has: (id: string) =>
-      id.startsWith(KNOWLEDGE_INTERNAL_ROOT_ID + "/") &&
-      owned.has(insensitive ? id.toLowerCase() : id),
+    has: (id: string) => owned.has(name(id)),
+    /** The role whose working memory this note is. */
+    memoryOf: (id: string) => memories.get(name(id)),
+    isArchived: (slug: string) => archived.includes(slug),
   };
 }
 export type RoleNotes = ReturnType<typeof roleNotes>;
+
+/** An agent reads only its own role's memory. A person's request names no reader. */
+export interface AgentReader {
+  readonly roleId: string | null;
+}
+export const canRead = (reader: AgentReader | undefined, roleMemory: string | undefined) =>
+  !reader || roleMemory === undefined || roleMemory === reader.roleId;
+
+/** Memory reaches a chat only as its own role's standing context, never by a pin, link or pick. */
+export const isRoleMemory = ({ roleMemory }: Pick<KnowledgeNote, "roleMemory">) =>
+  roleMemory !== undefined;
 
 export interface ReceiptScopes {
   readonly indexed: ReadonlyMap<string, string>;
   readonly roleNotes: RoleNotes;
 }
 
+const roleFile = (file: string) => (validSegment(file) ? ROLES_FOLDER + "/" + file : undefined);
+
 /** Where a role's guidance lives in the built-in vault, unless the role ID cannot name a file. */
-export function roleNoteName(roleId: string) {
-  const file = roleId + ".md";
-  return validSegment(file) ? ROLES_FOLDER + "/" + file : undefined;
-}
+export const roleNoteName = (roleId: string) => roleFile(roleId + ".md");
+export const roleMemoryName = (roleId: string) => roleFile(roleId + ".memory.md");
 
 // Normalize editor line endings and the trailing newline before checking Role Card limits.
 export const roleNoteText = (content: string) => content.replace(/\r\n?/g, "\n").trim();
+
+/** Memory as a role reads it, without the comments that mark the automatic part. */
+export const roleMemoryText = (content: string) =>
+  roleNoteText(content)
+    .replace(/^[ \t]*<!-- \/?cq:auto-memory -->[ \t]*(?:\n|$)/gm, "")
+    .trim();
 
 export type ResolveInput = { readonly projectId: ProjectId } & (
   | { readonly mode: "read" | "write" | "create" | "recover"; readonly noteId: string }
@@ -66,6 +95,7 @@ export interface Target {
   readonly pinned: boolean;
   readonly scopeKey: string;
   readonly roleGuidance?: true;
+  readonly roleMemory?: string;
 }
 
 export interface Mapping {
@@ -234,9 +264,9 @@ export function captureState(projectId: ProjectId, config: Config, mappings: rea
   };
 }
 
-async function existing(path: string, links = 1n) {
+async function existing(path: string, limit: number, links = 1n) {
   const stat = await NodeFSP.lstat(path, { bigint: true });
-  requireValid(stat.isFile() && stat.nlink === links && stat.size <= KNOWLEDGE_MAX_NOTE_BYTES);
+  requireValid(stat.isFile() && stat.nlink === links && stat.size <= limit);
   requireValid((await NodeFSP.realpath(path)) === path);
   return stat;
 }
@@ -298,7 +328,11 @@ export async function resolveTarget(config: Config, input: ResolveInput): Promis
     });
     requireValid(!found);
   } else {
-    await existing(path, input.mode === "recover" ? 2n : 1n);
+    await existing(
+      path,
+      input.mode === "read" ? KNOWLEDGE_MAX_READ_BYTES : KNOWLEDGE_MAX_NOTE_BYTES,
+      input.mode === "recover" ? 2n : 1n,
+    );
   }
   return {
     path,
@@ -327,7 +361,40 @@ export async function readRoleNote(stateDir: string, projectId: ProjectId, name:
   }
 }
 
-export async function* entries(
+export interface VaultFile {
+  readonly path: string;
+  readonly id: string;
+  readonly size: number;
+  readonly modifiedAt: number;
+}
+
+/** Every Markdown file in the mapped folders, newest first. */
+export async function listFiles(
+  mappings: readonly Mapping[],
+  watch: (path: string) => void,
+  warn: (reason: string) => void,
+  signal: AbortSignal,
+) {
+  const found: { path: string; id: string }[] = [];
+  for await (const file of entries(mappings, watch, warn, signal)) found.push(file);
+  const files: VaultFile[] = [];
+  for (let i = 0; i < found.length && !signal.aborted; i += 64) {
+    const stats = await Promise.all(
+      found.slice(i, i + 64).map(async ({ path, id }) => {
+        const stat = await NodeFSP.lstat(path).catch(() => undefined);
+        return stat && { path, id, size: stat.size, modifiedAt: stat.mtimeMs };
+      }),
+    );
+    for (const file of stats) {
+      if (!file) continue;
+      if (file.size <= KNOWLEDGE_MAX_READ_BYTES) files.push(file);
+      else warn("Some knowledge notes could not be indexed.");
+    }
+  }
+  return files.sort((a, b) => b.modifiedAt - a.modifiedAt || (a.id < b.id ? -1 : 1));
+}
+
+async function* entries(
   mappings: readonly Mapping[],
   watch: (path: string) => void,
   warn: (reason: string) => void,
@@ -347,10 +414,13 @@ export async function* entries(
       await directory(path);
       if (signal.aborted) return;
       watch(path);
+      const files: { path: string; id: string }[] = [];
       for await (const entry of await NodeFSP.opendir(path)) {
         if (signal.aborted) return;
         if (++count > 12_000) {
           warn("The knowledge scan limit was reached.");
+          // A partly listed Swarm folder could hide a newer spec behind an older one.
+          if (!inInternalFolder(prefix, "swarm")) yield* files;
           return;
         }
         if (!validSegment(entry.name)) continue;
@@ -358,16 +428,17 @@ export async function* entries(
         const id = prefix + entry.name;
         if (id.length > 2048) continue;
         if (entry.isDirectory()) pending.push({ path: child, prefix: id + "/" });
-        if (entry.isFile() && /\.md$/i.test(entry.name)) yield { path: child, id };
+        if (entry.isFile() && /\.md$/i.test(entry.name)) files.push({ path: child, id });
       }
+      yield* files;
     } catch {
       warn("A knowledge folder could not be read.");
     }
   }
 }
 
-export async function readFile(path: string) {
-  const before = await existing(path);
+export async function readFile(path: string, limit = KNOWLEDGE_MAX_NOTE_BYTES) {
+  const before = await existing(path, limit);
   const file = await NodeFSP.open(
     path,
     NodeFSP.constants.O_RDONLY |
@@ -379,7 +450,7 @@ export async function readFile(path: string) {
     requireValid(
       stat.isFile() && stat.nlink === 1n && stat.ino === before.ino && stat.dev === before.dev,
     );
-    requireValid(stat.size <= KNOWLEDGE_MAX_NOTE_BYTES && (await NodeFSP.realpath(path)) === path);
+    requireValid(stat.size <= limit && (await NodeFSP.realpath(path)) === path);
     const data = Buffer.alloc(Number(stat.size) + 1);
     let offset = 0;
     while (offset < data.length) {

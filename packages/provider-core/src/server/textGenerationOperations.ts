@@ -20,6 +20,7 @@ import {
   buildPrContentPrompt,
   buildPromptSuggestionPrompt,
   buildReviewGuidePrompt,
+  buildRoleMemoryPrompt,
   buildThreadTitlePrompt,
 } from "./textGenerationPrompts.ts";
 import {
@@ -297,6 +298,15 @@ export function fromRunner(
         cwd: input.cwd,
         modelSelection: input.modelSelection,
         ...buildPromptSuggestionPrompt({ messages: input.messages }),
+      });
+    }),
+    generateRoleMemory: Effect.fn(`${name}.generateRoleMemory`)(function* (input) {
+      return yield* run({
+        operation: "generateRoleMemory",
+        cwd: input.cwd,
+        modelSelection: input.modelSelection,
+        responseTimeout: input.responseTimeout,
+        ...buildRoleMemoryPrompt(input),
       });
     }),
     generateProjectIllustration: Effect.fn(`${name}.generateProjectIllustration`)(

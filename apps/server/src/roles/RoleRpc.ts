@@ -1,4 +1,9 @@
-import { RoleError, type ProposeRoleHandoffInput, type RoleTeamInput } from "@t3tools/contracts";
+import {
+  RoleError,
+  type ProposeRoleHandoffInput,
+  type RoleRef,
+  type RoleTeamInput,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -6,6 +11,7 @@ import * as Stream from "effect/Stream";
 import type { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import type { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import type { ServerSettingsService } from "../serverSettings.ts";
+import type { RoleMemory } from "./RoleMemory.ts";
 import type { RoleStore } from "./RoleStore.ts";
 import type { RoleService } from "./RoleService.ts";
 
@@ -15,6 +21,7 @@ const unavailable = () =>
 export function makeRoleRpc(
   store: RoleStore["Service"],
   service: RoleService["Service"],
+  memory: RoleMemory["Service"],
   projects: Pick<ProjectStoreV2["Service"], "get">,
   threads: Pick<ThreadManagementService["Service"], "getThreadShell">,
   settings: Pick<ServerSettingsService["Service"], "getSettings">,
@@ -34,13 +41,14 @@ export function makeRoleRpc(
     <A extends RoleTeamInput, B>(execute: (input: A) => Effect.Effect<B, RoleError>) =>
     (input: A) =>
       check(input).pipe(Effect.andThen(() => execute(input)));
-  return {
-    changes: (input: RoleTeamInput) =>
+  const watch =
+    <A extends RoleTeamInput, B>(changes: (input: A) => Stream.Stream<B, RoleError>) =>
+    (input: A) =>
       Stream.unwrap(
-        check(input).pipe(
-          Effect.map(() => store.changes(input).pipe(Stream.tap(() => check(input)))),
-        ),
-      ),
+        check(input).pipe(Effect.map(() => changes(input).pipe(Stream.tap(() => check(input))))),
+      );
+  return {
+    changes: watch(store.changes),
     save: command(service.save),
     archive: command(service.archive),
     open: command(service.open),
@@ -48,5 +56,10 @@ export function makeRoleRpc(
     decide: command(service.decide),
     read: command(store.markRead),
     refresh: command(service.refresh),
+    resetChat: command(service.resetChat),
+    restoreChat: command(service.restoreChat),
+    memoryChanges: watch((input: RoleRef) => memory.changes(input)),
+    saveMemory: command(memory.save),
+    refreshMemory: command(service.refreshMemory),
   };
 }

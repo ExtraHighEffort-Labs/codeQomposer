@@ -14,6 +14,11 @@ export function createRoleAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegis
     tag: WS_METHODS.roleSubscribe,
     idleTtlMs: 0,
   });
+  const memory = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:roles:memory",
+    tag: WS_METHODS.roleMemorySubscribe,
+    idleTtlMs: 0,
+  });
   const scheduler = createAtomCommandScheduler();
   const concurrency = {
     mode: "serial",
@@ -23,6 +28,7 @@ export function createRoleAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegis
 
   return {
     state,
+    memory,
     save: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:roles:save",
       tag: WS_METHODS.roleSave,
@@ -64,6 +70,27 @@ export function createRoleAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegis
       tag: WS_METHODS.roleRefresh,
       scheduler,
       concurrency,
+    }),
+    resetChat: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:roles:reset-chat",
+      tag: WS_METHODS.roleChatReset,
+      scheduler,
+      concurrency,
+    }),
+    restoreChat: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:roles:restore-chat",
+      tag: WS_METHODS.roleChatRestore,
+      scheduler,
+      concurrency,
+    }),
+    // A refresh waits for a model, so memory stays out of the queue that opens chats and sends handoffs.
+    saveMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:roles:save-memory",
+      tag: WS_METHODS.roleMemorySave,
+    }),
+    refreshMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:roles:refresh-memory",
+      tag: WS_METHODS.roleMemoryRefresh,
     }),
   };
 }

@@ -2,13 +2,16 @@ import { expect, it } from "@effect/vitest";
 import {
   ProjectId,
   type ProjectRole,
+  RoleCardDraft,
   RoleError,
   type RoleHandoff,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { draft, noteKey, seedRoleThreads, setup, type Notes } from "../../testkit/RoleFixtures.ts";
 import * as RoleStore from "./RoleStore.ts";
 
@@ -27,8 +30,8 @@ const openTeam = Effect.gen(function* () {
   yield* seedRoleThreads(projectId, [leadThread, reviewThread]);
   yield* create("lead");
   yield* create("reviewer");
-  yield* store.bind({ projectId, threadId: leadThread, roleId: "lead", primary: true });
-  yield* store.bind({ projectId, threadId: reviewThread, roleId: "reviewer", primary: true });
+  yield* store.bind({ projectId, threadId: leadThread, roleId: "lead" });
+  yield* store.bind({ projectId, threadId: reviewThread, roleId: "reviewer" });
   return store;
 });
 
@@ -39,6 +42,9 @@ const handoff = {
   summary: "Review the importer.",
   commitSha: "abc1234",
 };
+
+const decodeDraft = Schema.decodeUnknownEffect(RoleCardDraft);
+const encodeDraft = Schema.encodeEffect(RoleCardDraft);
 
 const message = <A, R>(effect: Effect.Effect<A, RoleError, R>) =>
   Effect.map(Effect.flip(effect), (error) => error.message);
@@ -72,7 +78,7 @@ it.effect("keeps roles, threads and handoffs inside their project", () =>
       yield* store.forThread({ projectId: otherProject, threadId: child }, { inheritLimits: true }),
     ).toBeNull();
 
-    const bindReviewer = { roleId: "reviewer", primary: true };
+    const bindReviewer = { roleId: "reviewer" };
     expect(yield* message(store.bind({ ...bindReviewer, projectId, threadId: foreign }))).toContain(
       "not in this project",
     );
@@ -126,6 +132,30 @@ it.effect("replays a lost create response only for the original request in its p
     const saved = yield* store.save(request);
     expect((yield* store.team({ projectId })).roles).toEqual([saved]);
     expect(yield* store.save(request)).toEqual(saved);
+    // A client hands a 0.1.1 host its cadence back. This host keeps one chat whatever it is sent.
+    const sql = yield* SqlClient.SqlClient;
+    const { sessionCadence: _, ...bare } = draft("reviewer");
+    for (const [stored, cadence] of [
+      [{ sessionCadence: "fresh-per-task" }, "fresh-per-task"],
+      [{ sessionCadence: "continuous" }, "continuous"],
+      [{ sessionCadence: "per-day" }, "continuous"],
+      [{}, "continuous"],
+    ] as const) {
+      const wire = { ...bare, ...stored };
+      const role = yield* decodeDraft(wire);
+      expect(role.sessionCadence).toBe(cadence);
+      expect(yield* encodeDraft(role)).toMatchObject({
+        sessionCadence: cadence,
+      });
+      yield* sql`UPDATE cq_roles SET card_json = ${JSON.stringify(wire)}`;
+      expect((yield* store.team({ projectId })).roles).toEqual([saved]);
+      expect(yield* store.save({ ...request, role })).toEqual(saved);
+    }
+    // By now the role can have memory of its own, which is no reason to refuse the retry.
+    const memory = noteKey(projectId, "reviewer.memory");
+    notes.set(memory, "Mine.");
+    expect(yield* store.save(request)).toEqual(saved);
+    notes.delete(memory);
     yield* Effect.flip(store.save({ ...request, role: draft("reviewer-2") }));
     yield* Effect.flip(store.save({ ...request, role: draft("reviewer", "Different.") }));
     yield* Effect.flip(
@@ -133,8 +163,14 @@ it.effect("replays a lost create response only for the original request in its p
     );
     expect((yield* store.team({ projectId })).roles).toEqual([saved]);
     expect(notes.size).toBe(1);
-    const updated = draft("reviewer", "Check the revised scope.");
+    const updated = {
+      ...draft("reviewer", "Check the revised scope."),
+      sessionCadence: "fresh-per-task",
+    } as const;
     yield* store.save({ projectId, role: updated, expectedRevision: saved.revision });
+    expect(
+      yield* sql`SELECT json_extract(card_json, '$.sessionCadence') AS cadence FROM cq_roles`,
+    ).toEqual([{ cadence: "continuous" }]);
     yield* Effect.flip(store.save(request));
     expect(notes.get(noteKey(projectId, "reviewer"))).toBe("Check the revised scope.\n");
     const elsewhere = yield* store.save({ ...request, projectId: otherProject });
@@ -142,7 +178,7 @@ it.effect("replays a lost create response only for the original request in its p
   }).pipe(Effect.provide(setup(notes)));
 });
 
-it.effect("undoes only a failed insert's own new guidance and accepts a corrected retry", () => {
+it.effect("undoes only a failed save's own guidance and accepts a corrected retry", () => {
   const notes: Notes = new Map();
   return Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -162,7 +198,69 @@ it.effect("undoes only a failed insert's own new guidance and accepts a correcte
     const role = draft("reviewer", "Check the diff.");
     yield* store.save({ projectId, role, expectedRevision: null });
     expect(notes.get(key)).toBe("Check the diff.\n");
+
+    yield* sql`
+      CREATE TRIGGER reject_edit BEFORE UPDATE OF card_json ON cq_roles
+      BEGIN SELECT RAISE(ABORT, 'update failed'); END
+    `;
+    const edit = { projectId, role: draft("reviewer", "Check the tests."), expectedRevision: 1 };
+    expect(yield* message(store.save(edit))).toContain("Could not save");
+    yield* sql`DROP TRIGGER reject_edit`;
+    expect(notes.get(key)).toBe("Check the diff.\n");
+    // Someone reading the team in between must not turn the failed text into a saved edit.
+    expect((yield* store.team({ projectId })).roles).toMatchObject([
+      { instructions: "Check the diff.", revision: 1 },
+    ]);
+    expect(yield* store.save(edit)).toMatchObject({
+      instructions: "Check the tests.",
+      revision: 2,
+    });
   }).pipe(Effect.provide(setup(notes)));
+});
+
+it.effect("undoes a new role's guidance when the database stops answering", () => {
+  const notes: Notes = new Map();
+  const afterWrite = Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`ALTER TABLE cq_role_threads RENAME TO away`,
+  );
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TRIGGER reject_create BEFORE INSERT ON cq_roles
+      BEGIN SELECT RAISE(ABORT, 'insert failed'); END
+    `;
+    expect(yield* message(create("reviewer"))).toContain("Could not save");
+    expect(notes.size).toBe(0);
+  }).pipe(Effect.provide(setup(notes, undefined, { afterWrite })));
+});
+
+it.effect("reads the team again once a broken event stream is back", () => {
+  const rename = (from: string, to: string) =>
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql`ALTER TABLE ${sql(from)} RENAME TO ${sql(to)}`,
+    );
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // The stream has already failed when this team opens, so nothing is left to announce that.
+    yield* TestClock.adjust("1 second");
+    const store = yield* openTeam;
+    const next = yield* Stream.toPull(store.changes({ projectId }));
+    expect((yield* next)[0].roles[0]?.primaryThreadId).toBe(leadThread);
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads SET archived_at = '2026-01-03'
+      WHERE thread_id = ${leadThread}
+    `;
+    yield* rename("away", "orchestration_events");
+    yield* TestClock.adjust("1 second");
+    expect((yield* next)[0].roles[0]?.primaryThreadId).toBeNull();
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      setup(undefined, undefined, { beforeStore: rename("orchestration_events", "away") }),
+    ),
+  );
 });
 
 it.effect("rejects stale edits and never replaces guidance written elsewhere", () => {
@@ -172,6 +270,12 @@ it.effect("rejects stale edits and never replaces guidance written elsewhere", (
     const store = yield* RoleStore.RoleStore;
     expect(yield* message(create("designer"))).toContain("already has guidance");
     expect(notes.get(noteKey(projectId, "designer"))).toBe("Existing guidance.");
+    const unrelated = noteKey(projectId, "courier.memory");
+    notes.set(unrelated, "Parcel prices.");
+    expect(yield* message(create("courier"))).toContain("Rename or move that note");
+    expect(notes.get(unrelated)).toBe("Parcel prices.");
+    expect(notes.has(noteKey(projectId, "courier"))).toBe(false);
+    expect((yield* store.team({ projectId })).roles).toEqual([]);
 
     const created = yield* create("reviewer");
     expect(created.revision).toBe(1);
@@ -230,6 +334,75 @@ it.effect("rejects stale edits and never replaces guidance written elsewhere", (
     expect(repaired?.guidanceStatus).toBeUndefined();
   }).pipe(Effect.provide(setup(notes)));
 });
+
+it.effect(
+  "settles on one chat for a role whose own is missing, but never past an archived one",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* openTeam;
+      const older = ThreadId.make("older-thread");
+      const newer = ThreadId.make("newer-thread");
+      yield* seedRoleThreads(projectId, [older, newer]);
+      yield* sql`UPDATE orchestration_v2_projection_threads SET updated_at = '2026-01-02' WHERE thread_id = ${newer}`;
+      for (const threadId of [older, newer, reviewThread]) {
+        yield* store.bind({ projectId, threadId, roleId: "reviewer" });
+      }
+      const reviewer = Effect.map(store.team({ projectId }), ({ roles, bindings }) => ({
+        primaryThreadId: roles[1]?.primaryThreadId,
+        unread: roles[1]?.unread,
+        older: bindings.find(({ threadId }) => threadId === older),
+      }));
+      const pending = yield* store.propose(handoff, "human");
+      yield* store.decide(
+        { projectId, threadId: leadThread, handoffId: pending.id, decision: "approve" },
+        older,
+      );
+      const inOlder = { unread: 1, archived: false, title: "Role" };
+      expect(yield* reviewer).toMatchObject({
+        primaryThreadId: reviewThread,
+        unread: 0,
+        older: inOlder,
+      });
+
+      const archive = (threadId: ThreadId) =>
+        sql`UPDATE orchestration_v2_projection_threads SET archived_at = '2026-01-03' WHERE thread_id = ${threadId}`;
+      yield* archive(reviewThread);
+      expect(yield* reviewer).toMatchObject({ primaryThreadId: null, unread: 0, older: inOlder });
+
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-03' WHERE thread_id = ${reviewThread}`;
+      // Before any team is read, as when a 0.1.1 role had no chat saved, an unread one comes first.
+      expect(yield* reviewer).toMatchObject({ primaryThreadId: older, unread: 1 });
+      // Opening that chat by its link, reading its handoff or writing elsewhere must not move the role.
+      yield* store.markRead({ projectId, threadId: older, handoffIds: [pending.id] });
+      expect(yield* reviewer).toMatchObject({ primaryThreadId: older, unread: 0 });
+      yield* sql`UPDATE orchestration_v2_projection_threads SET updated_at = '2026-01-04' WHERE thread_id = ${newer}`;
+      expect(yield* reviewer).toMatchObject({ primaryThreadId: older });
+      expect(yield* store.forThread({ projectId, threadId: newer })).toMatchObject({
+        primaryThreadId: older,
+      });
+
+      // A chat that moved to another machine is gone from here.
+      yield* store.bind({ projectId, threadId: newer, roleId: "reviewer" });
+      const moved = yield* store.propose(
+        { ...handoff, threadId: newer, targetRoleId: "lead" },
+        "human",
+      );
+      yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.handoff.state', 'departed')
+      WHERE thread_id = ${newer}
+    `;
+      expect(yield* reviewer).toMatchObject({ primaryThreadId: older });
+      const here = yield* store.team({ projectId, threadId: newer });
+      expect(here.bindings.map(({ threadId }) => threadId).toSorted()).toEqual(
+        [leadThread, older].toSorted(),
+      );
+      expect(here.handoffs).toEqual([moved]);
+      yield* archive(older);
+      expect(yield* reviewer).toMatchObject({ primaryThreadId: null, older: { archived: true } });
+    }).pipe(Effect.provide(setup())),
+);
 
 it.effect("sends an approved handoff once and clears its unread mark", () =>
   Effect.gen(function* () {
@@ -353,7 +526,7 @@ it.effect("blocks an archived role until it is restored, keeping its note and th
     >[] = [
       store.save({ projectId, role: draft("reviewer"), expectedRevision: 2 }),
       create("reviewer"),
-      store.bind({ projectId, threadId: reviewThread, roleId: "reviewer", primary: true }),
+      store.bind({ projectId, threadId: reviewThread, roleId: "reviewer" }),
       store.propose({ ...handoff, summary: "Another" }, "human"),
       store.propose({ ...handoff, threadId: reviewThread, targetRoleId: "lead" }, "human"),
       store.decide(approve, reviewThread),

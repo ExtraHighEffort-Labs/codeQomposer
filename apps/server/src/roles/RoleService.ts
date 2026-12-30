@@ -13,16 +13,19 @@ import {
   type ProjectId,
   type ProjectRole,
   type ProposeRoleHandoffInput,
+  type ResetRoleChatInput,
+  type RestoreRoleChatInput,
   RoleError,
   type RoleHandoff,
+  type RoleMemoryRefresh,
   type RoleOpenInput,
   type RoleThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { isPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { requestsDispatchHold } from "@t3tools/shared/swarmDispatch";
 import { resolveRoleModelSelection } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
@@ -34,16 +37,18 @@ import * as Option from "effect/Option";
 import * as KnowledgeVaultService from "../knowledge/KnowledgeVaultService.ts";
 import { McpGateway } from "../mcp/McpGateway.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
-import { promptTitle } from "../mcp/firstLineTitle.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import { MessageTargetCheck } from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ThreadMoveLock from "../project/ThreadMoveLock.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { isSwarmOpen } from "../tickets/TicketPrompt.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
+import * as RoleMemory from "./RoleMemory.ts";
 import * as RoleStore from "./RoleStore.ts";
 
 export class RoleService extends Context.Service<
@@ -51,8 +56,12 @@ export class RoleService extends Context.Service<
   {
     readonly save: RoleStore.RoleStore["Service"]["save"];
     readonly archive: RoleStore.RoleStore["Service"]["archive"];
-    /** The role's chat, started with the role's defaults when it has none that fits. */
+    /** The role's one chat, started with the role's defaults when it has none. */
     readonly open: (input: RoleOpenInput) => Effect.Effect<ThreadId, RoleError>;
+    /** Archives the role's chat and starts a clean one. The old chat returns if that fails. */
+    readonly resetChat: (input: ResetRoleChatInput) => Effect.Effect<ThreadId, RoleError>;
+    /** Makes an earlier chat the role's chat again. A replaced chat nobody used is discarded. */
+    readonly restoreChat: (input: RestoreRoleChatInput) => Effect.Effect<ThreadId, RoleError>;
     /** Saves a proposal for a person to review. Nothing is sent. */
     readonly propose: (
       input: ProposeRoleHandoffInput,
@@ -60,12 +69,13 @@ export class RoleService extends Context.Service<
     ) => Effect.Effect<RoleHandoff, RoleError>;
     /** A person's decision. Agents must never reach this. Repeating a decision returns its result. */
     readonly decide: (input: DecideRoleHandoffInput) => Effect.Effect<RoleHandoff, RoleError>;
-    /** Asks the agent in a role's thread to review its project notes. */
+    /** Updates the role's memory from this chat, even when automatic updates are off. */
+    readonly refreshMemory: (input: RoleThreadRef) => Effect.Effect<RoleMemoryRefresh, RoleError>;
+    /** `refreshMemory` for clients that predate role memory. */
     readonly refresh: (input: RoleThreadRef) => Effect.Effect<void, RoleError>;
   }
 >()("t3/roles/RoleService") {}
 
-const REFRESH_PREFIX = "role-refresh:";
 const REVIEW_NOTES = "Review the project Knowledge notes this work relies on.";
 const PROPOSE_EDITS =
   "If one is out of date, propose an edit. Do not add a note that repeats an existing one.";
@@ -74,7 +84,17 @@ const REPORT_EDITS = "You cannot edit notes here, so say which are out of date a
 const refuse = (message: string) => new RoleError({ message });
 const unreadable = () => refuse("Could not read this project's threads. Retry the request.");
 
-function isLive(
+const closedSource = () => refuse("Hand off work from an open thread in this project.");
+const privateMemory = () =>
+  refuse("A role's working memory stays with that role. Put what matters in the summary.");
+const changedChat = (role: ProjectRole) =>
+  refuse(`${role.name}'s chat changed. Open the role again and retry.`);
+
+const isMoving = ({ handoff }: OrchestrationV2ThreadShell) =>
+  handoff !== undefined && handoff.state !== "failed";
+
+/** Whether this machine can still use the chat, archived or not. */
+function isKept(
   thread: OrchestrationV2ThreadShell | null,
   projectId: ProjectId,
 ): thread is OrchestrationV2ThreadShell {
@@ -82,13 +102,17 @@ function isLive(
     thread !== null &&
     thread.projectId === projectId &&
     thread.deletedAt === null &&
-    thread.archivedAt === null &&
-    (!thread.handoff || thread.handoff.state === "failed") &&
+    !isMoving(thread) &&
     !thread.linkOrigin &&
     !isDelegatedAppThread(thread) &&
     isListedThreadLineage(thread.lineage)
   );
 }
+
+const isLive = (
+  thread: OrchestrationV2ThreadShell | null,
+  projectId: ProjectId,
+): thread is OrchestrationV2ThreadShell => isKept(thread, projectId) && thread.archivedAt === null;
 
 function handoffText(handoff: RoleHandoff, source: string, review: string | null) {
   const evidence = [
@@ -108,6 +132,7 @@ function handoffText(handoff: RoleHandoff, source: string, review: string | null
 
 const make = Effect.gen(function* () {
   const store = yield* RoleStore.RoleStore;
+  const memory = yield* RoleMemory.RoleMemory;
   const gateway = yield* McpGateway;
   const projections = yield* ProjectionStoreV2;
   const launches = yield* ThreadLaunchService.ThreadLaunchService;
@@ -121,6 +146,7 @@ const make = Effect.gen(function* () {
   const tickets = yield* TicketStore.TicketStore;
   // Two clicks must not start two chats or deliver one handoff twice.
   const locks = yield* KeyedLock.make<ProjectId>();
+  const moves = yield* ThreadMoveLock.ThreadMoveLock;
 
   const readThread = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(Effect.mapError(unreadable));
@@ -179,6 +205,9 @@ const make = Effect.gen(function* () {
     return role;
   });
 
+  const activeRole = (projectId: ProjectId, roleId: string) =>
+    store.team({ projectId }).pipe(Effect.flatMap(({ roles }) => requireRole(roles, roleId)));
+
   const launchDefaults = Effect.fn("RoleService.launchDefaults")(function* (role: ProjectRole) {
     const { projectId } = role;
     const project = yield* requireProject(projectId);
@@ -207,7 +236,6 @@ const make = Effect.gen(function* () {
   const launch = Effect.fn("RoleService.launch")(function* (
     role: ProjectRole,
     defaults: Effect.Success<ReturnType<typeof launchDefaults>>,
-    options: { readonly primary: boolean; readonly title: string },
   ) {
     const { projectId } = role;
     const id = yield* randomUuidV4;
@@ -216,7 +244,7 @@ const make = Effect.gen(function* () {
       .launch({
         commandId: CommandId.make(`role-open:${id}`),
         projectId,
-        title: options.title,
+        title: role.name,
         modelSelection: defaults.modelSelection,
         runtimeMode: defaults.runtimeMode,
         interactionMode: "default",
@@ -235,7 +263,7 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-    yield* store.bind({ projectId, threadId, roleId: role.id, primary: options.primary }).pipe(
+    yield* store.bind({ projectId, threadId, roleId: role.id }).pipe(
       Effect.tapError(() =>
         threads
           .dispatch({
@@ -251,75 +279,197 @@ const make = Effect.gen(function* () {
     return threadId;
   });
 
-  const boundChat = Effect.fn("RoleService.boundChat")(function* (
-    role: ProjectRole,
-    threadId: ThreadId,
-  ) {
-    const { projectId } = role;
-    const thread = yield* readThread(threadId);
-    return isLive(thread, projectId) &&
-      (yield* store.forThread({ projectId, threadId }))?.id === role.id
-      ? thread
-      : null;
-  });
-
-  const threadFor = Effect.fn("RoleService.threadFor")(function* (
-    role: ProjectRole,
-    fresh: boolean,
-    freshTitle: string,
-  ) {
-    const { primaryThreadId } = role;
-    const continuous = role.sessionCadence === "continuous";
-    const primary = primaryThreadId === null ? null : yield* boundChat(role, primaryThreadId);
-    if (primary && !fresh) return primary.id;
-
-    const defaults = yield* launchDefaults(role);
-    // A one-off task never reuses a continuous chat, even before its first message.
-    if (
-      !continuous &&
-      primary &&
-      primary.latestRunId === null &&
-      primary.runtimeMode === defaults.runtimeMode &&
-      primary.interactionMode === "default" &&
-      (primary.design?.mode === "design") === defaults.design &&
-      modelSelectionsEqual(primary.modelSelection, defaults.modelSelection) &&
-      (yield* threads.getMessageCount(primary.id).pipe(Effect.mapError(unreadable))) === 0
-    ) {
-      return primary.id;
-    }
-    return yield* launch(role, defaults, {
-      // A one-off session leaves a continuous role's familiar chat in place.
-      primary: !continuous || !fresh,
-      title: continuous && !fresh ? role.name : freshTitle,
-    });
+  /** Every open and handoff goes through here, so a role never has two current chats. */
+  const chatFor = Effect.fn("RoleService.chatFor")(function* (role: ProjectRole) {
+    const { projectId, primaryThreadId: threadId } = role;
+    if (threadId === null) return yield* launch(role, yield* launchDefaults(role));
+    // Records a chat standing in for a missing one, so later activity elsewhere cannot replace it.
+    yield* store.bind({ projectId, threadId, roleId: role.id });
+    return threadId;
   });
 
   const open = Effect.fn("RoleService.open")(
-    function* ({ projectId, roleId, fresh }: RoleOpenInput) {
-      const { roles, bindings } = yield* store.team({ projectId });
-      const role = yield* requireRole(roles, roleId);
-      const startFresh = fresh ?? role.sessionCadence === "fresh-per-task";
-      if (fresh !== true) {
-        // Only a person opening a chat follows unread work. A delivery still follows the cadence.
-        for (const binding of bindings) {
-          if (binding.roleId !== roleId || !binding.unread) continue;
-          const unread = yield* boundChat(role, binding.threadId);
-          if (unread) return unread.id;
-        }
-        if (!startFresh && role.primaryThreadId === null) {
-          for (const binding of bindings) {
-            if (binding.roleId !== roleId) continue;
-            const recent = yield* boundChat(role, binding.threadId);
-            if (recent) return recent.id;
-          }
-        }
-      }
-      return yield* threadFor(
-        role,
-        startFresh,
-        // The first message replaces this title.
-        "New thread",
+    function* ({ projectId, roleId }: RoleOpenInput) {
+      return yield* chatFor(yield* activeRole(projectId, roleId));
+    },
+    Effect.uninterruptible,
+    (effect, input) => locks.withLock(input.projectId, effect),
+  );
+
+  const setArchived = Effect.fn("RoleService.setArchived")(function* (
+    threadId: ThreadId,
+    archived: boolean,
+  ) {
+    yield* threads.dispatch({
+      type: archived ? "thread.archive" : "thread.unarchive",
+      commandId: CommandId.make(`role-chat:${yield* randomUuidV4}`),
+      threadId,
+    });
+  });
+
+  /** Archiving a chat takes its open side chats with it. */
+  const openSideChats = Effect.fn("RoleService.openSideChats")(function* (threadId: ThreadId) {
+    const { contextTransfers } = yield* threads
+      .getThreadRecords(threadId, ["contextTransfers"])
+      .pipe(Effect.mapError(unreadable));
+    const forks = contextTransfers.flatMap(({ type, sourceThreadId, targetThreadId }) =>
+      type === "fork" && sourceThreadId === threadId ? [targetThreadId] : [],
+    );
+    const shells = yield* Effect.forEach(new Set(forks), readThread);
+    return shells.filter(
+      (shell): shell is OrchestrationV2ThreadShell =>
+        shell !== null &&
+        shell.lineage.sideChat === true &&
+        shell.deletedAt === null &&
+        shell.archivedAt === null,
+    );
+  });
+
+  /** `who` starts the refusal, since a side chat can be the busy one. */
+  const requireThreadIdle = Effect.fn("RoleService.requireThreadIdle")(function* (
+    thread: OrchestrationV2ThreadShell,
+    who: string,
+  ) {
+    if (thread.pendingRuntimeRequest !== null || (thread.pendingGuestMessageCount ?? 0) > 0) {
+      return yield* refuse(`${who} is waiting for your answer. Answer it, then retry.`);
+    }
+    const { runs, subagents } = yield* threads
+      .getThreadRecords(thread.id, ["runs", "subagents"], {
+        runStatuses: [...ThreadManagementService.ACTIVE_RUN_STATUSES, "queued"],
+        subagentStatuses: ["idle", "pending", "running", "waiting"],
+      })
+      .pipe(Effect.mapError(unreadable));
+    if (runs.some(ThreadManagementService.isActiveRun)) {
+      return yield* refuse(`${who} is still working. Stop it or let it finish, then retry.`);
+    }
+    if (runs.length > 0) {
+      return yield* refuse(
+        `${who} has a queued message. Send it or remove it from the queue, then retry.`,
       );
+    }
+    // An idle app task is held in its queue. An idle provider child is finished unless it is parked.
+    const delegated = subagents.some((task) =>
+      task.origin === "app_owned"
+        ? task.childThreadId !== null || task.remoteChild !== undefined
+        : task.parked === true,
+    );
+    if (delegated || (thread.runningSubagentCount ?? 0) > 0) {
+      return yield* refuse(
+        `${who} has unfinished delegated tasks. Stop them or let them finish, then retry.`,
+      );
+    }
+    const background = thread.pendingBackgroundTasks ?? [];
+    if (background.some((task) => !isPullRequestWatchTask(task))) {
+      return yield* refuse(
+        `${who} has background tasks running. Stop them or let them finish, then retry.`,
+      );
+    }
+    if (background.length > 0) {
+      return yield* refuse(`${who} is watching a pull request. Stop watching it, then retry.`);
+    }
+  });
+
+  /** Archiving a chat cancels its queued messages and ends its tasks, so it must be at rest. */
+  const requireIdle = Effect.fn("RoleService.requireIdle")(function* (
+    role: ProjectRole,
+    threadId: ThreadId,
+  ) {
+    const thread = yield* readThread(threadId);
+    if (!thread) return yield* changedChat(role);
+    if (isMoving(thread)) {
+      return yield* refuse(`${role.name}'s chat is moving to another machine. Wait and retry.`);
+    }
+    yield* requireThreadIdle(thread, role.name);
+    for (const sideChat of yield* openSideChats(threadId)) {
+      yield* requireThreadIdle(sideChat, `A side chat in ${role.name}'s chat`);
+    }
+    const board = yield* tickets
+      .read(threadId)
+      .pipe(Effect.mapError(() => refuse("Could not read this role's Swarm. Retry.")));
+    // A board without a spec has no plan or tasks to lose.
+    if (board?.spec && isSwarmOpen(board)) {
+      return yield* refuse(
+        `${role.name}'s Swarm has unfinished tasks. Finish or cancel them, then retry.`,
+      );
+    }
+    const { bindings } = yield* store.team({ projectId: role.projectId });
+    if (bindings.some((binding) => binding.threadId === threadId && binding.pendingHandoffs)) {
+      return yield* refuse("Approve or dismiss the handoff waiting in this chat, then retry.");
+    }
+  });
+
+  const resetChat = Effect.fn("RoleService.resetChat")(
+    function* ({ projectId, roleId, expectedThreadId }: ResetRoleChatInput) {
+      const role = yield* activeRole(projectId, roleId);
+      if (role.primaryThreadId !== expectedThreadId) return yield* changedChat(role);
+      yield* requireIdle(role, expectedThreadId);
+      const defaults = yield* launchDefaults(role);
+      yield* store.bind({ projectId, roleId, threadId: expectedThreadId });
+      yield* setArchived(expectedThreadId, true).pipe(
+        Effect.tapError((error) => Effect.logWarning("Role chat reset failed", error._tag)),
+        Effect.mapError(() => refuse(`Could not archive ${role.name}'s chat. Retry.`)),
+      );
+      return yield* launch(role, defaults).pipe(
+        Effect.onError(() =>
+          setArchived(expectedThreadId, false).pipe(Effect.ignoreCause({ log: true })),
+        ),
+      );
+    },
+    Effect.uninterruptible,
+    (effect, input) => locks.withLock(input.projectId, effect),
+  );
+
+  /** Discards a chat nobody used. Handoffs keep a chat even when it has no messages. */
+  const retire = Effect.fn("RoleService.retire")(function* (
+    projectId: ProjectId,
+    threadId: ThreadId,
+  ) {
+    const thread = yield* readThread(threadId);
+    const used =
+      thread?.latestRunId !== null ||
+      (yield* threads.getMessageCount(threadId)) > 0 ||
+      (yield* store.team({ projectId, threadId })).handoffs.length > 0;
+    if (used) return yield* setArchived(threadId, true);
+    yield* threads.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make(`role-chat:${yield* randomUuidV4}`),
+      threadId,
+      onlyIfUnused: true,
+    });
+  });
+
+  const restoreChat = Effect.fn("RoleService.restoreChat")(
+    function* ({ projectId, roleId, threadId, expectedThreadId }: RestoreRoleChatInput) {
+      const role = yield* activeRole(projectId, roleId);
+      const thread = yield* readThread(threadId);
+      const owner = yield* store.forThread({ projectId, threadId });
+      if (owner?.id !== role.id || !isKept(thread, projectId)) {
+        return yield* refuse(`This chat is no longer one of ${role.name}'s chats.`);
+      }
+      const replaced = role.primaryThreadId;
+      if (replaced === threadId) return yield* chatFor(role);
+      if (replaced !== expectedThreadId) return yield* changedChat(role);
+      if (replaced !== null) yield* requireIdle(role, replaced);
+      const archived = thread.archivedAt !== null;
+      if (archived) {
+        yield* setArchived(threadId, false).pipe(
+          Effect.tapError((error) => Effect.logWarning("Role chat restore failed", error._tag)),
+          Effect.mapError(() => refuse(`Could not restore ${role.name}'s chat. Retry.`)),
+        );
+      }
+      yield* store
+        .bind({ projectId, threadId, roleId })
+        .pipe(
+          Effect.onError(() =>
+            archived
+              ? setArchived(threadId, true).pipe(Effect.ignoreCause({ log: true }))
+              : Effect.void,
+          ),
+        );
+      if (replaced !== null) {
+        yield* retire(projectId, replaced).pipe(Effect.ignoreCause({ log: true }));
+      }
+      return threadId;
     },
     Effect.uninterruptible,
     (effect, input) => locks.withLock(input.projectId, effect),
@@ -384,9 +534,7 @@ const make = Effect.gen(function* () {
   ) {
     const { projectId, threadId, receiptId } = input;
     const source = yield* readThread(threadId);
-    if (!isLive(source, projectId)) {
-      return yield* refuse("Hand off work from an open thread in this project.");
-    }
+    if (!isLive(source, projectId)) return yield* closedSource();
     const verified = receiptId === undefined ? undefined : yield* checkReceipt(source, receiptId);
     const requested =
       input.commitSha === undefined ? undefined : yield* checkCommit(source, input.commitSha);
@@ -396,24 +544,34 @@ const make = Effect.gen(function* () {
     const noteIds = Array.from(new Set(input.noteIds));
     yield* Effect.forEach(
       noteIds,
-      (noteId) =>
-        vault
+      Effect.fnUntraced(function* (noteId) {
+        if (RoleStore.isRoleMemoryNote(noteId)) return yield* privateMemory();
+        const { note } = yield* vault
           .read({ projectId, noteId })
-          .pipe(Effect.mapError(() => refuse("A cited note is not in this project's Knowledge."))),
+          .pipe(Effect.mapError(() => refuse("A cited note is not in this project's Knowledge.")));
+        if (note.roleMemory !== undefined) return yield* privateMemory();
+      }),
       { discard: true },
     );
-    // The store checks that both roles belong to this project, are active and differ.
-    return yield* store.propose(
-      {
-        projectId,
-        threadId,
-        targetRoleId: input.targetRoleId,
-        summary: input.summary,
-        ...(requested === undefined ? {} : { commitSha: requested }),
-        ...verified,
-        ...(noteIds.length > 0 ? { noteIds } : {}),
-      },
-      origin,
+    // A move, reset or restore can take this chat away while the evidence is checked.
+    return yield* Effect.gen(function* () {
+      if (!isLive(yield* readThread(threadId), projectId)) return yield* closedSource();
+      // The store checks that both roles belong to this project, are active and differ.
+      return yield* store.propose(
+        {
+          projectId,
+          threadId,
+          targetRoleId: input.targetRoleId,
+          summary: input.summary,
+          ...(requested === undefined ? {} : { commitSha: requested }),
+          ...verified,
+          ...(noteIds.length > 0 ? { noteIds } : {}),
+        },
+        origin,
+      );
+    }).pipe(
+      (save) => locks.withLock(projectId, save),
+      (save) => moves.withLock(threadId, save),
     );
   });
 
@@ -484,7 +642,10 @@ const make = Effect.gen(function* () {
       Effect.provideService(MessageTargetCheck, {
         commandId,
         valid: store.forThread({ projectId, threadId }).pipe(
-          Effect.map((bound) => bound?.id === role.id && !bound.archived),
+          Effect.map(
+            (bound) =>
+              bound?.id === role.id && !bound.archived && bound.primaryThreadId === threadId,
+          ),
           Effect.orElseSucceed(() => false),
         ),
       }),
@@ -504,6 +665,17 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** Never fails, so a sent handoff stays sent whatever happens to its sender's memory. */
+  const remember = Effect.fn("RoleService.remember")(
+    function* (handoff: RoleHandoff) {
+      const { projectId, threadId } = handoff;
+      const role = yield* store.forThread({ projectId, threadId });
+      if (!role?.autoRefreshMemory || role.archived) return;
+      yield* memory.capture({ role, threadId, trigger: "handoff", handoff });
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
   const decide = Effect.fn("RoleService.decide")(
     function* (input: DecideRoleHandoffInput) {
       const { projectId, threadId, handoffId, decision } = input;
@@ -514,7 +686,9 @@ const make = Effect.gen(function* () {
       }
 
       const { commandId, threadId: deliveredTo } = yield* findDelivery(handoff.id);
-      if (deliveredTo) return yield* store.recoverDelivery(handoff, deliveredTo);
+      if (deliveredTo) {
+        return yield* store.recoverDelivery(handoff, deliveredTo).pipe(Effect.tap(remember));
+      }
       if (decision === "dismiss") return yield* store.decide(input, null);
       if (input.expectedSummary !== handoff.summary) {
         return yield* refuse("This handoff changed. Review its current summary before approving.");
@@ -524,90 +698,73 @@ const make = Effect.gen(function* () {
       if (source?.projectId !== projectId || source.deletedAt !== null) {
         return yield* refuse("The thread that proposed this handoff no longer exists.");
       }
-      if (handoff.receiptId) yield* checkReceipt(source, handoff.receiptId, handoff);
       const { roles } = yield* store.team({ projectId });
+      const sender = roles.find(({ id }) => id === handoff.sourceRoleId);
+      if (sender?.archived) {
+        return yield* refuse(
+          `${sender.name} is archived. Restore it to approve this handoff, or dismiss the handoff.`,
+        );
+      }
+      if (handoff.receiptId) yield* checkReceipt(source, handoff.receiptId, handoff);
       const role = yield* requireRole(roles, handoff.targetRoleId);
       const summary = input.summary ?? handoff.summary;
-      const targetThreadId = yield* threadFor(
-        role,
-        role.sessionCadence === "fresh-per-task",
-        promptTitle(summary) || role.name,
-      );
+      const targetThreadId = yield* chatFor(role);
       const target = yield* readThread(targetThreadId);
       if (!isLive(target, projectId)) {
-        return yield* refuse(`${role.name}'s chat closed before the handoff was sent. Retry.`);
-      }
-      const sender = roles.find(({ id }) => id === handoff.sourceRoleId);
-      const approved =
-        summary === handoff.summary ? handoff : yield* store.saveSummary(handoff, summary);
-      const delivery = send(
-        role,
-        target,
-        commandId,
-        approved,
-        sender?.name ?? handoff.sourceRoleId,
-      );
-      // Opening the destination can take time. Exclude source edits through dispatch.
-      if (approved.receiptId) {
-        yield* tickets.withLeadLock(
-          threadId,
-          checkReceipt(source, approved.receiptId, approved).pipe(Effect.andThen(delivery)),
+        return yield* refuse(
+          target && isMoving(target)
+            ? `${role.name}'s chat is moving to another machine. Wait and retry.`
+            : `${role.name}'s chat closed before the handoff was sent. Retry.`,
         );
-      } else {
-        yield* delivery;
       }
-      return yield* store.decide({ projectId, threadId, handoffId, decision }, targetThreadId);
+      // Saved before the send, so recovery after a lost response keeps the text that went out.
+      const deliver = Effect.gen(function* () {
+        const approved =
+          summary === handoff.summary ? handoff : yield* store.saveSummary(handoff, summary);
+        yield* send(role, target, commandId, approved, sender?.name ?? handoff.sourceRoleId);
+      });
+      // Opening the destination can take time. Exclude source edits from the check through dispatch.
+      yield* handoff.receiptId
+        ? tickets.withLeadLock(
+            threadId,
+            checkReceipt(source, handoff.receiptId, handoff).pipe(Effect.andThen(deliver)),
+          )
+        : deliver;
+      return yield* store
+        .decide({ projectId, threadId, handoffId, decision }, targetThreadId)
+        .pipe(Effect.tap(remember));
     },
     Effect.uninterruptible,
     (effect, input) => locks.withLock(input.projectId, effect),
   );
 
-  const refresh = Effect.fn("RoleService.refresh")(
-    function* ({ projectId, threadId }: RoleThreadRef) {
-      const thread = yield* readThread(threadId);
-      const role = yield* store.forThread({ projectId, threadId });
-      if (!role || !isLive(thread, projectId)) {
-        return yield* refuse("Open one of this role's threads first.");
-      }
-      if (role.archived) return yield* refuse("This role is archived. Restore it first.");
-      const { runs } = yield* threads
-        .getThreadRecords(threadId, ["runs"], {
-          runStatuses: [...ThreadManagementService.ACTIVE_RUN_STATUSES, "queued"],
-        })
-        .pipe(Effect.mapError(unreadable));
-      if (runs.some(({ userMessageId }) => userMessageId.startsWith(REFRESH_PREFIX))) return;
-      const review = yield* reviewPrompt(role, thread);
-      if (!review) return yield* refuse("Turn on Knowledge for this project first.");
-      const id = `${REFRESH_PREFIX}${yield* randomUuidV4}`;
-      yield* threads
-        .sendToThread({
-          projectId,
-          threadId,
-          commandId: CommandId.make(id),
-          messageId: MessageId.make(id),
-          text: `Refresh this role's project memory. ${review} Then list what changed in a few lines. Do not start other work.`,
-          attachments: [],
-          mode: "queue",
-          createdBy: "user",
-          creationSource: "web",
-        })
-        .pipe(
-          Effect.tapError((error) => Effect.logWarning("Role refresh failed", error._tag)),
-          Effect.mapError(() => refuse(`Could not ask ${role.name} to review its notes. Retry.`)),
-        );
-    },
-    Effect.uninterruptible,
-    (effect, input) => locks.withLock(input.projectId, effect),
-  );
+  const refreshMemory = Effect.fn("RoleService.refreshMemory")(function* ({
+    projectId,
+    threadId,
+  }: RoleThreadRef) {
+    const thread = yield* readThread(threadId);
+    const role = yield* store.forThread({ projectId, threadId });
+    if (!role || !isLive(thread, projectId)) {
+      return yield* refuse("Open one of this role's threads first.");
+    }
+    if (role.archived) return yield* refuse("This role is archived. Restore it first.");
+    // A pass can wait on a model, so it must not hold the project's lock.
+    return yield* memory.refresh({ role, threadId, trigger: "manual" });
+  });
 
   return RoleService.of({
     save: update(store.save),
     archive: update(store.archive),
     open,
+    resetChat,
+    restoreChat,
     propose,
     decide,
-    refresh,
+    refreshMemory,
+    refresh: Effect.fn("RoleService.refresh")(function* (input) {
+      yield* refreshMemory(input);
+    }),
   });
 });
 
-export const layer = Layer.effect(RoleService, make);
+export const layer = Layer.effect(RoleService, make).pipe(Layer.provide(ThreadMoveLock.layer));

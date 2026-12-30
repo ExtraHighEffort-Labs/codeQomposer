@@ -9,6 +9,7 @@ import { knowledgeLinkTargets, noteIndex, resolveNoteLink } from "@t3tools/share
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import * as Effect from "effect/Effect";
 
+import { isRoleMemory } from "../knowledge/KnowledgeScope.ts";
 import type { KnowledgeVaultService } from "../knowledge/KnowledgeVaultService.ts";
 import { longestFitting, textPageEnd } from "../mcp/resultPages.ts";
 import type {
@@ -29,6 +30,7 @@ const CITED_NOTE_LIMIT = 12;
 const CITED_NOTES_BUDGET = 4000;
 const CITED_EXCERPT_LIMIT = 400;
 const CITED_EXCERPT_MINIMUM = 40;
+const UNAVAILABLE = "unavailable or ambiguous";
 // KnowledgeIndex.lookup stops a picker search here, so a full page may hide a second match.
 const PICKER_LIMIT = 80;
 
@@ -65,7 +67,7 @@ const findNote = Effect.fn("TicketContext.findNote")(function* (
   const query = target.replace(/\.md$/i, "").slice(target.indexOf("/") + 1);
   const { matches } = yield* knowledge.lookup({ projectId, query, mode: "picker" });
   if (matches.length >= PICKER_LIMIT) return undefined;
-  const notes = matches.map(({ note }) => note);
+  const notes = matches.map(({ note }) => note).filter((note) => !isRoleMemory(note));
   const id = resolveNoteLink(noteIndex(notes), target);
   return notes.find((note) => note.id === id);
 });
@@ -99,7 +101,7 @@ export const citedNotes = Effect.fn("TicketContext.citedNotes")(function* (
     if (note) seen.add(note.id);
     const entry: CitedNote = {
       note: `[[${target}]]`,
-      ...(note ? { noteId: note.id } : { status: "unavailable or ambiguous" }),
+      ...(note ? { noteId: note.id } : { status: UNAVAILABLE }),
       // Pinned notes already reach the worker as project guidance.
       ...(note?.pinned ? { pinned: true } : {}),
     };
@@ -122,6 +124,7 @@ export const citedNotes = Effect.fn("TicketContext.citedNotes")(function* (
       if (!noteId || pinned || limit < CITED_EXCERPT_MINIMUM) return Effect.succeed(entry);
       return knowledge.read({ projectId, noteId }).pipe(
         Effect.map(({ content, note, revision }): CitedNote => {
+          if (isRoleMemory(note)) return { note: entry.note, status: UNAVAILABLE };
           const excerpt = excerptOf(content, limit);
           if (excerpt) sources.push({ note, revision, snippet: excerpt });
           return excerpt ? { ...entry, excerpt } : entry;

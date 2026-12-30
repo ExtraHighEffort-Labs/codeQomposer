@@ -13,6 +13,13 @@ const recordedSeconds: Readonly<Record<string, number>> = shardWeights;
 
 // Include import time (~1/3 of CI shards) in weights; derive identical splits so each file runs once.
 export class WeightedShardSequencer extends BaseSequencer {
+  override async sort(files: TestSpecification[]) {
+    // shard() already puts the longest jobs first. A cold Vitest cache sorts by source size
+    // instead, leaving small replay files running alone after the other worker finishes.
+    if (this.ctx.config.shard && this.ctx.config.maxWorkers > 1) return files;
+    return super.sort(files);
+  }
+
   override async shard(files: TestSpecification[]) {
     const { index, count } = this.ctx.config.shard ?? { index: 1, count: 1 };
     const weighted = files

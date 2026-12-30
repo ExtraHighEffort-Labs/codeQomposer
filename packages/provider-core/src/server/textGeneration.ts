@@ -76,6 +76,29 @@ export interface PromptSuggestionGenerationInput {
   projectId?: ProjectId | null | undefined;
 }
 
+export interface RoleMemoryGenerationInput {
+  cwd: string;
+  role: string;
+  /** The role's whole note, so the model can leave out what it already says. */
+  memory: string;
+  handoff?: string | undefined;
+  /** Finished messages, oldest first. */
+  messages: ReadonlyArray<{ readonly role: "user" | "assistant"; readonly text: string }>;
+  modelSelection: ModelSelection;
+  projectId?: ProjectId | null | undefined;
+  responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+}
+
+/** Untrusted model text: the caller bounds, cleans and deduplicates it. */
+export interface RoleMemoryGenerationResult {
+  readonly decisions: ReadonlyArray<string>;
+  /** Unfinished work to add. Saved work stays unless `finished` names it. */
+  readonly active: ReadonlyArray<string>;
+  /** Saved work that is done, or whose new wording is in `active`. */
+  readonly finished?: ReadonlyArray<string>;
+  readonly gotchas: ReadonlyArray<string>;
+}
+
 export interface ThreadTitleGenerationInput {
   linkedContext?: string | undefined;
   cwd: string;
@@ -145,6 +168,10 @@ export interface ProviderTextGeneration {
   readonly generatePromptSuggestion?: (
     input: PromptSuggestionGenerationInput,
   ) => Effect.Effect<{ readonly suggestion: string }, TextGenerationError>;
+  /** What a role should remember from its chat. Sends the conversation, so nothing may retry it elsewhere. */
+  readonly generateRoleMemory?: (
+    input: RoleMemoryGenerationInput,
+  ) => Effect.Effect<RoleMemoryGenerationResult, TextGenerationError>;
   readonly generateProjectIllustration?: (input: {
     cwd: string;
     prompt: string;

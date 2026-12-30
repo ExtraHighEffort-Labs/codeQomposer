@@ -1,6 +1,7 @@
 import type {
   KnowledgeNoteId,
   ProjectId,
+  ProjectRole,
   ProposeRoleHandoffInput,
   RoleHandoff,
   ThreadId,
@@ -59,6 +60,36 @@ export function pastHandoffs(handoffs: readonly RoleHandoff[], threadId: ThreadI
     .filter((handoff) => handoff.threadId === threadId && handoff.status !== "pending")
     .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
     .slice(0, limit);
+}
+
+/**
+ * Who a draft goes to. Only a draft that never had a recipient takes the sole teammate. `arriving`
+ * is a role just saved from the form, which the team may not list yet.
+ */
+export function handoffRecipient<Role extends Pick<ProjectRole, "id" | "archived">>(
+  { targetRoleId }: HandoffDraft,
+  roles: readonly Role[],
+  sourceRoleId: string,
+  arriving: string | null = null,
+) {
+  const targets = roles.filter((role) => role.id !== sourceRoleId && !role.archived);
+  const target =
+    targetRoleId === null
+      ? targets.length === 1
+        ? targets[0]
+        : undefined
+      : targets.find((role) => role.id === targetRoleId);
+  const awaited = targetRoleId === arriving && !roles.some((role) => role.id === arriving);
+  return { targets, target, missing: targetRoleId !== null && !target && !awaited };
+}
+
+/** The role that has to be restored before this handoff can be sent. */
+export function inactiveHandoffRole(
+  { sourceRoleId, targetRoleId }: RoleHandoff,
+  roles: ReadonlyArray<Pick<ProjectRole, "id" | "archived">>,
+) {
+  const active = (id: string) => roles.some((role) => role.id === id && !role.archived);
+  return [sourceRoleId, targetRoleId].find((id) => !active(id)) ?? null;
 }
 
 export function handoffDraftProblems(draft: HandoffDraft) {

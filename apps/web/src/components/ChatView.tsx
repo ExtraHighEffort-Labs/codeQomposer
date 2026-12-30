@@ -122,6 +122,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthFilesystemReadScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
@@ -353,6 +355,7 @@ import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query"
 import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useFeatures } from "~/state/features";
+import { roleEnvironment } from "~/state/roles";
 import { useEnvironmentScope } from "~/state/session";
 import {
   primaryServerKeybindingsAtom,
@@ -2740,8 +2743,31 @@ export default function ChatView(props: ChatViewProps) {
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
   const versionRunId = activeRunningTurnId ?? activeActivityRun?.runId;
-  const { design: designEnabled, roles: rolesEnabled } = useFeatures(
-    activeThreadRef?.environmentId ?? environmentId,
+  const featuresEnvironmentId = activeThreadRef?.environmentId ?? environmentId;
+  const { design: designEnabled, roles: rolesEnabled } = useFeatures(featuresEnvironmentId);
+  const canReadThreads = useEnvironmentScope(featuresEnvironmentId, AuthOrchestrationReadScope);
+  const canReadRoleFiles = useEnvironmentScope(featuresEnvironmentId, AuthFilesystemReadScope);
+  // Same input as the role surfaces use, so this shares their subscription.
+  const emptyChatRoles = useEnvironmentQuery(
+    rolesEnabled &&
+      canReadThreads &&
+      canReadRoleFiles &&
+      activeThreadRef &&
+      activeThreadProjectId &&
+      isServerThread &&
+      !threadDetailLoading &&
+      timelineMessages.length === 0
+      ? roleEnvironment.state({
+          environmentId: activeThreadRef.environmentId,
+          input: { projectId: activeThreadProjectId, threadId: activeThreadRef.threadId },
+        })
+      : null,
+  ).data;
+  const emptyChatRoleId = emptyChatRoles?.bindings.find(
+    (binding) => binding.threadId === activeThreadRef?.threadId,
+  )?.roleId;
+  const emptyChatRole = emptyChatRoles?.roles.find(
+    (role) => role.id === emptyChatRoleId && !role.archived,
   );
   const design = useDesignStudio({
     offered:
@@ -5568,6 +5594,7 @@ export default function ChatView(props: ChatViewProps) {
                                 ) : null}
                                 {!composerMounted ? null : (
                                   <ChatComposer
+                                    emptyRoleName={emptyChatRole?.name}
                                     canOperateThread={canOperateThread}
                                     reportedModelSelection={reportedModelSelection}
                                     multipleModelSelections={multipleModelSelections}

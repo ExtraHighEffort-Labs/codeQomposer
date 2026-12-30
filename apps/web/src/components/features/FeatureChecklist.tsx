@@ -5,8 +5,10 @@ import {
   FOCUSED_FEATURES,
   type EnvironmentId,
   type FeatureKey,
+  type FeatureSettings,
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
+import { CheckIcon } from "lucide-react";
 import { Fragment, useId, type ReactNode } from "react";
 
 import { Button } from "../ui/button";
@@ -70,6 +72,23 @@ export function FeatureChecklist({
   const nothingToChange = !keys.some(canChange);
   const total = keys.length;
   const count = keys.filter((feature) => features[feature]).length;
+  // Locked features can't follow a preset, so only the open ones say which one is on.
+  const presetKeys = nothingToChange ? keys : keys.filter(canChange);
+  const presetButton = (preset: FeatureSettings, name: string) => {
+    const active = presetKeys.every((feature) => features[feature] === preset[feature]);
+    return (
+      <Button
+        size="sm"
+        variant={active ? "secondary" : "outline"}
+        aria-pressed={active}
+        disabled={nothingToChange}
+        onClick={() => save(preset)}
+      >
+        {active && <CheckIcon aria-hidden />}
+        {name}
+      </Button>
+    );
+  };
   return (
     <div data-feature-checklist="" aria-busy={pending || undefined}>
       <div data-feature-bar="">
@@ -81,22 +100,8 @@ export function FeatureChecklist({
               : gt`${{ count }} of ${{ total }} features on.`}
         </p>
         <div>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={nothingToChange}
-            onClick={() => save(FOCUSED_FEATURES)}
-          >
-            {gt`Start focused`}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={nothingToChange}
-            onClick={() => save(ALL_FEATURES)}
-          >
-            {gt`Enable all`}
-          </Button>
+          {presetButton(FOCUSED_FEATURES, gt`Start focused`)}
+          {presetButton(ALL_FEATURES, gt`Enable all`)}
         </div>
       </div>
       <div role="group" aria-label={label} data-feature-options="">

@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Junction fixtures work without symlink privileges on Windows.
+import * as NodeFSP from "node:fs/promises";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -172,11 +175,14 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
 }
 
 function setTempDirectory(directory: string): () => void {
-  const previous = process.env.TMPDIR;
-  process.env.TMPDIR = directory;
+  // Windows reads TEMP and other systems read TMPDIR.
+  const previous = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP };
+  Object.assign(process.env, { TMPDIR: directory, TEMP: directory });
   return () => {
-    if (previous === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = previous;
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   };
 }
 
@@ -625,7 +631,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       const realTemp = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-codex-real-" });
       const linkParent = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-codex-link-" });
       const linkedTemp = path.join(linkParent, "tmp");
-      yield* fs.symlink(realTemp, linkedTemp);
+      yield* Effect.promise(() => NodeFSP.symlink(realTemp, linkedTemp, "junction"));
       const restoreTempDirectory = setTempDirectory(linkedTemp);
       yield* Effect.addFinalizer(() => Effect.sync(restoreTempDirectory));
       yield* withFakeCodexEnv(

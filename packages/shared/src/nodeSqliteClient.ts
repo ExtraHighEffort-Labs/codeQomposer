@@ -954,8 +954,15 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
   };
 });
 
+const openDatabase = (options: SqliteClientConfig) =>
+  new NodeSqlite.DatabaseSync(options.filename, {
+    readOnly: options.readonly ?? false,
+    allowExtension: false,
+  });
+
 const make = Effect.fn("makeWithDatabase")(function* (
   options: SqliteClientConfig,
+  open = openDatabase,
 ): Effect.fn.Return<Client.SqlClient, SqlError, Scope.Scope | Reactivity.Reactivity> {
   yield* checkNodeSqliteCompat();
 
@@ -965,11 +972,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
   const makeConnection = Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const db = yield* Effect.try({
-      try: () =>
-        new NodeSqlite.DatabaseSync(options.filename, {
-          readOnly: options.readonly ?? false,
-          allowExtension: false,
-        }),
+      try: () => open(options),
       catch: (cause) =>
         new SqlError({
           reason: classifyError(cause, "Failed to open database", "open"),
@@ -1327,3 +1330,86 @@ const make = Effect.fn("makeWithDatabase")(function* (
 
 export const layer = (config: SqliteClientConfig): Layer.Layer<Client.SqlClient, SqlError> =>
   Layer.effect(Client.SqlClient, make(config)).pipe(Layer.provide(Reactivity.layer));
+
+// The pinned Node types predate these APIs, and older supported runtimes lack them.
+type MemoryDatabase = NodeSqlite.DatabaseSync & {
+  serialize?: () => Uint8Array;
+  deserialize?: (data: Uint8Array) => void;
+};
+
+/** Test fixtures only. Cache the pristine image, never a connection or its statement cache. */
+export const layerMemoryWithSnapshot = <E>(
+  setup: Layer.Layer<never, E, Client.SqlClient>,
+  isPristine?: (db: Pick<NodeSqlite.DatabaseSync, "prepare">) => boolean,
+) => {
+  const config = { filename: ":memory:" };
+  const { serialize, deserialize }: MemoryDatabase = NodeSqlite.DatabaseSync.prototype;
+  if (typeof serialize !== "function" || typeof deserialize !== "function")
+    return Layer.provideMerge(setup, layer(config));
+
+  // quick_check misses index disagreements. Qualify main to avoid opening a temp database.
+  const valid = (db: NodeSqlite.DatabaseSync) =>
+    db.prepare("PRAGMA main.integrity_check(1)").get()?.integrity_check === "ok" &&
+    (isPristine?.(db) ?? true);
+
+  // SQLite integrity checks accept valid but different trigger SQL and file settings.
+  const pragmas = [
+    "auto_vacuum",
+    "page_size",
+    "encoding",
+    "user_version",
+    "application_id",
+    "schema_version",
+  ];
+  const snapshotIdentity = (db: NodeSqlite.DatabaseSync) =>
+    JSON.stringify([
+      ...pragmas.map((name) => db.prepare(`PRAGMA main.${name}`).get()),
+      db.prepare("SELECT * FROM main.sqlite_schema ORDER BY rowid").all(),
+    ]);
+
+  type Image = { readonly bytes: Uint8Array; readonly identity: string };
+  // Undefined elects a builder. Null disables snapshots for this layer.
+  let image: Image | undefined | null;
+  const initialize = Semaphore.makeUnsafe(1);
+  const build = Effect.gen(function* () {
+    let save: (() => Image | null) | undefined;
+    const client = yield* make(config, () => {
+      const db = openDatabase(config);
+      const snapshot = image;
+      if (snapshot === undefined) {
+        save = () => {
+          if (!valid(db)) return null;
+          const expected = snapshotIdentity(db);
+          const bytes = new Uint8Array(serialize.call(db));
+          return bytes.byteLength ? { bytes, identity: expected } : null;
+        };
+      } else if (snapshot !== null) {
+        const restored = Result.try(() => {
+          deserialize.call(db, snapshot.bytes.slice());
+          return valid(db) && snapshotIdentity(db) === snapshot.identity;
+        });
+        if (!Result.getOrNull(restored)) {
+          image = null;
+          db.close();
+          return openDatabase(config);
+        }
+      }
+      return db;
+    });
+    // Reapply connection pragmas. Propagate setup errors and retire a rejected image.
+    yield* Layer.build(Layer.fresh(setup)).pipe(
+      Effect.provideService(Client.SqlClient, client),
+      Effect.tapError(() =>
+        Effect.sync(() => {
+          if (image) image = null;
+        }),
+      ),
+    );
+    if (save) image = Result.getOrNull(Result.try(save));
+    return client;
+  });
+  return Layer.effect(
+    Client.SqlClient,
+    Effect.suspend(() => (image === undefined ? initialize.withPermits(1)(build) : build)),
+  ).pipe(Layer.provide(Reactivity.layer));
+};

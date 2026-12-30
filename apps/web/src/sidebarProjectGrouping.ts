@@ -59,6 +59,28 @@ export function sidebarTeamLabels(members: readonly SidebarProjectGroupMember[])
   });
 }
 
+/** Names each listed team by its project when several are listed, with the checkout where names repeat. */
+export function sidebarTeamNames(
+  groups: readonly {
+    readonly displayName: string;
+    readonly memberProjects: readonly SidebarProjectGroupMember[];
+  }[],
+): ReadonlyMap<SidebarProjectGroupMember, string> {
+  const names = new Map<SidebarProjectGroupMember, string>();
+  if (groups.reduce((count, group) => count + group.memberProjects.length, 0) < 2) return names;
+  const byName = new Map<string, SidebarProjectGroupMember[]>();
+  for (const { displayName, memberProjects } of groups) {
+    byName.set(displayName, [...(byName.get(displayName) ?? []), ...memberProjects]);
+  }
+  for (const [name, members] of byName) {
+    const labels = sidebarTeamLabels(members);
+    members.forEach((member, index) =>
+      names.set(member, labels[index] ? `${name}, ${labels[index]}` : name),
+    );
+  }
+  return names;
+}
+
 export interface SidebarProjectSnapshot extends Project {
   projectKey: string;
   displayName: string;

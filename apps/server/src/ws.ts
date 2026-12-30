@@ -283,6 +283,7 @@ import * as DesignPictures from "./design/DesignPictures.ts";
 import * as DesignSandbox from "./design/DesignSandbox.ts";
 import { makeKnowledgeRpc } from "./knowledge/KnowledgeRpc.ts";
 import * as KnowledgeVaultService from "./knowledge/KnowledgeVaultService.ts";
+import { RoleMemory } from "./roles/RoleMemory.ts";
 import { RoleStore } from "./roles/RoleStore.ts";
 import { RoleService } from "./roles/RoleService.ts";
 import { makeRoleRpc } from "./roles/RoleRpc.ts";
@@ -1360,6 +1361,7 @@ const SPLIT_WS_RPC_PREFIXES = [
   "issueTrackers",
   "provider",
   "orchestration",
+  "role",
 ] as const;
 type SplitWsRpc = Extract<
   RemainingWsRpc,
@@ -3574,6 +3576,7 @@ const layerWsRpc = (
         const roles = makeRoleRpc(
           yield* RoleStore,
           yield* RoleService,
+          yield* RoleMemory,
           projectStore,
           threadManagement,
           serverSettings,
@@ -5248,6 +5251,11 @@ const layerWsRpc = (
           [WS_METHODS.roleDecide]: (input) => roles.decide(input),
           [WS_METHODS.roleRead]: (input) => roles.read(input),
           [WS_METHODS.roleRefresh]: (input) => roles.refresh(input),
+          [WS_METHODS.roleChatReset]: (input) => roles.resetChat(input),
+          [WS_METHODS.roleChatRestore]: (input) => roles.restoreChat(input),
+          [WS_METHODS.roleMemorySubscribe]: (input) => roles.memoryChanges(input),
+          [WS_METHODS.roleMemorySave]: (input) => roles.saveMemory(input),
+          [WS_METHODS.roleMemoryRefresh]: (input) => roles.refreshMemory(input),
           [WS_METHODS.ticketSubscribe]: (input) => tickets.changes(input),
           [WS_METHODS.ticketDiff]: (input) => tickets.diff(input),
           [WS_METHODS.ticketWalkthrough]: (input) => tickets.walkthrough(input),
@@ -5486,6 +5494,7 @@ export const layer = Layer.unwrap(
     const headroom = yield* HeadroomService.HeadroomService;
     const roleStore = yield* RoleStore;
     const roleService = yield* RoleService;
+    const roleMemory = yield* RoleMemory;
     const ticketStore = yield* TicketStore;
     const storageCleanup = yield* StorageCleanup.StorageCleanup;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
@@ -5558,6 +5567,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(HeadroomService.HeadroomService, headroom),
                   Layer.succeed(RoleStore, roleStore),
                   Layer.succeed(RoleService, roleService),
+                  Layer.succeed(RoleMemory, roleMemory),
                   Layer.succeed(TicketStore, ticketStore),
                   Layer.succeed(StorageCleanup.StorageCleanup, storageCleanup),
                 ),

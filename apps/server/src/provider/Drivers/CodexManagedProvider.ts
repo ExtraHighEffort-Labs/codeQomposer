@@ -427,6 +427,12 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             ),
         }
       : {}),
+    ...(nativeGeneration.generateRoleMemory
+      ? {
+          generateRoleMemory: (value) =>
+            protect("generateRoleMemory", nativeGeneration.generateRoleMemory!(value)),
+        }
+      : {}),
     generateCommitMessage: (value) =>
       protect("generateCommitMessage", nativeGeneration.generateCommitMessage(value)),
     generatePrContent: (value) =>

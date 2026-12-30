@@ -414,6 +414,8 @@ it("starts focused, then turns features on one by one or all at once", async () 
 
   await click("Enable all");
   await vi.waitFor(() => expect(checkedFeatures()).toEqual(FEATURE_NAMES));
+  expect(button("Enable all").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Start focused").getAttribute("aria-pressed")).toBe("false");
   await click("Start focused");
   await vi.waitFor(() => expect(checkedFeatures()).toEqual([]));
   expect(state.completeOnboarding).not.toHaveBeenCalled();

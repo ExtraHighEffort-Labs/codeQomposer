@@ -3,7 +3,12 @@ import * as NodeFSP from "node:fs/promises";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { type KnowledgeLookupInput, type KnowledgeProject, ProjectId } from "@t3tools/contracts";
+import {
+  type KnowledgeLookupInput,
+  type KnowledgeProject,
+  ProjectId,
+  ROLE_MEMORY_LIMIT,
+} from "@t3tools/contracts";
 import { estimateTextTokens } from "@t3tools/provider-core/server/handoffBudget";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -157,7 +162,9 @@ it.effect(
       expect(result.mapTokens).toBe(estimateTextTokens(result.map));
       expect(result.mapTokens).toBeLessThanOrEqual(config.budget);
       expect(result.mapTokens).toBeGreaterThan(200);
-      expect((yield* index.state({ projectId })).mapTokens).toBe(result.mapTokens);
+      expect((yield* index.state({ projectId })).mapTokens).toBe(
+        (yield* index.lookup({ projectId, query: "" })).mapTokens,
+      );
       expect(
         (yield* index.search({ projectId, query: "Rules" })).map((match) => match.note.id),
       ).toContain(noteId);
@@ -185,13 +192,37 @@ it.effect(
         { concurrency: 8, discard: true },
       );
       yield* fs.writeFileString(file("Client/Inbox/Rules.md"), "# Payment policy");
-      yield* Effect.promise(() => NodeFSP.utimes(file("Client/Inbox/Rules.md"), 1, 1));
+      yield* Effect.promise(() => NodeFSP.utimes(file("Client/Inbox/Rules.md"), 2, 2));
+      const store = yield* RoleStore.RoleStore;
+      yield* store.save({ projectId, role: draft("reviewer"), expectedRevision: null });
+      const { stateDir } = yield* Config.ServerConfig;
+      const internal = yield* Effect.promise(() => internalDirectory(stateDir, projectId));
+      const path = yield* Path.Path;
+      const memoryPath = path.join(internal, "roles", "reviewer.memory.md");
+      yield* fs.makeDirectory(path.dirname(memoryPath));
+      yield* fs.writeFileString(memoryPath, "Quince ships Friday.");
+      yield* Effect.promise(() => NodeFSP.utimes(memoryPath, 1, 1));
+      yield* configure({ ...config, internal: true });
       yield* index.invalidate({ projectId });
       const input = { projectId, includeLinkTargets: true };
       const page = yield* index.state(input);
-      expect(page.notes).toHaveLength(300);
-      expect(page.notes.map(({ id }) => id)).toContain(pin);
-      expect(page.notes.map(({ id }) => id)).not.toContain("vault/Client/Inbox/Rules.md");
+      const listed = page.notes.map(({ id }) => id);
+      const memoryId = "cq-internal/roles/reviewer.memory.md";
+      expect(listed).toHaveLength(301);
+      expect(listed).toContain(pin);
+      expect(listed).not.toContain("vault/Client/Inbox/Rules.md");
+      expect(listed.at(-1)).toBe(memoryId);
+      const all = [...listed, ...page.moreLinkTargets!.map(({ id }) => id)];
+      expect(new Set(all).size).toBe(all.length);
+      for (const mode of [{}, { mode: "picker" }] as const) {
+        const { pins, matches } = yield* index.lookup({
+          projectId,
+          query: "Quince",
+          ...mode,
+          selection: { include: [memoryId], exclude: [] },
+        });
+        expect([...pins, ...matches].map(({ note }) => note.id)).not.toContain(memoryId);
+      }
       expect(page.moreLinkTargets).toContainEqual({
         id: "vault/Client/Inbox/Rules.md",
         title: "Payment policy",
@@ -200,7 +231,7 @@ it.effect(
       yield* configure({ ...config, mappings: [] });
       expect(yield* index.search({ projectId, query: "" })).toEqual([]);
       yield* Effect.flip(index.read({ projectId, noteId }));
-    }).pipe(Effect.provide(testLayer)),
+    }).pipe(Effect.provide(roleLayer())),
 );
 
 it.effect("applies role scope only for a role and trusts only managed Swarm metadata", () =>
@@ -321,6 +352,293 @@ it.effect("delivers a role's full guidance beside many pins and without built-in
     yield* fs.link(saved, path.join(internal, "Alias.md"));
     expect(yield* sent).toBe(fallback);
     yield* index.lookup({ projectId, query: "" });
+  }).pipe(Effect.provide(roleLayer())),
+);
+
+it.effect("maps the notes a prompt needs from a large vault without reordering later turns", () =>
+  Effect.gen(function* () {
+    const { index, file, configure, fs } = yield* fixture();
+    const store = yield* RoleStore.RoleStore;
+    yield* store.save({
+      projectId,
+      role: draft("reviewer", "Follow [[Handbook]]."),
+      expectedRevision: null,
+    });
+    const day = 24 * 60 * 60;
+    const now = 1_700_000_000;
+    const write = Effect.fnUntraced(function* (name: string, content: string, age: number) {
+      yield* fs.writeFileString(file("Client/" + name), content);
+      yield* Effect.promise(() =>
+        NodeFSP.utimes(file("Client/" + name), now - age * day, now - age * day),
+      );
+    });
+    for (let i = 0; i < 60; i++) yield* write(`Log-${i}.md`, "Daily log.", i);
+    yield* write("Invoices.md", "# Invoices\nBilling runs monthly.", 900);
+    yield* write("Handbook.md", "# Handbook\nTeam habits.", 900);
+    yield* write("Checks.md", "---\ncq-roles: reviewer\n---\n# Checks\nReview list.", 900);
+    yield* configure({ ...config, budget: 2000 });
+    const lookup = (input: Partial<KnowledgeLookupInput>) =>
+      index.lookup({ projectId, query: "", ...input });
+
+    const plain = yield* lookup({});
+    expect(plain.map.split("\n")).toHaveLength(30);
+    expect(plain.map.split("\n")[0]).toContain("[[Rules]]");
+    expect(plain.map).toContain("[[Log-0]]");
+    expect(plain.map).not.toContain("[[Log-59]]");
+    expect(plain.map).not.toContain("[[Invoices]]");
+    const billing = yield* lookup({ query: "billing" });
+    expect(billing.map.split("\n")[1]).toContain("[[Invoices]]");
+    expect(billing.mapKey).toBe(plain.mapKey);
+    const excluded = yield* lookup({
+      query: "billing",
+      selection: { include: [], exclude: ["vault/Client/Invoices.md"] },
+    });
+    expect(excluded.map).not.toContain("[[Invoices]]");
+    expect(excluded.mapKey).toBe(plain.mapKey);
+
+    const reviewer = yield* lookup({ roleId: "reviewer" });
+    expect(reviewer.map).toContain("[[Handbook]]");
+    expect(reviewer.map).toContain("[[Checks]]");
+    expect(reviewer.mapKey).not.toBe(plain.mapKey);
+
+    yield* write("Invoices.md", "# Invoices\nBilling runs weekly.", 900);
+    yield* index.invalidate({ projectId });
+    expect((yield* lookup({})).mapKey).toBe(plain.mapKey);
+    expect((yield* lookup({ query: "weekly billing" })).matches[0]?.snippet).toContain("weekly");
+    yield* write("Log-0.md", "# Renamed\nDaily log.", 0);
+    yield* index.invalidate({ projectId });
+    expect((yield* lookup({})).mapKey).not.toBe(plain.mapKey);
+  }).pipe(Effect.provide(roleLayer())),
+);
+
+it.effect("indexes notes too long to edit and drops the oldest first when a vault is too big", () =>
+  Effect.gen(function* () {
+    const { index, file, configure, fs } = yield* fixture();
+    const now = 1_700_000_000;
+    const write = Effect.fnUntraced(function* (path: string, content: string, age: number) {
+      yield* fs.writeFileString(path, content);
+      yield* Effect.promise(() => NodeFSP.utimes(path, now - age, now - age));
+    });
+    const long = (bytes: number, last: string) => {
+      const line =
+        "## General\n\nPickup stays open and a seasonal offer runs through November.\n\n";
+      const end = "## Exceptions\n\n" + last + "\n";
+      const body = line.repeat(Math.floor((bytes - end.length) / line.length));
+      return body + "x".repeat(bytes - end.length - body.length - 2) + "\n\n" + end;
+    };
+    for (let i = 0; i < 43; i++)
+      yield* write(file(`Client/Card-${i}.md`), "# Card\n\nSchedule cards open at nine.", i);
+    yield* write(file("Client/Findings.md"), long(349_952, "Follow the coronet escrow rule."), 900);
+    yield* write(file("Client/Archive.md"), long(1_048_676, "Asterite fog closes the dock."), 901);
+    yield* configure({ ...config, budget: 2000 });
+    for (const [id, query, phrase] of [
+      ["vault/Client/Findings.md", "coronet escrow", "Exceptions\nFollow the coronet escrow rule."],
+      ["vault/Client/Archive.md", "asterite fog", "Exceptions\nAsterite fog closes the dock."],
+    ] as const) {
+      const { matches, map } = yield* index.lookup({ projectId, query });
+      expect(matches.map(({ note, snippet }) => [note.id, snippet])).toEqual([[id, phrase]]);
+      expect(map).toContain(id.slice("vault/Client/".length, -".md".length));
+      const [found] = yield* index.search({ projectId, query });
+      expect(found?.note.id).toBe(id);
+      const { content, revision } = yield* index.read({ projectId, noteId: id });
+      expect(content).toContain(phrase.slice("Exceptions\n".length));
+      expect(revision).toBe(found?.revision);
+    }
+    expect((yield* index.state({ projectId })).warnings).toEqual([]);
+
+    // Long notes can take only half of a full index, so they never crowd out every short one.
+    const big = "x".repeat(1_900_000);
+    for (let i = 0; i < 5; i++) yield* write(file(`Client/Big-${i}.md`), big, i - 100);
+    yield* index.invalidate({ projectId });
+    const full = yield* index.state({ projectId });
+    const listed = full.notes.map(({ id }) => id.slice("vault/Client/".length));
+    expect(full.warnings).toEqual(["The knowledge index limit was reached."]);
+    expect(listed.filter((name) => name.startsWith("Card-"))).toHaveLength(43);
+    expect(listed.filter((name) => name.startsWith("Big-")).toSorted()).toEqual([
+      "Big-0.md",
+      "Big-1.md",
+      "Big-2.md",
+      "Big-3.md",
+    ]);
+    expect(listed).toContain("Rules.md");
+    expect(listed).not.toContain("Archive.md");
+
+    const path = yield* Path.Path;
+    const { stateDir } = yield* Config.ServerConfig;
+    const internal = yield* Effect.promise(() => internalDirectory(stateDir, projectId));
+    yield* fs.makeDirectory(path.join(internal, "swarm", "lead"), { recursive: true });
+    const spec = (version: number, bytes: number, age: number) =>
+      write(
+        path.join(internal, "swarm", "lead", `spec-v${version}.md`),
+        `---\ncq-kind: swarm-spec\ncq-thread: lead\ncq-spec-version: ${version}\n---\n` +
+          "y".repeat(bytes),
+        age,
+      );
+    const versions = index
+      .state({ projectId })
+      .pipe(Effect.map(({ notes }) => notes.flatMap((note) => note.swarmSpecVersion ?? [])));
+    // The pins leave 400 kB, and the older versions are the newer files.
+    yield* spec(1, 200_000, -300);
+    yield* spec(2, 200_000, -200);
+    yield* spec(3, 250_000, 500);
+    const pins = [0, 1, 2, 3].map((i) => `vault/Client/Big-${i}.md`);
+    yield* configure({ ...config, internal: true, pins });
+    expect(yield* versions).toEqual([3]);
+    yield* spec(3, 500_000, 500);
+    yield* index.invalidate({ projectId });
+    expect(yield* versions).toEqual([]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("gives a role its own memory and hides it from every other role, chat and project", () =>
+  Effect.gen(function* () {
+    const { index, configure, fs } = yield* fixture();
+    const path = yield* Path.Path;
+    const { stateDir } = yield* Config.ServerConfig;
+    const store = yield* RoleStore.RoleStore;
+    const folder = Effect.fnUntraced(function* (id: ProjectId) {
+      const roles = path.join(
+        yield* Effect.promise(() => internalDirectory(stateDir, id)),
+        "roles",
+      );
+      yield* fs.makeDirectory(roles);
+      return (slug: string) => path.join(roles, slug + ".memory.md");
+    });
+    const mine = yield* folder(projectId);
+    const theirs = yield* folder(other);
+    for (const id of [projectId, other])
+      for (const slug of ["reviewer", "qa-lead"])
+        yield* store.save({ projectId: id, role: draft(slug), expectedRevision: null });
+    const saved =
+      "Mine: quince.\r\n<!-- cq:auto-memory -->\r\n- Quince ships Friday.\r\n<!-- /cq:auto-memory -->\r\n";
+    yield* fs.writeFileString(mine("reviewer"), saved);
+    yield* fs.writeFileString(mine("qa-lead"), "The quince canary is red.");
+    yield* fs.writeFileString(theirs("reviewer"), "Another project's quince.");
+    yield* fs.writeFileString(mine("analyst"), "Quince meeting notes.");
+    yield* configure({ ...config, internal: true });
+
+    const reviewerId = "cq-internal/roles/reviewer.memory.md";
+    const leadId = "cq-internal/roles/qa-lead.memory.md";
+    // No role is called analyst yet, so this is an ordinary note despite its name.
+    const analystId = "cq-internal/roles/analyst.memory.md";
+    const owned = ["[[reviewer.memory]]", "[[qa-lead.memory]]"];
+    const hidesOwned = (map: string) => {
+      for (const citation of owned) expect(map).not.toContain(citation);
+    };
+    const lookup = (input: Partial<KnowledgeLookupInput>) =>
+      index.lookup({ projectId, query: "quince", ...input });
+    const own = yield* lookup({ roleId: "reviewer" });
+    const pinned = own.pins.map(({ note }) => note.id);
+    expect(pinned).toEqual([pin, "cq-internal/roles/reviewer.md", reviewerId]);
+    expect(own.pins[2]?.snippet).toBe("Mine: quince.\n- Quince ships Friday.");
+    expect(own.pins[2]?.note).toMatchObject({ title: "Reviewer memory", roleMemory: "reviewer" });
+    expect(own.pins[2]?.revision).toBe(
+      (yield* index.read({ projectId, noteId: reviewerId })).revision,
+    );
+    expect(own.matches.map(({ note }) => note.id)).toEqual([analystId]);
+    const elsewhere = yield* lookup({ projectId: other, roleId: "reviewer" });
+    expect(elsewhere.pins.at(-1)?.snippet).toBe("Another project's quince.");
+
+    const ordinary = yield* lookup({});
+    expect(ordinary.pins.map(({ note }) => note.id)).toEqual([pin]);
+    expect(ordinary.matches.map(({ note }) => note.id)).toEqual([analystId]);
+    for (const { map } of [own, ordinary]) {
+      hidesOwned(map);
+      expect(map).toContain("[[analyst.memory]]");
+    }
+    expect((yield* index.state({ projectId })).mapTokens).toBe(ordinary.mapTokens);
+    // Neither a pick, a pin, an old message nor another letter case reaches past the owning role.
+    const memories = [reviewerId, leadId, "cq-internal/Roles/QA-Lead.memory.md"];
+    const ids = (input: Partial<KnowledgeLookupInput>) =>
+      lookup(input).pipe(
+        Effect.map(({ pins, matches, map }) => {
+          hidesOwned(map);
+          return [...pins, ...matches].flatMap(({ note }) => note.roleMemory ?? []);
+        }),
+      );
+    const selections = [
+      { include: memories, exclude: [] },
+      { include: memories, exclude: [], explicitCount: 1 },
+    ];
+    const denied = Effect.fnUntraced(function* () {
+      for (const selection of selections) {
+        expect(yield* ids({ selection })).toEqual([]);
+        expect(yield* ids({ selection, roleId: "builder" })).toEqual([]);
+        expect(yield* ids({ selection, roleId: "reviewer" })).toEqual(["reviewer"]);
+        expect(yield* ids({ selection, mode: "picker", query: "memory" })).toEqual([]);
+        expect(yield* ids({ selection, mode: "picker", roleId: "reviewer", query: "" })).toEqual(
+          [],
+        );
+      }
+    });
+    yield* denied();
+    yield* configure({ ...config, internal: true, pins: [pin, ...memories] });
+    yield* denied();
+    expect((yield* index.state({ projectId })).mapTokens).toBe((yield* lookup({})).mapTokens);
+    yield* store.archive({
+      projectId,
+      roleId: "qa-lead",
+      archived: true,
+      expectedRevision: 1,
+    });
+    yield* denied();
+    yield* configure({ ...config, internal: false, pins: [pin, ...memories] });
+    yield* denied();
+    yield* configure({ ...config, internal: true });
+
+    const found = (roleId?: string | null) =>
+      Effect.forEach(["quince", ""], (query) =>
+        index
+          .search({ projectId, query, ...(roleId === undefined ? {} : { reader: { roleId } }) })
+          .pipe(
+            Effect.map((matches) =>
+              matches.flatMap(({ note }) => note.roleMemory ?? []).toSorted(),
+            ),
+          ),
+      );
+    expect(yield* found()).toEqual([
+      ["qa-lead", "reviewer"],
+      ["qa-lead", "reviewer"],
+    ]);
+    expect(yield* found("reviewer")).toEqual([["reviewer"], ["reviewer"]]);
+    expect(yield* found(null)).toEqual([[], []]);
+    const read = { projectId, noteId: leadId };
+    expect((yield* index.read(read, { roleId: "qa-lead" })).content).toContain("canary");
+    yield* Effect.flip(index.read(read, { roleId: "reviewer" }));
+    yield* Effect.flip(index.read(read, { roleId: null }));
+
+    // A note a person attached stops being shareable once a new role owns it.
+    const attached = { selection: { include: [analystId], exclude: [] } };
+    expect((yield* lookup(attached)).matches[0]?.note.id).toBe(analystId);
+    yield* store.save({ projectId, role: draft("analyst"), expectedRevision: null });
+    for (const input of [{}, attached, { roleId: "reviewer" }]) {
+      const { matches, map } = yield* lookup(input);
+      expect(matches).toEqual([]);
+      expect(map).not.toContain("[[analyst.memory]]");
+    }
+    expect((yield* lookup({ ...attached, roleId: "analyst" })).pins.at(-1)).toMatchObject({
+      note: { id: analystId },
+      snippet: "Quince meeting notes.",
+    });
+    expect((yield* index.read({ projectId, noteId: analystId })).note.roleMemory).toBe("analyst");
+
+    // Turning off built-in notes does not take a role's memory away, and a bad file never fails a turn.
+    yield* configure({ ...config, mappings: [] });
+    const memory = lookup({ roleId: "reviewer" }).pipe(
+      Effect.map(({ pins }) => pins.find(({ note }) => note.roleMemory)?.snippet),
+    );
+    expect(yield* memory).toContain("Friday");
+    yield* fs.writeFileString(mine("reviewer"), "m".repeat(ROLE_MEMORY_LIMIT + 500));
+    expect(yield* memory).toBe("m".repeat(ROLE_MEMORY_LIMIT));
+    yield* fs.writeFileString(
+      mine("reviewer"),
+      "<!-- cq:auto-memory -->\n<!-- /cq:auto-memory -->\n",
+    );
+    expect(yield* memory).toBeUndefined();
+    yield* fs.writeFile(mine("reviewer"), Uint8Array.of(0xff, 0xfe, 0x00));
+    expect(yield* memory).toBeUndefined();
+    yield* fs.remove(mine("reviewer"));
+    expect(yield* memory).toBeUndefined();
   }).pipe(Effect.provide(roleLayer())),
 );
 

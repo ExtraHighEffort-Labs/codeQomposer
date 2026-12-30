@@ -6,6 +6,7 @@ import {
   ROLE_MEMORY_INSTRUCTIONS,
   ROLE_MEMORY_NEARLY_FULL,
 } from "./KnowledgeDelivery.ts";
+import * as Search from "./KnowledgeSearch.ts";
 
 const note = (title: string, modifiedAt = 1) => ({
   note: {
@@ -99,6 +100,100 @@ it("delivers the expanded pinned excerpt even after sending a suggestion of the 
   assert.equal(prepare(pinned).context("native"), "");
   prepare(input).accepted("native");
   assert.equal(prepare(pinned).context("native"), "");
+});
+
+it("sends another section of a delivered note but keeps a map whose notes are unchanged", () => {
+  const prepare = makeKnowledgeDelivery();
+  const guide = { ...note("Guide"), revision: "guide-1" };
+  const passage = (text: string, from: number) => ({
+    ...guide,
+    snippet: text,
+    passages: [{ from, to: from + text.length, text }],
+  });
+  const input = {
+    projectId: "project",
+    threadId: "lead",
+    providerThreadId: "provider",
+    lookup: {
+      map: "guide first",
+      mapKey: "notes-1",
+      mapTokens: 4,
+      pins: [],
+      matches: [passage("Deploy steps", 40)],
+    },
+  };
+  const send = (change: Partial<typeof input.lookup>, compaction?: string) => {
+    const turn = prepare({ ...input, compaction, lookup: { ...input.lookup, ...change } });
+    const text = turn.context("native");
+    turn.accepted("native");
+    return text;
+  };
+  assert.include(send({}), "guide first");
+  assert.equal(send({ map: "guide last" }), "");
+  const rollback = { matches: [passage("Rollback steps", 900)] };
+  const next = send({ ...rollback, map: "guide last" });
+  assert.include(next, "Rollback steps");
+  assert.notInclude(next, "guide last");
+  assert.equal(send(rollback), "");
+  assert.equal(send({}), "");
+  assert.include(send({ mapKey: "notes-2", map: "a new note" }), "a new note");
+  assert.include(send({ mapKey: "notes-2", map: "guide last" }, "summary-1"), "guide last");
+});
+
+it("sends a passage of a delivered note once, wherever it sits in the note", () => {
+  const filler = (words: string, count: number) => (words + ".\n\n").repeat(count);
+  const text =
+    "## Alpha\n\n" +
+    filler("The alpha line covers intake", 50) +
+    "## Beta\n\n" +
+    filler("The beta line covers returns", 50) +
+    "## Yard\n\nzebrafish tanks\n\n" +
+    filler("Ordinary yard notes", 55) +
+    "walrus pool\n";
+  const source = {
+    title: "Guide",
+    text,
+    index: Search.indexNote({
+      title: "Guide",
+      path: "Guide.md",
+      summary: "",
+      links: [],
+      header: "",
+      text,
+      body: 0,
+    }),
+  };
+  const prepare = makeKnowledgeDelivery();
+  const guide = { ...note("Guide").note };
+  const turn = (query: string, limit: number, runs: readonly { status: "rolled_back" }[] = []) => {
+    const [hit] = Search.searchNotes([source], query);
+    const match = { note: guide, revision: "guide-1", ...Search.excerptNote(source, hit!, limit) };
+    const plan = prepare({
+      projectId: "project",
+      threadId: "lead",
+      providerThreadId: "provider",
+      lookup: { map: "", mapTokens: 0, pins: [], matches: [match] },
+      runs,
+    });
+    const sent = plan.context("native");
+    const { notes } = plan.accepted("native");
+    assert.equal(notes.length, sent ? 1 : 0);
+    if (sent) assert.include(sent, notes[0]!.snippet!);
+    return sent;
+  };
+  assert.notInclude(turn("alpha", 1600), "beta line");
+  const second = turn("alpha alpha beta", 1600);
+  assert.include(second, "beta line");
+  assert.notInclude(second, "alpha line");
+  assert.equal(turn("alpha alpha beta", 1600), "");
+
+  const early = turn("zebrafish", 600);
+  assert.include(early, "zebrafish tanks");
+  assert.notInclude(early, "walrus pool");
+  assert.include(turn("walrus", 600), "walrus pool");
+  assert.equal(turn("walrus", 600), "");
+  assert.equal(turn("zebrafish", 600), "");
+  assert.include(turn("walrus", 600, [{ status: "rolled_back" }]), "walrus pool");
 });
 
 it("receipts only what was sent and resends notes without the map when the scope changes", () => {

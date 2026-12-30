@@ -571,6 +571,13 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
+export type MetadataUpdateCommand = Extract<
+  OrchestrationV2Command,
+  { readonly type: "thread.metadata.update" }
+> & {
+  /** Server only: changes nothing once the thread has another project or path. */
+  readonly onlyInWorkspace?: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath">;
+};
 type PullRequestLinkCommand = Extract<
   OrchestrationV2Command,
   { readonly type: "thread.pull-request.link" }
@@ -585,9 +592,7 @@ type DispatchCommand =
       OrchestrationV2ServerCommand,
       { readonly type: "run.interrupt" | "thread.pull-request.link" | "thread.metadata.update" }
     >
-  | (Extract<OrchestrationV2ServerCommand, { readonly type: "thread.metadata.update" }> & {
-      readonly [automaticResumeCancellation]?: true;
-    })
+  | (MetadataUpdateCommand & { readonly [automaticResumeCancellation]?: true })
   | RunInterruptCommand
   | PullRequestLinkCommand;
 
@@ -5530,6 +5535,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .pipe(mapProjectionError(command.threadId));
     if (thread.deletedAt !== null) {
       return yield* dispatchError(command, `Thread ${command.threadId} is deleted.`);
+    }
+    if (
+      command.type === "thread.metadata.update" &&
+      command.onlyInWorkspace !== undefined &&
+      (command.onlyInWorkspace.projectId !== thread.projectId ||
+        command.onlyInWorkspace.worktreePath !== thread.worktreePath)
+    ) {
+      return;
     }
     if (
       command.type === "thread.pull-request.watch" &&
@@ -19366,6 +19379,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          // A launch leaves a thread that moved during its setup where it is.
+          (command.type === "thread.metadata.update" && command.onlyInWorkspace !== undefined) ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) => dispatchError(command, "Command produced no domain events."),
       ),

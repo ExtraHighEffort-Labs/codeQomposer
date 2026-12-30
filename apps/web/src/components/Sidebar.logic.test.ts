@@ -35,6 +35,7 @@ import {
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   showProjectFolder,
+  splitTeamRowChats,
   recentProjectThreads,
   isNewEmptyProjectFolder,
   newProjectFolderEndsAt,
@@ -1153,6 +1154,41 @@ describe("groupSidebarThreadsByProject", () => {
       ...rows.slice(4),
     ]);
     expect(recentProjectThreads(rows, parents, keys[0]!)).toEqual(rows.slice(0, 3));
+  });
+});
+
+describe("splitTeamRowChats", () => {
+  it("counts each role once, also when only its earlier chats are listed", () => {
+    const chat = (id: string, projectId = "shop") => ({
+      id: ThreadId.make(id),
+      environmentId: localEnvironmentId,
+      projectId: ProjectId.make(projectId),
+    });
+    const lead = { id: "lead" };
+    const reviewer = { id: "reviewer" };
+    const roles = new Map([
+      ["lead-old", lead],
+      ["lead-older", lead],
+      ["review-now", reviewer],
+      ["review-old", reviewer],
+      // Another checkout has a role of its own by the same name.
+      ["other-lead", { id: "lead" }],
+    ]);
+    const plain = chat("plain");
+    const threads = [
+      chat("lead-old"),
+      plain,
+      chat("lead-older"),
+      chat("review-now"),
+      chat("review-old"),
+      chat("other-lead", "shop-2"),
+    ];
+    expect(splitTeamRowChats(threads, ({ id }) => roles.get(id))).toEqual({
+      chats: [plain],
+      roleCount: 3,
+    });
+    // While selecting, no Team row stands for them, so every chat stays in the list.
+    expect(splitTeamRowChats(threads, () => undefined)).toEqual({ chats: threads, roleCount: 0 });
   });
 });
 

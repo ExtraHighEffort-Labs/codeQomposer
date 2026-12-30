@@ -3,6 +3,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import {
   CommandId,
   MessageId,
+  type OrchestrationV2ServerCommand,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -25,6 +26,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -63,6 +65,10 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly aroundDispatch?: <A, E>(
+    command: OrchestrationV2ServerCommand,
+    dispatch: Effect.Effect<A, E>,
+  ) => Effect.Effect<A, E>;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -97,10 +103,20 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
       Effect.map(ProjectService.ProjectService, (service) =>
         ProjectService.ProjectService.of({
           ...service,
-          getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+          getById: (id) => (id === projectId ? Effect.succeedSome(project) : service.getById(id)),
           getByWorkspaceRoot: () => Effect.succeedSome(project),
         }),
       ),
+    ),
+    Layer.effect(
+      ThreadManagement.ThreadManagementService,
+      Effect.map(ThreadManagement.ThreadManagementService, (service) => ({
+        ...service,
+        dispatch: (command) => {
+          const dispatch = service.dispatch(command);
+          return options.aroundDispatch?.(command, dispatch) ?? dispatch;
+        },
+      })),
     ),
     Layer.succeed(
       ProjectSetupScriptRunner.ProjectSetupScriptRunner,
@@ -145,7 +161,11 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides));
   return {
     setupCalls,
-    layer: Layer.merge(layerLaunch, EffectOutbox.layer.pipe(Layer.provide(overrides))),
+    layer: Layer.mergeAll(
+      layerLaunch,
+      EffectOutbox.layer.pipe(Layer.provide(overrides)),
+      ThreadWorkspaceService.layer.pipe(Layer.provide(overrides)),
+    ),
   };
 };
 
@@ -472,18 +492,22 @@ it.live("a run asked for a result stores what its agent submits once it fits the
 it.live(
   "a worktree launch runs setup scripts and layout commands only with full-access permission",
   () =>
-    withGitRepo("launch-layout-auth-", ({ tmp, repo }) =>
+    withGitRepo("launch-layout-auth-", ({ tmp, repo, git }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const ran = path.join(tmp, "ran");
         yield* fs.writeFileString(
+          path.join(repo, "layout.cjs"),
+          `const { execFileSync } = require("node:child_process");
+const { appendFileSync } = require("node:fs");
+const { T3_WORKTREE_PROJECT_PATH: folder, T3_WORKTREE_BRANCH: branch } = process.env;
+appendFileSync(${JSON.stringify(ran)}, "create\\n");
+execFileSync("git", ["worktree", "add", "-q", "-b", branch, folder]);`,
+        );
+        yield* fs.writeFileString(
           path.join(repo, "t3.json"),
-          JSON.stringify({
-            worktreeLayout: {
-              create: `echo create >> "${ran}" && git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"`,
-            },
-          }),
+          JSON.stringify({ worktreeLayout: { create: "node layout.cjs" } }),
         );
         const state: TaskFoldersTestState = {
           workspaceRoot: repo,
@@ -581,6 +605,14 @@ it.live(
             const fullSettled = yield* preparationSettled(full.threadId);
             assert.equal(fullSettled.runs[0]?.status, "starting");
             assert.equal(yield* readRan, "create\n");
+            assert(fullSettled.thread.worktreePath !== null);
+            const checkedOut = yield* git.execute({
+              operation: "launch-test",
+              cwd: fullSettled.thread.worktreePath,
+              args: ["rev-parse", "--show-prefix", "--abbrev-ref", "HEAD"],
+            });
+            // The empty prefix line says this is the checkout's own root.
+            assert.equal(checkedOut.stdout, "\nfeature/full\n");
             assert.equal(fixture.setupCalls.length, 1);
           }).pipe(Effect.provide(fixture.layer));
         }).pipe(Effect.provide(layerTaskFolders));
@@ -1153,6 +1185,98 @@ it.live(
             assert.lengthOf(createdFolder?.repositories ?? [], count - 1);
           }).pipe(Effect.provide(fixture.layer));
         }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);
+
+it.live.each([
+  { launch: "root", target: "directory" },
+  { launch: "root", target: "project" },
+  { launch: "worktree", target: "project" },
+  { launch: "worktree", target: "none" },
+] as const)(
+  "setup of a $launch launch records its workspace unless the chat moved (move: $target)",
+  ({ launch, target }) =>
+    withGitRepo("launch-moved-", ({ tmp, repo }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const elsewhere = path.join(tmp, "elsewhere");
+        yield* fs.makeDirectory(elsewhere);
+        const destination = ProjectId.make("project:launch-destination");
+        const threadId = ThreadId.make("thread:moved");
+        const beforeRecord = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const recorded = yield* Deferred.make<boolean>();
+        let move: Effect.Effect<void> = Effect.void;
+        const fixture = makeLaunchFixture({
+          workspaceRoot: repo,
+          aroundDispatch: (command, dispatch) => {
+            // Worktree setup refuses moves once it holds the chat, so that move follows the claim.
+            if (launch === "worktree" && command.type === "thread.create") {
+              return Effect.tap(dispatch, () => move);
+            }
+            if (command.commandId !== "launch:moved:workspace") return dispatch;
+            return Deferred.succeed(beforeRecord, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+              Effect.andThen(dispatch),
+              Effect.onExit((exit) => Deferred.succeed(recorded, Exit.isSuccess(exit))),
+            );
+          },
+        });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const projects = yield* ProjectService.ProjectService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+          yield* projects.create({
+            commandId: CommandId.make("command:launch-destination"),
+            projectId: destination,
+            title: "Destination",
+            workspaceRoot: elsewhere,
+          });
+          if (target !== "none") {
+            move = workspace
+              .moveWorkspace({
+                threadId,
+                target:
+                  target === "directory"
+                    ? { type: "directory", path: elsewhere }
+                    : { type: "project", projectId: destination },
+              })
+              .pipe(Effect.orDie, Effect.asVoid);
+          }
+
+          yield* launches.launch(
+            launchInput({
+              command: "launch:moved",
+              thread: threadId,
+              ...(launch === "worktree"
+                ? { workspace: { type: "worktree", baseRef: "main", branch: "feature/kept" } }
+                : {}),
+            }),
+          );
+          yield* Deferred.await(beforeRecord);
+          if (launch === "root") yield* move;
+          yield* Deferred.succeed(resume, undefined);
+          assert.isTrue(yield* Deferred.await(recorded));
+          yield* tracker.awaitWorkspaceRelease(threadId);
+
+          const shell = yield* threads.getThreadShell(threadId);
+          assert(shell !== null);
+          assert.equal(shell.projectId, target === "project" ? destination : projectId);
+          if (target === "none") {
+            assert.isNotNull(shell.worktreePath);
+            assert.equal(shell.branch, "feature/kept");
+          } else {
+            assert.equal(shell.worktreePath, target === "directory" ? elsewhere : null);
+            assert.isNull(shell.branch);
+          }
+          // Setup must not run in a worktree the chat never got.
+          assert.lengthOf(fixture.setupCalls, target === "none" ? 1 : 0);
+          assert.isNull(yield* tracker.workspaceFailure(threadId));
+        }).pipe(Effect.provide(fixture.layer));
       }),
     ),
 );

@@ -14,6 +14,16 @@ export function AboutReleases() {
   const gt = useGT();
   const milestones = [
     [
+      "0.2.0",
+      gt`Role memory and faster history search`,
+      gt`Each role now has one ongoing chat and a memory note you can edit. Search finds sections deep in long notes, and large conversation histories and pull request watches take less work to update.`,
+    ],
+    [
+      "0.1.1",
+      gt`Agent Team`,
+      gt`Give each project a team of roles, approve handoffs between them and see which role you’re talking to. New profiles start focused, and Knowledge delivery is more dependable.`,
+    ],
+    [
       "0.1.0",
       gt`Knowledge Vault and Swarm`,
       gt`Share project notes and split work across agents. Prototype in Design Mode, run Workflows and Releases, and get signed in-app updates.`,

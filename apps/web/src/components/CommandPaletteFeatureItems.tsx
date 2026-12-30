@@ -5,9 +5,8 @@ import { CheckIcon } from "lucide-react";
 import { useState } from "react";
 
 import { activeProjectRefAtom } from "~/state/activeProject";
-import { useFeatureSettings } from "~/state/features";
+import { useFeaturesEnvironmentId, useFeatureSettings } from "~/state/features";
 import { useManagedPolicy } from "~/state/managedPolicy";
-import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import { FEATURE_OPTIONS } from "./features/featureOptions";
 import { useFeatureKeys } from "./features/useFeatureControls";
@@ -58,8 +57,8 @@ export function useCommandPaletteFeatures(searching: boolean) {
   const gt = useGT();
   const m = useMessages();
   const projectEnvironmentId = useAtomValue(activeProjectRefAtom)?.environmentId;
-  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
-  const environmentId = projectEnvironmentId ?? localEnvironmentId ?? undefined;
+  // The machine the switches save to, so its policy and grants decide what is offered.
+  const environmentId = useFeaturesEnvironmentId(projectEnvironmentId) ?? undefined;
   const { features, canEdit, pending, save } = useFeatureSettings(environmentId);
   const keys = useFeatureKeys(environmentId);
   const policy = useManagedPolicy(environmentId);

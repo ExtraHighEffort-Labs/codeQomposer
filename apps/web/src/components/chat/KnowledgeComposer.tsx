@@ -34,6 +34,7 @@ import {
   filterKnowledgeNotes,
   scopedKnowledge,
 } from "@t3tools/client-runtime/state/knowledge";
+import { isShareableNote } from "@t3tools/client-runtime/state/role-cards";
 
 const activeComposers = new Map<string, (noteId: string) => boolean>();
 
@@ -65,7 +66,12 @@ function useNoteOptions(
   const local = filterKnowledgeNotes(remaining, query);
   if (!lookup) return local;
   const known = new Set([...local, ...attached].map((note) => note.id));
-  return [...local, ...lookup.matches.flatMap(({ note }) => (known.has(note.id) ? [] : [note]))];
+  return [
+    ...local,
+    ...lookup.matches.flatMap(({ note }) =>
+      known.has(note.id) || !isShareableNote(note) ? [] : [note],
+    ),
+  ];
 }
 
 export function useComposerKnowledge(input: {
@@ -108,12 +114,13 @@ export function useComposerKnowledge(input: {
   );
   const visible = !!state?.connected && state.notes.length > 0;
   const { attached, remaining, selection } = composerNotes(
-    extra.data
+    (extra.data
       ? [
           ...(state?.notes ?? []),
           ...extra.data.matches.flatMap(({ note }) => (missing?.includes(note.id) ? [note] : [])),
         ]
-      : (state?.notes ?? []),
+      : (state?.notes ?? [])
+    ).filter(isShareableNote),
     choices,
   );
   const selected = visible && !extra.isPending ? selection : choices;

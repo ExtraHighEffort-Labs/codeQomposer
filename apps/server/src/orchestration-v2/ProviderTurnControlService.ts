@@ -34,6 +34,7 @@ import {
 } from "../knowledge/KnowledgeDelivery.ts";
 import * as KnowledgeVaultService from "../knowledge/KnowledgeVaultService.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
 import { isSlashCommandMessage, withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
@@ -183,6 +184,7 @@ export const layer: Layer.Layer<
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
     const knowledge = yield* Effect.serviceOption(KnowledgeVaultService.KnowledgeVaultService);
+    const roles = yield* Effect.serviceOption(RoleStore);
     const scope = yield* Effect.scope;
 
     const steerKnowledge = Effect.fn("ProviderTurnControlService.steerKnowledge")(function* (
@@ -203,10 +205,17 @@ export const layer: Layer.Layer<
       const { threadId, id: runId } = run;
       const { projectId, lineage } = yield* projections.getThread(threadId);
       if (lineage.swarmReview) return;
+      // An unreadable role only withholds its memory. The steer itself still goes through.
+      const role = Option.isSome(roles)
+        ? yield* roles.value
+            .forThread({ projectId, threadId })
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
       const lookup = yield* knowledge.value.lookup({
         projectId,
         query: knowledgeQuery(message.text),
         selection: { include, exclude: selection.exclude },
+        ...(role ? { roleId: role.id } : {}),
       });
       const delivery = knowledgeSteerContext(lookup, include);
       if (!delivery) return;

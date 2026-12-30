@@ -1,6 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -54,18 +56,35 @@ function runGit(
 
 export type ReplayWorkspaceFiles = Readonly<Record<string, string>>;
 
-const makeCheckpointWorkspaceEffect = Effect.fn("makeCheckpointWorkspace")(function* (
+const initializeCheckpointWorkspace = Effect.fn("initializeCheckpointWorkspace")(function* (
+  cwd: string,
   fixtureName: string,
-  files: ReplayWorkspaceFiles = {},
+  files: ReplayWorkspaceFiles,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const cwd = yield* fs.makeTempDirectory({
-    prefix: `t3-orchestrator-v2-${fixtureName}-`,
-  });
   yield* runGit(cwd, ["init"]);
-  yield* runGit(cwd, ["config", "user.name", "T3 Code Test"]);
-  yield* runGit(cwd, ["config", "user.email", "t3code-test@example.com"]);
+  const config = path.join(cwd, ".git", "config");
+  const info = yield* fs.lstat(config);
+  if (info.type !== "File" || !Option.contains(info.nlink, 1n)) {
+    return yield* PlatformError.systemError({
+      _tag: "BadResource",
+      module: "FileSystem",
+      method: "lstat",
+      description: "Expected a private Git config in the new replay workspace.",
+    });
+  }
+  const name = "T3 Code Test";
+  const email = "t3code-test@example.com";
+  // Only append to Git's fresh core-only config. Let Git replace or reject existing template values.
+  if (/^\[core\]\n(?:\t[a-z]+ = (?:0|true|false)\n)+$/i.test(yield* fs.readFileString(config))) {
+    yield* fs.writeFileString(config, `[user]\n\tname = ${name}\n\temail = ${email}\n`, {
+      flag: "a",
+    });
+  } else {
+    yield* runGit(cwd, ["config", "--file", config, "user.name", name]);
+    yield* runGit(cwd, ["config", "--file", config, "user.email", email]);
+  }
   yield* fs.writeFileString(path.join(cwd, "README.md"), `# ${fixtureName}\n`);
   for (const [relativePath, contents] of Object.entries(files)) {
     const filePath = path.join(cwd, relativePath);
@@ -79,9 +98,41 @@ const makeCheckpointWorkspaceEffect = Effect.fn("makeCheckpointWorkspace")(funct
 
 const removeCheckpointWorkspaceEffect = Effect.fn("removeCheckpointWorkspace")(function* (
   cwd: string,
+  created?: FileSystem.File.Info,
 ) {
   const fs = yield* FileSystem.FileSystem;
+  if (created !== undefined) {
+    // Detect a reused path after setup fails. The check and removal are not atomic.
+    const current = (yield* fs.lstat(cwd).pipe(Effect.option)).valueOrUndefined;
+    if (
+      created.type !== "Directory" ||
+      current?.type !== "Directory" ||
+      current.dev !== created.dev ||
+      !Option.exists(created.ino, (ino) => ino > 0n && Option.contains(current.ino, ino))
+    ) {
+      return yield* Effect.logWarning(
+        "Skipped replay cleanup because the directory identity could not be verified.",
+      );
+    }
+  }
   yield* fs.remove(cwd, { recursive: true });
+});
+
+const makeCheckpointWorkspaceEffect = Effect.fn("makeCheckpointWorkspace")(function* (
+  fixtureName: string,
+  files: ReplayWorkspaceFiles = {},
+) {
+  const fs = yield* FileSystem.FileSystem;
+  // Ownership passes to the caller or its scope only after setup succeeds.
+  return yield* Effect.acquireUseRelease(
+    Effect.gen(function* () {
+      const cwd = yield* fs.makeTempDirectory({ prefix: `t3-orchestrator-v2-${fixtureName}-` });
+      return { cwd, created: yield* fs.lstat(cwd) };
+    }),
+    ({ cwd }) => initializeCheckpointWorkspace(cwd, fixtureName, files),
+    ({ cwd, created }, exit) =>
+      Exit.isFailure(exit) ? removeCheckpointWorkspaceEffect(cwd, created) : Effect.void,
+  );
 });
 
 export const checkpointWorkspace = (fixtureName: string, files?: ReplayWorkspaceFiles) =>

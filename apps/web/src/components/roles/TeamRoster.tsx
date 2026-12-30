@@ -1,4 +1,7 @@
 import {
+  type EarlierRoleChat,
+  earlierRoleChats,
+  needsAttention,
   roleActivity,
   type RoleActivity,
   splitRoles,
@@ -11,22 +14,32 @@ import {
   ChevronRightIcon,
   EllipsisIcon,
   MessageSquareIcon,
-  MessageSquarePlusIcon,
   PencilIcon,
   PlusIcon,
+  RotateCcwIcon,
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
-import { useQuietThreadShells } from "~/state/entities";
 import { useFeatures } from "~/state/features";
+import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { EarlierChatMark } from "./RoleEarlierChats";
 import { type RolesControl, useRoleArchive, useRoleEditor } from "./RoleEditor";
 import { RoleAvatar } from "./RoleIdentity";
 import { useRoleModelLabel } from "./RoleModelLabel";
+import { useProjectShells, useRoleChats } from "./useRoleChats";
 import { useRoles } from "./useRoles";
 
 interface TeamRosterProps {
@@ -35,6 +48,8 @@ interface TeamRosterProps {
   readonly threadId?: ThreadId;
   readonly sidebar?: boolean;
   readonly label?: string;
+  /** Tells this team from the others on screen for people who can't see where it sits. */
+  readonly place?: string | undefined;
 }
 
 /** A project's roles. Every project has its own, and a new one starts empty. */
@@ -45,7 +60,14 @@ export function TeamRoster(props: TeamRosterProps) {
   ) : null;
 }
 
-function ProjectRoster({ environmentId, projectId, threadId, sidebar, label }: TeamRosterProps) {
+function ProjectRoster({
+  environmentId,
+  projectId,
+  threadId,
+  sidebar,
+  label,
+  place,
+}: TeamRosterProps) {
   const gt = useGT();
   const roles = useRoles({
     environmentId,
@@ -54,13 +76,15 @@ function ProjectRoster({ environmentId, projectId, threadId, sidebar, label }: T
   });
   const editor = useRoleEditor({ environmentId, projectId, roles });
   const archive = useRoleArchive(roles);
-  const shells = useQuietThreadShells().filter(
-    (shell) => shell.environmentId === environmentId && shell.projectId === projectId,
-  );
+  const chats = useRoleChats(environmentId, roles);
+  const shells = useProjectShells(environmentId, projectId);
   const { team } = roles;
+  const bindings = team?.bindings ?? [];
+  // An open earlier chat has no row of its own, so its role stands for it.
+  const openRoleId = bindings.find((binding) => binding.threadId === threadId)?.roleId;
   const { active, archived } = splitRoles(team);
   return (
-    <section aria-label={gt`Team`} className="min-w-0">
+    <section aria-label={place ? gt`Team, ${{ project: place }}` : gt`Team`} className="min-w-0">
       <div className="flex min-h-7 items-center justify-between gap-2 ps-2">
         <h2 className="min-w-0 truncate text-xs font-semibold text-muted-foreground">
           {gt`Team`}
@@ -89,12 +113,12 @@ function ProjectRoster({ environmentId, projectId, threadId, sidebar, label }: T
               environmentId={environmentId}
               role={role}
               roles={roles}
-              activity={roleActivity(role, team?.bindings ?? [], shells, threadId)}
-              current={
-                sidebar
-                  ? threadId !== undefined && role.primaryThreadId === threadId
-                  : roles.role?.id === role.id
-              }
+              activity={roleActivity(role, bindings, shells)}
+              earlier={earlierRoleChats(role, bindings, shells).filter(needsAttention)}
+              current={openRoleId === role.id}
+              place={place}
+              onRestoreChat={(chat) => void chats.restore(role, chat, role.primaryThreadId)}
+              onReset={(status) => void chats.reset(role, status)}
               onEdit={() => editor.edit(role)}
               onArchive={() => void archive(role)}
             />
@@ -220,7 +244,11 @@ function RoleCard({
   role,
   roles,
   activity,
+  earlier: waiting,
   current,
+  place,
+  onRestoreChat,
+  onReset,
   onEdit,
   onArchive,
 }: {
@@ -228,7 +256,12 @@ function RoleCard({
   readonly role: ProjectRole;
   readonly roles: RolesControl;
   readonly activity: RoleActivity;
+  /** Earlier chats that still have something going on. */
+  readonly earlier: ReadonlyArray<EarlierRoleChat>;
   readonly current: boolean;
+  readonly place: string | undefined;
+  readonly onRestoreChat: (threadId: ThreadId) => void;
+  readonly onReset: (status: RoleActivity["status"]) => void;
   readonly onEdit: () => void;
   readonly onArchive: () => void;
 }) {
@@ -237,12 +270,24 @@ function RoleCard({
   const { threadId } = activity;
   const continuing = threadId !== null || activity.resumeOnHost;
   const { busy, canManage, canOperate } = roles;
-  const actions = canOperate || canManage;
+  // An archived chat opens only once it is the role's chat again.
+  const canRestoreChat = canOperate && role.memoryPath !== undefined;
+  const earlier = waiting.filter((chat) => !chat.archived || canRestoreChat);
+  const actions = canOperate || canManage || earlier.length > 0;
+  const hint = earlier.some((chat) => chat.status === "needs-you")
+    ? gt`Earlier chat needs you`
+    : earlier.some((chat) => chat.pendingHandoffs > 0)
+      ? gt`Handoff waiting in an earlier chat`
+      : earlier.some((chat) => chat.unread > 0)
+        ? gt`Unread handoff in an earlier chat`
+        : earlier.length > 0
+          ? gt`Earlier chat is working`
+          : null;
 
   function openChat() {
     if (busy) return;
-    if (threadId) void roles.jump(threadId);
-    else if (canOperate) void roles.open(role.id, false);
+    if (threadId) void roles.visit(role.id, threadId);
+    else if (canOperate) void roles.open(role.id);
   }
 
   return (
@@ -275,6 +320,7 @@ function RoleCard({
             {role.name}
           </span>
           <span className="block truncate text-2xs text-muted-foreground">
+            {hint && <span className="font-medium text-foreground">{hint} · </span>}
             <bdi>{model}</bdi>
           </span>
         </span>
@@ -293,29 +339,17 @@ function RoleCard({
       )}
       {actions && (
         <div className="relative flex shrink-0 items-center transition-opacity not-any-pointer-coarse:opacity-0 group-focus-within/role:opacity-100 group-hover/role:opacity-100 has-data-popup-open:opacity-100">
-          {canOperate && (
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={gt`Start a fresh chat with ${{ role: role.name }}`}
-                  disabled={busy}
-                  onClick={() => void roles.open(role.id, true)}
-                />
-              }
-              label={gt`Fresh chat`}
-            >
-              <MessageSquarePlusIcon aria-hidden="true" />
-            </SharedTooltipTrigger>
-          )}
           <Menu>
             <MenuTrigger
               render={
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt`More actions for ${{ role: role.name }}`}
+                  aria-label={
+                    place
+                      ? gt`More actions for ${{ role: role.name }} in ${{ project: place }}`
+                      : gt`More actions for ${{ role: role.name }}`
+                  }
                 />
               }
             >
@@ -328,15 +362,44 @@ function RoleCard({
                   {continuing ? gt`Continue chat` : gt`Start chat`}
                 </MenuItem>
               )}
-              {canOperate && (
-                <MenuItem disabled={busy} onClick={() => void roles.open(role.id, true)}>
-                  <MessageSquarePlusIcon aria-hidden="true" />
-                  {gt`Start a fresh chat`}
+              {canOperate && role.memoryPath && role.primaryThreadId && (
+                <MenuItem disabled={busy} onClick={() => onReset(activity.status)}>
+                  <RotateCcwIcon aria-hidden="true" />
+                  {gt`Archive & reset chat`}
                 </MenuItem>
+              )}
+              {earlier.length > 0 && (
+                <MenuGroup>
+                  <MenuGroupLabel>{gt`Earlier chats`}</MenuGroupLabel>
+                  {earlier.map((chat) => (
+                    <MenuItem
+                      key={chat.threadId}
+                      disabled={chat.archived && busy}
+                      onClick={() =>
+                        chat.archived
+                          ? onRestoreChat(chat.threadId)
+                          : void roles.jump(chat.threadId)
+                      }
+                    >
+                      {chat.archived && <ArchiveRestoreIcon aria-hidden="true" />}
+                      <span className="grid max-w-48 min-w-0">
+                        <span dir={textDirection(chat.title)} className="truncate">
+                          {chat.title || gt`Untitled chat`}
+                        </span>
+                        {chat.archived && (
+                          <span className="text-2xs text-muted-foreground">
+                            {gt`Restore as this role's chat`}
+                          </span>
+                        )}
+                      </span>
+                      <EarlierChatMark chat={chat} />
+                    </MenuItem>
+                  ))}
+                </MenuGroup>
               )}
               {canManage && (
                 <>
-                  {(threadId || canOperate) && <MenuSeparator />}
+                  {(threadId || canOperate || earlier.length > 0) && <MenuSeparator />}
                   <MenuItem onClick={onEdit}>
                     <PencilIcon aria-hidden="true" />
                     {gt`Edit role`}

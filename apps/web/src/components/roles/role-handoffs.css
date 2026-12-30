@@ -19,11 +19,6 @@
   min-block-size: 42px;
 }
 
-[data-role-cadence] {
-  padding-inline-end: 4px;
-  border-inline-end: 1px solid var(--border);
-}
-
 /* Span both lines so the role controls and workspace tools share one centerline. */
 @container cq-conversation (width >= 52rem) {
   [data-conversation-bar-identity]:has([data-role-header]) {
@@ -66,12 +61,6 @@
   [data-role-actions] {
     min-block-size: 0;
     padding-block: 2px;
-  }
-}
-
-@container role-heading (width < 27rem) {
-  [data-role-cadence] {
-    display: none;
   }
 }
 

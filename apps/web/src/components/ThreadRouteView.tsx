@@ -267,7 +267,12 @@ export function ThreadRouteView({
     } else if (renderState === "missing") {
       notice =
         unlistedThread?.archivedAt != null
-          ? { kind: "archived", server: routeServer }
+          ? {
+              kind: "archived",
+              server: routeServer,
+              threadRef: target.threadRef,
+              projectId: unlistedThread.projectId,
+            }
           : { kind: "missing", server: routeServer };
     } else if (
       (renderState === "loading" || renderState === "failed") &&

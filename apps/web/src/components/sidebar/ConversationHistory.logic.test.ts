@@ -43,13 +43,14 @@ it("keeps settled threads back until asked, in a search too, then finds them bel
   const local = makeThreadFixture({ environmentId: desktop, settledOverride: "settled" });
   const remote = { ...local, environmentId: laptop };
   const loaded = { ...base, threads: [local, remote] };
-  expect(historyRows(loaded)).toEqual([]);
-  expect(historyRows({ ...loaded, query: "desk" })).toEqual([]);
-  expect(historyRows({ ...loaded, query: "desk", filter: "settled" })).toHaveLength(1);
-  expect(historyRows({ ...loaded, showSettled: true })).toHaveLength(2);
-  expect(historyRows({ ...loaded, filter: "settled" })).toHaveLength(2);
+  expect(historyRows(loaded)).toEqual({ rows: [], settledCount: 2 });
+  expect(historyRows({ ...loaded, query: "desk" })).toEqual({ rows: [], settledCount: 1 });
+  expect(historyRows({ ...loaded, query: "desk", filter: "settled" }).rows).toHaveLength(1);
+  expect(historyRows({ ...loaded, showSettled: true }).rows).toHaveLength(2);
+  expect(historyRows({ ...loaded, filter: "settled" }).rows).toHaveLength(2);
   const input = { ...loaded, showSettled: true, isListed: () => false };
-  expect(historyRows(input)).toEqual([]);
+  expect(historyRows(input)).toEqual({ rows: [], settledCount: 2 });
+  expect(historyRows({ ...input, query: "," })).toEqual({ rows: [], settledCount: 0 });
   const hit = {
     environmentId: laptop,
     threadId: remote.id,
@@ -59,7 +60,7 @@ it("keeps settled threads back until asked, in a search too, then finds them bel
     snippet: "change at midnight",
     messageCreatedAt: null,
   } as const;
-  const rows = historyRows({
+  const { rows } = historyRows({
     ...input,
     filter: "settled",
     query: "midnight",
@@ -73,7 +74,7 @@ it("keeps settled threads back until asked, in a search too, then finds them bel
       ...input,
       query: "midnight",
       matches: [{ ...hit, projectId: ProjectId.make("wrong") }],
-    }),
+    }).rows,
   ).toEqual([]);
   const latest = {
     id: MessageId.make("latest"),
@@ -86,7 +87,8 @@ it("keeps settled threads back until asked, in a search too, then finds them bel
     threads: [local, { ...remote, source: { ...remote.source, latestVisibleMessage: latest } }],
     query: "travel, cafe,",
   });
-  expect(byHost).toMatchObject([
+  expect(byHost.settledCount).toBe(1);
+  expect(byHost.rows).toMatchObject([
     { host: "Travel", match: { messageId: latest.id, query: "cafe" } },
   ]);
 });
@@ -99,10 +101,12 @@ it("lets a new question or a scheduled wake leave Snoozed, keeping the remaining
   const asking = { ...future, id: ThreadId.make("asking"), hasPendingUserInput: true };
   const awake = { ...future, id: ThreadId.make("awake"), snoozedUntil: base.now };
   const input = { ...base, threads: [future, asking, awake] };
-  expect(historyRows({ ...input, filter: "snoozed" }).map((row) => row.ref.threadId)).toEqual([
+  expect(historyRows({ ...input, filter: "snoozed" }).rows.map((row) => row.ref.threadId)).toEqual([
     future.id,
   ]);
-  expect(historyRows(input).find((row) => row.ref.threadId === asking.id)?.status).toBe("waiting");
+  expect(historyRows(input).rows.find((row) => row.ref.threadId === asking.id)?.status).toBe(
+    "waiting",
+  );
 });
 
 it("pages two thousand threads before grouping by local midnight in either order", () => {
@@ -113,7 +117,7 @@ it("pages two thousand threads before grouping by local midnight in either order
     id: ThreadId.make("row-" + i),
     updatedAt: new Date(midnight + (i - 1980) * 60000).toISOString(),
   }));
-  const rows = historyRows({ ...base, threads });
+  const { rows } = historyRows({ ...base, threads });
   const newest = historyPage(rows, 40, false);
   expect([...newest.values()].map((day) => day.length)).toEqual([20, 20]);
   expect(newest.get(midnight)?.[0]?.ref.threadId).toBe(threads.at(-1)?.id);

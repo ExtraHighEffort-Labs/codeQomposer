@@ -37,7 +37,7 @@ import {
   persistServerRuntimeState,
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { resolveHostCliCommand } from "./invocation.ts";
+import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
 import { ServePortOccupiedError } from "./pair.ts";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -482,7 +482,8 @@ describe("t3 pair", () => {
           ]);
           assert.isTrue(Exit.isFailure(exit));
           if (Exit.isFailure(exit)) {
-            assert.include(String(Cause.squash(exit.cause)), `t3 pair --base-dir ${baseDir}`);
+            const quoted = hostShellWord(yield* HostProcess.Platform, baseDir);
+            assert.include(String(Cause.squash(exit.cause)), `t3 pair --base-dir ${quoted}`);
           }
         }),
       "127.0.0.1",

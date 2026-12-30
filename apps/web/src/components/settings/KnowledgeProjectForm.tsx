@@ -11,6 +11,7 @@ import {
   type KnowledgeRoot,
   type ProjectId,
 } from "@t3tools/contracts";
+import { isShareableNote } from "@t3tools/client-runtime/state/role-cards";
 import { knowledgePinInScope } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
@@ -137,7 +138,10 @@ function Pins({
       : (roots.find((root) => id.startsWith(root.id + "/"))?.name ?? gt`External vault`);
   const notePath = (id: string) => id.slice(id.indexOf("/") + 1);
   const choices = [...notes.values()]
-    .filter((note) => !pins.includes(note.id) && inScope(note.id, mappings, internal))
+    .filter(
+      (note) =>
+        !pins.includes(note.id) && isShareableNote(note) && inScope(note.id, mappings, internal),
+    )
     .map((note) => ({
       value: note.id,
       label: note.title,

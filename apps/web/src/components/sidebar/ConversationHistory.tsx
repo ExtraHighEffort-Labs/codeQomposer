@@ -42,7 +42,6 @@ import {
   historyPage,
   historyRows,
   historyScope,
-  loadedSettledCount,
   type HistoryFilter,
   type HistoryRow,
 } from "./ConversationHistory.logic";
@@ -201,20 +200,22 @@ export function ConversationHistory({ filter, project, onFilter }: HistoryProps)
     filter === "settled" ? listed.filter((thread) => thread.settledOverride === "settled") : listed,
   );
   const unloaded = paged && (shelf.unloadedCount(threads) > 0 || listed.length < threads.length);
-  const rowsFor = (shownFilter: Exclude<HistoryFilter, "archived">) =>
-    historyRows({
-      threads,
-      hosts,
-      projects: names,
-      filter: shownFilter,
-      query,
-      matches: search.matches,
-      now: now.toISOString(),
-      isListed: shelf.isListed,
-      showSettled,
-    });
-  const rows: HistoryRow[] =
+  const history =
     filter === "archived"
+      ? null
+      : historyRows({
+          threads,
+          hosts,
+          projects: names,
+          filter,
+          query,
+          matches: search.matches,
+          now: now.toISOString(),
+          isListed: shelf.isListed,
+          showSettled,
+        });
+  const rows: HistoryRow[] =
+    history === null
       ? archivedConversationRows({
           snapshots: archive.snapshots,
           scopedProjectKeys: members,
@@ -235,18 +236,16 @@ export function ConversationHistory({ filter, project, onFilter }: HistoryProps)
           snippet: thread.latestVisibleMessage?.text ?? thread.branch ?? "",
           status: "archived",
         }))
-      : rowsFor(filter);
+      : history.rows;
   const hidingTags = useAnyEnvironmentHiding();
   const unloadedSettled = searching ? 0 : shelf.unloadedCount(threads);
   // What the button under All brings in; null while a tag filter may hide rows not loaded yet.
   const settledCount =
-    filter !== "all"
+    filter !== "all" || history === null
       ? 0
-      : searching
-        ? rowsFor("settled").length
-        : hidingTags && unloadedSettled > 0
-          ? null
-          : loadedSettledCount(threads, now.toISOString()) + unloadedSettled;
+      : hidingTags && unloadedSettled > 0
+        ? null
+        : history.settledCount + unloadedSettled;
   const drawer = useResultsDrawer(searching ? rows.map((row) => row.key) : null);
   const days = historyPage(rows, limit, oldest);
   const today = new Date(now).setHours(0, 0, 0, 0);

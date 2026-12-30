@@ -2,6 +2,7 @@ import {
   KnowledgeError,
   KnowledgeReceiptInfo,
   KnowledgeTurnReceipt,
+  knowledgeRoleMemoryNoteId,
   knowledgeRoleNoteId,
   type KnowledgeCitationRecord,
   type RunId,
@@ -44,7 +45,7 @@ const TurnJson = Schema.fromJsonString(
 const decodeTurn = Schema.decodeUnknownEffect(TurnJson);
 const encodeTurn = Schema.encodeEffect(TurnJson);
 
-// A turn's own standing guidance is scoped to its project role, independent of vault mappings.
+// A turn's own standing guidance and memory are scoped to its project role, independent of vault mappings.
 function citationScope(
   visible: ReceiptScopes,
   roleId: string | undefined,
@@ -53,8 +54,8 @@ function citationScope(
   if (
     via === "pinned" &&
     roleId &&
-    noteId === knowledgeRoleNoteId(roleId) &&
-    visible.roleNotes.has(noteId)
+    ((noteId === knowledgeRoleNoteId(roleId) && visible.roleNotes.has(noteId)) ||
+      (noteId === knowledgeRoleMemoryNoteId(roleId) && visible.roleNotes.memoryOf(noteId)))
   ) {
     return "role:" + roleId;
   }

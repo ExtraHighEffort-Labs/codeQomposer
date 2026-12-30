@@ -33,6 +33,7 @@ import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
+  buildRoleMemoryPrompt,
   buildThreadTitlePrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import {
@@ -395,6 +396,17 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const generateRoleMemory: ProviderTextGeneration["generateRoleMemory"] = Effect.fn(
+    "MuseTextGeneration.generateRoleMemory",
+  )(function* (input) {
+    return yield* runMuseJson({
+      operation: "generateRoleMemory",
+      ...buildRoleMemoryPrompt(input),
+      modelSelection: input.modelSelection,
+    }).pipe(
+      timeoutResponse({ operation: "generateRoleMemory", responseTimeout: input.responseTimeout }),
+    );
+  });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -403,6 +415,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateBranchName,
     generateThreadTitle,
     generateReviewGuide,
+    generateRoleMemory,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;
 });

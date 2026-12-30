@@ -1,11 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { hasAutoMemory } from "@t3tools/client-runtime/state/role-cards";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { swarmKnowledgeDraft } from "@t3tools/client-runtime/state/swarm-knowledge";
 import {
   KNOWLEDGE_INTERNAL_ROOT_ID,
   type KnowledgeDocument,
   type KnowledgePolicy,
+  ROLE_MEMORY_LIMIT,
   type TicketState,
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
@@ -25,6 +27,8 @@ import { type KnowledgeTarget, useKnowledgePanel } from "./useKnowledgePanel";
 
 interface EditorProps extends KnowledgeTarget {
   readonly original?: KnowledgeDocument;
+  /** The role this memory belongs to was archived while it was being edited. */
+  readonly readOnly?: boolean;
   readonly initialTitle?: string;
   readonly initialBody?: string;
   readonly initialLinks?: string;
@@ -41,6 +45,7 @@ export function KnowledgeEditor({
   threadRef,
   projectId,
   original,
+  readOnly = false,
   initialTitle,
   initialBody,
   initialLinks,
@@ -65,13 +70,17 @@ export function KnowledgeEditor({
   const [error, setError] = useState<string | null>(null);
   const [confirmedScope, setConfirmedScope] = useState(initialCaptureScopeKey ?? captureScopeKey);
   const changed = !original && confirmedScope !== captureScopeKey;
-  const review = policy === "strict" || (original && policy === "balanced");
+  const memory = original?.note.roleMemory !== undefined;
+  const tooLong = memory && body.length > ROLE_MEMORY_LIMIT;
+  const review = policy === "strict" || (original && !memory && policy === "balanced");
   const valid =
     allowed &&
+    !readOnly &&
     !busy &&
     title.trim() &&
     body.trim() &&
     body !== original?.content &&
+    !tooLong &&
     (original || (confirmedScope && !changed));
   async function save() {
     if (!valid) return;
@@ -133,6 +142,9 @@ export function KnowledgeEditor({
           </p>
         )}
       </div>
+      {readOnly && (
+        <p role="status">{gt`This role is archived, so its memory is read-only. Restore the role to save this.`}</p>
+      )}
       {!original && !captureScopeKey && (
         <p role="status">{gt`No writable destination is available. Your draft is still here.`}</p>
       )}
@@ -174,12 +186,27 @@ export function KnowledgeEditor({
           value={body}
           required
           disabled={busy}
+          readOnly={readOnly}
           maxLength={256000}
+          aria-invalid={tooLong || undefined}
+          aria-describedby={original ? id + "-hint" : undefined}
           placeholder={gt`What should the next person know, and why?`}
           onChange={(event) => setBody(event.target.value)}
         />
         {original && (
-          <p className="text-muted-foreground">{gt`Keep existing frontmatter and wiki links intact.`}</p>
+          <div id={id + "-hint"} className="grid gap-1 text-muted-foreground">
+            {memory && (
+              <p className={tooLong ? "text-destructive-foreground tabular-nums" : "tabular-nums"}>
+                {gt`${{ count: body.length }} of ${{ limit: ROLE_MEMORY_LIMIT }} characters`}
+                {tooLong && <span role="alert"> · {gt`Shorten it to save.`}</span>}
+              </p>
+            )}
+            {!memory ? (
+              <p>{gt`Keep existing frontmatter and wiki links intact.`}</p>
+            ) : hasAutoMemory(body) ? (
+              <p>{gt`Automatic updates only change the text between the two cq:auto-memory lines. Keep those lines.`}</p>
+            ) : null}
+          </div>
         )}
       </div>
       {!original && (

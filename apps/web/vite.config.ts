@@ -6,7 +6,7 @@ import compression from "compression";
 import { playwright } from "vite-plus/test/browser-playwright";
 import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
 import "vite-plus/test/config";
-import { defineConfig, type Connect, type Plugin } from "vite-plus";
+import { defineConfig, normalizePath, type Connect, type Plugin } from "vite-plus";
 import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
@@ -107,6 +107,10 @@ const unitTestProject = {
 const namedTestFiles = await cliTestFiles();
 const namesBrowserTest = namedTestFiles?.some((file) => /\.browser\.test\.tsx?$/.test(file));
 const namesUnitTest = namedTestFiles?.some((file) => !/\.browser\.test\.tsx?$/.test(file));
+const testSequence =
+  process.env.VITEST && process.env.CI
+    ? { sequencer: (await import("./test/WebTestSequencer")).WebTestSequencer }
+    : {};
 
 // Hash checkout paths to ports 20000-23999; Vitest's fixed port collides under inherited strictPort.
 // Stay below ephemeral ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
@@ -129,6 +133,14 @@ const collectChromiumHeap = Effect.runSync(HostProcess.isWindows);
 
 const browserTestProject = {
   extends: true,
+  // Vitest resolves importOriginal from the helper's browser URL, outside the filesystem root.
+  resolve: {
+    alias: {
+      "@test/connection-driver": normalizePath(
+        `${import.meta.dirname}/../../packages/client-runtime/src/connection/driver.ts`,
+      ),
+    },
+  },
   plugins: [pendingResponsePlugin()],
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
@@ -593,6 +605,7 @@ export default defineConfig(({ command, mode }) => {
     },
     worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
     test: {
+      sequence: testSequence,
       projects: [
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
         ...(namesBrowserTest === false ? [] : [defineProject(browserTestProject)]),

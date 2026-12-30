@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_KNOWLEDGE_PROJECT,
+  type KnowledgeLookupInput,
   type KnowledgeProject,
   ProjectId,
   ThreadId,
@@ -13,7 +14,9 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import { parse } from "yaml";
 
 import * as Config from "../config.ts";
@@ -116,6 +119,60 @@ it.effect("mirrors each spec version once and repairs a changed copy", () =>
       "spec-v1.md",
       "spec-v2.md",
     ]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("offers only the newest version of each spec unless a person asks for an older one", () =>
+  Effect.gen(function* () {
+    const { configure, fs, inside, mirror, outside, vault } = yield* fixture();
+    const mappings = [{ rootId: "vault", folder: ".", writable: false }];
+    const other = ThreadId.make("thread-b");
+    for (const version of [1, 2, 3]) yield* mirror(published(version));
+    yield* mirror({ ...published(1), threadId: other });
+    const { notes } = yield* vault
+      .changes({ projectId })
+      .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+    const spec = (version: number, thread = threadId) =>
+      notes.find((note) => note.swarmThreadId === thread && note.swarmSpecVersion === version)!.id;
+    const [v1, v2, v3, b1] = [spec(1), spec(2), spec(3), spec(1, other)];
+    // A repaired copy of an old version is the newest file.
+    const [, ...repaired] = v1.split("/");
+    yield* Effect.promise(() => NodeFSP.utimes(inside(...repaired), 4e9, 4e9));
+    yield* fs.writeFileString(
+      outside("Spec v1.md"),
+      "# Spec v1 · Invoice alerts: relay\n\nNotify owners.",
+    );
+    const ordinary = "vault/Spec v1.md";
+    yield* configure({ internal: true, mappings });
+
+    const lookup = (input: Omit<KnowledgeLookupInput, "projectId" | "query"> = {}) =>
+      vault.lookup({ projectId, query: "notify owners about invoice alerts", ...input }).pipe(
+        Effect.map(({ map, matches, pins }) => ({
+          pins: pins.map(({ note }) => note.id),
+          matches: matches.map(({ note }) => note.id).toSorted(),
+          map: map
+            .split("\n")
+            .map((line) => line.split(" | ")[0]!)
+            .toSorted(),
+        })),
+      );
+    const current = [b1, v3, ordinary].toSorted();
+    const listed = ["[[Spec v1]]", "[[spec-v1]]", "[[spec-v3]]"].toSorted();
+    expect(yield* lookup()).toEqual({ pins: [], matches: current, map: listed });
+    expect((yield* lookup({ selection: { include: [], exclude: [v3] } })).matches).toEqual(
+      [b1, ordinary].toSorted(),
+    );
+    expect((yield* lookup({ selection: { include: [v1], exclude: [] } })).matches).toEqual(
+      [v1, ...current].toSorted(),
+    );
+    expect(
+      (yield* vault.lookup({ projectId, query: "Spec v", mode: "picker" })).matches,
+    ).toHaveLength(5);
+    const found = yield* vault.search({ projectId, query: "notify owners" });
+    expect(found.map(({ note }) => note.id)).toEqual(expect.arrayContaining([v1, v2, v3]));
+
+    yield* configure({ internal: true, mappings, pins: [v2] });
+    expect(yield* lookup()).toEqual({ pins: [v2], matches: current, map: listed });
   }).pipe(Effect.provide(testLayer)),
 );
 

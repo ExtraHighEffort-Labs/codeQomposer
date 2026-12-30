@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Use nanosecond timestamps and inode checks around native link, rename and unlink.
 import * as NodeFSP from "node:fs/promises";
-import { KnowledgeError } from "@t3tools/contracts";
+import { KnowledgeError, ROLE_MEMORY_LIMIT } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -26,6 +26,10 @@ export function captureFilename(title: string) {
   return stem ? stem + ".md" : "";
 }
 
+export const ROLE_MEMORY_TOO_LONG = `A role's memory holds at most ${ROLE_MEMORY_LIMIT} characters. Shorten it and save again.`;
+/** Counts the exact text that is saved, line endings included, like every other memory check. */
+export const fitsRoleMemory = (content: string) => content.length <= ROLE_MEMORY_LIMIT;
+
 export const SWARM_FOLDER = "swarm";
 
 /** Swarm specs and role guidance have their own writers. Note edits and imports skip them. */
@@ -35,6 +39,7 @@ export function isSystemNote(noteId: string, roleGuidance: boolean) {
 
 export function writable(target: Target, capture: boolean) {
   if (isSystemNote(target.noteId, target.roleGuidance === true)) return false;
+  if (target.roleMemory !== undefined) return !capture;
   const parts = target.path.toLowerCase().split(/[/\\]/);
   const wiki = parts.indexOf("wiki");
   return (
@@ -51,7 +56,10 @@ function frontmatter(content: string) {
   return /^---[ \t]*\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(content)?.[0];
 }
 
-export function prepareNote(before: string | null, proposed: string) {
+const withinSize = (content: string) =>
+  Buffer.byteLength(content) <= KNOWLEDGE_MAX_NOTE_BYTES ? content : undefined;
+
+export function prepareNote(before: string | null, proposed: string, mayDropLinks = false) {
   if (!proposed.trim() || proposed.includes("\0") || !proposed.isWellFormed()) return undefined;
   let after = proposed;
   if (before !== null) {
@@ -70,6 +78,7 @@ export function prepareNote(before: string | null, proposed: string) {
       (header && !header.endsWith("\n") ? eol : "") +
       body;
     if (after === before) return undefined;
+    if (mayDropLinks) return withinSize(after);
     const links = /\[\[[^[\]\r\n]+\]\]/g;
     const remaining = new Map<string, number>();
     for (const link of after.match(links) ?? [])
@@ -80,7 +89,7 @@ export function prepareNote(before: string | null, proposed: string) {
       remaining.set(link, count - 1);
     }
   }
-  return Buffer.byteLength(after) <= KNOWLEDGE_MAX_NOTE_BYTES ? after : undefined;
+  return withinSize(after);
 }
 
 async function identify(path: string, links = 1n) {

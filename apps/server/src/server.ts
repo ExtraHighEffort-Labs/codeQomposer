@@ -139,6 +139,8 @@ import * as DesignPictures from "./design/DesignPictures.ts";
 import * as DesignPromptComposer from "./design/DesignPromptComposer.ts";
 import * as DesignSandbox from "./design/DesignSandbox.ts";
 import * as RoleFiles from "./roles/RoleFiles.ts";
+import * as RoleMemory from "./roles/RoleMemory.ts";
+import * as RoleMemoryReactor from "./roles/RoleMemoryReactor.ts";
 import * as RoleStore from "./roles/RoleStore.ts";
 import * as RoleService from "./roles/RoleService.ts";
 import * as KnowledgeIndex from "./knowledge/KnowledgeIndex.ts";
@@ -794,6 +796,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   HeldHooksWaker.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
+  RoleMemoryReactor.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
@@ -872,7 +875,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       MilestoneHub.layer,
       DesignPromptComposer.layer.pipe(Layer.provideMerge(DesignSandbox.layer)),
       KnowledgeVaultService.layer.pipe(Layer.provide(KnowledgeIndex.layer)),
-      RoleStore.layer.pipe(Layer.provide(RoleFiles.layer), Layer.provide(KnowledgeIndex.layer)),
+      RoleMemory.layer.pipe(
+        Layer.provideMerge(RoleStore.layer),
+        Layer.provide(ProjectionStoreV2.layer),
+        Layer.provide(RoleFiles.layer),
+        Layer.provide(KnowledgeIndex.layer),
+      ),
       ProjectAgentSetup.layer.pipe(Layer.provide(KnowledgeIndex.layer)),
       ProjectProduction.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
       TicketStore.layer,

@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part, n, type M } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import { type EnvironmentId, type ProjectId, type ScopedProjectRef } from "@t3tools/contracts";
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -151,6 +151,7 @@ import {
   getSidebarProjectSettingsKey,
   projectKeyToPath,
   sidebarTeamLabels,
+  sidebarTeamNames,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
@@ -238,6 +239,7 @@ import {
   resolveThreadLastVisitedAt,
   groupSidebarThreadsByProject,
   showProjectFolder,
+  splitTeamRowChats,
   recentProjectThreads,
   isNewEmptyProjectFolder,
   newProjectFolderEndsAt,
@@ -299,7 +301,6 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut } from "../shortcuts/dispatcher";
 import { TeamRoster } from "~/components/roles/TeamRoster";
 import { sidebarTeamsAtom } from "~/state/roles";
-import { isContinuousRoleChat } from "@t3tools/client-runtime/state/role-cards";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { Button } from "./ui/button";
 import {
@@ -589,6 +590,10 @@ function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 }
 
+function projectKeyOf(thread: Pick<SidebarThreadSummary, "environmentId" | "projectId">): string {
+  return scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId));
+}
+
 const NO_DRAGGED_ORDER: readonly string[] = [];
 function resolveDraggedSettledOrder(
   drag: { readonly activeKey: string; readonly occurredAt: string },
@@ -695,7 +700,7 @@ function useProjectRecents(
           pinned: boolean;
         };
         chats: readonly EnvironmentThreadShell[];
-        primary: readonly EnvironmentThreadShell[];
+        threadCount: number;
         normal: readonly EnvironmentThreadShell[];
         older: readonly EnvironmentThreadShell[];
         collapsed: boolean;
@@ -709,7 +714,7 @@ function useProjectRecents(
   const projectFolders =
     folderTrees
       ?.filter(({ folder }) => showProjectFolder(folder, keepEmpty))
-      .map(({ folder, collapsed, family, normal, older, chats, primary }) => {
+      .map(({ folder, collapsed, family, normal, older, chats, threadCount }) => {
         const rows = family?.rows ?? chats;
         const recent =
           family &&
@@ -727,12 +732,11 @@ function useProjectRecents(
             : recent;
         return {
           group: folder.group,
-          primary,
           collapsed,
           family,
           showingAll,
           moreCount: rows.length - recent.length,
-          threadCount: folder.threads.length,
+          threadCount,
           recent,
           threads,
           // Keep other folded projects stable while revealing the open thread.
@@ -774,7 +778,8 @@ function useSidebarThreads(input: {
   // Set in boring mode: the project groups to fold active threads into, in order.
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   readonly teamKeys: string;
-  readonly showTeams: boolean;
+  /** Team rows are on screen, each standing for all of a role's chats. */
+  readonly teamRows: boolean;
   readonly pinExpanded: boolean;
   readonly filtering: boolean;
   readonly activityFilter: "attention" | "working" | null;
@@ -794,7 +799,6 @@ function useSidebarThreads(input: {
     folderGroups,
     keepEmptyFolders: keepEmpty,
   } = input;
-  const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
@@ -846,9 +850,34 @@ function useSidebarThreads(input: {
   const activeThreads = activityFilter ? threads : partition.activeThreads;
   const workingThreads = activityFilter ? EMPTY_THREADS : partition.workingThreads;
   const snoozedThreads = activityFilter ? EMPTY_THREADS : partition.snoozedThreads;
-  const settledThreads = activityFilter ? EMPTY_THREADS : partition.settledThreads;
+  const allSettled = activityFilter ? EMPTY_THREADS : partition.settledThreads;
   const allPins = activityFilter ? EMPTY_THREADS : partition.pinnedThreads;
-  const pinnedThreads = input.pinExpanded ? allPins : routeThreadOnly(allPins, routeRowThreadKey);
+  const folderRows =
+    folderGroups === null
+      ? null
+      : groupSidebarThreadsByProject(folderGroups, activeThreads, allPins);
+  const teams = useAtomValue(sidebarTeamsAtom(input.teamKeys));
+  const teamProjects = new Set(
+    input.teamRows
+      ? folderRows
+          ?.filter((folder) => showProjectFolder(folder, keepEmpty))
+          .flatMap(({ group }) => group.memberProjectRefs.map(scopedProjectKey))
+      : undefined,
+  );
+  const teamRowRole = (thread: EnvironmentThreadShell) => {
+    const role = teams.byThread(thread);
+    return role && !role.archived && teamProjects.has(projectKeyOf(thread)) ? role : undefined;
+  };
+  const inTeamRow = (thread: EnvironmentThreadShell) => teamRowRole(thread) !== undefined;
+  const settledThreads = allSettled.some(inTeamRow)
+    ? allSettled.filter((thread) => !inTeamRow(thread))
+    : allSettled;
+  const routeThread = routeThreadOnly(threads, routeRowThreadKey)[0];
+  const roleChatProject = routeThread && inTeamRow(routeThread) ? projectKeyOf(routeThread) : null;
+  // The Team row already marks an open role chat, so a closed shelf does not reveal it again.
+  const revealThreadKey = roleChatProject === null ? routeRowThreadKey : null;
+  const shelfRouteThreadKey = revealThreadKey === departingThreadKey ? null : revealThreadKey;
+  const pinnedThreads = input.pinExpanded ? allPins : routeThreadOnly(allPins, revealThreadKey);
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -884,6 +913,13 @@ function useSidebarThreads(input: {
       ? 0
       : olderSettledShelf.unloadedCount(partition.visibleThreads),
   });
+  // An open list shows a pinned or snoozed role chat as its own row, which takes the highlight.
+  const routeHasOwnRow =
+    routeRowThreadKey !== null &&
+    [...pinnedThreads, ...shelves.visibleSnoozedThreads].some(
+      (thread) => threadShellKey(thread) === routeRowThreadKey,
+    );
+  const openTeamProject = routeHasOwnRow ? null : roleChatProject;
   const olderSettledFailed = useOlderSettledShelfGrowth(
     olderSettledShelf,
     shelves.listedSettledThreads,
@@ -911,21 +947,10 @@ function useSidebarThreads(input: {
     activityFilter
       ? foldedActivity.has(`${activityFilter}:${group.projectKey}`)
       : !resolveProjectExpanded(projectExpandedById, sidebarFolderExpansionKeys(group));
-  const folderRows =
-    folderGroups === null
-      ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, allPins);
-  const teams = useAtomValue(sidebarTeamsAtom(input.teamKeys));
   const folderTrees = folderRows?.map((folder) => {
     const collapsed = isCollapsed(folder.group);
-    const primary = input.showTeams
-      ? folder.threads.filter((thread) => {
-          return isContinuousRoleChat(teams.byThread(thread), thread.id);
-        })
-      : EMPTY_THREADS;
-    const chats = primary.length
-      ? folder.threads.filter((thread) => !primary.includes(thread))
-      : folder.threads;
+    const { chats, roleCount } = splitTeamRowChats(folder.threads, teamRowRole);
+    const threadCount = chats.length + roleCount;
     const family =
       !activityFilter && !collapsed
         ? projectThreadTree(chats, foldedFamilies, familyRevealKey)
@@ -936,7 +961,7 @@ function useSidebarThreads(input: {
         ? recentProjectThreads(family.rows, family.parentById, null)
         : rows;
     const older = normal === rows ? EMPTY_THREADS : rows.filter((t) => !normal.includes(t));
-    return { folder, collapsed, family, normal, older, chats, primary };
+    return { folder, collapsed, family, normal, older, chats, threadCount };
   });
   const { projectFolders, toggleProjectRecents } = useProjectRecents(
     folderTrees,
@@ -956,7 +981,7 @@ function useSidebarThreads(input: {
     [activeThreads, "active"],
     [workingThreads, "working"],
     [snoozedThreads, "snoozed"],
-    [settledThreads, "settled"],
+    [allSettled, "settled"],
   ] as const) {
     for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
   }
@@ -976,7 +1001,7 @@ function useSidebarThreads(input: {
     searchableThreads:
       optimisticDrop === null && !activityFilter
         ? partition.searchableThreads
-        : [...allPins, ...activeThreads, ...workingThreads, ...snoozedThreads, ...settledThreads],
+        : [...allPins, ...activeThreads, ...workingThreads, ...snoozedThreads, ...allSettled],
     settledVisibleCount,
     settledCount,
     snoozedTotal: parked ? parked.snoozedThreads.length : snoozedThreads.length,
@@ -984,7 +1009,7 @@ function useSidebarThreads(input: {
     settledTotal:
       hidingTags && unloadedInTotal > 0
         ? null
-        : (parked ?? partition).settledThreads.length + unloadedInTotal,
+        : (parked?.settledThreads ?? settledThreads).length + unloadedInTotal,
     olderSettledShelf,
     olderSettledFailed,
     hiddenSettledCount,
@@ -1000,6 +1025,8 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     teams,
+    openTeamProject,
+    routeHasOwnRow,
     projectFolders,
     toggleProjectRecents,
     foldedFamilies,
@@ -1649,10 +1676,9 @@ const SidebarContents = memo(function SidebarContents({
         );
   const visited = useUiStateStore((s) => (filter === "unread" ? s.threadLastVisitedAtById : null));
   const overviewProject = useParams({ strict: false, select: (params) => params.projectKey });
-  const routeRowThreadKey =
-    routeThreadRef === null
-      ? null
-      : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+  const routeRowThreadRef =
+    routeThreadRef && resolveListedAncestorThreadRef(routeThreadRef, threads);
+  const routeRowThreadKey = routeRowThreadRef && scopedThreadKey(routeRowThreadRef);
   const showDrafts = filter === "all" || filter === "draft";
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
@@ -1979,6 +2005,8 @@ const SidebarContents = memo(function SidebarContents({
     .join("\n");
   const {
     teams,
+    openTeamProject,
+    routeHasOwnRow,
     pinnedThreads,
     pinCount,
     visibleSettledThreads,
@@ -2034,7 +2062,8 @@ const SidebarContents = memo(function SidebarContents({
     routeRowThreadKey: activityFilter ? routeThreadKey : routeRowThreadKey,
     departingThreadKey,
     teamKeys,
-    showTeams,
+    // Selecting hides Team, so its chats join the list and can be selected too.
+    teamRows: filter === "all" && projectFoldersEnabled && !selectionMode,
     folderGroups: projectFoldersEnabled || activityFilter ? folderGroups : null,
     keepEmptyFolders,
   });
@@ -2200,7 +2229,9 @@ const SidebarContents = memo(function SidebarContents({
 
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
   const settledSearchKeys = new Set(
-    isSearchingThreads ? settledThreads.map(threadShellKey) : undefined,
+    isSearchingThreads
+      ? searchResultKeys.filter((key) => sectionByThreadKey.get(key) === "settled")
+      : undefined,
   );
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const threadByKeyRef = useRef(threadByKey);
@@ -4493,6 +4524,8 @@ const SidebarContents = memo(function SidebarContents({
           group.memberProjectRefs.some((ref) => scopedProjectKey(ref) === teamKey),
         )
       : undefined;
+  const hasTeam = (member: { environmentId: EnvironmentId; id: ProjectId }) =>
+    teams.available.has(scopedProjectKey(scopeProjectRef(member.environmentId, member.id)));
   const showTeam = useStableCallback(() => {
     if (teamFolder?.collapsed) onToggleProject(teamFolder.group);
     requestAnimationFrame(() => {
@@ -5337,6 +5370,14 @@ const SidebarContents = memo(function SidebarContents({
                             </li>,
                           );
                         }
+                        const teamNames = sidebarTeamNames(
+                          showTeams
+                            ? projectFolders.map(({ group }) => ({
+                                displayName: group.displayName,
+                                memberProjects: group.memberProjects.filter(hasTeam),
+                              }))
+                            : [],
+                        );
                         for (const folder of projectFolders) {
                           const { group } = folder;
                           const parent = sidebarFolderRowId(group.projectKey);
@@ -5345,18 +5386,9 @@ const SidebarContents = memo(function SidebarContents({
                           );
                           const teamMembers =
                             showTeams && !folder.collapsed
-                              ? group.memberProjects.filter((member) =>
-                                  teams.available.has(
-                                    scopedProjectKey(
-                                      scopeProjectRef(member.environmentId, member.id),
-                                    ),
-                                  ),
-                                )
+                              ? group.memberProjects.filter(hasTeam)
                               : [];
                           const teamLabels = sidebarTeamLabels(teamMembers);
-                          const primary = folder.primary.find(
-                            (thread) => threadShellKey(thread) === routeRowThreadKey,
-                          );
                           const draftCount = memberKeys.reduce(
                             (count, key) => count + (draftsByProject.get(key) ?? 0),
                             0,
@@ -5399,7 +5431,8 @@ const SidebarContents = memo(function SidebarContents({
                               active={
                                 overviewProject === projectKeyToPath(group.projectKey) ||
                                 currentDraft ||
-                                primary !== undefined ||
+                                (openTeamProject !== null &&
+                                  memberKeys.includes(openTeamProject)) ||
                                 activeRow !== null
                               }
                               teams={
@@ -5414,12 +5447,14 @@ const SidebarContents = memo(function SidebarContents({
                                             sidebar
                                             environmentId={member.environmentId}
                                             projectId={member.id}
+                                            place={teamNames.get(member)}
                                             {...(teamLabels[index]
                                               ? { label: teamLabels[index] }
                                               : {})}
-                                            {...(routeThreadRef?.environmentId ===
-                                            member.environmentId
-                                              ? { threadId: routeThreadRef.threadId }
+                                            {...(!routeHasOwnRow &&
+                                            routeRowThreadRef?.environmentId ===
+                                              member.environmentId
+                                              ? { threadId: routeRowThreadRef.threadId }
                                               : {})}
                                           />
                                         </div>

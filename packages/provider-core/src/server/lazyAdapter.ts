@@ -232,6 +232,18 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
         Effect.flatMap(resolve("generateReviewGuide"), (service) =>
           service.generateReviewGuide(input),
         ),
+      generateRoleMemory: (input) =>
+        Effect.flatMap(
+          resolve("generateRoleMemory"),
+          (service) =>
+            service.generateRoleMemory?.(input) ??
+            Effect.fail(
+              new TextGenerationError({
+                operation: "generateRoleMemory",
+                detail: `${options.driver} cannot update role memory.`,
+              }),
+            ),
+        ),
     } satisfies ProviderTextGeneration;
   },
 );

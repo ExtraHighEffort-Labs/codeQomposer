@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -100,6 +101,113 @@ layer("NodeSqliteClient", (it) => {
     }),
   );
 });
+
+type SnapshotDatabase = NodeSqlite.DatabaseSync & {
+  serialize?: () => Uint8Array;
+  deserialize?: (data: Uint8Array) => void;
+};
+
+it.effect.each(["header", "index"] as const)(
+  "rebuilds isolated databases after snapshot %s corruption",
+  (fault) =>
+    Effect.gen(function* () {
+      const prototype: SnapshotDatabase = NodeSqlite.DatabaseSync.prototype;
+      const serialize = prototype.serialize;
+      let damaged = false;
+      const damage =
+        serialize && prototype.deserialize
+          ? vi.spyOn(prototype, "serialize").mockImplementation(function (
+              this: NodeSqlite.DatabaseSync,
+            ) {
+              const bytes = Buffer.from(serialize.call(this));
+              // Change just one of the two copies of the indexed key.
+              const offset = fault === "index" ? bytes.indexOf("fixture-seed") : 0;
+              if (offset >= 0) {
+                bytes[offset] = 0x21;
+                damaged = true;
+              }
+              return bytes;
+            })
+          : undefined;
+      if (damage) yield* Effect.addFinalizer(() => Effect.sync(() => damage.mockRestore()));
+      const fixture = SqliteClient.layerMemoryWithSnapshot(
+        Layer.effectDiscard(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY)`;
+            yield* sql`CREATE TABLE IF NOT EXISTS seed(key TEXT PRIMARY KEY)`;
+            yield* sql`INSERT OR IGNORE INTO seed VALUES ('fixture-seed')`;
+          }),
+        ),
+      );
+      const write = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        assert.deepEqual(yield* sql`PRAGMA integrity_check(1)`, [{ integrity_check: "ok" }]);
+        yield* sql`INSERT INTO entries VALUES (1)`;
+        assert.deepEqual(yield* sql`SELECT * FROM entries`, [{ id: 1 }]);
+      }).pipe(Effect.provide(fixture));
+      yield* Effect.all([write, write], { concurrency: 2 });
+      yield* write;
+      if (damage) assert.isTrue(damaged);
+    }),
+);
+
+it.effect.each(["auto_vacuum", "trigger"] as const)(
+  "rejects a changed %s on the second restore even when integrity_check passes",
+  (fault) =>
+    Effect.gen(function* () {
+      const prototype: SnapshotDatabase = NodeSqlite.DatabaseSync.prototype;
+      const deserialize = prototype.deserialize;
+      let restores = 0;
+      let damaged = false;
+      const damage =
+        prototype.serialize && deserialize
+          ? vi.spyOn(prototype, "deserialize").mockImplementation(function (
+              this: NodeSqlite.DatabaseSync,
+              bytes: Uint8Array,
+            ) {
+              restores += 1;
+              if (restores === 2) {
+                const condition = "new.streaming = 0";
+                const offset = Buffer.from(bytes).indexOf(condition);
+                // Byte 67 is the low byte of SQLite's incremental vacuum flag.
+                if (fault === "auto_vacuum" && bytes[67] === 1) {
+                  bytes[67] = 0;
+                  damaged = true;
+                } else if (fault === "trigger" && offset >= 0) {
+                  bytes[offset + condition.length - 1] = 0x31;
+                  damaged = true;
+                }
+              }
+              deserialize.call(this, bytes);
+            })
+          : undefined;
+      if (damage) yield* Effect.addFinalizer(() => Effect.sync(() => damage.mockRestore()));
+      const fixture = SqliteClient.layerMemoryWithSnapshot(
+        Layer.effectDiscard(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            if ((yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'messages'`).length) return;
+            yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+            yield* sql`CREATE TABLE messages(streaming INTEGER, visible INTEGER DEFAULT 0)`;
+            yield* sql`CREATE TRIGGER show_finished AFTER INSERT ON messages WHEN new.streaming = 0
+              BEGIN UPDATE messages SET visible = 1 WHERE rowid = new.rowid; END`;
+          }),
+        ),
+      );
+      const write = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        assert.deepEqual(yield* sql`PRAGMA main.integrity_check(1)`, [{ integrity_check: "ok" }]);
+        assert.deepEqual(yield* sql`PRAGMA auto_vacuum`, [{ auto_vacuum: 2 }]);
+        yield* sql`INSERT INTO messages(streaming) VALUES (1), (0)`;
+        assert.deepEqual(yield* sql`SELECT streaming FROM messages WHERE visible`, [
+          { streaming: 0 },
+        ]);
+      }).pipe(Effect.provide(fixture));
+      yield* Effect.all([write, write, write, write], { discard: true });
+      if (damage) assert.isTrue(damaged);
+    }),
+);
 
 const makeTempDatabase = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;

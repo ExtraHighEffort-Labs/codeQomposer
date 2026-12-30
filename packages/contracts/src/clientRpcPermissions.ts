@@ -53,6 +53,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.roleDecide]: AuthOrchestrationOperateScope,
   [WS_METHODS.roleRead]: AuthOrchestrationOperateScope,
   [WS_METHODS.roleRefresh]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roleChatReset]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roleChatRestore]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roleMemorySave]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roleMemoryRefresh]: AuthOrchestrationOperateScope,
   [WS_METHODS.knowledgeImport]: AuthSettingsWriteScope,
   [WS_METHODS.knowledgeWrite]: AuthOrchestrationOperateScope,
   [WS_METHODS.knowledgeDecide]: AuthOrchestrationOperateScope,
@@ -242,12 +246,16 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.roleOpen ||
     method === WS_METHODS.roleRead ||
     method === WS_METHODS.roleRefresh ||
+    method === WS_METHODS.roleChatReset ||
+    method === WS_METHODS.roleChatRestore ||
+    method === WS_METHODS.roleMemoryRefresh ||
     method === WS_METHODS.rolePropose ||
     method === WS_METHODS.roleDecide
   ) {
     return [AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthFilesystemReadScope];
   }
   if (
+    method === WS_METHODS.roleMemorySave ||
     method === WS_METHODS.knowledgeImport ||
     method === WS_METHODS.knowledgeWrite ||
     method === WS_METHODS.knowledgeDecide

@@ -69,6 +69,9 @@ export type KnowledgeProject = typeof KnowledgeProject.Type;
 export const KNOWLEDGE_INTERNAL_ROOT_ID = "cq-internal";
 export const knowledgeRoleNoteId = (roleId: string) =>
   `${KNOWLEDGE_INTERNAL_ROOT_ID}/roles/${roleId}.md`;
+/** A role ID has no dot, so this never collides with another role's instructions. */
+export const knowledgeRoleMemoryNoteId = (roleId: string) =>
+  `${KNOWLEDGE_INTERNAL_ROOT_ID}/roles/${roleId}.memory.md`;
 export const DEFAULT_KNOWLEDGE_PROJECT: KnowledgeProject = {
   mappings: [],
   pins: [],
@@ -137,6 +140,8 @@ export const KnowledgeNote = Schema.Struct({
   pinned: Schema.Boolean,
   /** The project has a role card that owns this note. */
   roleGuidance: Schema.optionalKey(Schema.Literal(true)),
+  /** The ID of the role whose working memory this is. */
+  roleMemory: Schema.optionalKey(Schema.String),
   /** Present only on Spec snapshots that the server wrote to the internal vault. */
   swarmThreadId: Schema.optionalKey(ThreadId),
   swarmSpecVersion: Schema.optionalKey(NonNegativeInt),
@@ -200,6 +205,8 @@ export const KnowledgeReceiptInfo = Schema.Struct({
 export type KnowledgeReceiptInfo = typeof KnowledgeReceiptInfo.Type;
 const captureScopeKey = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 export const KNOWLEDGE_NOTE_PAGE_SIZE = 300;
+/** The longest note this app writes or copies. Longer ones from another editor are read-only. */
+export const KNOWLEDGE_MAX_NOTE_BYTES = 256_000;
 const KnowledgeLinkTarget = Schema.Struct({
   id: KnowledgeNote.fields.id,
   title: KnowledgeNote.fields.title,

@@ -48,17 +48,6 @@ export function historyScope(
   return { members, scopes, selected };
 }
 
-/** Settled threads the client holds. A snoozed one counts as Snoozed. */
-export function loadedSettledCount(threads: readonly EnvironmentThreadShell[], now: string) {
-  return threads.filter(
-    (thread) =>
-      thread.deletedAt === null &&
-      thread.archivedAt === null &&
-      thread.settledOverride === "settled" &&
-      !effectiveSnoozed(thread, { now }),
-  ).length;
-}
-
 export function historyRows(input: {
   threads: readonly EnvironmentThreadShell[];
   hosts: ReadonlyMap<EnvironmentId, string>;
@@ -71,6 +60,8 @@ export function historyRows(input: {
   /** All lists settled threads, search results too, only when asked; the Settled filter always does. */
   showSettled: boolean;
 }) {
+  const searching = input.query.trim() !== "";
+  const showSettled = input.showSettled || input.filter === "settled";
   const words = searchWords(input.query);
   const hits = new Map<string, EnvironmentThreadSearchMatch>();
   for (const match of input.matches) {
@@ -78,15 +69,19 @@ export function historyRows(input: {
     if (!hits.has(key)) hits.set(key, match);
   }
   const rows: HistoryRow[] = [];
+  let settledCount = 0;
   for (const thread of input.threads) {
     if (thread.deletedAt !== null || thread.archivedAt !== null) continue;
     const snoozed = effectiveSnoozed(thread, { now: input.now });
     const settled = !snoozed && thread.settledOverride === "settled";
     if (input.filter === "snoozed" && !snoozed) continue;
     if (input.filter === "settled" && !settled) continue;
-    const asked = input.showSettled || input.filter === "settled";
-    // A search also finds settled threads the shelf has not reached yet.
-    if (settled && !(asked && (words.length > 0 || input.isListed(thread)))) continue;
+    // Browsing counts every loaded settled thread, even below the shelf frontier.
+    if (settled && !searching) {
+      settledCount++;
+      if (!showSettled) continue;
+    }
+    if (settled && words.length === 0 && !input.isListed(thread)) continue;
     const ref = scopeThreadRef(thread.environmentId, thread.id);
     const key = scopedThreadKey(ref);
     const projectKey = scopedProjectKey(thread);
@@ -104,6 +99,10 @@ export function historyRows(input: {
         if (!terms.every((word) => snippet.includes(word))) continue;
         match = { snippet: latest.text, messageId: latest.id, query: terms.join(" ") };
       }
+    }
+    if (settled && searching) {
+      settledCount++;
+      if (!showSettled) continue;
     }
     const waiting =
       thread.hasPendingApprovals ||
@@ -133,7 +132,8 @@ export function historyRows(input: {
                 : "ready",
     });
   }
-  return rows.sort((a, b) => b.timestamp.localeCompare(a.timestamp) || a.key.localeCompare(b.key));
+  rows.sort((a, b) => b.timestamp.localeCompare(a.timestamp) || a.key.localeCompare(b.key));
+  return { rows, settledCount };
 }
 
 export function historyPage(rows: readonly HistoryRow[], limit: number, oldest: boolean) {

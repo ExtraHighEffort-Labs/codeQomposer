@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPairingAppLink, readPairingAppLink, resolveRemotePairingTarget } from "./remote.ts";
+import {
+  buildPairingAppLink,
+  pairingAppLinkLines,
+  readPairingAppLink,
+  resolveRemotePairingTarget,
+} from "./remote.ts";
 
 describe("remote", () => {
   it("derives backend urls and token from a pairing url", () => {
@@ -72,6 +77,7 @@ describe("remote", () => {
     expect(appLink.startsWith("t3code://pair?")).toBe(true);
     expect(readPairingAppLink(appLink)).toBe(pairingUrl);
     expect(readPairingAppLink(appLink.replace("t3code:", "t3code-dev:"))).toBe(pairingUrl);
+    expect(readPairingAppLink(appLink.replace("t3code:", "codeqomposer:"))).toBe(pairingUrl);
     expect(readPairingAppLink("t3code://pair")).toBeNull();
     expect(readPairingAppLink(appLink.replace("//pair?", "//pair/other?"))).toBeNull();
     expect(
@@ -80,5 +86,21 @@ describe("remote", () => {
     expect(
       readPairingAppLink(`https://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`),
     ).toBeNull();
+  });
+
+  it("offers a codeQomposer build's own scheme and keeps the t3code link", () => {
+    const pairingUrl = "https://vps.example.com/pair#token=ABC123";
+    const links = pairingAppLinkLines(pairingUrl, true).map((line) =>
+      line.slice(line.indexOf(": ") + 2),
+    );
+    expect(links.map((link) => new URL(link).protocol)).toEqual(["codeqomposer:", "t3code:"]);
+    expect(links.map(readPairingAppLink)).toEqual([pairingUrl, pairingUrl]);
+    // Not every phone app opens this link, so its label must not promise that.
+    expect(pairingAppLinkLines(pairingUrl, true)[1]).toBe(
+      `Compatibility link (supported apps only): ${buildPairingAppLink(pairingUrl)}`,
+    );
+    expect(pairingAppLinkLines(pairingUrl, false)).toEqual([
+      `App link: ${buildPairingAppLink(pairingUrl)}`,
+    ]);
   });
 });

@@ -1,34 +1,30 @@
-import { type RolePatch, patchRole } from "@t3tools/client-runtime/state/role-cards";
+import { patchRole, roleActivity, type RolePatch } from "@t3tools/client-runtime/state/role-cards";
 import type { ProjectId, ProjectRole, ScopedThreadRef } from "@t3tools/contracts";
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
   ArchiveRestoreIcon,
   BookOpenIcon,
   MessageSquareIcon,
-  MessageSquarePlusIcon,
   PencilIcon,
-  RefreshCwIcon,
+  RotateCcwIcon,
 } from "lucide-react";
 import { type ReactNode, useId } from "react";
 
 import { useFeatures } from "~/state/features";
 import { textDirection } from "~/textDirection";
 import { openKnowledge } from "../knowledge/openKnowledge";
+import { useBuiltInNotes } from "../knowledge/useKnowledgePanel";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Switch } from "../ui/switch";
-import { toastManager } from "../ui/toast";
+import { RoleEarlierChats } from "./RoleEarlierChats";
 import { type RolesControl, useRoleEditor } from "./RoleEditor";
-import {
-  CADENCE_LABELS,
-  RoleGuidanceStatus,
-  RolePermissionSelect,
-  WORKSPACE_LABELS,
-} from "./RoleFields";
+import { RoleGuidanceStatus, RolePermissionSelect, WORKSPACE_LABELS } from "./RoleFields";
 import { RoleHandoffButton } from "./RoleHandoffs";
 import { RoleAvatar } from "./RoleIdentity";
+import { RoleMemorySection } from "./RoleMemorySection";
 import { RoleModelPicker } from "./RoleModelPicker";
 import { TeamRoster } from "./TeamRoster";
+import { useProjectShells, useRoleChats } from "./useRoleChats";
 import { useRoles } from "./useRoles";
 
 interface RolePanelProps {
@@ -104,9 +100,18 @@ function RoleDetail({
   const id = useId();
   const { environmentId, threadId } = threadRef;
   const features = useFeatures(environmentId);
+  const builtInNotes = useBuiltInNotes(environmentId, projectId);
   const editor = useRoleEditor({ environmentId, projectId, roles });
-  const { busy, canManage, canOperate } = roles;
-  const { allowedMcpServers, primaryThreadId } = role;
+  const { busy, canManage, canOperate, chatArchived } = roles;
+  const chats = useRoleChats(environmentId, roles);
+  const { allowedMcpServers, memoryPath, primaryThreadId } = role;
+  const { status } = roleActivity(
+    role,
+    roles.team?.bindings ?? [],
+    useProjectShells(environmentId, projectId),
+  );
+  // A 0.1.1 host can leave the current chat unnamed.
+  const earlier = primaryThreadId ? primaryThreadId !== threadId : memoryPath !== undefined;
   const locked = busy || !canManage || role.archived;
 
   const save = (patch: RolePatch) =>
@@ -115,12 +120,6 @@ function RoleDetail({
       role: patchRole(role, patch),
       expectedRevision: role.revision,
     });
-
-  async function refresh() {
-    if (await roles.refresh()) {
-      toastManager.add({ type: "success", title: gt`Memory refresh requested` });
-    }
-  }
 
   return (
     <>
@@ -156,37 +155,65 @@ function RoleDetail({
       </header>
       {role.archived && (
         <p className="text-xs text-muted-foreground">
-          {gt`This role is archived. Restore it to change it or start new chats.`}
+          {chatArchived
+            ? gt`This role is archived. Its setup, memory and handoffs stay as they are until it is restored.`
+            : gt`This role is archived. You can still send messages in this chat. Its setup, memory and handoffs stay as they are until it is restored.`}
         </p>
+      )}
+
+      {!role.archived && earlier && (
+        <div className="grid grid-cols-1 gap-2 rounded-lg border border-dashed p-3">
+          <p className="text-xs text-muted-foreground">
+            {gt`This is an earlier chat. New handoffs go to the role's current chat.`}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {(primaryThreadId || canOperate) && (
+              <Button
+                size="compact"
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  void (primaryThreadId
+                    ? roles.visit(role.id, primaryThreadId)
+                    : roles.open(role.id))
+                }
+              >
+                <MessageSquareIcon aria-hidden="true" />
+                {primaryThreadId ? gt`Go to the role's chat` : gt`Start chat`}
+              </Button>
+            )}
+            {canOperate && memoryPath && (
+              <Button
+                size="compact"
+                variant="ghost-muted"
+                disabled={busy}
+                onClick={() => void chats.restore(role, threadId, primaryThreadId)}
+              >
+                {gt`Use as this role's chat`}
+              </Button>
+            )}
+          </div>
+        </div>
       )}
 
       {!role.archived && (
         <div className="flex flex-wrap items-center gap-2">
-          {primaryThreadId && primaryThreadId !== threadId && (
+          {!chatArchived && <RoleHandoffButton threadRef={threadRef} projectId={projectId} />}
+          {canOperate && memoryPath && primaryThreadId && !earlier && (
             <Button
               size="compact"
-              variant="outline"
+              variant="ghost-muted"
               disabled={busy}
-              onClick={() => void roles.jump(primaryThreadId)}
+              onClick={() => void chats.reset(role, status)}
             >
-              <MessageSquareIcon aria-hidden="true" />
-              {gt`Go to main chat`}
+              <RotateCcwIcon aria-hidden="true" />
+              {gt`Archive & reset chat`}
             </Button>
           )}
-          {canOperate && (
-            <Button
-              size="compact"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void roles.open(role.id, true)}
-            >
-              <MessageSquarePlusIcon aria-hidden="true" />
-              {gt`Fresh chat`}
-            </Button>
-          )}
-          <RoleHandoffButton threadRef={threadRef} projectId={projectId} />
         </div>
       )}
+
+      <RoleEarlierChats role={role} roles={roles} threadRef={threadRef} onUse={chats.restore} />
 
       <section
         aria-labelledby={`${id}-instructions`}
@@ -195,8 +222,10 @@ function RoleDetail({
         <h3 id={`${id}-instructions`} className="font-medium">{gt`Standing instructions`}</h3>
         <RoleGuidanceStatus role={role} />
         <div className="flex min-w-0 items-center gap-1 rounded-md bg-muted px-2 py-1">
-          <code className="min-w-0 flex-1 font-mono text-xs wrap-anywhere">{role.rolePath}</code>
-          {features.knowledge && role.guidanceStatus !== "missing" && (
+          <code dir="ltr" className="min-w-0 flex-1 font-mono text-xs wrap-anywhere">
+            {role.rolePath}
+          </code>
+          {features.knowledge && builtInNotes && role.guidanceStatus !== "missing" && (
             <SharedTooltipTrigger
               render={
                 <Button
@@ -223,6 +252,18 @@ function RoleDetail({
         </div>
       </section>
 
+      {memoryPath && (
+        <RoleMemorySection
+          key={role.id}
+          role={role}
+          path={memoryPath}
+          threadRef={threadRef}
+          canOperate={canOperate}
+          locked={locked}
+          onAutomatic={(autoRefreshMemory) => save({ autoRefreshMemory })}
+        />
+      )}
+
       <section
         aria-labelledby={`${id}-defaults`}
         className="grid grid-cols-1 gap-3 rounded-lg border bg-card p-3"
@@ -248,7 +289,6 @@ function RoleDetail({
             />
           </DefaultRow>
           <DefaultRow label={gt`Works in`}>{m(WORKSPACE_LABELS[role.workspaceMode])}</DefaultRow>
-          <DefaultRow label={gt`Chats`}>{m(CADENCE_LABELS[role.sessionCadence])}</DefaultRow>
           <DefaultRow label={gt`Tool servers`}>
             {role.permissionMode === "read-only"
               ? gt`None (read-only role)`
@@ -267,32 +307,6 @@ function RoleDetail({
         </dl>
       </section>
 
-      <section
-        aria-label={gt`Project memory`}
-        className="grid grid-cols-1 gap-2 rounded-lg border bg-card p-3"
-      >
-        <label className="flex min-h-8 cursor-pointer items-center gap-3">
-          <span className="min-w-0 flex-1 font-medium">{gt`Keep project notes fresh`}</span>
-          <Switch
-            checked={role.autoRefreshMemory}
-            disabled={locked}
-            aria-label={gt`Keep project notes fresh`}
-            aria-describedby={`${id}-memory`}
-            onCheckedChange={(autoRefreshMemory) => save({ autoRefreshMemory })}
-          />
-        </label>
-        <p id={`${id}-memory`} className="text-xs text-muted-foreground">
-          {gt`Reads the latest notes at handoffs and before a long chat is compacted.`}
-        </p>
-        {canOperate && !role.archived && (
-          <div>
-            <Button size="compact" variant="outline" disabled={busy} onClick={() => void refresh()}>
-              <RefreshCwIcon aria-hidden="true" />
-              {gt`Refresh now`}
-            </Button>
-          </div>
-        )}
-      </section>
       {editor.dialog}
     </>
   );

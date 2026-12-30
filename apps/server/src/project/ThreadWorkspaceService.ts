@@ -8,7 +8,6 @@ import {
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -17,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   OrchestratorDispatchError,
@@ -25,8 +25,10 @@ import {
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as TicketStore from "../workflows/TicketStore.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
+import * as ThreadMoveLock from "./ThreadMoveLock.ts";
 
 export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceError>()(
   "ThreadWorkspaceError",
@@ -79,6 +81,9 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+  const tickets = yield* TicketStore.TicketStore;
+  const moves = yield* ThreadMoveLock.ThreadMoveLock;
+  const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -86,6 +91,35 @@ const make = Effect.gen(function* () {
     fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
 
   const fail = (reason: string) => (cause: unknown) => new ThreadWorkspaceError({ reason, cause });
+
+  // Drafted handoffs and Swarm boards belong to one project, so a chat holding one cannot leave it.
+  const refuseStrandedWork = Effect.fn("ThreadWorkspaceService.refuseStrandedWork")(function* (
+    thread: Pick<OrchestrationV2ThreadShell, "id" | "projectId" | "title">,
+  ) {
+    // Only a draft whose sender is still on the team can be approved or dismissed.
+    const waiting = yield* sql`
+      SELECT 1 FROM cq_role_handoffs handoff
+      JOIN cq_role_threads sender ON sender.thread_id = handoff.thread_id
+        AND sender.project_id = handoff.project_id AND sender.role_id = handoff.source_role_id
+      WHERE handoff.thread_id = ${thread.id} AND handoff.project_id = ${thread.projectId}
+        AND handoff.status = 'pending'
+      LIMIT 1
+    `.pipe(Effect.mapError(fail(`Could not check "${thread.title}" for waiting handoffs.`)));
+    if (waiting.length > 0) {
+      return yield* new ThreadWorkspaceError({
+        reason: `"${thread.title}" has a handoff waiting. Approve or dismiss it, then try again.`,
+      });
+    }
+    const board = yield* tickets
+      .read(thread.id)
+      .pipe(Effect.mapError((cause) => new ThreadWorkspaceError({ reason: cause.message, cause })));
+    // Earlier builds let a chat leave its board. That chat may still move back.
+    if (board?.projectId === thread.projectId) {
+      return yield* new ThreadWorkspaceError({
+        reason: `"${thread.title}" has a Swarm board, which stays in its project. Start a new chat in the other project instead.`,
+      });
+    }
+  });
 
   const promote: ThreadWorkspaceService["Service"]["promote"] = Effect.fn(
     "ThreadWorkspaceService.promote",
@@ -134,7 +168,32 @@ const make = Effect.gen(function* () {
       }
     }
 
-    for (const candidate of moveSet.values()) {
+    const refuseUnmovable = Effect.fnUntraced(function* (candidate: OrchestrationV2ThreadShell) {
+      const current = yield* threads
+        .getThreadShell(candidate.id)
+        .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
+      if (
+        current === null ||
+        current.deletedAt !== null ||
+        current.projectId !== candidate.projectId ||
+        current.worktreePath !== candidate.worktreePath
+      ) {
+        // A repeated click finds the chat already in the folder's project.
+        const home = yield* projects
+          .getById(current?.projectId ?? candidate.projectId)
+          .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
+        if (
+          current?.deletedAt === null &&
+          current.worktreePath === null &&
+          Option.isSome(home) &&
+          home.value.workspaceRoot === folder
+        ) {
+          return;
+        }
+        return yield* new ThreadWorkspaceError({
+          reason: `"${candidate.title}" was just moved or deleted. Try again.`,
+        });
+      }
       const records = yield* threads
         .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
         .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
@@ -143,9 +202,10 @@ const make = Effect.gen(function* () {
           reason: `"${candidate.title}" is still working. Finish or stop it first.`,
         });
       }
-    }
+      yield* refuseStrandedWork(candidate);
+    });
 
-    return yield* Effect.uninterruptible(
+    const adoptFolder = Effect.uninterruptible(
       Effect.gen(function* () {
         const projectId = yield* createProject(input.title?.trim() || thread.title, folder);
         yield* scheduledTasks
@@ -165,6 +225,14 @@ const make = Effect.gen(function* () {
         return { projectId };
       }),
     );
+    return yield* [...moveSet.keys()]
+      .toSorted()
+      .reduceRight(
+        (effect, threadId) => moves.withLock(threadId, effect),
+        Effect.forEach(moveSet.values(), refuseUnmovable, { discard: true }).pipe(
+          Effect.andThen(adoptFolder),
+        ),
+      );
   });
 
   const randomId = random.uuidV4();
@@ -192,7 +260,6 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const moves = yield* KeyedLock.make<ThreadId>();
   const moveWorkspace: ThreadWorkspaceService["Service"]["moveWorkspace"] = Effect.fn(
     "ThreadWorkspaceService.moveWorkspace",
   )(
@@ -232,6 +299,11 @@ const make = Effect.gen(function* () {
               : "This thread is still saving a checkpoint. Try again after it finishes.",
         });
       }
+      const leavesProject =
+        target.type === "scratch"
+          ? !(yield* managedFolders.isScratchProject(thread.projectId))
+          : target.type === "project" && target.projectId !== thread.projectId;
+      if (leavesProject) yield* refuseStrandedWork(thread);
       const projectId =
         target.type === "scratch"
           ? (yield* managedFolders.ensureScratchProject.pipe(
@@ -404,4 +476,6 @@ const make = Effect.gen(function* () {
   return ThreadWorkspaceService.of({ promote, moveWorkspace });
 });
 
-export const layer = Layer.effect(ThreadWorkspaceService, make);
+export const layer = Layer.effect(ThreadWorkspaceService, make).pipe(
+  Layer.provide([TicketStore.layer, ThreadMoveLock.layer]),
+);

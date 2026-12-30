@@ -27,8 +27,8 @@ export function useFeatureControls(environmentId: EnvironmentId | undefined) {
   const control = useFeatureSettings(environmentId);
   const keys = useFeatureKeys(environmentId);
   const configs = useServerConfigs();
-  const policy =
-    environmentId === undefined ? undefined : configs.get(environmentId)?.managedPolicy;
+  const target = useFeaturesEnvironmentId(environmentId);
+  const policy = target === null ? undefined : configs.get(target)?.managedPolicy;
   const isManaged = (feature: FeatureKey) => isManagedSettingPath(policy, `features.${feature}`);
   return {
     ...control,

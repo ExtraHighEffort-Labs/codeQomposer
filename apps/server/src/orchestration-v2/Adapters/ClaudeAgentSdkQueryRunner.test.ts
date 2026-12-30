@@ -561,7 +561,8 @@ const openFakeCli = (cli: string) =>
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI process", () => {
   const scopes = HostProcess.Platform.defaultValue() === "linux" ? [false, true] : [false];
-  it.effect.each(scopes)("stops detached MCP helpers (scope missing: %s)", (missingScope) =>
+  // CLI exit schedules cleanup on a separate fiber while the real helper holds its FIFO open.
+  it.live.each(scopes)("stops detached MCP helpers (scope missing: %s)", (missingScope) =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli("cat >/dev/null");
       const dir = NodePath.dirname(cli);
@@ -682,12 +683,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       });
       const [route] = routes.values();
       assert.isDefined(route);
-      yield* route.handle("POST", undefined, Buffer.from('{"method":"initialize","id":1}'));
+      const response = yield* route.handle(
+        "POST",
+        undefined,
+        Buffer.from('{"method":"initialize","id":1}'),
+      );
+      assert.strictEqual(response.status, 200);
       yield* Effect.promise(() => started);
       yield* session.close;
       assert.isDefined(session.exited);
       yield* session.exited;
-      yield* TestClock.adjust("2 seconds");
       yield* Effect.promise(() => stopped);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );

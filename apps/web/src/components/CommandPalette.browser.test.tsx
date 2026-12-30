@@ -2,6 +2,7 @@ import {
   ALL_FEATURES,
   EnvironmentId,
   FOCUSED_FEATURES,
+  type ManagedPolicySummary,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -21,6 +22,7 @@ const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
   activeThread: undefined as Thread | undefined,
+  policy: undefined as ManagedPolicySummary | undefined,
   handleNewThread: vi.fn(async () => undefined),
   preloadThreadPullRequestsPanel: vi.fn(),
 }));
@@ -40,6 +42,10 @@ vi.mock("../state/features", () => ({
     pending: false,
     save: useFeatureStore.setState,
   }),
+}));
+vi.mock("../state/managedPolicy", async (original) => ({
+  ...(await original<typeof import("../state/managedPolicy")>()),
+  useManagedPolicy: (id?: EnvironmentId | null) => (id === "local" ? entities.policy : undefined),
 }));
 vi.mock("./chat/rightPanelSurfacePreload", async (original) => ({
   ...(await original<typeof import("./chat/rightPanelSurfacePreload")>()),
@@ -96,6 +102,7 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.projects = state.projects ?? [];
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
+  entities.policy = state.policy;
   entities.handleNewThread.mockClear();
   entities.preloadThreadPullRequestsPanel.mockClear();
 }
@@ -203,6 +210,23 @@ describe("CommandPalette open intents", () => {
     await expect.element(page.getByRole("option", { name: /^Open automations/ })).toBeVisible();
     await expect.element(search).toHaveValue("schedules");
     expect(useFeatureStore.getState()).toEqual({ ...FOCUSED_FEATURES, automations: true });
+  });
+
+  it("does not offer a feature that the only machine's administrator locked", async () => {
+    setup({ policy: { organization: "Acme", lockedSettings: ["features.roles"] } });
+    useFeatureStore.setState({ ...FOCUSED_FEATURES, roles: false });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    const search = page.getByRole("combobox", { name: "Search workspace" });
+    await userEvent.fill(search, "handoffs");
+    const locked = page.getByRole("option", { name: /^Enable Agent Team/ });
+    await expect.element(locked).toMatchTextContent("Managed by Acme.");
+    await expect.element(locked).toHaveAttribute("aria-disabled", "true");
+    await userEvent.fill(search, "releases");
+    await expect
+      .element(page.getByRole("option", { name: /^Enable Workflows/ }))
+      .not.toHaveAttribute("aria-disabled", "true");
   });
 
   it("opens the searched project overview and restores the highlighted result on Back", async () => {

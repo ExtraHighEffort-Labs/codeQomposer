@@ -33,6 +33,7 @@ import { useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { isUsageLocation, isAppModalPage, useCloseAppModal } from "./mainAppLocation";
 import { usePendingDecisionCount } from "./SidebarAttentionBlock";
+import { holdTabBarThroughPress } from "./tabBarHold";
 import { useSidebarDestinations } from "./useSidebarDestinations";
 import { useWorkflowNavigation } from "./useWorkflowNavigation";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
@@ -298,7 +299,12 @@ export function WorkspaceTabBar() {
   const waiting = usePendingDecisionCount(useQuietThreadShells());
   const icons = WORKSPACE_DESTINATION_COPY;
   return (
-    <nav aria-label={gt`Workspace`} className="cq-tabbar" data-postcard-chrome="rail">
+    <nav
+      ref={holdTabBarThroughPress}
+      aria-label={gt`Workspace`}
+      className="cq-tabbar"
+      data-postcard-chrome="rail"
+    >
       <TabItem
         caption={gt`Home`}
         current={onHome}

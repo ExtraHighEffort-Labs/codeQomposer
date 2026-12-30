@@ -5,7 +5,9 @@ import {
   AuthOrchestrationReadScope,
   DEFAULT_KNOWLEDGE_PROJECT,
   KNOWLEDGE_INTERNAL_ROOT_ID,
+  type EnvironmentId,
   hasKnowledgeMapping,
+  internalKnowledgeEnabled,
   type KnowledgeMapping,
   type KnowledgeNote,
   type ProjectId,
@@ -47,6 +49,15 @@ export function useKnowledgePanel(
   const state = query.isSuccess && query.data?.connected ? query.data : null;
   const capture = state?.captureTarget;
   return { canRead, settings, project, query, state, capture };
+}
+
+/** Role files and memory live in the built-in notes, which a project can turn off. */
+export function useBuiltInNotes(environmentId: EnvironmentId, projectId: ProjectId) {
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  return (
+    settings !== null &&
+    internalKnowledgeEnabled(settings.projectSettingsOverrides[projectId]?.knowledge)
+  );
 }
 
 export function writableNote(

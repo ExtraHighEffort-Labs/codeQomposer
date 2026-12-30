@@ -8,11 +8,11 @@ In **Settings → Knowledge**, select the project and choose **Import from Obsid
 
 To keep using the original files, choose **Link external vault**, then **Map folder** under the project. Share only the folders its agents should see. **Allow writes** lets approved changes reach those files. Use **Capture here** to pick a writable folder for new notes. Projects previously set up with read-only folders keep that restriction until you enable the built-in vault or allow writes.
 
-Open **Knowledge** to browse, pin or attach notes. Use the gear to manage mappings, imports, the write policy and the map budget. **Always read** includes a note in project context. The map budget limits the index of available notes. Pinned text, search results and attached passages consume additional context. Check **Project overview → Agent Setup** for estimated costs.
+Open **Knowledge** to browse, pin or attach notes. Use the gear to manage mappings, imports, the write policy and the map budget. **Always read** includes a note in project context. The map budget limits the index of available notes. Pinned text, search results and attached passages consume additional context. Notes up to 2 MiB can be read and searched. Edit notes over 256 KB in the app you keep them in. Check **Project overview → Agent Setup** for estimated costs.
 
 Use **Reference a note** or type **@note** to attach a note. Only your own picks appear above the composer. Click a chip to read it or remove it to exclude that note from this message. To withdraw access, remove the project mapping. Text already sent to a provider cannot be recalled.
 
-When you send a message, the server looks for relevant notes and skips unchanged notes already sent to the session. A new session, compaction or a revised Swarm spec refreshes eligible notes. Attach a note to send it again.
+When you send a message, the server looks for relevant notes and skips unchanged notes already sent to the session. A new session, compaction or a revised Swarm spec refreshes eligible notes. Only the newest version of a Swarm spec is suggested. You can still search for or attach an older one. Attach a note to send it again.
 
 Click a linked `[[note]]` in a reply to open it. Ambiguous names stay as text. **Sources** shows the notes sent or read during that turn, with the revision and an excerpt. A note can appear here even if the reply doesn't cite it.
 
@@ -30,17 +30,19 @@ In Design, agents can capture new notes in the built-in vault only. If a note ch
 
 Turn on **Agent Team** in **Settings → Features**, open a project and choose **+ Role** in the sidebar. Start from a template or write your own instructions. Each project keeps its own roles. **New chat** still starts an ordinary conversation.
 
-Choose **Continuous** to return to the same conversation, or **Fresh per task** to keep the instructions and start with a clean conversation. Change this from the chat header or the Role Card. Model and workspace defaults apply to new chats. Read-only roles require a provider that can enforce read-only access. The tool server list limits the project's configured connections.
+Each role has one chat. Choose the role in Team to return to it. Its chats stay out of the project's chat list and appear in search. Model and workspace defaults apply when a role starts a new chat. Read-only roles require a provider that can enforce read-only access. The tool server list limits the project's configured connections.
+
+For a clean start, open the role's **···** menu and choose **Archive & reset chat**. The role gets a new chat and keeps its instructions and memory. The old chat moves to **Earlier chats** in the Role panel. Choose **Undo** right away, or **Use as this role's chat** later, to bring it back.
 
 Each role has a Markdown note under `cq-internal/roles/` in the project's internal vault. Edit it in the Role Card. If the file goes missing or exceeds 4,000 characters, the role uses its last saved instructions and shows a warning. Other notes in the same folder remain ordinary project notes.
 
-**Keep project notes fresh** asks the agent to review lasting decisions at handoffs and as its context fills up. **Refresh now** requests a review in the current chat. Knowledge write approvals still apply.
+A role also keeps a short **Memory** of decisions, active work and gotchas, and brings it to each new chat. Only that role reads its memory. It can't be pinned or attached for other chats. You can read or edit it in the Role panel or in Knowledge. With **Update memory automatically** on, codeQomposer adds to it after handoffs and before a long chat is compacted, using the project's text generation model. **Refresh now** does the same on request. If the project's write policy is **Strict**, automatic updates stop and only **Refresh now** or your own edits change it.
 
 To pass work to another role, choose **Hand off** and add a short summary. You can include a commit, a verified Swarm task or project notes. Review the draft in chat, edit it or dismiss it. Even when an agent suggests a handoff, only **Approve & send** sends the work. Open the destination from the card or its unread badge in Team.
 
 If the Swarm spec changes or a task reopens before approval, dismiss the old draft and attach the newly verified task. To review a new Swarm spec before workers start, include “pause after spec” in the handoff.
 
-Archive a role to take it off the roster. Restore it from the archived roles list. Hiding Agent Team keeps the roles, notes and conversations on the machine.
+Archive a role to take it off the roster. Its memory and waiting handoffs stay as they are until you restore it from the archived roles list. Hiding Agent Team keeps the roles, notes and conversations on the machine.
 
 ## Split work with Swarm
 

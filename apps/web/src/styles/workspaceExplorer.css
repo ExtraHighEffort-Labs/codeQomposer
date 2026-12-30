@@ -42,7 +42,8 @@
           [contenteditable]:not([contenteditable="false"])
         ):focus
     )
-    > .cq-tabbar {
+    > .cq-tabbar,
+  .cq-tabbar[data-held] {
     display: none;
   }
 }

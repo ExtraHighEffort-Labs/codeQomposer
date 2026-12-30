@@ -51,6 +51,15 @@ const seedReleased = Effect.gen(function* () {
   yield* sql`INSERT INTO issue_tracker_bindings VALUES ('web', 'linear', 'ENG', '2026-12-17')`;
 });
 
+// What 0.1.1 and earlier 0.1.2 builds lack.
+const dropHandoffLifecycle = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DROP TRIGGER IF EXISTS cq_role_handoffs_source_detached`;
+  yield* sql`DROP TRIGGER IF EXISTS cq_role_handoffs_source_removed`;
+  yield* sql`DROP TRIGGER IF EXISTS cq_role_memory_seen_role_removed`;
+  yield* sql`DROP TABLE IF EXISTS cq_role_memory_seen`;
+});
+
 const dropRoleLifecycle = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DROP TRIGGER IF EXISTS cq_roles_project_deleted`;
@@ -58,6 +67,7 @@ const dropRoleLifecycle = Effect.gen(function* () {
   yield* sql`DROP TRIGGER IF EXISTS cq_roles_project_removed`;
   yield* sql`DROP TRIGGER IF EXISTS cq_roles_thread_detached`;
   yield* sql`DROP TRIGGER IF EXISTS cq_roles_thread_removed`;
+  yield* dropHandoffLifecycle;
 });
 
 const seedWithoutRoles = Effect.gen(function* () {
@@ -134,13 +144,21 @@ describe("codeQomposer schema", () => {
       assert.deepStrictEqual(yield* sql`SELECT thread_id FROM cq_role_threads`, [
         { thread_id: "other" },
       ]);
+      for (const id of ["web", "other"]) {
+        yield* sql`INSERT INTO cq_role_memory_seen VALUES (${id}, 'lead', '{}')`;
+      }
       yield* sql`UPDATE projection_projects SET deleted_at = '2026-12-28' WHERE project_id = 'other'`;
       // A new role may have started saving its file before the project deletion committed.
       yield* Effect.flip(sql`
         INSERT INTO cq_roles (project_id, role_id, card_json, revision)
         VALUES ('other', 'late', '{}', 1)
       `);
-      for (const name of ["cq_roles", "cq_role_threads", "cq_role_handoffs"]) {
+      for (const name of [
+        "cq_roles",
+        "cq_role_threads",
+        "cq_role_handoffs",
+        "cq_role_memory_seen",
+      ]) {
         assert.deepStrictEqual(
           yield* sql`SELECT * FROM ${sql(name)} WHERE project_id <> 'web'`,
           [],
@@ -148,6 +166,62 @@ describe("codeQomposer schema", () => {
       }
       yield* sql`DELETE FROM projection_projects WHERE project_id = 'web'`;
       assert.deepStrictEqual(yield* sql`SELECT * FROM cq_roles`, []);
+      assert.deepStrictEqual(yield* sql`SELECT * FROM cq_role_memory_seen`, []);
+      yield* assertSecondRunWritesNothing;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("dismisses only the waiting handoffs of a chat that is gone", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* dropHandoffLifecycle;
+      yield* insertProject;
+      const threads = ["kept", "deleted", "removed", "stranded"];
+      for (const id of threads) {
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, payload_json
+          ) VALUES (${id}, 'web', 'Role', 'codex', 'auto', 'default', '', '', '{}')
+        `;
+        yield* sql`INSERT INTO cq_role_threads VALUES (${id}, 'web', ${id})`;
+        for (const status of ["pending", "sent"]) {
+          yield* sql`
+            INSERT INTO cq_role_handoffs (
+              id, project_id, thread_id, source_role_id, target_role_id, request_json, origin,
+              status, target_thread_id, created_at
+            ) VALUES (
+              ${`${id}-${status}`}, 'web', ${id}, ${id}, 'reviewer', '{}', 'human',
+              ${status}, ${status === "sent" ? "kept" : null}, ''
+            )
+          `;
+        }
+      }
+      const waiting = Effect.map(
+        sql<{ id: string }>`SELECT id FROM cq_role_handoffs WHERE status = 'pending' ORDER BY id`,
+        (rows) => rows.map(({ id }) => id),
+      );
+      yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = 'stranded'`;
+
+      assert.isTrue((yield* checkMigrations()).pending);
+      yield* runMigrations();
+      assert.deepStrictEqual(yield* waiting, [
+        "deleted-pending",
+        "kept-pending",
+        "removed-pending",
+      ]);
+
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-12-28'
+        WHERE thread_id = 'deleted'
+      `;
+      yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = 'removed'`;
+      assert.deepStrictEqual(yield* waiting, ["kept-pending"]);
+      assert.deepStrictEqual(
+        yield* sql`SELECT COUNT(*) AS sent FROM cq_role_handoffs WHERE status = 'sent'`,
+        [{ sent: threads.length }],
+      );
       yield* assertSecondRunWritesNothing;
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -202,6 +276,7 @@ describe("codeQomposer schema", () => {
       assert.deepStrictEqual(yield* illustrations, projects);
       assert.deepStrictEqual(yield* roleTables, [
         "cq_role_handoffs",
+        "cq_role_memory_seen",
         "cq_role_threads",
         "cq_roles",
       ]);

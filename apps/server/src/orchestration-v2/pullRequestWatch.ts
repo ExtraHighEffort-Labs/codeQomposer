@@ -45,6 +45,17 @@ const isFailedCheck = (check: PullRequestCheck) =>
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
 
+// Index large lists on the second lookup. One new check can end the search immediately.
+function membership(values: ReadonlyArray<string>) {
+  let lookups = 0;
+  let index: Set<string> | undefined;
+  return (value: string) => {
+    if (values.length < 128 || lookups++ === 0) return values.includes(value);
+    index ??= new Set(values);
+    return index.has(value);
+  };
+}
+
 const runningReview = Schema.Struct({
   status: Schema.Literal("running"),
   has_any_findings: Schema.NullOr(Schema.Literal(false)),
@@ -127,7 +138,8 @@ export function evaluatePullRequestWatch(
   const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
-  const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
+  const wasFailing = membership(failedBefore);
+  const newlyFailed = failed.filter((check) => !wasFailing(check.name));
   let toldFailed = false;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
@@ -148,7 +160,7 @@ export function evaluatePullRequestWatch(
     failedChecks = failed.map((check) => check.name);
 
     // Approval reads can omit gated runs. Keep each hold until its jobs finish.
-    const awaitingNow = [...new Set(awaiting.map(approvalKey))];
+    const awaitingNow = new Set(awaiting.map(approvalKey));
     const nameUnfinished = (name: string) => {
       const matching = checks.filter((check) => check.name === name);
       return (
@@ -173,7 +185,7 @@ export function evaluatePullRequestWatch(
       ...awaitingNow,
       ...awaitingApproval.filter(
         (key) =>
-          !awaitingNow.includes(key) &&
+          !awaitingNow.has(key) &&
           (workflowRunOf(key) === key ? !finished.has(key) : nameUnfinished(key)),
       ),
     ];
@@ -189,13 +201,15 @@ export function evaluatePullRequestWatch(
     const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
     const gateFailed = gate.some(isFailedCheck);
     // Checks can start and finish between sweeps; a new name in the gate is news.
-    const gateGrew = gateNames.some((name) => !told.includes(name));
+    const alreadyTold = membership(told);
+    const gateGrew = gateNames.some((name) => !alreadyTold(name));
     // Other checks still pending when required ones passed are owed one wake when all settle.
     // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
+    const wasOwed = membership(owedChecks);
     const owed =
       !gateFailed && told.length > 0
         ? checks
-            .filter((check) => check.required !== true && owedChecks.includes(check.name))
+            .filter((check) => check.required !== true && wasOwed(check.name))
             .map((check) => check.name)
         : [];
     const settled =
@@ -223,7 +237,8 @@ export function evaluatePullRequestWatch(
       // rerun, owes one wake once all have finished; one first told after the others finished gets
       // it now. When every check failed, the failed wake lists all of CI. Only emptiness of the
       // owed list matters, and the failed checks are never empty.
-      const rerun = failedBefore.some((name) => !failedChecks.includes(name));
+      const stillFailing = membership(failedChecks);
+      const rerun = failedBefore.some((name) => !stillFailing(name));
       const running =
         unread ||
         awaitingApproval.length > 0 ||
@@ -272,10 +287,11 @@ export function evaluatePullRequestWatch(
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+  const alreadyReported = membership(watch.remarkIds);
   const fresh = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
     return (
-      (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
+      (at > through || (at === through && !alreadyReported(remark.id))) &&
       remark.author?.login.toLowerCase() !== own
     );
   });

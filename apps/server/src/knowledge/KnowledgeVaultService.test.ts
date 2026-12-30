@@ -5,6 +5,7 @@ import {
   type KnowledgeProject,
   KnowledgeWriteInput,
   ProjectId,
+  ROLE_MEMORY_LIMIT,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -148,6 +149,117 @@ it.effect("keeps direct role guidance in Sources outside the mapped index", () =
     expect(limited?.notes.map((note) => note.id)).not.toContain(role.rolePath);
     expect(limited?.turnReceipts?.[0]?.notes).toEqual([delivered.notes[1]]);
   }).pipe(Effect.provide(testLayer.pipe(Layer.provideMerge(setup())))),
+);
+
+it.effect(
+  "lets only a role's own agent or the user change its memory, with receipts and undo",
+  () =>
+    Effect.gen(function* () {
+      const { vault, configure, fs, file } = yield* fixture();
+      const store = yield* RoleStore.RoleStore;
+      const path = yield* Path.Path;
+      for (const slug of ["reviewer", "builder"])
+        yield* store.save({ projectId, role: draft(slug), expectedRevision: null });
+      const { stateDir } = yield* Config.ServerConfig;
+      const internal = yield* Effect.promise(() => internalDirectory(stateDir, projectId));
+      const memory = path.join(internal, "roles", "reviewer.memory.md");
+      const original = "Keep the orchard rules.\n";
+      yield* fs.makeDirectory(path.dirname(memory));
+      yield* fs.writeFileString(memory, original);
+      yield* configure({ ...config, internal: true });
+      const memoryId = "cq-internal/roles/reviewer.memory.md";
+      const own = { reader: { roleId: "reviewer" } };
+      const change = Effect.fnUntraced(function* (
+        content: string,
+        options?: Parameters<typeof vault.write>[1],
+      ) {
+        const { revision } = yield* vault.read({ projectId, noteId: memoryId });
+        return yield* vault.write(
+          { ...thread, noteId: memoryId, title: "Memory", content, revision },
+          options,
+        );
+      });
+
+      for (const roleId of ["builder", null])
+        yield* Effect.flip(change("Taken over.\n", { reader: { roleId } }));
+      const exact = "m".repeat(ROLE_MEMORY_LIMIT);
+      for (const [text, options] of [
+        [exact + "m", own],
+        [exact + "\n", own],
+        [exact + "\n", undefined],
+      ] as const) {
+        const long = yield* Effect.flip(change(text, options));
+        expect(long.message).toContain(String(ROLE_MEMORY_LIMIT));
+        expect(yield* fs.readFileString(memory)).toBe(original);
+      }
+      // The file keeps its own line endings, and each of those counts too.
+      const windows = "Keep the orchard rules.\r\nSee [[Pruning]].\r\n";
+      yield* fs.writeFileString(memory, windows);
+      const rows = "Prune the pears.\n".repeat(ROLE_MEMORY_LIMIT / 17);
+      yield* Effect.flip(change(rows, own));
+      expect(yield* fs.readFileString(memory)).toBe(windows);
+      // Shortening a full memory may drop links, which other notes must keep.
+      yield* change("Keep the orchard rules.\n", own);
+      expect(yield* fs.readFileString(memory)).toBe("Keep the orchard rules.\r\n");
+      yield* fs.writeFileString(memory, exact + "m");
+      const shortened = yield* change("Short.\n");
+      yield* Effect.flip(vault.decide({ ...thread, id: shortened.id, action: "undo" }));
+      expect(yield* fs.readFileString(memory)).toBe("Short.\n");
+      yield* fs.writeFileString(memory, original);
+
+      const applied = yield* change("Prune in March.\n", own);
+      expect(applied.status).toBe("applied");
+      yield* vault.decide({ ...thread, id: applied.id, action: "undo" });
+      expect(yield* fs.readFileString(memory)).toBe(original);
+      const edited = yield* change("The user's own line.\n");
+      expect(edited.status).toBe("applied");
+      yield* fs.writeFileString(memory, original);
+      yield* Effect.flip(vault.decide({ ...thread, id: edited.id, action: "undo" }));
+      yield* configure({ ...config, internal: true, policy: "strict" });
+      const pending = yield* change("Prune in April.\n", own);
+      expect(pending.status).toBe("pending");
+      const archive = (archived: boolean, expectedRevision: number) =>
+        store.archive({ projectId, roleId: "reviewer", archived, expectedRevision });
+      const archived = yield* archive(true, 1);
+      for (const attempt of [
+        vault.decide({ ...thread, id: pending.id, action: "approve" }),
+        change("Prune in May.\n"),
+        change("Prune in May.\n", own),
+      ]) {
+        expect((yield* Effect.flip(attempt)).message).toContain("archived");
+      }
+      expect(yield* fs.readFileString(memory)).toBe(original);
+      yield* archive(false, archived.revision);
+      yield* vault.decide({ ...thread, id: pending.id, action: "approve" });
+      expect(yield* fs.readFileString(memory)).toBe("Prune in April.\n");
+
+      const lookup = yield* vault.lookup({ projectId, roleId: "reviewer", query: "" });
+      const runId = RunId.make("memory");
+      const plan = makeKnowledgeDelivery()({
+        ...thread,
+        providerThreadId: "provider",
+        lookup,
+        scopeKey: { roleId: "reviewer" },
+      });
+      yield* vault.recordTurn(thread, { ...plan.accepted(null), runId });
+      yield* configure({ ...config, internal: false });
+      const [state] = yield* vault
+        .changes({ ...thread, receiptRunIds: [runId] })
+        .pipe(Stream.take(1), Stream.runCollect);
+      expect(state?.turnReceipts?.[0]?.notes.at(-1)).toMatchObject({
+        noteId: memoryId,
+        via: "pinned",
+        snippet: "Prune in April.",
+      });
+
+      yield* configure({ ...config, internal: true });
+      yield* fs.remove(memory);
+      yield* fs.makeDirectory(file("roles"));
+      yield* fs.writeFileString(file("roles/reviewer.memory.md"), "Imported");
+      const imported = yield* vault.importVault({ projectId, source: file("") });
+      expect(imported).toMatchObject({ imported: 1, skipped: 1 });
+      expect(yield* fs.exists(memory)).toBe(false);
+    }).pipe(Effect.provide(testLayer.pipe(Layer.provideMerge(setup())))),
 );
 
 it.effect("keeps delivered notes scoped across concurrent tool reads, restarts and remapping", () =>

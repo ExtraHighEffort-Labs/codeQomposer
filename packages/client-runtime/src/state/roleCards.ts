@@ -1,9 +1,13 @@
 import {
   type EnvironmentId,
+  type KnowledgeNote,
+  type KnowledgeState,
   type ProjectRole,
   ROLE_MCP_SERVER_LIMIT,
+  ROLE_MEMORY_LIMIT,
   type RoleBinding,
   type RoleCardDraft,
+  type RoleMemory,
   RoleSlug,
   type RoleTeam,
   type ThreadId,
@@ -39,7 +43,7 @@ export function roleSlug(name: string, taken: ReadonlyArray<string>, submitted?:
 }
 
 /** Up to two initials, or the start of a single-word name. */
-export function roleInitials(name: string): string {
+function roleInitials(name: string): string {
   const words = name.match(/[\p{L}\p{N}]+/gu) ?? [];
   const letters =
     words.length > 1
@@ -92,6 +96,31 @@ export function sameRoleDraft(left: RoleCardDraft, right: RoleCardDraft): boolea
   return JSON.stringify(roleDraft(left)) === JSON.stringify(roleDraft(right));
 }
 
+/** Where an open editor stands against the saved role. An untouched form follows it. */
+export function roleEditState(base: RoleCardDraft, draft: RoleCardDraft, latest: RoleCardDraft) {
+  const sent = { ...draft, name: draft.name.trim(), shortLabel: draft.shortLabel.trim() };
+  const moved = !sameRoleDraft(latest, base);
+  /** The saved role already says this, as when a save went through but its answer was lost. */
+  const landed = moved && sameRoleDraft(sent, latest);
+  const dirty = !landed && !sameRoleDraft(draft, base);
+  const follows = moved && !dirty;
+  const shown = follows ? latest : draft;
+  const source = follows ? latest : base;
+  return {
+    shown,
+    landed,
+    dirty,
+    conflict: moved && dirty,
+    change(patch: RolePatch) {
+      // A custom badge survives a rename, even if an intermediate name matches it.
+      const customBadge = source.shortLabel !== roleInitials(source.name);
+      const initials =
+        patch.name !== undefined && !customBadge ? { shortLabel: roleInitials(patch.name) } : {};
+      return { base: source, draft: patchRole(shown, { ...patch, ...initials }) };
+    },
+  };
+}
+
 export function roleDraftProblems(draft: RoleCardDraft) {
   return {
     name: !draft.name.trim(),
@@ -120,68 +149,187 @@ export function roleThreadIndex(
   };
 }
 
-export function isContinuousRoleChat(role: ProjectRole | undefined, threadId: ThreadId) {
-  return (
-    role?.sessionCadence === "continuous" && !role.archived && role.primaryThreadId === threadId
-  );
+type RoleChatShell = ThreadListStatusInput &
+  Pick<
+    EnvironmentThreadShell,
+    "id" | "projectId" | "title" | "archivedAt" | "deletedAt" | "updatedAt"
+  >;
+
+type RoleChatStatus = "needs-you" | "working" | "idle";
+
+function roleChatStatus(shell: ThreadListStatusInput): RoleChatStatus {
+  const status = resolveThreadListStatus(shell);
+  if (["approval", "input", "action", "request"].includes(status)) return "needs-you";
+  return ["preparing", "working"].includes(status) ? "working" : "idle";
+}
+
+export interface EarlierRoleChat {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly updatedAt: string | null;
+  readonly archived: boolean;
+  /** Zero while archived, when nothing in the chat can be read. */
+  readonly unread: number;
+  /** Drafts this chat proposed that still wait for an answer. */
+  readonly pendingHandoffs: number;
+  readonly status: RoleChatStatus;
+}
+
+/** An archived chat cannot be opened, so only a draft stranded in it asks for attention. */
+export function needsAttention({ pendingHandoffs, unread, status }: EarlierRoleChat) {
+  return pendingHandoffs > 0 || unread > 0 || status !== "idle";
+}
+
+export function isArchivedRoleChat(bindings: ReadonlyArray<RoleBinding>, threadId: ThreadId) {
+  return bindings.some((binding) => binding.threadId === threadId && binding.archived === true);
+}
+
+/** The role's other chats, those with something going on first. */
+export function earlierRoleChats(
+  role: Pick<ProjectRole, "id" | "projectId" | "primaryThreadId" | "memoryPath">,
+  bindings: ReadonlyArray<RoleBinding>,
+  shells: ReadonlyArray<RoleChatShell>,
+  openThreadId?: ThreadId,
+): ReadonlyArray<EarlierRoleChat> {
+  // A 0.1.1 host can leave the role's chat unnamed, and then the open one is it.
+  const currentId =
+    role.primaryThreadId ?? (role.memoryPath === undefined ? openThreadId : undefined);
+  const byId = new Map(shells.map((shell) => [shell.id, shell]));
+  return bindings
+    .flatMap((binding): EarlierRoleChat[] => {
+      if (binding.roleId !== role.id || binding.threadId === currentId) return [];
+      const shell = byId.get(binding.threadId);
+      if (shell && (shell.projectId !== role.projectId || shell.deletedAt !== null)) return [];
+      const archived = binding.archived ?? (shell ? shell.archivedAt !== null : false);
+      return [
+        {
+          threadId: binding.threadId,
+          title: (shell?.title ?? binding.title ?? "").trim(),
+          updatedAt: shell?.updatedAt ?? binding.updatedAt ?? null,
+          archived,
+          unread: archived ? 0 : (binding.unread ?? 0),
+          pendingHandoffs: binding.pendingHandoffs ?? 0,
+          status: shell && !archived ? roleChatStatus(shell) : "idle",
+        },
+      ];
+    })
+    .sort(
+      (left, right) =>
+        Number(needsAttention(right)) - Number(needsAttention(left)) ||
+        Date.parse(right.updatedAt ?? "1970") - Date.parse(left.updatedAt ?? "1970"),
+    );
 }
 
 export interface RoleActivity {
-  readonly status: "needs-you" | "working" | "idle";
-  /** Unread work first, then the main chat or the newest live task. */
+  readonly status: RoleChatStatus;
+  /** The role's one chat. Null when the host has to find or start it. */
   readonly threadId: ThreadId | null;
   readonly resumeOnHost: boolean;
 }
 
-/** What a role's chats are doing. `shells` are the ones on the role's own environment. */
+/** What the role's one chat is doing. `shells` are the ones on the role's own environment. */
 export function roleActivity(
-  role: Pick<ProjectRole, "id" | "projectId" | "primaryThreadId">,
+  role: Pick<ProjectRole, "id" | "projectId" | "primaryThreadId" | "memoryPath">,
   bindings: ReadonlyArray<RoleBinding>,
-  shells: ReadonlyArray<
-    ThreadListStatusInput &
-      Pick<EnvironmentThreadShell, "id" | "projectId" | "archivedAt" | "deletedAt" | "updatedAt">
-  >,
-  currentThreadId?: ThreadId,
+  shells: ReadonlyArray<RoleChatShell>,
 ): RoleActivity {
-  const bound = new Map<ThreadId, RoleBinding>();
-  for (const binding of bindings) {
-    if (binding.roleId === role.id) bound.set(binding.threadId, binding);
+  const { primaryThreadId } = role;
+  const shell = shells.find(({ id }) => id === primaryThreadId);
+  if (shell) {
+    const live =
+      shell.projectId === role.projectId && shell.archivedAt === null && shell.deletedAt === null;
+    return live
+      ? { status: roleChatStatus(shell), threadId: shell.id, resumeOnHost: false }
+      : { status: "idle", threadId: null, resumeOnHost: false };
   }
-  let status: RoleActivity["status"] = "idle";
-  let newest: (typeof shells)[number] | null = null;
-  let unread: (typeof shells)[number] | null = null;
-  let primary: ThreadId | null = null;
-  let missingPrimary = role.primaryThreadId !== null && bound.has(role.primaryThreadId);
-  for (const shell of shells) {
-    if (shell.id === role.primaryThreadId) missingPrimary = false;
-    const binding = bound.get(shell.id);
-    if (
-      !binding ||
-      shell.projectId !== role.projectId ||
-      shell.archivedAt !== null ||
-      shell.deletedAt !== null
-    ) {
-      continue;
-    }
-    if (shell.id === role.primaryThreadId) primary = shell.id;
-    if (
-      binding.unread &&
-      (!unread ||
-        unread.id === currentThreadId ||
-        (shell.id !== currentThreadId && shell.updatedAt > unread.updatedAt))
-    ) {
-      unread = shell;
-    }
-    if (!newest || shell.updatedAt > newest.updatedAt) newest = shell;
-    const current = resolveThreadListStatus(shell);
-    if (["approval", "input", "action", "request"].includes(current)) status = "needs-you";
-    else if (status === "idle" && ["preparing", "working"].includes(current)) status = "working";
+  // A settled chat can be outside the shell page. A 0.1.1 host may still name an archived one.
+  if (primaryThreadId !== null && role.memoryPath !== undefined) {
+    return { status: "idle", threadId: primaryThreadId, resumeOnHost: false };
   }
-  // An older settled primary or delivery can be outside the shell page. Let the host locate it.
-  if (!unread && (missingPrimary || [...bound.values()].some((binding) => binding.unread))) {
-    return { status, threadId: null, resumeOnHost: true };
-  }
-  return { status, threadId: unread?.id ?? primary ?? newest?.id ?? null, resumeOnHost: false };
+  const resumeOnHost =
+    role.memoryPath === undefined && bindings.some((binding) => binding.roleId === role.id);
+  return { status: "idle", threadId: null, resumeOnHost };
+}
+
+/** Where "Open @role" leads now, whichever chat a handoff was sent in. Null when it has none. */
+export function currentRoleChat(
+  team: RoleTeam,
+  roleId: string,
+  shells: ReadonlyArray<RoleChatShell>,
+): ThreadId | null {
+  const role = team.roles.find(({ id }) => id === roleId);
+  const threadId = role ? roleActivity(role, team.bindings, shells).threadId : null;
+  return threadId !== null && !isArchivedRoleChat(team.bindings, threadId) ? threadId : null;
+}
+
+const AUTO_MEMORY_MARKER = /^[ \t]*<!--[ \t]*\/?cq:auto-memory[ \t]*-->[ \t]*(?:\r?\n|$)/gm;
+
+export function hasAutoMemory(content: string): boolean {
+  return content.search(AUTO_MEMORY_MARKER) >= 0;
+}
+
+/** Role memory for reading. The marker lines only tell an automatic pass which text it may change. */
+export function readableRoleMemory(content: string): string {
+  return content.replace(AUTO_MEMORY_MARKER, "").trim();
+}
+
+/** Role memory reaches only its own role's chat, so nothing may pin, attach or cite it. */
+export function isShareableNote(note: Pick<KnowledgeNote, "roleMemory">): boolean {
+  return note.roleMemory === undefined;
+}
+
+/** A link target beyond the first page says nothing about its owner, so its path decides. */
+export function isCitableNote(
+  note: KnowledgeNote | NonNullable<KnowledgeState["moreLinkTargets"]>[number],
+): boolean {
+  return "pinned" in note
+    ? isShareableNote(note)
+    : !/^cq-internal\/roles\/[^/.]+\.memory\.md$/i.test(note.id);
+}
+
+/** The archived role a memory note belongs to. Its memory is kept to read until it is restored. */
+export function archivedMemoryRole(
+  team: RoleTeam | null,
+  { roleMemory }: Pick<KnowledgeNote, "roleMemory">,
+) {
+  return team?.roles.find((role) => role.archived && role.id === roleMemory);
+}
+
+type SavedRoleMemory = Pick<RoleMemory, "content" | "revision">;
+
+export interface RoleMemoryDraft {
+  readonly text: string;
+  readonly base: SavedRoleMemory;
+  /** The revision our own save replaced. The subscription can still show it for a moment. */
+  readonly replaced?: SavedRoleMemory["revision"];
+}
+
+/** What stays open once `sent` is saved over `replaced`. Anything typed since builds on it. */
+export function roleMemoryAfterSave(
+  draft: RoleMemoryDraft | null,
+  sent: string,
+  replaced: SavedRoleMemory["revision"],
+  saved: SavedRoleMemory,
+): RoleMemoryDraft | null {
+  return draft && draft.text !== sent ? { text: draft.text, base: saved, replaced } : null;
+}
+
+/** An untouched draft follows the saved note. Only real edits can conflict with it. */
+export function roleMemoryDraftState(draft: RoleMemoryDraft, saved: SavedRoleMemory) {
+  const edited = draft.text !== draft.base.content;
+  const text = edited ? draft.text : saved.content;
+  const dirty = text !== saved.content;
+  const conflict =
+    dirty && draft.base.revision !== saved.revision && draft.replaced !== saved.revision;
+  return {
+    text,
+    dirty,
+    conflict,
+    canSave: dirty && !conflict && text.length <= ROLE_MEMORY_LIMIT,
+    /** The draft after typing `next`. */
+    edit: (next: string): RoleMemoryDraft =>
+      edited ? { ...draft, text: next } : { text: next, base: saved },
+  };
 }
 
 export function splitRoles(team: RoleTeam | null) {
@@ -202,7 +350,6 @@ export interface RoleTemplate {
     | "shortLabel"
     | "permissionMode"
     | "workspaceMode"
-    | "sessionCadence"
     | "autoRefreshMemory"
     | "instructions"
   >;
@@ -218,7 +365,6 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
       shortLabel: "LD",
       permissionMode: "auto",
       workspaceMode: "swarm",
-      sessionCadence: "continuous",
       autoRefreshMemory: true,
       instructions: `You are the lead developer on this project.
 
@@ -236,7 +382,6 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
       shortLabel: "PQ",
       permissionMode: "approval-required",
       workspaceMode: "code",
-      sessionCadence: "continuous",
       autoRefreshMemory: true,
       instructions: `You look after product quality on this project.
 
@@ -254,7 +399,6 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
       shortLabel: "UI",
       permissionMode: "approval-required",
       workspaceMode: "design",
-      sessionCadence: "continuous",
       autoRefreshMemory: true,
       instructions: `You design the interface of this project.
 
@@ -272,7 +416,6 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
       shortLabel: "RV",
       permissionMode: "read-only",
       workspaceMode: "code",
-      sessionCadence: "fresh-per-task",
       autoRefreshMemory: true,
       instructions: `You review finished work independently.
 

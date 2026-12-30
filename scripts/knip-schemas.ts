@@ -126,6 +126,15 @@ interface WorkerOutput {
   readonly memory: NodeJS.MemoryUsage | undefined;
 }
 
+const isWorkerResults = Schema.is(
+  Schema.Array(
+    Schema.Struct({
+      sources: Schema.Array(Schema.String),
+      files: Schema.Array(Schema.Tuple([Schema.String, Schema.Array(Schema.String)])),
+    }),
+  ),
+);
+
 const memoryUsage = () => {
   try {
     return process.memoryUsage();
@@ -213,51 +222,78 @@ const EXPORT_CATEGORIES = [
   "duplicates",
 ] as const;
 
-const checkProjects = (
+const checkProjects = Effect.fn("knipSchemas.checkProjects")(function* (
   cwd: string,
   projects: Map<string | undefined, Map<string, Set<string>>>,
   profiled: boolean,
-) => {
-  // Deal the projects out largest first so the workers get similar shares.
+) {
+  // Even a few unused exports can load most of the server or web graph. Give
+  // each its own worker when possible, so one registry need not retain both.
+  const large: Array<Project> = [];
+  const rest: Array<Project> = [];
+  for (const [configPath, files] of projects) {
+    const config = configPath && repoPath(cwd, configPath);
+    const group =
+      config === "apps/server/tsconfig.json" || config === "apps/web/tsconfig.json" ? large : rest;
+    group.push({
+      cwd,
+      configPath,
+      files: [...files].map(([file, names]) => [file, [...names]]),
+    });
+  }
   const shares = Array.from({ length: WORKERS }, (): Array<Project> => []);
-  [...projects]
-    .sort(([, a], [, b]) => b.size - a.size)
-    .forEach(([configPath, files], index) => {
-      shares[index % WORKERS]!.push({
-        cwd,
-        configPath,
-        files: [...files].map(([file, names]) => [file, [...names]]),
-      });
-    });
-  const workers = shares
-    .filter((share) => share.length > 0)
-    .map((share) => {
-      const workerData: WorkerInput = { projects: share, profiled };
-      return new NodeWorkerThreads.Worker(new URL(import.meta.url), { workerData });
-    });
-  return Promise.all(
-    workers.map(
-      (worker) =>
-        new Promise<WorkerOutput>((resolve, reject) => {
-          worker.once("message", resolve);
-          worker.once("error", reject);
-          worker.once("exit", (code) => {
-            if (code !== 0) reject(new Error(`knip-schemas worker exited with code ${code}`));
-          });
-        }),
+  large.forEach((project, index) => shares[index % WORKERS]!.push(project));
+  const available = large.length < WORKERS ? shares.slice(large.length) : shares;
+  rest
+    .sort((a, b) => b.files.length - a.files.length)
+    .forEach((project, index) => available[index % available.length]!.push(project));
+  const workers: Array<NodeWorkerThreads.Worker> = [];
+  return yield* Effect.forEach(
+    shares.filter((share) => share.length > 0),
+    (share) =>
+      Effect.callback<WorkerOutput>((resume) => {
+        const workerData: WorkerInput = { projects: share, profiled };
+        const worker = new NodeWorkerThreads.Worker(new URL(import.meta.url), { workerData });
+        workers.push(worker);
+        const fail = (error: unknown) => resume(Effect.die(error));
+        let output: WorkerOutput | undefined;
+        worker.on("message", (message: WorkerOutput | null) => {
+          if (
+            output ||
+            !message ||
+            !isWorkerResults(message.results) ||
+            message.results.length !== share.length
+          ) {
+            fail(new Error("Invalid knip-schemas worker reply"));
+            return;
+          }
+          output = message;
+        });
+        worker.once("error", fail);
+        worker.once("messageerror", fail);
+        // A worker can still fail after posting its result.
+        worker.once("exit", (code) => {
+          if (code !== 0) fail(new Error(`knip-schemas worker exited with code ${code}`));
+          else if (!output) fail(new Error("knip-schemas worker exited without a reply"));
+          else resume(Effect.succeed(output));
+        });
+      }),
+    { concurrency: WORKERS },
+  ).pipe(
+    // A later launch can throw before every worker has started.
+    Effect.onError(() =>
+      Effect.forEach(
+        workers,
+        (worker) => Effect.promise(() => worker.terminate()).pipe(Effect.ignoreCause),
+        { concurrency: WORKERS, discard: true },
+      ),
     ),
-  )
-    .then((outputs) => ({
+    Effect.map((outputs) => ({
       results: outputs.flatMap((output) => output.results),
       memory: outputs.flatMap((output) => output.memory ?? []),
-    }))
-    .catch(async (error: unknown) => {
-      // knip only sets an exit code on a failed preprocessor, so stop the
-      // siblings or the failed run waits for their work.
-      await Promise.allSettled(workers.map((worker) => worker.terminate()));
-      throw error;
-    });
-};
+    })),
+  );
+});
 
 // Drops unused-export issues whose every symbol is an Effect schema.
 const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
@@ -350,9 +386,7 @@ const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
   let workerMemory: ReadonlyArray<NodeJS.MemoryUsage> = [];
   if (projects.size > 0) {
     const asked = new Map([...projects.values()].flatMap((files) => [...files]));
-    const { results, memory } = yield* Effect.promise(() =>
-      checkProjects(options.cwd, projects, endPhase !== undefined),
-    );
+    const { results, memory } = yield* checkProjects(options.cwd, projects, endPhase !== undefined);
     workerMemory = memory;
     yield* hashAll(results.flatMap((result) => result.sources));
     for (const result of results) {

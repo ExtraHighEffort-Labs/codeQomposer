@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
@@ -20,6 +21,12 @@ export const RoleSlug = Schema.String.check(
 );
 const label = (limit: number) =>
   TrimmedNonEmptyString.check(Schema.isMaxLength(limit), Schema.isPattern(/^[^\p{Cc}]+$/u));
+// Hosts now keep one chat per role and store "continuous". A 0.1.1 host still acts on its value, so
+// an edit has to send back the one it was given.
+const SessionCadence = Schema.Literals(["continuous", "fresh-per-task"]).pipe(
+  Schema.catchDecoding(() => Effect.succeedSome("continuous" as const)),
+  Schema.withDecodingDefaultKey(Effect.succeed("continuous" as const)),
+);
 export const ROLE_MCP_SERVER_LIMIT = 64;
 export const ROLE_INSTRUCTIONS_LIMIT = 4_000;
 export const RoleCardDraft = Schema.Struct({
@@ -29,7 +36,7 @@ export const RoleCardDraft = Schema.Struct({
   modelSelection: Schema.NullOr(ModelSelection),
   permissionMode: Schema.Union([RuntimeMode, Schema.Literal("read-only")]),
   workspaceMode: Schema.Literals(["code", "design", "swarm"]),
-  sessionCadence: Schema.Literals(["continuous", "fresh-per-task"]),
+  sessionCadence: SessionCadence,
   autoRefreshMemory: Schema.Boolean,
   allowedMcpServers: Schema.optionalKey(
     Schema.Array(label(128)).check(Schema.isMaxLength(ROLE_MCP_SERVER_LIMIT)),
@@ -51,6 +58,8 @@ export const ProjectRole = Schema.Struct({
   projectId: ProjectId,
   id: RoleSlug,
   rolePath: KnowledgeNoteId,
+  /** The role's working memory. Absent on hosts that predate role memory and chat resets. */
+  memoryPath: Schema.optionalKey(KnowledgeNoteId),
   guidanceStatus: Schema.optionalKey(Schema.Literals(["missing", "invalid", "unreadable"])),
   revision: NonNegativeInt,
   primaryThreadId: Schema.NullOr(ThreadId),
@@ -74,15 +83,62 @@ export const ArchiveRoleInput = Schema.Struct({
 export type ArchiveRoleInput = typeof ArchiveRoleInput.Type;
 export const RoleOpenInput = Schema.Struct({
   ...RoleRef.fields,
+  /** Ignored. Clients send false so a 0.1.1 host also returns the role's one chat. */
   fresh: Schema.optionalKey(Schema.Boolean),
 });
 export type RoleOpenInput = typeof RoleOpenInput.Type;
+/** Archives the role's chat and starts a clean one. Fails if the role has since moved to another chat. */
+export const ResetRoleChatInput = Schema.Struct({
+  ...RoleRef.fields,
+  expectedThreadId: ThreadId,
+});
+export type ResetRoleChatInput = typeof ResetRoleChatInput.Type;
+/** Makes one of the role's earlier chats its chat again. The current one moves to the history. */
+export const RestoreRoleChatInput = Schema.Struct({
+  ...RoleRef.fields,
+  threadId: ThreadId,
+  expectedThreadId: Schema.NullOr(ThreadId),
+});
+export type RestoreRoleChatInput = typeof RestoreRoleChatInput.Type;
 export const RoleBinding = Schema.Struct({
   roleId: RoleSlug,
   threadId: ThreadId,
   unread: Schema.optionalKey(NonNegativeInt),
+  /** Handoffs drafted in this chat that wait for a decision. Absent when there are none. */
+  pendingHandoffs: Schema.optionalKey(NonNegativeInt),
+  title: Schema.optionalKey(Schema.String),
+  archived: Schema.optionalKey(Schema.Boolean),
+  updatedAt: Schema.optionalKey(IsoDateTime),
 });
 export type RoleBinding = typeof RoleBinding.Type;
+
+export const ROLE_MEMORY_LIMIT = 8_000;
+export const RoleMemory = Schema.Struct({
+  ...RoleRef.fields,
+  path: KnowledgeNoteId,
+  content: Schema.String,
+  /** Hash of the file. Null until something is saved. */
+  revision: Schema.NullOr(Schema.String),
+  updatedAt: Schema.NullOr(IsoDateTime),
+  /** False when the project's Strict write policy leaves updates to Refresh now. */
+  automatic: Schema.Boolean,
+});
+export type RoleMemory = typeof RoleMemory.Type;
+export const SaveRoleMemoryInput = Schema.Struct({
+  ...RoleRef.fields,
+  content: Schema.String.check(
+    Schema.isMaxLength(ROLE_MEMORY_LIMIT),
+    Schema.makeFilter((s) => !s.includes("\0")),
+  ),
+  expectedRevision: RoleMemory.fields.revision,
+});
+export type SaveRoleMemoryInput = typeof SaveRoleMemoryInput.Type;
+export const RoleMemoryRefresh = Schema.Struct({
+  status: Schema.Literals(["updated", "unchanged"]),
+  /** Fallback means no text generation model answered, so only marked lines and handoffs were kept. */
+  source: Schema.Literals(["model", "fallback"]),
+});
+export type RoleMemoryRefresh = typeof RoleMemoryRefresh.Type;
 
 const summary = TrimmedNonEmptyString.check(Schema.isMaxLength(1_600));
 export const ProposeRoleHandoffInput = Schema.Struct({

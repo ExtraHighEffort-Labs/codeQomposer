@@ -734,8 +734,14 @@ describe("source file scroll", () => {
     viewport()!.scrollTop = 1284;
     await screen.rerender(panel("second.md"));
     await vi.waitFor(() => expect(viewport()?.scrollTop).toBe(0));
-    await screen.rerender(panel("guide.md"));
-    await vi.waitFor(() => expect(viewport()?.scrollTop).toBe(1284));
+    {
+      // Legend List can retry its initial scroll after the preview has restored the reading position.
+      using _timers = fakeTimers();
+      await screen.rerender(panel("guide.md"));
+      await vi.waitFor(() => expect(viewport()?.scrollTop).toBe(1284));
+      await act(() => vi.advanceTimersByTime(600));
+      expect(viewport()?.scrollTop).toBe(1284);
+    }
     await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
     const source = () => screen.container.querySelector<HTMLElement>(".file-preview-virtualizer");
     await vi.waitFor(() => expect(source()?.scrollHeight).toBeGreaterThan(1800));

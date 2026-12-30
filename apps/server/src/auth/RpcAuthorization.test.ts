@@ -1258,6 +1258,11 @@ it.effect("checks every Agent Team, Knowledge and Tickets grant before reaching 
       [WS_METHODS.roleDecide, [...controls, AuthFilesystemReadScope]],
       [WS_METHODS.roleRead, [...controls, AuthFilesystemReadScope]],
       [WS_METHODS.roleRefresh, [...controls, AuthFilesystemReadScope]],
+      [WS_METHODS.roleChatReset, [...controls, AuthFilesystemReadScope]],
+      [WS_METHODS.roleChatRestore, [...controls, AuthFilesystemReadScope]],
+      [WS_METHODS.roleMemorySubscribe, reads],
+      [WS_METHODS.roleMemorySave, writes],
+      [WS_METHODS.roleMemoryRefresh, [...controls, AuthFilesystemReadScope]],
       [WS_METHODS.knowledgeSubscribe, reads],
       [WS_METHODS.knowledgeBrowse, [AuthSettingsWriteScope, AuthFilesystemReadScope]],
       [WS_METHODS.knowledgeImport, [AuthSettingsWriteScope, ...writes]],
@@ -1298,6 +1303,11 @@ it.effect("checks every Agent Team, Knowledge and Tickets grant before reaching 
       [WS_METHODS.roleDecide]: () => Effect.fail(team),
       [WS_METHODS.roleRead]: () => Effect.fail(team),
       [WS_METHODS.roleRefresh]: () => Effect.fail(team),
+      [WS_METHODS.roleChatReset]: () => Effect.fail(team),
+      [WS_METHODS.roleChatRestore]: () => Effect.fail(team),
+      [WS_METHODS.roleMemorySubscribe]: () => Stream.fail(team),
+      [WS_METHODS.roleMemorySave]: () => Effect.fail(team),
+      [WS_METHODS.roleMemoryRefresh]: () => Effect.fail(team),
       [WS_METHODS.knowledgeSubscribe]: () => Stream.fail(reached),
       [WS_METHODS.knowledgeBrowse]: () => Effect.fail(reached),
       [WS_METHODS.knowledgeImport]: () => Effect.fail(reached),
@@ -1327,6 +1337,7 @@ it.effect("checks every Agent Team, Knowledge and Tickets grant before reaching 
         modelSelection: null,
       },
       expectedRevision: 1,
+      expectedThreadId: ThreadId.make("thread"),
       roleId: "editor",
       archived: true,
       handoffId: "handoff",
@@ -1358,13 +1369,17 @@ it.effect("checks every Agent Team, Knowledge and Tickets grant before reaching 
         > =
           method === WS_METHODS.roleSubscribe
             ? Stream.runDrain(client[method](input))
-            : method === WS_METHODS.knowledgeSubscribe
+            : method === WS_METHODS.roleMemorySubscribe
               ? Stream.runDrain(client[method](input))
-              : method === WS_METHODS.headroomSubscribe
-                ? Stream.runDrain(client[method](input))
-                : method === WS_METHODS.ticketSubscribe
+              : method === WS_METHODS.roleMemorySave
+                ? client[method]({ ...input, expectedRevision: "original" })
+                : method === WS_METHODS.knowledgeSubscribe
                   ? Stream.runDrain(client[method](input))
-                  : client[method](input);
+                  : method === WS_METHODS.headroomSubscribe
+                    ? Stream.runDrain(client[method](input))
+                    : method === WS_METHODS.ticketSubscribe
+                      ? Stream.runDrain(client[method](input))
+                      : client[method](input);
         expect(yield* call.pipe(Effect.asVoid, Effect.flip)).toMatchObject(
           missing === undefined
             ? {

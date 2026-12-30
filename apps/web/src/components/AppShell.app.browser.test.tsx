@@ -1,27 +1,14 @@
-import "~/index.css";
-import { BLANK_ROLE } from "@t3tools/client-runtime/state/role-cards";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   PreviewStreamEvents,
   PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import { createMemoryHistory } from "@tanstack/react-router";
 import {
-  DEFAULT_SERVER_SETTINGS,
-  FOCUSED_FEATURES,
-  type KnowledgeNote,
-  type KnowledgeReadInput,
-  type KnowledgeState,
-  type KnowledgeSubscribeInput,
-  ProjectId,
   ProviderInstanceId,
   type ModelComparisonApplyInput,
   type ModelComparisonBaseInput,
-  type ProjectMutation,
   MessageId,
   RunId,
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2SearchThreadsInput,
   ThreadId,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
@@ -33,80 +20,37 @@ import {
   type ReviewDiffPreviewInput,
   type VcsSetStagedInput,
   type VcsStatusStreamEvent,
-  type DecideRoleHandoffInput,
-  type ProposeRoleHandoffInput,
-  type ProjectRole,
-  type RoleOpenInput,
-  type RoleTeam,
-  type RoleTeamInput,
-  type RoleHandoff,
-  type ServerSettingsPatch,
   type TicketState,
   type TicketWalkthrough,
   type TicketWalkthroughInput,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Stream from "effect/Stream";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { conversationNavigator } from "./sidebar/conversationNavigatorState";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { AppRoot } from "~/AppRoot";
-import { openCommandPalette } from "~/commandPaletteBus";
-import { installCommandPaletteCommands } from "~/shortcuts/commandPaletteCommands";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { THREAD_SIDEBAR_WIDTH_STORAGE_KEY } from "./threadSidebarWidth";
-import { startMainAppLocationTracking } from "./sidebar/mainAppLocation";
-// The thread route loads ChatView lazily; its first transform would eat the test's timeout.
-import "~/components/ChatView";
 import { removeLocalStorageItem } from "~/hooks/useLocalStorage";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { isMacPlatform } from "~/lib/utils";
 import { updatePreviewServerSnapshot } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useDiffPanelStore } from "~/diffPanelStore";
-import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
-  installFakeEnvironment,
   emitVcsStatus,
   answerRpc,
-  assistantItem,
   dispatchedCommands,
-  emitProject,
-  emitProjectRemoved,
-  emitThreadDeleted,
-  emitThreadEvent,
-  emitThreadShell,
-  isThreadSubscribed,
-  runningRun,
   threadWithHistory,
-  threadWithQuestion,
-  userItem,
-  type FakeDriver,
-  type FakeThread,
 } from "../../test/fakeEnvironment";
-import { act, render } from "../../test/render";
+import { act } from "../../test/render";
 import { clearFeedbackThread } from "./preview/feedbackStorage";
+import { prepareFrameAnnotation } from "./preview/previewFrame";
+import { savedFeedbackSource } from "./preview/VersionFeedback";
 import { closeComparison, saveComparison, showComparison } from "./chat/modelComparisonStore";
-
-// The socket is the only fake layer; see test/appScenarios.renders.tsx.
-vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("../../test/fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
-  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-});
 
 const streams = vi.hoisted(() => ({
   pages: new Map<string, PreviewStreamEvents>(),
@@ -140,81 +84,8 @@ vi.mock(import("~/state/previewStream"), async (original) => {
   return { ...(await original()), usePreviewStreamAccess: () => access as never };
 });
 
-const NORTHWIND_ID = ProjectId.make("northwind");
-const comparisonThreads = ["layout-variant", "header-variant"] as const;
-
-async function openApp(
-  width: number,
-  acceptCommands = false,
-  http?: (url: URL) => Response | undefined,
-  receipts: FakeThread = threadWithHistory("receipts", 2),
-  retired: FakeThread = threadWithHistory("retired", 1),
-  others: ReadonlyArray<FakeThread> = [],
-  settings: Record<string, unknown> = {},
-  agentRoles = false,
-) {
-  const previous = { width: window.innerWidth, height: window.innerHeight };
-  await page.viewport(width, 800);
-  // The app keeps the environment shell across routes in this browser session.
-  const environment = installFakeEnvironment(
-    [
-      threadWithHistory("home", 1),
-      receipts,
-      ...comparisonThreads.map((name) => threadWithHistory(name, 1)),
-      {
-        ...threadWithQuestion("billing", "Which invoices should be included?"),
-        shellRequest: true,
-      },
-      { ...retired, archived: true },
-      { ...threadWithHistory("older", 1), archived: true },
-      ...others,
-    ],
-    {
-      capabilities: {
-        conditionalFileWrite: true,
-        requiredWorktreeBootstrap: true,
-        modelComparison: true,
-        serverBrowser: true,
-        projectShortcutOverrides: true,
-        planProposals: true,
-        plannedConnectorPolicy: true,
-        previewVersionKeep: true,
-        featureSettings: true,
-        agentRoles,
-      },
-      settings: { defaultThreadEnvMode: "local", ...settings },
-      extraProjects: [{ id: NORTHWIND_ID, title: "Northwind" }],
-      acceptCommands,
-      threadFind: true,
-      ...(http && { http }),
-    },
-  );
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    projectFoldersEnabled: true,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/home`] }));
-  await router.load();
-  const screen = await render(<AppRoot router={router} />, { router: false });
-  return {
-    router,
-    async [Symbol.asyncDispose]() {
-      await screen[Symbol.asyncDispose]();
-      const home = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("home"));
-      useRightPanelStore.getState().removeThread(home);
-      useComposerDraftStore.getState().clearComposerContent(home);
-      environment[Symbol.dispose]();
-      appAtomRegistry.reset();
-      removeLocalStorageItem("chat_thread_sidebar_open");
-      removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
-      await page.viewport(previous.width, previous.height);
-    },
-  };
-}
-
-const rail = () => page.getByRole("navigation", { name: "Navigation", exact: true });
-const list = () => page.getByRole("navigation", { name: "Threads", exact: true });
+// Register the fake connection before importing the app.
+const { comparisonThreads, openApp } = await vi.hoisted(() => import("../../test/appShell"));
 
 it("keeps the draft and last file when switching workspace tools and stages only the chosen path", async () => {
   const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("home"));
@@ -352,7 +223,8 @@ it("names the branch the open chat's folder is really on and opens its controls"
   await expect.element(page.getByLabelText("Thread details", { exact: true })).toBeVisible();
 });
 
-it("compares saved site versions after closing the live tab and returns to the request with the draft intact", async () => {
+async function setupSavedSiteVersions() {
+  await using stack = new AsyncDisposableStack();
   const threadId = ThreadId.make("receipts");
   const saved: PreviewVersion[] = [3, 2, 1].map((version) => ({
     threadId,
@@ -392,31 +264,43 @@ it("compares saved site versions after closing the live tab and returns to the r
   canvas.width = 390;
   canvas.height = 844;
   const phone = canvas.toDataURL();
-  using _versions = answerRpc(WS_METHODS.previewVersionList, (input: { threadId: ThreadId }) =>
-    Effect.succeed({ versions: input.threadId === threadId ? saved : [] }),
+  stack.use(
+    answerRpc(WS_METHODS.previewVersionList, (input: { threadId: ThreadId }) =>
+      Effect.succeed({ versions: input.threadId === threadId ? saved : [] }),
+    ),
   );
-  using _images = answerRpc(WS_METHODS.previewVersionRead, ({ id }: { id: string }) =>
-    Effect.succeed({ src: saved.some((entry) => entry.id === id) ? src : phone }),
+  stack.use(
+    answerRpc(WS_METHODS.previewVersionRead, ({ id }: { id: string }) =>
+      Effect.succeed({ src: saved.some((entry) => entry.id === id) ? src : phone }),
+    ),
   );
-  await using app = await openApp(1280, false, undefined, threadWithHistory("receipts", 3));
   const ref = scopeThreadRef(ENVIRONMENT_ID, threadId);
-  await using _feedback = { [Symbol.asyncDispose]: () => clearFeedbackThread(ref) };
-  using _panel = {
-    [Symbol.dispose]() {
-      useRightPanelStore.getState().removeThread(ref);
-      useComposerDraftStore.getState().clearComposerContent(ref);
-    },
+  stack.defer(() => clearFeedbackThread(ref));
+  stack.defer(() => useComposerDraftStore.getState().clearComposerContent(ref));
+  stack.defer(() => useRightPanelStore.getState().removeThread(ref));
+  useComposerDraftStore.getState().setPrompt(ref, "Keep this draft");
+  const owned = stack.move();
+  return {
+    ref,
+    canvas,
+    src,
+    latest: saved[0]!,
+    first: saved.at(-1)!,
+    open: () =>
+      openApp({ width: 1280, threadId }, false, undefined, threadWithHistory("receipts", 3)),
+    [Symbol.asyncDispose]: () => owned.disposeAsync(),
   };
-  await app.router.navigate({
-    to: "/$environmentId/$threadId",
-    params: { environmentId: ENVIRONMENT_ID, threadId },
-  });
+}
+
+it("compares saved site versions after closing the live tab and returns to the request with the draft intact", async () => {
+  await using site = await setupSavedSiteVersions();
+  const { ref } = site;
+  useRightPanelStore.getState().show(ref);
+  await using _app = await site.open();
   await expect.element(page.getByRole("button", { name: "View Version 3" })).toBeVisible();
   const editor = page.getByTestId("composer-editor");
-  await editor.click();
-  await userEvent.keyboard("Keep this draft");
+  await expect.element(editor).toHaveTextContent("Keep this draft");
   // The background launcher also binds B to open a browser.
-  useRightPanelStore.getState().show(ref);
   await expect.element(page.getByRole("heading", { name: "Open a surface" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Browser B", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Compare changes", exact: true }).click();
@@ -461,15 +345,32 @@ it("compares saved site versions after closing the live tab and returns to the r
   await workspace.getByRole("textbox", { name: "Note 1" }).fill("Change the button to coral");
   await workspace.getByRole("button", { name: "Add to draft" }).click();
   await expect.element(workspace).not.toBeInTheDocument();
-  const draft = useComposerDraftStore
-    .getState()
-    .getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, threadId));
+  const draft = useComposerDraftStore.getState().getComposerDraft(ref);
   expect(draft?.images).toHaveLength(1);
   expect(draft?.previewAnnotations[0]?.comment).toContain("Change the button to coral");
   await openVersions();
   await page.getByRole("button", { name: "Jump to turn for Version 1" }).click();
   await expect.element(page.getByText("receipts: question 0", { exact: true })).toBeInViewport();
   await expect.element(editor).toHaveTextContent("Keep this draft #1 Change the button to coral");
+});
+
+it("resumes and redacts saved site feedback before adding it to a draft with an existing pin", async () => {
+  await using site = await setupSavedSiteVersions();
+  const { ref, canvas, src, latest, first } = site;
+  const pin = await prepareFrameAnnotation(
+    savedFeedbackSource(ref, latest, src).frame,
+    [{ id: "coral", x: 0.5, y: 0.5, note: "Change the button to coral" }],
+    latest.id,
+  );
+  if (!pin) throw new Error("Could not prepare the Version 3 pin");
+  const draft = useComposerDraftStore.getState();
+  expect(draft.addImage(ref, pin.attachment)).toBe(true);
+  draft.addPreviewAnnotation(ref, pin.annotation);
+  await using app = await site.open();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveTextContent("Keep this draft #1 Change the button to coral");
+  await page.getByRole("button", { name: "View Version 1", exact: true }).click();
+  await expect.element(page.getByText("Viewing Version 1", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Pin feedback", exact: true }).click();
   const picture = page.getByRole("button", { name: "Add a pin to the frozen preview" });
@@ -487,7 +388,7 @@ it("compares saved site versions after closing the live tab and returns to the r
   await expect.element(page.getByText(/Saved on this device/)).not.toBeInTheDocument();
   await app.router.navigate({
     to: "/$environmentId/$threadId",
-    params: { environmentId: ENVIRONMENT_ID, threadId },
+    params: { environmentId: ENVIRONMENT_ID, threadId: ref.threadId },
   });
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   await expect.element(note).toHaveValue("Make the headline shorter");
@@ -518,428 +419,12 @@ it("compares saved site versions after closing the live tab and returns to the r
       "Keep this draft #1 Change the button to coral #1 Make the headline shorter",
     );
   expect(added?.images).toHaveLength(2);
+  expect(added?.images[0]?.previewUrl).toBe(pin.attachment.previewUrl);
   expect(added?.images.at(-1)?.previewUrl).toBe(burned);
   expect(added?.prompt).toContain("Keep this draft");
   expect(added?.previewAnnotations[0]?.comment).toContain("Change the button to coral");
+  expect(added?.previewAnnotations.at(-1)?.sourceVersionId).toBe(first.id);
   expect(added?.previewAnnotations.at(-1)?.pageUrl).toBe("http://localhost:5173/");
-});
-
-it("carries a project shortcut back to the conversation without saving it until confirmed", async () => {
-  await using app = await openApp(1280);
-  using cleanup = new DisposableStack();
-  cleanup.defer(startMainAppLocationTracking(app.router));
-  const writes: ServerSettingsPatch[] = [];
-  using _answer = answerRpc(
-    WS_METHODS.serverUpdateSettings,
-    ({ patch }: { patch: ServerSettingsPatch }) => {
-      writes.push(patch);
-      return Effect.succeed(applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, patch));
-    },
-  );
-  const composer = page.getByTestId("composer-editor");
-  await expect.element(composer).toBeVisible();
-  const home = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("home"));
-  useRightPanelStore.getState().openBrowser(home, null);
-  await app.router.navigate({ to: "/settings/appearance" });
-  await page.getByRole("combobox", { name: "Search settings" }).fill("preview");
-  await page.getByRole("button", { name: "Edit shortcut for Toggle preview", exact: true }).click();
-  const recorder = page.getByRole("textbox", { name: "Keys for Toggle preview" });
-  await expect.element(recorder).toHaveFocus();
-  await userEvent.keyboard("{Control>}j{/Control}");
-  await page.viewport(390, 800);
-  await expect.element(recorder).toBeInViewport();
-  await page.viewport(1280, 800);
-  await page.getByRole("button", { name: "Use Ctrl+Alt+J" }).click();
-  await page
-    .getByRole("group", { name: "Toggle preview", exact: true })
-    .getByText("Advanced", { exact: true })
-    .click();
-  const project = page.getByRole("radio", { name: "render only" });
-  await project.click();
-  await page.getByRole("button", { name: "Edit beside your work" }).click();
-
-  await expect.element(composer).toBeVisible();
-  await expect.element(project).toBeChecked();
-  await expect.element(recorder).toHaveAccessibleDescription(/Ctrl\+Alt\+J/);
-  await recorder.click();
-  await userEvent.keyboard("{Control>}{Alt>}m{/Alt}{/Control}");
-  await expect.element(recorder).toHaveAccessibleDescription(/Ctrl\+Alt\+M/);
-  useRightPanelStore.getState().close(home);
-  await expect.element(recorder).toHaveAccessibleDescription(/Ctrl\+Alt\+M/);
-  expect(writes).toHaveLength(0);
-  await page.getByRole("button", { name: "Save shortcut", exact: true }).click();
-  await expect.element(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
-  expect(writes.map((patch) => patch.projectSettingsOverrides)).toEqual([
-    { [PROJECT_ID]: { shortcutOverrides: [{ command: "preview.toggle", key: "mod+alt+m" }] } },
-  ]);
-  await page.getByRole("button", { name: "Done", exact: true }).click();
-});
-
-it("keeps the workspace rail in view while searching and opens the project from the list", async () => {
-  await using app = await openApp(900);
-  using shortcuts = new DisposableStack();
-  shortcuts.defer(installCommandPaletteCommands(app.router));
-  const items = rail();
-  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  await expect.element(items).toBeVisible();
-  const workspace = () => document.querySelector("[data-mh-workspace]");
-  // The list gives its room to the chat until someone asks for it.
-  const toggle = items.getByRole("button", { name: "Projects", exact: true });
-  await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
-  await vi.waitFor(() => expect(workspace()).not.toHaveAttribute("data-use-tool-sheet"));
-  await toggle.click();
-  await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
-  await vi.waitFor(() => expect(workspace()).toHaveAttribute("data-use-tool-sheet"));
-  expect([...items.element().querySelectorAll("a, button")].map((item) => item.ariaLabel)).toEqual([
-    "Home",
-    "Conversations",
-    "Library",
-    "Automations",
-    "Source Control",
-    "Workflows",
-    "Projects",
-    "Appearance",
-    "Report an issue",
-    "Settings",
-  ]);
-  const launch = list().getByRole("button", { name: "Search workspace", exact: true });
-  await userEvent.click(launch);
-  await expect.element(page.getByRole("combobox", { name: "Search workspace" })).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(launch).toHaveFocus();
-  await toggle.click();
-  await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
-  await expect.element(toggle).toBeVisible();
-  await vi.waitFor(() => expect(workspace()).not.toHaveAttribute("data-use-tool-sheet"));
-  await userEvent.keyboard("{Control>}k{/Control}");
-  await expect.element(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
-  await expect.element(page.getByRole("combobox", { name: "Search workspace" })).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(toggle).toHaveFocus();
-  await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
-  await userEvent.keyboard("/");
-  await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
-  await vi.waitFor(() => expect(workspace()).toHaveAttribute("data-use-tool-sheet"));
-  await expect.element(items).toBeVisible();
-  await expect.element(page.getByRole("combobox", { name: "Search threads" })).toHaveFocus();
-
-  await userEvent.keyboard("{Escape}");
-  await expect.element(launch).toHaveFocus();
-  await expect
-    .element(list().getByRole("button", { name: "Usage", exact: true }))
-    .not.toBeInTheDocument();
-  const allowance = list().getByRole("button", { name: /^Account usage/ });
-  await allowance.click();
-  await expect.element(page.getByRole("button", { name: "View full usage" })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(allowance).toHaveFocus();
-  const overview = list().getByRole("button", { name: "Overview of render", exact: true });
-  await expect.element(overview).toBeVisible();
-  await userEvent.click(overview);
-  await expect.element(list().getByRole("button", { name: "Back", exact: true })).toBeVisible();
-  expect(app.router.state.location.pathname).toMatch(/^\/projects\//);
-});
-
-it("opens Home directly from Settings or chat without remounting the covered page or losing drafts", async () => {
-  await using app = await openApp(1280, true);
-  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  await rail().getByRole("button", { name: "Conversations", exact: true }).click();
-  await page.getByRole("link", { name: "Live", exact: true }).click();
-  await expect.element(page.getByRole("region", { name: "Live runs" })).toBeVisible();
-  const order = (nav: ReturnType<typeof rail>) =>
-    nav
-      .getByRole("button")
-      .elements()
-      .map((button) => button.getAttribute("aria-label"));
-  const expected = order(rail());
-  await rail().getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect.element(settings).toBeVisible();
-  expect(order(settings.getByRole("navigation", { name: "Navigation", exact: true }))).toEqual(
-    expected,
-  );
-  using subscriptions = new DisposableStack();
-  subscriptions.defer(startMainAppLocationTracking(app.router));
-  const paths: string[] = [];
-  subscriptions.defer(
-    app.router.subscribe("onBeforeNavigate", ({ toLocation }) => {
-      paths.push(toLocation.pathname);
-    }),
-  );
-  await settings.getByRole("button", { name: "Home", exact: true }).click();
-  await expect
-    .element(page.getByRole("heading", { name: "Pick up where you left off" }))
-    .toBeVisible();
-  expect(app.router.state.location.hash).toBe("home");
-  expect(paths).toEqual([app.router.state.location.pathname]);
-
-  const dashboard = document.querySelector("[data-home-dashboard]");
-  expect(dashboard).not.toBeNull();
-  await rail().getByRole("button", { name: "Settings", exact: true }).click();
-  await expect.element(settings).toBeVisible();
-  expect(document.querySelector("[data-home-dashboard]")).toBe(dashboard);
-  await userEvent.keyboard("{Escape}");
-  await expect.element(settings).not.toBeInTheDocument();
-  expect(document.querySelector("[data-home-dashboard]")).toBe(dashboard);
-
-  const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("home"));
-  await app.router.navigate({ to: "/$environmentId/$threadId", params: { ...ref } });
-  const editor = page.getByTestId("composer-editor");
-  await editor.click();
-  await userEvent.keyboard("Review at noon");
-  paths.length = 0;
-  await rail().getByRole("button", { name: "Home", exact: true }).click();
-  await expect
-    .element(page.getByRole("heading", { name: "Pick up where you left off" }))
-    .toBeVisible();
-  expect(paths).toEqual([app.router.state.location.pathname]);
-  app.router.history.back();
-  await expect.element(editor).toHaveTextContent("Review at noon");
-});
-
-it("opens the exact message from global search, steps to the next hit and returns to the result", async () => {
-  const receipts = threadWithHistory("receipts", 40);
-  await using app = await openApp(1280, true, undefined, {
-    ...receipts,
-    items: receipts.items.map((item) =>
-      item.type === "user_message" && item.ordinal > 2
-        ? { ...item, text: `Follow-up ${item.ordinal}` }
-        : item,
-    ),
-  });
-  using shortcuts = new DisposableStack();
-  shortcuts.defer(installCommandPaletteCommands(app.router));
-  const navigation = [0, 1].map((index) => ({
-    entryId: `receipts-user-${index}`,
-    runId: RunId.make(`receipts-run-${index}`),
-    startIndex: index,
-    count: 1,
-  }));
-  using _search = answerRpc(
-    ORCHESTRATION_V2_WS_METHODS.searchThreads,
-    (request: OrchestrationV2SearchThreadsInput) =>
-      Effect.succeed({
-        matches:
-          request.individualMessages && request.query === "question"
-            ? navigation.map((item) => ({
-                projectId: PROJECT_ID,
-                threadId: ThreadId.make("receipts"),
-                messageId: MessageId.make(item.entryId),
-                source: "user",
-                snippet: `receipts: question ${item.startIndex}`,
-                messageCreatedAt: null,
-              }))
-            : [],
-      }),
-  );
-  using _find = answerRpc(
-    ORCHESTRATION_V2_WS_METHODS.searchThread,
-    (request: OrchestrationV2SearchThreadInput) => {
-      const start = navigation.findIndex((item) => item.entryId === request.start?.entryId);
-      const current =
-        navigation[request.index ?? (Math.max(0, start) + (request.offset ?? 0) + 2) % 2];
-      return Effect.succeed({
-        snapshotSequence: 1,
-        totalMatches: 2,
-        activeIndex: current?.startIndex ?? 1,
-        match: current ? { entryId: current.entryId, runId: current.runId, occurrence: 0 } : null,
-        navigation,
-      });
-    },
-  );
-  await expect.element(list().getByRole("button", { name: "Search workspace" })).toBeVisible();
-  await userEvent.keyboard("{Control>}k{/Control}");
-  const search = page.getByRole("combobox", { name: "Search workspace" });
-  await expect.element(search).toHaveFocus();
-  await search.fill("question");
-  const first = page.getByRole("option", { name: /receipts.*question\s*0\b/i });
-  await expect.element(first).toBeVisible();
-  await first.click();
-  await expect.element(page.getByRole("button", { name: /Back to results/ })).toBeVisible();
-  const expectHit = (text: string) =>
-    vi.waitFor(() => {
-      const hit = document.querySelector("[data-find-selected]");
-      expect(hit?.textContent).toContain(text);
-      const [bounds, bar] = [
-        hit!.getBoundingClientRect(),
-        document.querySelector("[data-thread-find-bar]")!.getBoundingClientRect(),
-      ];
-      expect(bounds.top).toBeGreaterThanOrEqual(bar.bottom - 1);
-      expect(bounds.bottom).toBeLessThan(window.innerHeight);
-    });
-  await expectHit("question 0");
-  await page.getByRole("button", { name: "Next match" }).click();
-  await expectHit("question 1");
-  await page.getByRole("button", { name: /Back to results/ }).click();
-  await expect.element(search).toHaveFocus();
-  await expect.element(search).toHaveValue("question");
-  await expect.element(first).toHaveAttribute("aria-selected", "true");
-  await userEvent.keyboard("{Enter}");
-  await expectHit("question 0");
-  await userEvent.keyboard("{Control>}[BracketLeft]{/Control}");
-  await expect.element(search).toHaveFocus();
-  await userEvent.keyboard("{Control>}[BracketRight]{/Control}");
-  await expectHit("question 0");
-  await app.router.navigate({
-    to: "/$environmentId/$threadId",
-    params: { environmentId: ENVIRONMENT_ID, threadId: "receipts" },
-    hash: "message=receipts-user-1&find=question&occurrence=0",
-  });
-  await expectHit("question 1");
-});
-
-it("keeps slash and Save in the file editor without touching the chat draft", async () => {
-  const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("home"));
-  const relativePath = "comment.ts";
-  const original = "const guests = 3;\n";
-  let contents = original;
-  const writes: string[] = [];
-  using _read = answerRpc(WS_METHODS.projectsReadFile, () =>
-    Effect.succeed({ relativePath, contents, byteLength: contents.length, truncated: false }),
-  );
-  using _write = answerRpc(
-    WS_METHODS.projectsWriteFile,
-    (input: { relativePath: string; contents: string }) => {
-      writes.push(input.relativePath);
-      contents = input.contents;
-      return Effect.succeed({ relativePath: input.relativePath });
-    },
-  );
-  await using _app = await openApp(1440);
-  const composer = page.getByTestId("composer-editor");
-  await composer.click();
-  await userEvent.keyboard("Keep this prompt");
-  useRightPanelStore.getState().openFile(ref, relativePath);
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
-  const activeEditor = () => document.activeElement?.shadowRoot?.activeElement;
-  await vi.waitFor(() => expect(activeEditor()?.matches("[data-content]")).toBe(true));
-  await userEvent.keyboard("// ");
-  await vi.waitFor(() => expect(activeEditor()?.textContent).toContain("// const guests"));
-  const review = page.getByRole("button", { name: "Review changes", exact: true });
-  await expect.element(review).toBeVisible();
-  expect(writes).toEqual([]);
-  await userEvent.keyboard(
-    isMacPlatform(navigator.platform) ? "{Meta>}s{/Meta}" : "{Control>}s{/Control}",
-  );
-  await expect.element(review).not.toBeInTheDocument();
-  expect(writes).toEqual([relativePath]);
-  expect(contents).toBe(`// ${original}`);
-  await expect.element(composer).toHaveTextContent("Keep this prompt");
-});
-
-it("focuses local thread search with slash and returns to workspace search on Escape", async () => {
-  await using _app = await openApp(1280);
-  const button = list().getByRole("button", { name: "Search workspace", exact: true });
-  const search = page.getByRole("combobox", { name: "Search threads" });
-  await expect.element(search).toBeVisible();
-  await expect.element(search).toHaveAttribute("aria-expanded", "false");
-  // Thread entry restores focus on mount. Start the shortcut from the loaded workspace.
-  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
-  button.element().focus();
-  await expect.element(button).toHaveFocus();
-  await userEvent.keyboard("/");
-  await expect.element(search).toHaveFocus();
-  await userEvent.fill(search, "home");
-  await expect.element(search).toHaveAttribute("aria-expanded", "true");
-  await userEvent.keyboard("{Escape}");
-  // The first Escape clears the query and offers the recent searches, the second one leaves.
-  await expect.element(search).toHaveValue("");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(search).toHaveAttribute("aria-expanded", "false");
-  await expect.element(search).toBeVisible();
-  await expect.element(button).toHaveFocus();
-});
-
-it("finds a conversation from the compact navigator and opens the thread waiting for an answer", async () => {
-  await using app = await openApp(1440);
-  await expect
-    .element(page.getByRole("button", { name: "Toggle plans panel" }))
-    .not.toBeInTheDocument();
-  const trigger = rail().getByRole("button", { name: "Conversations", exact: true });
-  conversationNavigator.openWithPayload(trigger.element() as HTMLElement);
-  const dialog = page.getByRole("dialog", { name: "Conversations" });
-  const input = dialog.getByPlaceholder("Search threads or projects...");
-  await expect.element(input).toHaveFocus();
-  await userEvent.fill(input, "receipts");
-  await page.viewport(390, 780);
-  await expect.element(input).toHaveValue("receipts");
-  await expect.element(input).toHaveFocus();
-  await page.viewport(1440, 800);
-  await expect.element(dialog.getByText("Thread receipts", { exact: true })).toBeVisible();
-  await expect.element(dialog.getByText("Thread billing", { exact: true })).not.toBeInTheDocument();
-  await userEvent.keyboard("{Escape}");
-  await vi.waitFor(() => expect(document.activeElement).toBe(trigger.element()));
-  conversationNavigator.openWithPayload(trigger.element() as HTMLElement);
-  await userEvent.click(dialog.getByRole("button", { name: /Needs you/ }));
-  await expect
-    .element(dialog.getByText("Thread receipts", { exact: true }))
-    .not.toBeInTheDocument();
-  await userEvent.click(dialog.getByText("Thread billing", { exact: true }));
-  await vi.waitFor(() =>
-    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/billing`),
-  );
-  await expect.element(dialog).not.toBeInTheDocument();
-});
-
-it("opens the archive separately and restores only the chosen conversation", async () => {
-  await using app = await openApp(1440, true);
-  conversationNavigator.open(null);
-  const dialog = page.getByRole("dialog", { name: "Conversations" });
-  await expect.element(dialog.getByText("Thread home", { exact: true })).toBeVisible();
-  await userEvent.click(dialog.getByRole("button", { name: "Northwind", exact: true }));
-  await expect.element(dialog.getByText("Thread home", { exact: true })).not.toBeInTheDocument();
-  await expect
-    .element(dialog.getByRole("button", { name: "New thread in Northwind" }))
-    .toBeVisible();
-  await userEvent.click(dialog.getByRole("button", { name: "render", exact: true }));
-  await expect.element(dialog.getByRole("button", { name: "New thread in render" })).toBeVisible();
-  await expect.element(dialog.getByText("Thread retired", { exact: true })).not.toBeInTheDocument();
-  await userEvent.click(dialog.getByRole("button", { name: "Archived" }));
-  await expect.element(dialog.getByText("Thread older", { exact: true })).toBeVisible();
-  await userEvent.click(dialog.getByRole("button", { name: "Northwind", exact: true }));
-  await expect.element(dialog.getByText("Thread older", { exact: true })).not.toBeInTheDocument();
-  await userEvent.click(dialog.getByRole("button", { name: "All projects", exact: true }));
-  const restores = () =>
-    dispatchedCommands().filter((command) => command.type === "thread.unarchive");
-  expect(restores()).toHaveLength(0);
-  await userEvent.click(dialog.getByRole("option", { name: /Thread retired.*Restore/ }));
-  await vi.waitFor(() =>
-    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/retired`),
-  );
-  expect(restores().map((command) => command.threadId)).toEqual(["retired"]);
-});
-
-it("switches from the command palette to a project overview using the keyboard", async () => {
-  await using app = await openApp(1280);
-  using shortcuts = new DisposableStack();
-  shortcuts.defer(installCommandPaletteCommands(app.router));
-  await expect
-    .element(page.getByRole("button", { name: "Toggle plans panel" }))
-    .not.toBeInTheDocument();
-  openCommandPalette({ query: "Conversations" });
-  const action = page.getByRole("option", { name: /^Conversations/ });
-  await expect.element(action).toHaveAttribute("data-highlighted");
-  await userEvent.keyboard("{Enter}");
-  const history = page.getByRole("main", { name: "Conversations" });
-  await expect.element(history.getByText("Thread home", { exact: true })).toBeVisible();
-  const input = history.getByRole("searchbox", { name: "Search conversations" });
-  await userEvent.fill(input, "receipts");
-  await expect.element(history.getByText("Thread receipts", { exact: true })).toBeVisible();
-  await expect.element(history.getByText("Thread home", { exact: true })).not.toBeInTheDocument();
-  await userEvent.keyboard("{Control>}k{/Control}");
-  const search = page.getByRole("combobox", { name: "Search workspace" });
-  await expect.element(search).toHaveFocus();
-  await userEvent.fill(search, "render");
-  await expect
-    .element(
-      page
-        .getByRole("listbox", { name: "Search results" })
-        .getByRole("option", { name: /^render/i })
-        .first(),
-    )
-    .toBeVisible();
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/projects\//));
 });
 
 async function newNorthwindDraft(app: Awaited<ReturnType<typeof openApp>>) {
@@ -1594,244 +1079,6 @@ it("keeps Compare clear of the window buttons and resizes its replies by keyboar
   expect(covered()).toEqual([]);
 });
 
-it("keeps the conversation column from scrolling around its timeline", async () => {
-  await using _app = await openApp(1280);
-  const column = await vi.waitFor(() => {
-    const element = document.querySelector<HTMLElement>("[data-chat-column]");
-    if (!element?.querySelector(".mh-composer-form")) throw new Error("The composer is not shown.");
-    return element;
-  });
-  expect(column.scrollHeight).toBe(column.clientHeight);
-});
-
-it("reviews a project deletion from the sidebar without navigating or deleting on cancel", async () => {
-  await using app = await openApp(1280);
-  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  const original = app.router.state.location.href;
-  const actions = list().getByRole("button", { name: "Project actions for render" });
-  await expect.element(actions).toBeVisible();
-  actions.element().focus();
-  await userEvent.keyboard("{Enter}");
-  const remove = page.getByRole("button", { name: "Delete project…" });
-  await expect.element(remove).toBeVisible();
-  await remove.click();
-  const review = page.getByRole("dialog", { name: /Delete render from/ });
-  await expect
-    .element(review.getByText("Files and folders on disk, and their Git branches"))
-    .toBeVisible();
-  const confirm = review.getByRole("button", { name: "Delete project", exact: true });
-  await expect.element(confirm).toHaveAttribute("aria-disabled", "true");
-  await expect
-    .element(review.getByRole("checkbox", { name: /Also delete 7 conversations/ }))
-    .not.toBeChecked();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(review).not.toBeInTheDocument();
-  await expect.element(actions).toBeVisible();
-  expect(app.router.state.location.href).toBe(original);
-});
-
-it("holds a project deletion's review and the open chat steady until the project is gone", async () => {
-  const mutations: ProjectMutation[] = [];
-  const deleted = Promise.withResolvers<void>();
-  using _mutate = answerRpc(WS_METHODS.projectsMutate, (mutation: ProjectMutation) => {
-    mutations.push(mutation);
-    return Effect.as(
-      Effect.promise(() => deleted.promise),
-      {},
-    );
-  });
-  await using app = await openApp(1280);
-  await using cleanup = new AsyncDisposableStack();
-  // The environment shell outlives this app, so later tests need these back.
-  cleanup.defer(async () => {
-    await emitProject({ id: PROJECT_ID, title: "render", workspaceRoot: "/workspace/render" });
-    await emitThreadShell(threadWithHistory("home", 1));
-  });
-  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  // Its question would keep the project from being deleted.
-  await emitThreadShell(threadWithHistory("billing", 1));
-  const actions = list().getByRole("button", { name: "Project actions for render" });
-  await expect.element(actions).toBeVisible();
-  // A cold start focuses the composer again and shifts the list, so neither keys nor a point hold.
-  (actions.element() as HTMLElement).click();
-  await page.getByRole("button", { name: "Delete project…" }).click();
-  const review = page.getByRole("dialog", { name: /Delete render from/ });
-  const agreed = review.getByRole("checkbox", { name: /Also delete 7 conversations/ });
-  await agreed.click();
-  const confirm = review.getByRole("button", { name: "Delete project", exact: true });
-  await expect.element(confirm).not.toHaveAttribute("aria-disabled");
-  (confirm.element() as HTMLElement).click();
-  await vi.waitFor(() => expect(mutations).toHaveLength(1));
-  // The server deletes conversations one at a time, the open one first.
-  await emitThreadDeleted(ThreadId.make("home"));
-  await expect.element(page.getByTestId("composer-editor")).not.toBeInTheDocument();
-  await expect.element(review.getByText("7 conversations are deleted")).toBeVisible();
-  await expect.element(agreed).toBeChecked();
-  await expect
-    .element(page.getByText("This conversation is no longer available"))
-    .not.toBeInTheDocument();
-
-  await emitProjectRemoved(PROJECT_ID);
-  deleted.resolve();
-  await expect.element(review).not.toBeInTheDocument();
-  // Home opens next; its draft waits on a project file this server never sends.
-  expect(app.router.state.location.pathname).toBe("/");
-  await expect.element(actions).not.toBeInTheDocument();
-  expect(mutations[0]).toMatchObject({
-    type: "project.delete",
-    projectId: PROJECT_ID,
-    force: true,
-    reviewedThreads: {
-      threadIds: expect.toSatisfy(
-        (ids: string[]) =>
-          ids.toSorted().join() ===
-          [
-            "billing",
-            "header-variant",
-            "home",
-            "layout-variant",
-            "older",
-            "receipts",
-            "retired",
-          ].join(),
-      ),
-      olderSettledCount: 0,
-    },
-  });
-});
-
-/** Header buttons whose centre another element would take the click for. */
-function coveredHeaderControls() {
-  return Array.from(
-    document.querySelectorAll<HTMLElement>(
-      ":is([data-workspace-tool-row], [data-workspace-titlebar-controls]) button:enabled",
-    ),
-  ).flatMap((button) => {
-    const box = button.getBoundingClientRect();
-    if (box.width === 0 || box.height === 0) return [];
-    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-    return button.contains(hit) ? [] : [button.getAttribute("aria-label") ?? button.textContent];
-  });
-}
-
-it("gives every header control its own hit area with Files maximized and returns to the same split", async () => {
-  using _file = answerRpc(
-    WS_METHODS.projectsReadFile,
-    ({ relativePath }: { relativePath: string }) =>
-      Effect.succeed({
-        relativePath,
-        contents: "const guests = 3;\n",
-        byteLength: 18,
-        truncated: false,
-      }),
-  );
-  await using _app = await openApp(1280);
-  const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("home"));
-  using cleanup = new DisposableStack();
-  cleanup.defer(() => removeLocalStorageItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`));
-  const editor = page.getByTestId("composer-editor");
-  await expect.element(editor).toBeVisible();
-  const panels = useRightPanelStore.getState();
-  panels.openFile(ref, "booking.ts");
-  panels.openFile(ref, "rooms.ts");
-  panels.activateSurface(ref, "file:booking.ts");
-  const split = page.getByRole("separator", { name: "Resize workspace panel" });
-  await expect.element(split).toBeVisible();
-  // The first frame still uses the window's width; the panel then measures its own row.
-  await expect.element(split).not.toHaveAttribute("aria-valuemax", "896");
-  const initial = Number(split.element().getAttribute("aria-valuenow"));
-  split.element().focus();
-  await userEvent.keyboard("{ArrowLeft}");
-  await expect.element(split).toHaveAttribute("aria-valuenow", String(initial + 8));
-  await vi.waitFor(() => expect(coveredHeaderControls()).toEqual([]));
-
-  page.getByRole("button", { name: "Maximize panel", exact: true }).element().focus();
-  await userEvent.keyboard("{Enter}");
-  const back = page.getByRole("button", { name: "Return to chat", exact: true });
-  for (const [width, height] of [
-    [390, 800],
-    [1536, 900],
-    [1366, 768],
-    [1280, 800],
-  ] as const) {
-    await page.viewport(width, height);
-    await expect.element(back).toBeVisible();
-    await vi.waitFor(() => expect(coveredHeaderControls(), `${width}x${height}`).toEqual([]));
-  }
-
-  page.getByRole("button", { name: "Add panel surface", exact: true }).element().focus();
-  await userEvent.keyboard("{Tab}");
-  await expect.element(back).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(split).toHaveAttribute("aria-valuenow", String(initial + 8));
-  await expect.element(editor).toHaveFocus();
-  expect(document.querySelector('[data-active-tab="true"]')?.textContent).toContain("booking.ts");
-  await vi.waitFor(() => expect(coveredHeaderControls()).toEqual([]));
-
-  await page.viewport(390, 800);
-  await expect.element(back).toBeVisible();
-  await vi.waitFor(() => expect(coveredHeaderControls()).toEqual([]));
-});
-
-it("restores Projects and both manual widths after a narrow window and phone sheet", async () => {
-  await using _app = await openApp(1280);
-  const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("home"));
-  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  useRightPanelStore.getState().close(ref);
-  const toggle = rail().getByRole("button", { name: "Projects", exact: true });
-  await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
-  const edge = page.getByRole("separator", { name: "Resize Sidebar" });
-  await expect.element(edge).toHaveAttribute("aria-valuenow", "256");
-  expect(rail().element().getBoundingClientRect().width).toBe(44);
-  expect(list().element().getBoundingClientRect().width).toBe(256);
-  edge.element().focus();
-  await userEvent.keyboard("{ArrowRight}");
-  await expect.element(edge).toHaveAttribute("aria-valuenow", "264");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(edge).toHaveAttribute("aria-valuenow", "256");
-  await userEvent.keyboard("{End}");
-  await expect.element(edge).toHaveAttribute("aria-valuenow", "436");
-  await page.viewport(768, 800);
-  await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
-  await toggle.click();
-  await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
-  await expect.element(edge).toHaveAttribute("aria-valuenow", "284");
-  await edge.click();
-  await page.viewport(390, 800);
-  await expect.element(edge).not.toBeInTheDocument();
-  await page.viewport(1280, 800);
-  await expect.element(edge).toHaveAttribute("aria-valuenow", "436");
-  await page.getByRole("button", { name: "Reset Projects width" }).click();
-  await expect.element(edge).toHaveAttribute("aria-valuenow", "256");
-  expect(localStorage.getItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY)).toBeNull();
-
-  await vi.waitFor(() => expect(list().element().getBoundingClientRect().width).toBe(256));
-  const toolKey = `t3code:preview-panel-width:${scopedThreadKey(ref)}`;
-  using cleanup = new DisposableStack();
-  cleanup.defer(() => removeLocalStorageItem(toolKey));
-  useRightPanelStore.getState().show(ref);
-  const tool = page.getByRole("separator", { name: "Resize workspace panel" });
-  await expect.element(tool).toBeVisible();
-  await expect.element(tool).not.toHaveAttribute("aria-valuemax", "896");
-  const initial = Number(tool.element().getAttribute("aria-valuenow"));
-  tool.element().focus();
-  await userEvent.keyboard("{ArrowLeft}");
-  const chosen = String(initial + 8);
-  await expect.element(tool).toHaveAttribute("aria-valuenow", chosen);
-  await expect.element(edge).toHaveAttribute("aria-valuenow", "256");
-  await page.viewport(1120, 754);
-  await expect.element(tool).toBeVisible();
-  await expect.element(edge).toHaveAttribute("aria-valuenow", "240");
-  expect(localStorage.getItem(toolKey)).toBe(chosen);
-  await page.viewport(390, 800);
-  await expect.element(page.getByRole("button", { name: "Return to chat" })).toBeVisible();
-  await page.viewport(1280, 800);
-  await expect.element(tool).toHaveAttribute("aria-valuenow", chosen);
-  await page.getByRole("button", { name: "Reset workspace panel width" }).click();
-  await expect.element(tool).toHaveAttribute("aria-valuenow", String(initial));
-  expect(localStorage.getItem(toolKey)).toBeNull();
-});
-
 /** A Swarm whose one task is verified, and the walkthrough the server builds for it. */
 function serveWalkthrough(runId: string) {
   const threadId = ThreadId.make("home");
@@ -1994,485 +1241,4 @@ it("keeps the old walkthrough on a newer spec until a refresh is asked for", asy
     expectedVersion: 2,
     refresh: true,
   });
-});
-
-function serveRoleTeams(handoffs: RoleTeam["handoffs"] = []) {
-  const home = ThreadId.make("home");
-  const primary = {
-    ...threadWithHistory("lead-main", 1),
-    projectId: NORTHWIND_ID,
-    title: "Add chat",
-  };
-  const fresh = {
-    ...threadWithHistory("lead-task", 0),
-    projectId: NORTHWIND_ID,
-    title: "New thread",
-  };
-  const role = (
-    projectId: ProjectId,
-    id: string,
-    name: string,
-    shortLabel: string,
-    primaryThreadId: ThreadId | null,
-  ): ProjectRole => ({
-    ...BLANK_ROLE,
-    id,
-    slug: id,
-    projectId,
-    revision: 1,
-    primaryThreadId,
-    name,
-    shortLabel,
-    instructions: "Check the work.",
-    rolePath: `cq-internal/roles/${id}.md`,
-    archived: false,
-    unread: 0,
-  });
-  const teams: RoleTeam[] = [
-    {
-      projectId: PROJECT_ID,
-      roles: [
-        role(PROJECT_ID, "lead", "Project Lead", "PL", home),
-        role(PROJECT_ID, "reviewer", "Reviewer", "RV", null),
-      ],
-      bindings: [{ threadId: home, roleId: "lead" }],
-      handoffs,
-    },
-    {
-      projectId: NORTHWIND_ID,
-      roles: [role(NORTHWIND_ID, "lead", "Lead Dev", "LD", primary.id)],
-      bindings: [primary, fresh].map(({ id }) => ({ threadId: id, roleId: "lead" })),
-      handoffs: [],
-    },
-  ];
-  const proposed = Deferred.makeUnsafe<RoleHandoff>();
-  const subscription = answerRpc(
-    WS_METHODS.roleSubscribe,
-    ({ projectId, threadId }: RoleTeamInput) => {
-      const team = teams.find((candidate) => candidate.projectId === projectId)!;
-      const relevant = team.handoffs.filter((item) => item.threadId === threadId);
-      const initial = Stream.make({ ...team, handoffs: relevant });
-      if (threadId !== home) return Stream.concat(initial, Stream.never);
-      const update = Deferred.await(proposed).pipe(
-        Effect.map((draft) => ({ ...team, handoffs: [draft, ...relevant] })),
-      );
-      return initial.pipe(Stream.concat(Stream.fromEffect(update)), Stream.concat(Stream.never));
-    },
-  );
-  return {
-    primary,
-    fresh,
-    addDraft: (draft: RoleHandoff) => Deferred.doneUnsafe(proposed, Effect.succeed(draft)),
-    [Symbol.dispose]: () => subscription[Symbol.dispose](),
-  };
-}
-
-function openRoleApp(others: ReadonlyArray<FakeThread> = []) {
-  return openApp(
-    1280,
-    true,
-    undefined,
-    undefined,
-    undefined,
-    others,
-    { features: { ...FOCUSED_FEATURES, roles: true } },
-    true,
-  );
-}
-
-it("gives the mobile sidebar focus and taps over the Role panel until Escape", async () => {
-  using _team = serveRoleTeams();
-  await using _app = await openRoleApp();
-  await page.viewport(390, 844);
-  const toggle = page.getByRole("button", { name: "Toggle main sidebar" });
-  await expect.element(toggle).toBeVisible();
-  const trigger = toggle.element();
-  await page.getByRole("button", { name: /^Role: Project Lead\./ }).click();
-  const workspace = page.getByRole("dialog", { name: "Workspace panel" });
-  const role = workspace.getByRole("region", { name: "Role", exact: true });
-  await expect.element(role).toBeVisible();
-
-  await userEvent.click(trigger);
-  const drawer = page.getByRole("dialog", { name: "Threads" });
-  const actions = drawer.getByRole("button", { name: "More actions for Project Lead" });
-  await vi.waitFor(() => {
-    expect(drawer.element().contains(document.activeElement)).toBe(true);
-    const button = actions.element();
-    const { x, y, width, height } = button.getBoundingClientRect();
-    expect(button.contains(document.elementFromPoint(x + width / 2, y + height / 2))).toBe(true);
-  });
-  await actions.click();
-  await expect.element(page.getByRole("menuitem", { name: "Continue chat" })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(actions).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(role).toBeVisible();
-  await vi.waitFor(() => expect(workspace.element().contains(document.activeElement)).toBe(true));
-});
-
-it("keeps each project's Team and its continuous and fresh chats distinct", async () => {
-  using team = serveRoleTeams();
-  using _open = answerRpc(WS_METHODS.roleOpen, ({ projectId, roleId, fresh }: RoleOpenInput) => {
-    if (projectId !== NORTHWIND_ID || roleId !== "lead") return Effect.die("Unexpected role");
-    return Effect.succeed(fresh ? team.fresh.id : team.primary.id);
-  });
-  await using app = await openRoleApp([team.primary, team.fresh]);
-  const rosters = list().getByRole("region", { name: "Team", exact: true });
-  const homeLead = rosters.getByRole("button", { name: /^Project Lead\b/ });
-  const lead = rosters.getByRole("button", { name: /^Lead Dev\b/ });
-  const folder = list().getByRole("button", { name: "Northwind conversations" });
-  await expect.element(homeLead).toHaveAttribute("aria-current", "true");
-  await expect.element(lead).toBeVisible();
-  await expect.element(lead).not.toHaveAttribute("aria-current");
-  // The sidebar ignores pointer presses on rows moved by the first team loading above them.
-  await expect.element(folder).toHaveAttribute("aria-expanded", "true");
-  folder.element().focus();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(folder).toHaveAttribute("aria-expanded", "false");
-  await expect.element(lead).not.toBeInTheDocument();
-  await expect.element(homeLead).toBeVisible();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(folder).toHaveAttribute("aria-expanded", "true");
-  await expect.element(lead).toBeVisible();
-  lead.element().focus();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(lead).toHaveAttribute("aria-current", "true");
-  await expect.element(homeLead).not.toHaveAttribute("aria-current");
-  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${team.primary.id}`);
-
-  const primaryKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, team.primary.id));
-  expect(list().element().querySelector(`[data-thread-item="${primaryKey}"]`)).toBeNull();
-  const task = list().getByRole("button", { name: /^Lead Dev · New chat\b/ });
-  await expect.element(task.getByText("Lead Dev · New chat", { exact: true })).toBeVisible();
-  await expect.element(task.getByText("LD", { exact: true })).toBeVisible();
-  await expect.element(task).not.toHaveAttribute("aria-current");
-  await task.click();
-  await expect.element(task).toHaveAttribute("aria-current", "page");
-  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${team.fresh.id}`);
-  await expect.element(lead).not.toHaveAttribute("aria-current");
-
-  await list().getByRole("combobox", { name: "Search threads" }).fill(team.primary.title);
-  await expect.element(lead).not.toBeInTheDocument();
-  await list()
-    .getByRole("option", { name: /Add chat/ })
-    .click();
-  await vi.waitFor(() =>
-    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${team.primary.id}`),
-  );
-});
-
-it.each(["split", "maximized", "mobile"])(
-  "reveals and focuses a new handoff from the %s Role panel",
-  async (layout) => {
-    using team = serveRoleTeams();
-    using _propose = answerRpc(WS_METHODS.rolePropose, (input: ProposeRoleHandoffInput) => {
-      const draft: RoleHandoff = {
-        ...input,
-        id: "new-draft",
-        sourceRoleId: "lead",
-        origin: "human",
-        status: "pending",
-        targetThreadId: null,
-        createdAt: "2026-12-28T10:00:00.000Z",
-        read: false,
-      };
-      team.addDraft(draft);
-      return Effect.succeed(draft);
-    });
-    await using _app = await openRoleApp();
-    if (layout === "mobile") {
-      await page.viewport(390, 844);
-      await expect.element(page.getByRole("button", { name: "Toggle main sidebar" })).toBeVisible();
-    }
-    await page.getByRole("button", { name: /^Role: Project Lead\./ }).click();
-    const role = page.getByRole("region", { name: "Role", exact: true });
-    await expect.element(role).toBeVisible();
-    if (layout === "maximized") {
-      await page.getByRole("button", { name: "Maximize panel", exact: true }).click();
-      await expect.element(page.getByRole("button", { name: "Return to chat" })).toBeVisible();
-    }
-    await role.getByRole("button", { name: "Hand off", exact: true }).click();
-    const form = page.getByRole("dialog", { name: "Hand off from @Project Lead" });
-    await form.getByRole("textbox", { name: "Summary" }).fill("Check the migration.");
-    form.getByRole("button", { name: "Add draft to chat" }).element().focus();
-    await userEvent.keyboard("{Enter}");
-    const card = page.getByRole("article", { name: "Hand off to @Reviewer?" });
-    await expect.element(card).toBeVisible();
-    await expect.element(card).toHaveFocus();
-    if (layout === "mobile") {
-      await expect
-        .element(page.getByRole("dialog", { name: "Workspace panel" }))
-        .not.toBeInTheDocument();
-      await expect.element(card).toHaveFocus();
-    } else await expect.element(role).toBeVisible();
-  },
-);
-
-it("keeps an agent handoff pending until a person approves the edited summary", async () => {
-  const threadId = ThreadId.make("home");
-  const projectId = PROJECT_ID;
-  const proposal: RoleHandoff = {
-    projectId,
-    threadId,
-    id: "pending-review",
-    sourceRoleId: "lead",
-    targetRoleId: "reviewer",
-    origin: "agent",
-    status: "pending",
-    summary: "Check both changes.",
-    targetThreadId: null,
-    createdAt: "2026-12-28T10:00:00.000Z",
-    read: false,
-  };
-  using _team = serveRoleTeams([proposal]);
-  const approvals: DecideRoleHandoffInput[] = [];
-  using _approval = answerRpc(WS_METHODS.roleDecide, (input: DecideRoleHandoffInput) => {
-    approvals.push(input);
-    return Effect.succeed({
-      ...proposal,
-      status: "sent" as const,
-      summary: input.summary ?? proposal.summary,
-      targetThreadId: ThreadId.make("receipts"),
-    });
-  });
-  await using _app = await openRoleApp();
-  await page.getByRole("button", { name: "Edit summary" }).click();
-  const summary = page.getByRole("textbox", { name: "Handoff summary" });
-  await expect.element(summary).toHaveFocus();
-  await summary.fill("Check only the migration.");
-  expect(approvals).toEqual([]);
-  await page.getByRole("button", { name: "Approve & send" }).click();
-  await expect.element(page.getByRole("button", { name: "Open @Reviewer" })).toBeVisible();
-  expect(approvals).toEqual([
-    {
-      threadId,
-      projectId,
-      handoffId: proposal.id,
-      decision: "approve",
-      expectedSummary: proposal.summary,
-      summary: "Check only the migration.",
-    },
-  ]);
-});
-
-it("saves a single feature through the host settings command without changing the others", async () => {
-  const writes: ServerSettingsPatch[] = [];
-  using _answer = answerRpc(
-    WS_METHODS.serverUpdateSettings,
-    ({ patch }: { patch: ServerSettingsPatch }) => {
-      writes.push(patch);
-      return Effect.succeed(
-        applyServerSettingsPatch({ ...DEFAULT_SERVER_SETTINGS, features: FOCUSED_FEATURES }, patch),
-      );
-    },
-  );
-  await using app = await openApp(1280, false, undefined, undefined, undefined, undefined, {
-    features: FOCUSED_FEATURES,
-  });
-  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  await app.router.navigate({ to: "/settings/features" });
-  const design = page.getByRole("checkbox", { name: "Design Mode", exact: true });
-  await expect.element(design).toBeEnabled();
-  await expect.element(design).not.toBeChecked();
-  await design.click();
-  await vi.waitFor(() => expect(writes).toEqual([{ features: { design: true } }]));
-});
-
-/** A thread whose replies link notes, and a vault with a receipt for its first run only. */
-function serveLinkedNotes() {
-  const threadId = ThreadId.make("notes");
-  const history = threadWithHistory("notes", 2);
-  const thread: FakeThread = {
-    ...history,
-    items: history.items.map((item) =>
-      String(item.id) === "notes-assistant-0" && item.type === "assistant_message"
-        ? {
-            ...item,
-            text: "Follow [[Setup]] and [[Auth/Rules#Policy|the login policy]]. [[Rules]], [[Missing]] and `[[Setup]]` stay.",
-          }
-        : item,
-    ),
-  };
-  const note = (id: string, title: string): KnowledgeNote => ({
-    id,
-    title,
-    summary: "",
-    links: [],
-    modifiedAt: 1,
-    pinned: false,
-  });
-  const notes = [note("docs/Setup.md", "Setup"), note("docs/Other/Rules.md", "Other rules")];
-  // The qualified link is off the first page. Its basename also collides with a visible note.
-  const login = note("docs/Auth/Rules.md", "Login rules");
-  const citation = { revision: "0123456789abcdef", citation: "[[Setup]]" };
-  const receipt = {
-    runId: RunId.make("notes-run-0"),
-    notes: [
-      { ...citation, noteId: "docs/Setup.md", title: "Setup", via: "auto" as const },
-      {
-        ...citation,
-        noteId: "docs/Setup.md",
-        title: "Setup",
-        via: "tool" as const,
-        snippet: "Install the tools first.",
-      },
-      { ...citation, noteId: "docs/Auth/Rules.md", title: "Login rules", via: "pinned" as const },
-    ],
-    mapTokens: 0,
-    deliveredTokens: 0,
-  };
-  /** The runs the chat asked about, newest request last. */
-  const asked: (readonly RunId[])[] = [];
-  const answers = new DisposableStack();
-  answers.use(
-    answerRpc(
-      WS_METHODS.knowledgeSubscribe,
-      ({ receiptRunIds, threadId: owner, includeLinkTargets }: KnowledgeSubscribeInput) => {
-        if (receiptRunIds && owner === threadId) asked.push(receiptRunIds);
-        const state: KnowledgeState = {
-          connected: true,
-          policy: "balanced",
-          budget: 600,
-          mapTokens: 0,
-          notes,
-          ...(includeLinkTargets && { moreLinkTargets: [{ id: login.id, title: login.title }] }),
-          receipts: [],
-          turnReceipts: receiptRunIds?.includes(receipt.runId) ? [receipt] : [],
-          warnings: [],
-        };
-        return Stream.concat(Stream.make(state), Stream.never);
-      },
-    ),
-  );
-  answers.use(
-    answerRpc(WS_METHODS.knowledgeRead, ({ noteId }: KnowledgeReadInput) =>
-      Effect.succeed({
-        note: [...notes, login].find(({ id }) => id === noteId)!,
-        content: `Body of ${noteId}`,
-        revision: citation.revision,
-      }),
-    ),
-  );
-  answers.defer(() =>
-    useRightPanelStore.getState().removeThread(scopeThreadRef(ENVIRONMENT_ID, threadId)),
-  );
-  const reply = (turn: number) =>
-    document.querySelector(`[data-assistant-citation-source="notes-assistant-${turn}"]`);
-  return { thread, threadId, asked, reply, [Symbol.dispose]: () => answers.dispose() };
-}
-
-it("opens a reply's note links and lists only the sources the server recorded", async () => {
-  using vault = serveLinkedNotes();
-  await using app = await openApp(1280, false, undefined, vault.thread);
-  await app.router.navigate({
-    to: "/$environmentId/$threadId",
-    params: { environmentId: ENVIRONMENT_ID, threadId: vault.threadId },
-  });
-
-  const setup = page.getByRole("button", { name: "Open note Setup", exact: true });
-  await expect.element(setup).toBeVisible();
-  // A name two notes share, an unknown one and code all stay as written.
-  expect(vault.reply(0)?.querySelectorAll("[data-note-link]")).toHaveLength(2);
-  expect(vault.reply(0)?.textContent).toContain("[[Rules]], [[Missing]] and [[Setup]] stay.");
-  expect(vault.asked).toEqual([["notes-run-0", "notes-run-1"]]);
-
-  const lookup = vi.fn(() => Effect.succeed({ map: "", mapTokens: 0, pins: [], matches: [] }));
-  using _lookup = answerRpc(WS_METHODS.knowledgeLookup, lookup);
-  await page.getByTestId("composer-editor").click();
-  await userEvent.keyboard("Explain the login rules and setup");
-  const chips = page.getByRole("group", { name: "Knowledge for this message" });
-  await expect.element(chips).not.toBeInTheDocument();
-  await page.getByRole("button", { name: "Reference a note" }).click();
-  const picker = page.getByRole("dialog", { name: "Reference a note" });
-  await picker.getByRole("button", { name: /^Setup/ }).click();
-  await expect.element(chips).toBeVisible();
-  await chips.getByRole("button", { name: "Remove Setup" }).click();
-  await expect.element(chips).not.toBeInTheDocument();
-  expect(lookup).not.toHaveBeenCalled();
-
-  await page.getByRole("button", { name: "Open note the login policy", exact: true }).click();
-  await expect.element(page.getByText("Body of docs/Auth/Rules.md")).toBeVisible();
-
-  const sources = page.getByRole("button", { name: /^Sources/ });
-  expect(sources.elements()).toHaveLength(1);
-  await expect.element(sources).toHaveTextContent("Sources · 2 notes");
-  await sources.click();
-  const list = page.getByRole("dialog", { name: "Sources" });
-  const entry = list.getByRole("button", { name: /^Setup/ });
-  for (const text of ["Suggested", "Read", "Install the tools first.", "Revision 01234567"]) {
-    await expect.element(entry.getByText(text, { exact: true })).toBeVisible();
-  }
-  await expect
-    .element(list.getByRole("button", { name: /^Login rules/ }).getByText("Pinned"))
-    .toBeVisible();
-  await entry.click();
-  await expect.element(page.getByText("Body of docs/Setup.md")).toBeVisible();
-  await expect.element(list).not.toBeInTheDocument();
-});
-
-it("keeps a note link as text until the streamed reply settles it", async () => {
-  using vault = serveLinkedNotes();
-  await using app = await openApp(1280, true, undefined, vault.thread);
-  await app.router.navigate({
-    to: "/$environmentId/$threadId",
-    params: { environmentId: ENVIRONMENT_ID, threadId: vault.threadId },
-  });
-  const links = (turn: number) => vault.reply(turn)?.querySelectorAll("[data-note-link]").length;
-  await vi.waitFor(() => expect(links(0)).toBe(2));
-
-  const { threadId } = vault;
-  await vi.waitFor(() => expect(isThreadSubscribed(threadId)).toBe(true));
-  const running = runningRun(threadId, "notes-run-2", 3, "notes-user-2");
-  const stream = (text: string, streaming = true) =>
-    act(() =>
-      emitThreadEvent(threadId, {
-        type: "turn-item.updated",
-        payload: assistantItem(threadId, running.id, "notes-assistant-2", 5, text, streaming),
-      }),
-    );
-  await act(() => emitThreadEvent(threadId, { type: "run.updated", payload: running }));
-  await act(() =>
-    emitThreadEvent(threadId, {
-      type: "turn-item.updated",
-      payload: userItem(threadId, running.id, "notes-user-2", 4, "Where next?"),
-    }),
-  );
-  await stream("Run `cat [[Setup]] now");
-  await vi.waitFor(() => expect(vault.reply(2)?.textContent).toContain("cat [[Setup]] now"));
-  expect(links(2)).toBe(0);
-  // The new run asks for its own receipt without the earlier links turning back into text.
-  await vi.waitFor(() =>
-    expect(vault.asked.at(-1)).toEqual(["notes-run-0", "notes-run-1", "notes-run-2"]),
-  );
-  expect(links(0)).toBe(2);
-
-  await stream("Run `cat [[Setup]] now`, then read [[Setup]] twice");
-  await vi.waitFor(() => expect(links(2)).toBe(1));
-  await stream("Run `cat [[Setup]] now`, then read [[Setup]] twice.", false);
-  await act(() =>
-    emitThreadEvent(threadId, {
-      type: "run.updated",
-      payload: { ...running, status: "completed", completedAt: running.startedAt },
-    }),
-  );
-  await vi.waitFor(() => expect(vault.reply(2)?.textContent).toContain("twice."));
-  expect(vault.reply(2)?.querySelector("code")?.textContent).toBe("cat [[Setup]] now");
-  // A link in a reply is not a source: only the first run has a receipt.
-  expect(page.getByRole("button", { name: /^Sources/ }).elements()).toHaveLength(1);
-});
-
-it("leaves replies as written and asks for no notes while Knowledge is hidden", async () => {
-  using vault = serveLinkedNotes();
-  await using app = await openApp(1280, false, undefined, vault.thread, undefined, undefined, {
-    features: { knowledge: false },
-  });
-  await app.router.navigate({
-    to: "/$environmentId/$threadId",
-    params: { environmentId: ENVIRONMENT_ID, threadId: vault.threadId },
-  });
-  await vi.waitFor(() => expect(vault.reply(0)?.textContent).toContain("Follow [[Setup]] and"));
-  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  expect(vault.reply(0)?.querySelector("[data-note-link]")).toBeNull();
-  expect(page.getByRole("button", { name: /^Sources/ }).elements()).toHaveLength(0);
-  expect(vault.asked).toEqual([]);
 });

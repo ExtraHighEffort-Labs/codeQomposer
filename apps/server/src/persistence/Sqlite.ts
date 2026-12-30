@@ -10,7 +10,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
-import { checkMigrations, checkDatabaseFile, isDatabaseBusy, runMigrations } from "./Migrations.ts";
+import {
+  checkMigrations,
+  checkDatabaseFile,
+  isDatabaseBusy,
+  migrationManifest,
+  runMigrations,
+} from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
@@ -172,10 +178,31 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
 
 export const layerFromPath = makeLayerFromPath(() => layerSetup);
 
-export const layerMemory = Layer.provideMerge(
-  layerSetup,
-  NodeSqliteClient.layer({ filename: ":memory:" }),
-);
+// Restores keep seed timestamps and start with fresh connection counters.
+// Migration-sensitive tests use NodeSqliteClient.layer and runMigrations directly.
+export const layerMemory = NodeSqliteClient.layerMemoryWithSnapshot(layerSetup, (db) => {
+  // Real upgrades tolerate pre-V2 variations and missing optional FTS support.
+  // Only a fully initialized fixture may seed subsequent tests.
+  const history = db
+    .prepare("SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id")
+    .all();
+  return (
+    history.length === migrationManifest.length &&
+    migrationManifest.every(
+      ([id, name], index) => history[index]?.migration_id === id && history[index]?.name === name,
+    ) &&
+    db
+      .prepare(`
+      SELECT 1 FROM orchestration_v2_projection_metadata
+      WHERE projection_name = 'thread-projections' AND schema_version = 1 AND last_sequence = 0
+        AND (SELECT COUNT(*) FROM orchestration_v2_projection_metadata) = 1
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN (
+          'orchestration_v2_message_search', 'orchestration_v2_message_cjk_search'
+        )) = 2
+    `)
+      .get() !== undefined
+  );
+});
 
 const makeLayerConfig = <E, R>(
   fromPath: (dbPath: string) => Layer.Layer<SqlClient.SqlClient, E, R>,

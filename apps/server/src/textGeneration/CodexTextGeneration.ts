@@ -152,6 +152,7 @@ const CODEX_THREAD_SOURCE = {
   verifyCheckWithPreview: "preview_check",
   generateTranscriptionPostProcessing: "transcription_post_processing",
   generatePromptSuggestion: "prompt_suggestion",
+  generateRoleMemory: "role_memory",
 } as const satisfies Record<TextGenerationOperations.Operation, string>;
 // Without it `codex exec` tags these threads "user", like a user's own chat. Codex 0.150 added it.
 const codexThreadSourceArgs = (

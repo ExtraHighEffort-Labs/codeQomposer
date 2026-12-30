@@ -50,6 +50,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { layerTestSqliteFile } from "../../testkit/SqliteFile.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -254,6 +255,27 @@ const boxLaterRunId = RunId.make("run:box-later");
 const boxQueuedRunId = RunId.make("run:box-queued");
 const boxWakeRunId = RunId.make("run:box-wake");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
+
+// Share only the empty, fully migrated image. Every store owns a separate scoped copy.
+const migratedDatabase = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const filename = yield* fs.makeTempFileScoped({ prefix: "t3-delegation-template-" });
+  yield* Effect.flatMap(SqlClient.SqlClient, (sql) => sql`VACUUM INTO ${filename}`).pipe(
+    Effect.provide(SqlitePersistence.layerMemory),
+  );
+  return yield* fs.readFile(filename);
+}).pipe(Effect.scoped, Effect.cached, Effect.runSync);
+
+const makeDatabase = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const filename = yield* fs.makeTempFileScoped({ prefix: "t3-delegation-db-" });
+  yield* fs.writeFile(filename, yield* migratedDatabase);
+  return yield* Layer.build(layerTestSqliteFile(filename));
+}).pipe(Effect.provide(NodeServices.layer));
+
+const makeLaptopLinks = Layer.build(
+  layerLinkingEnvironment(laptop, ServerSecretStore.layer, Layer.effectContext(makeDatabase)),
+);
 
 const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
   const workspaceRoot = options?.workspaceRoot;
@@ -631,7 +653,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       ),
   } satisfies Partial<Threads>;
   const layerBoxCore = (() => {
-    const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+    const layerDatabase = Layer.effectContext(makeDatabase);
     const layerStores = Layer.mergeAll(
       layerDatabase,
       EventStore.layer.pipe(Layer.provide(layerDatabase)),
@@ -857,7 +879,7 @@ const adapter = {
 } as ProviderAdapter.ProviderAdapter["Service"];
 
 /**
- * The laptop: a real orchestrator (in-memory SQLite) whose parent thread has
+ * The laptop: a real orchestrator (isolated SQLite) whose parent thread has
  * a live run, the real orchestrator toolkit, and RemoteDelegation. Built in
  * its own scope so a test can tear it down and build it again on the same
  * database, as a restart does.
@@ -868,12 +890,12 @@ const makeLaptop = (
     ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
   >,
   /** The laptop's links from before a restart, which keep their sessions there. */
-  kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
+  kept?: Effect.Success<typeof makeLaptopLinks>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
 ) =>
   Effect.gen(function* () {
-    const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
+    const linking = kept ?? (yield* makeLaptopLinks);
     const layerDatabase = Layer.succeedContext(database);
     const layerOrchestrator = Layer.mergeAll(
       layerDatabase,
@@ -1204,7 +1226,7 @@ const setupDelegation = (options?: {
     const offers = yield* SubscriptionRef.make<
       ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
     >([]);
-    const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+    const database = yield* makeDatabase;
     const a = yield* makeLaptop(database, offers);
     if (options?.startRemote) yield* a.remote.start();
     yield* linkTo(a.links, b, options?.access ?? "full-access");
@@ -1504,7 +1526,7 @@ it.effect("follows an open task again after the laptop restarts", () =>
       const offers = yield* SubscriptionRef.make<
         ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
       >([]);
-      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const database = yield* makeDatabase;
       // The laptop before the restart delegates, then goes away.
       const delegated = yield* Effect.scoped(
         Effect.gen(function* () {
@@ -2035,7 +2057,7 @@ it.effect("a follower that keeps hitting defects fails the task and wakes the pa
       const offers = yield* SubscriptionRef.make<
         ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
       >([]);
-      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const database = yield* makeDatabase;
       const retries = yield* steppedRetries;
       const attempts = yield* Ref.make(0);
       // The defect carries internal detail that the task's result must not.
@@ -2662,7 +2684,7 @@ it.effect("a parent stopped while the box is unreachable still stops its task th
       const offers = yield* SubscriptionRef.make<
         ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
       >([]);
-      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const database = yield* makeDatabase;
       const retries = yield* steppedRetries;
       const a = yield* makeLaptop(database, offers).pipe(
         Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
@@ -2700,9 +2722,9 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
       const offers = yield* SubscriptionRef.make<
         ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
       >([]);
-      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const database = yield* makeDatabase;
       // Its links outlive the restart, so the box knows it as the same link session.
-      const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+      const linking = yield* makeLaptopLinks;
       // The laptop cancels while the box sleeps, then restarts before it wakes.
       const delegated = yield* Effect.scoped(
         Effect.gen(function* () {

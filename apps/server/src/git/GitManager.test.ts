@@ -13,7 +13,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -85,6 +87,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
+import { layerTestSqliteFile } from "../../testkit/SqliteFile.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -236,32 +239,71 @@ function runGit(
   });
 }
 
-/** A committed repository and an empty bare remote, built once and copied into each test. */
+const copyRepoPair = Effect.fn("GitManager.test.copyRepoPair")(function* (
+  repo: string,
+  bareRemote: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const repoDir = yield* makeTempDir("t3code-git-manager-");
+  const remoteDir = yield* makeTempDir("t3code-git-remote-");
+  yield* fs.copy(repo, repoDir, { overwrite: true });
+  yield* fs.copy(bareRemote, remoteDir, { overwrite: true });
+  return { repoDir, remoteDir };
+});
+
+const makeGitFixtureTemplates = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const repo = yield* makeTempDir("t3code-git-template-");
+  // An empty template skips copying git's sample hooks into every test repository.
+  yield* runGit(repo, ["init", "--initial-branch=main", "--template="]);
+  yield* runGit(repo, ["config", "user.email", "test@example.com"]);
+  yield* runGit(repo, ["config", "user.name", "Test User"]);
+  // Override global autocrlf on Windows for LF assertions, including linked worktrees.
+  yield* runGit(repo, ["config", "core.autocrlf", "false"]);
+  yield* fs.writeFileString(NodePath.join(repo, "README.md"), "hello\n");
+  yield* runGit(repo, ["add", "README.md"]);
+  yield* runGit(repo, ["commit", "-m", "Initial commit"]);
+  const bareRemote = yield* makeTempDir("t3code-git-remote-template-");
+  yield* runGit(bareRemote, ["init", "--bare", "--template="]);
+  yield* fs.makeDirectory(NodePath.join(bareRemote, "hooks"), { recursive: true });
+  const database = NodePath.join(yield* makeTempDir("t3code-git-db-template-"), "state.sqlite");
+  yield* Effect.flatMap(SqlClient.SqlClient, (sql) => sql`VACUUM INTO ${database}`).pipe(
+    Effect.provide(SqlitePersistence.layerMemory),
+  );
+
+  // Keep only a successfully published seed. A failed push must not poison the next test.
+  const scope = yield* Effect.scope;
+  const trackedMain = yield* Effect.cachedWithTTL(
+    Effect.gen(function* () {
+      const attempt = yield* Scope.fork(scope);
+      return yield* copyRepoPair(repo, bareRemote).pipe(
+        Effect.tap(({ repoDir, remoteDir }) =>
+          runGit(repoDir, ["remote", "add", "origin", remoteDir]),
+        ),
+        Effect.tap(({ repoDir }) => runGit(repoDir, ["push", "-u", "origin", "main"])),
+        Scope.provide(attempt),
+        Effect.onError((cause) => Scope.close(attempt, Exit.failCause(cause))),
+      );
+    }),
+    (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+  );
+  return { repo, bareRemote, database, trackedMain } as const;
+});
+
 class GitFixtureTemplates extends Context.Service<
   GitFixtureTemplates,
-  { readonly repo: string; readonly bareRemote: string }
+  Effect.Success<typeof makeGitFixtureTemplates>
 >()("t3/git/GitManager.test/GitFixtureTemplates") {}
 
-const layerGitFixtureTemplates = Layer.effect(
-  GitFixtureTemplates,
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const repo = yield* makeTempDir("t3code-git-template-");
-    // An empty template skips copying git's sample hooks into every test repository.
-    yield* runGit(repo, ["init", "--initial-branch=main", "--template="]);
-    yield* runGit(repo, ["config", "user.email", "test@example.com"]);
-    yield* runGit(repo, ["config", "user.name", "Test User"]);
-    // Override global autocrlf on Windows for LF assertions, including linked worktrees.
-    yield* runGit(repo, ["config", "core.autocrlf", "false"]);
-    yield* fs.writeFileString(NodePath.join(repo, "README.md"), "hello\n");
-    yield* runGit(repo, ["add", "README.md"]);
-    yield* runGit(repo, ["commit", "-m", "Initial commit"]);
-    const bareRemote = yield* makeTempDir("t3code-git-remote-template-");
-    yield* runGit(bareRemote, ["init", "--bare", "--template="]);
-    yield* fs.makeDirectory(NodePath.join(bareRemote, "hooks"), { recursive: true });
-    return { repo, bareRemote };
-  }),
-);
+const layerGitFixtureTemplates = Layer.effect(GitFixtureTemplates, makeGitFixtureTemplates);
+
+const trackedMainRepo = Effect.gen(function* () {
+  const { trackedMain } = yield* GitFixtureTemplates;
+  const source = yield* trackedMain;
+  const { repoDir, remoteDir } = yield* copyRepoPair(source.repoDir, source.remoteDir);
+  yield* runGit(repoDir, ["remote", "set-url", "origin", remoteDir]);
+  return { repoDir, remoteDir };
+});
 
 function initRepo(
   cwd: string,
@@ -886,17 +928,22 @@ function makeManager(input?: {
     Layer.provideMerge(layerVcsDriver),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  const layerStores = Layer.merge(ProjectionStore.layer, ProjectStore.layer).pipe(
-    Layer.provideMerge(SqlitePersistence.layerMemory),
-  );
 
   return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const templates = yield* GitFixtureTemplates;
+    const database = NodePath.join(yield* makeTempDir("t3code-git-db-"), "state.sqlite");
+    yield* fs.copyFile(templates.database, database);
+    const layerStores = Layer.merge(ProjectionStore.layer, ProjectStore.layer).pipe(
+      Layer.provideMerge(layerTestSqliteFile(database)),
+    );
     const stores = yield* Layer.build(layerStores);
     if (input?.seed !== undefined) {
       yield* input.seed.pipe(Effect.provideContext(stores), Effect.orDie);
     }
-    const manager = yield* GitManager.make.pipe(
-      Effect.provide(layerManager),
+    // The driver can create worktrees under its test home after manager construction.
+    const manager = yield* Layer.build(layerManager).pipe(
+      Effect.flatMap((services) => GitManager.make.pipe(Effect.provideContext(services))),
       Effect.provideContext(stores),
     );
     return { manager, providerCalls, sql: Context.get(stores, SqlClient.SqlClient) };
@@ -1102,11 +1149,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("finds the pull request whose published head ref is at a commit on no branch", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       const base = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
       yield* runGit(repoDir, ["checkout", "--detach"]);
       yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Reviewed work"]);
@@ -1128,11 +1171,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("a settled branch PR is rechecked only when the branch moves or every 15 minutes", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["checkout", "-b", "feature/settled"]);
       yield* runGit(repoDir, ["push", "-u", "origin", "feature/settled"]);
       const pullRequest = (number: number, state: "open" | "merged"): FakeChangeRequest => ({
@@ -1206,11 +1245,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("branch PR lookup uses a saved tracked branch without changing checkout", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["checkout", "-b", "feature/saved-branch"]);
       yield* runGit(repoDir, ["push", "-u", "origin", "feature/saved-branch"]);
       yield* runGit(repoDir, ["checkout", "main"]);
@@ -1257,11 +1292,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("branch PR lookup uses the saved name after the local branch is deleted", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir, remoteDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["checkout", "-b", "feature/deleted-local-branch"]);
       yield* runGit(repoDir, ["push", "-u", "origin", "feature/deleted-local-branch"]);
       yield* runGit(repoDir, ["checkout", "main"]);
@@ -1564,11 +1595,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   // regression: #8600 settle threads server-side
   it.effect("branch PR lookup propagates provider failures", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["checkout", "-b", "feature/lookup-failure"]);
       yield* runGit(repoDir, ["push", "-u", "origin", "feature/lookup-failure"]);
       yield* runGit(repoDir, ["checkout", "main"]);
@@ -1602,11 +1629,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("status finds a merged PR after its remote branch was deleted", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["checkout", "-b", "feature/merged-branch-deleted"]);
       yield* runGit(repoDir, ["push", "-u", "origin", "feature/merged-branch-deleted"]);
 
@@ -1916,11 +1939,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "status ignores unrelated fork PRs when the current branch tracks the same repository",
     () =>
       Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const remoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const { repoDir } = yield* trackedMainRepo;
 
         const { manager } = yield* makeManager({
           providerScenario: {
@@ -2110,11 +2129,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("status does not inherit a merged PR from a feature branch's default upstream", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
       yield* runGit(repoDir, ["checkout", "-b", "feature/from-main", "origin/main"]);
 
@@ -2288,11 +2303,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "status does not inherit a release PR from a plain git branch's non-default base upstream",
     () =>
       Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const remoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const { repoDir } = yield* trackedMainRepo;
         yield* runGit(repoDir, ["push", "origin", "main:dev"]);
         yield* runGit(repoDir, ["fetch", "origin"]);
         yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
@@ -2325,11 +2336,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("status finds a PR pushed under the branch's own name despite a default upstream", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
       yield* runGit(repoDir, ["checkout", "-b", "feature/pushed-plain", "origin/main"]);
       yield* runGit(repoDir, ["push", "origin", "feature/pushed-plain"]);
@@ -2927,11 +2934,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("creates feature branch, commits, and pushes with featureBranch option", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nfeature-branch\n");
       let generatedCount = 0;
 
@@ -3317,11 +3320,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("moves unpushed default-branch commits to a new feature branch for a push", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir, remoteDir } = yield* trackedMainRepo;
       const published = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
       yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Local work"]);
       const local = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
@@ -4293,11 +4292,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   /** `topic` on a published `release` base, one commit of its own unless `behind` is set. */
   const topicOnRelease = Effect.fn(function* (options?: { readonly behind: true }) {
-    const repoDir = yield* makeTempDir("t3code-git-manager-");
-    yield* initRepo(repoDir);
-    const remoteDir = yield* createBareRemote();
-    yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-    yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+    const { repoDir } = yield* trackedMainRepo;
     yield* runGit(repoDir, ["checkout", "-b", "release"]);
     yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Release only"]);
     yield* runGit(repoDir, ["push", "-u", "origin", "release"]);
@@ -4620,11 +4615,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   describe("createPullRequest and the repository's push hooks", () => {
     /** A feature branch with one unpushed commit, and hooks kept in the checkout as husky does. */
     const hookedRepo = Effect.fn(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["config", "core.hooksPath", ".husky"]);
       yield* runGit(repoDir, ["checkout", "-b", "feature/hooked"]);
       NodeFS.writeFileSync(NodePath.join(repoDir, "first.txt"), "first\n");
@@ -4732,11 +4723,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "createPullRequest opens a named head branch from the worktree it is checked out in",
     () =>
       Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const remoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const { repoDir } = yield* trackedMainRepo;
         const siblingDir = NodePath.join(yield* makeTempDir("t3code-git-manager-sibling-"), "wt");
         yield* runGit(repoDir, ["worktree", "add", "-b", "feature/sibling", siblingDir]);
         NodeFS.writeFileSync(NodePath.join(siblingDir, "first.txt"), "first\n");
@@ -5518,11 +5505,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("generates PR content from branch changes when the remote base advances", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir, remoteDir } = yield* trackedMainRepo;
       yield* runGit(remoteDir, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/main"]);
 
       const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -5966,11 +5949,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     syncCheckoutWithPullHead = true,
     gitSpawnGate?: NonNullable<Parameters<typeof makeManager>[0]>["gitSpawnGate"],
   ) {
-    const repoDir = yield* makeTempDir("t3code-git-manager-");
-    yield* initRepo(repoDir);
-    const remoteDir = yield* createBareRemote();
-    yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-    yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+    const { repoDir } = yield* trackedMainRepo;
     yield* runGit(repoDir, ["checkout", "-b", "feature/pr-safe"]);
     NodeFS.writeFileSync(NodePath.join(repoDir, "pr.txt"), "first\n");
     yield* runGit(repoDir, ["add", "pr.txt"]);
@@ -6228,11 +6207,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "restores same-repository upstream tracking after local PR checkout without a remote ref",
     () =>
       Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const remoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const { repoDir, remoteDir } = yield* trackedMainRepo;
         yield* runGit(repoDir, ["checkout", "-b", "feature/pr-local-upstream"]);
         NodeFS.writeFileSync(NodePath.join(repoDir, "upstream.txt"), "upstream\n");
         yield* runGit(repoDir, ["add", "upstream.txt"]);
@@ -6284,11 +6259,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("prepares a worktree from the head branch when the host has no pull ref", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir, remoteDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["checkout", "-b", "feature/no-pull-ref"]);
       NodeFS.writeFileSync(NodePath.join(repoDir, "head.txt"), "head\n");
       yield* runGit(repoDir, ["add", "head.txt"]);
@@ -6458,11 +6429,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "moves an existing PR branch into a new worktree only when nothing is lost ($localBranch)",
     ({ localBranch, expectedHead, isOnPullRequestHead }) =>
       Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const remoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const { repoDir, remoteDir } = yield* trackedMainRepo;
         const settledHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
         yield* runGit(repoDir, ["checkout", "-b", "feature/pr-existing"]);
         NodeFS.writeFileSync(NodePath.join(repoDir, "existing.txt"), "pushed\n");
@@ -6575,11 +6542,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("moves a reused open PR worktree without a head ref to the updated head", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["checkout", "-b", "feature/pr-reused-stale"]);
       NodeFS.writeFileSync(NodePath.join(repoDir, "stale.txt"), "stale\n");
       yield* runGit(repoDir, ["add", "stale.txt"]);
@@ -6587,8 +6550,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-reused-stale"]);
       yield* runGit(repoDir, ["checkout", "main"]);
       const worktreePath = NodePath.join(
-        repoDir,
-        "..",
+        yield* makeTempDir("t3code-git-worktrees-"),
         `pr-reused-stale-${NodePath.basename(repoDir)}`,
       );
       yield* runGit(repoDir, ["worktree", "add", worktreePath, "feature/pr-reused-stale"]);
@@ -6631,11 +6593,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("resets a clean reused PR worktree onto a force-pushed pull request head", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["checkout", "-b", "feature/pr-force-pushed"]);
       NodeFS.writeFileSync(NodePath.join(repoDir, "force-pushed.txt"), "first\n");
       yield* runGit(repoDir, ["add", "force-pushed.txt"]);
@@ -6643,8 +6601,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-force-pushed"]);
       yield* runGit(repoDir, ["checkout", "main"]);
       const worktreePath = NodePath.join(
-        repoDir,
-        "..",
+        yield* makeTempDir("t3code-git-worktrees-"),
         `pr-force-pushed-${NodePath.basename(repoDir)}`,
       );
       yield* runGit(repoDir, ["worktree", "add", worktreePath, "feature/pr-force-pushed"]);
@@ -6705,11 +6662,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("keeps a reused PR worktree that carries its own commit off the rewritten head", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["checkout", "-b", "feature/pr-local-commit"]);
       NodeFS.writeFileSync(NodePath.join(repoDir, "local-commit.txt"), "first\n");
       yield* runGit(repoDir, ["add", "local-commit.txt"]);
@@ -6717,8 +6670,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-local-commit"]);
       yield* runGit(repoDir, ["checkout", "main"]);
       const worktreePath = NodePath.join(
-        repoDir,
-        "..",
+        yield* makeTempDir("t3code-git-worktrees-"),
         `pr-local-commit-${NodePath.basename(repoDir)}`,
       );
       yield* runGit(repoDir, ["worktree", "add", worktreePath, "feature/pr-local-commit"]);
@@ -6783,11 +6735,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("keeps a dirty reused PR worktree off the rewritten pull request head", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["checkout", "-b", "feature/pr-dirty-worktree"]);
       NodeFS.writeFileSync(NodePath.join(repoDir, "dirty.txt"), "first\n");
       yield* runGit(repoDir, ["add", "dirty.txt"]);
@@ -6795,8 +6743,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-dirty-worktree"]);
       yield* runGit(repoDir, ["checkout", "main"]);
       const worktreePath = NodePath.join(
-        repoDir,
-        "..",
+        yield* makeTempDir("t3code-git-worktrees-"),
         `pr-dirty-worktree-${NodePath.basename(repoDir)}`,
       );
       yield* runGit(repoDir, ["worktree", "add", worktreePath, "feature/pr-dirty-worktree"]);
@@ -6862,11 +6809,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "reuses an existing PR worktree without fetching directly into the checked-out branch",
     () =>
       Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const remoteDir = yield* createBareRemote();
-        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const { repoDir } = yield* trackedMainRepo;
         const localBranch = "pr-pagination";
         yield* runGit(repoDir, ["branch", localBranch]);
         yield* runGit(repoDir, ["push", "origin", `${localBranch}:refs/pull/78/head`]);
@@ -6905,11 +6848,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("refreshes a reused PR worktree without an upstream while another fetch runs", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["checkout", "-b", "feature/pr-ref-only"]);
       NodeFS.writeFileSync(NodePath.join(repoDir, "ref-only.txt"), "ref only\n");
       yield* runGit(repoDir, ["add", "ref-only.txt"]);
@@ -6983,11 +6922,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("creates a merge request worktree from the host's own head ref", () =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const { repoDir } = yield* trackedMainRepo;
       yield* runGit(repoDir, ["checkout", "-b", "feature/mr-ref-only"]);
       NodeFS.writeFileSync(NodePath.join(repoDir, "mr.txt"), "merge request\n");
       yield* runGit(repoDir, ["add", "mr.txt"]);
@@ -7040,8 +6975,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["push", "-u", "fork-seed", "fork-main-collision:main"]);
       yield* runGit(repoDir, ["checkout", "-b", "feature/root-work", "main"]);
       const mainWorktreePath = NodePath.join(
-        repoDir,
-        "..",
+        yield* makeTempDir("t3code-git-worktrees-"),
         `local-main-${NodePath.basename(repoDir)}`,
       );
       yield* runGit(repoDir, ["worktree", "add", mainWorktreePath, "main"]);
@@ -7138,8 +7072,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["push", "-u", "fork-seed", "feature/pr-reused-fork"]);
       yield* runGit(repoDir, ["checkout", "main"]);
       const worktreePath = NodePath.join(
-        repoDir,
-        "..",
+        yield* makeTempDir("t3code-git-worktrees-"),
         `pr-reused-fork-${NodePath.basename(repoDir)}`,
       );
       yield* runGit(repoDir, [

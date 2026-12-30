@@ -16,7 +16,7 @@ function scratchEnvironment(environmentId: EnvironmentId, scratchWorkspaceRoot: 
   } as never;
 }
 
-function actions(
+function inputs(
   primary: EnvironmentId | null,
   localRoot: string | null,
   remoteRoot: string | null = "/remote/scratch",
@@ -26,17 +26,29 @@ function actions(
     scratchEnvironment(remote, remoteRoot),
     scratchEnvironment(other, "/other/scratch"),
   ];
-  return createScratchProjectActions({
+  return {
     environments: () => environments,
     primaryEnvironmentId: () => primary,
     registry: AtomRegistry.make(),
     handleNewThread: async () => null,
-  });
+  };
 }
+
+const actions = (...input: Parameters<typeof inputs>) =>
+  createScratchProjectActions(inputs(...input));
 
 describe("scratchEnvironmentId", () => {
   it("prefers the primary environment over the one on screen", () => {
     expect(actions(local, "/local/scratch").scratchEnvironmentId(remote)).toBe(local);
     expect(actions(local, "/local/scratch").scratchEnvironmentId(null)).toBe(local);
+  });
+
+  it("picks a remote on its own only when no other machine could be meant", () => {
+    const sole = {
+      ...inputs(null, null),
+      environments: () => [scratchEnvironment(remote, "/srv")],
+    };
+    expect(createScratchProjectActions(sole).scratchEnvironmentId(null)).toBe(remote);
+    expect(actions(null, null).scratchEnvironmentId(null)).toBeNull();
   });
 });

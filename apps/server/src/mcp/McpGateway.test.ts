@@ -907,7 +907,7 @@ it.live("applies a role's current limits to each request and to calls already op
     const save = (expectedRevision: number | null, role: RoleCardDraft) =>
       roles.save({ projectId, role, expectedRevision });
     yield* save(null, card);
-    yield* roles.bind({ projectId, roleId: "qa", threadId: threadA, primary: true });
+    yield* roles.bind({ projectId, roleId: "qa", threadId: threadA });
     const layerRoles = Layer.succeed(RoleStore, roles);
     const { route, services, gateway, servers, upstream } = yield* setup;
     yield* route();

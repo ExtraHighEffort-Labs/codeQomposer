@@ -598,6 +598,8 @@ export interface ChatComposerProps {
   canInterrupt: boolean;
   isSendBusy: boolean;
   canResume: boolean;
+  /** Set while a role's chat has no messages yet. */
+  emptyRoleName?: string | undefined;
   stoppedDock?: boolean;
   compactionBlocksSteer?: boolean;
   isRevertingCheckpoint?: boolean;
@@ -836,6 +838,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectSelectionRequired,
     phase,
     canInterrupt,
+    emptyRoleName,
     isSendBusy,
     canResume,
     stoppedDock = false,
@@ -1920,6 +1923,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : canSteer && followUpBehavior === "steer"
         ? gt`${{ shortcut: sendShortcutLabel }} sends to the running agent…`
         : gt`${{ shortcut: sendShortcutLabel }} queues a message for after this run…`;
+  const roleMessagePlaceholder = emptyRoleName ? gt`Message ${{ role: emptyRoleName }}…` : null;
   const collapsedComposerPrimaryActionDisabled =
     phase === "running" ||
     isSendBusy ||
@@ -5647,6 +5651,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     <span dir="auto" className="block truncate text-start">
                       {offeredPromptSuggestion}
                     </span>
+                  ) : roleMessagePlaceholder !== null ? (
+                    <span dir="auto" className="block truncate text-start">
+                      {roleMessagePlaceholder}
+                    </span>
                   ) : conversationPage ? (
                     gt`Ask a follow-up…`
                   ) : (
@@ -5839,7 +5847,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       // Switching threads lands focus here, so the label names the thread.
                       ariaLabel={
                         activeThread
-                          ? gt`Message ${{ title: activeThread.title }}`
+                          ? gt`Message ${{ title: emptyRoleName ?? activeThread.title }}`
                           : gt({ context: "noun, label of the message input" })`Message`
                       }
                       suggestionListId={composerSuggestionListId}
@@ -5887,11 +5895,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                 ? gt`Enable a provider in Settings to send a message`
                                 : (stoppedPlaceholder ??
                                   offeredPromptSuggestion ??
-                                  (conversationPage
-                                    ? phase === "running"
-                                      ? runningPlaceholder
-                                      : gt`Ask a follow-up…`
-                                    : m(DEFAULT_COMPOSER_PLACEHOLDER)))
+                                  (conversationPage && phase === "running"
+                                    ? runningPlaceholder
+                                    : (roleMessagePlaceholder ??
+                                      (conversationPage
+                                        ? gt`Ask a follow-up…`
+                                        : m(DEFAULT_COMPOSER_PLACEHOLDER)))))
                       }
                       placeholderSuffix={
                         offeredPromptSuggestion !== null ? (

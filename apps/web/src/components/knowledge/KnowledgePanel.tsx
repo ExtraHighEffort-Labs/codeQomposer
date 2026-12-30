@@ -1,11 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { knowledgeLinkNotes } from "@t3tools/client-runtime/state/knowledge";
+import {
+  archivedMemoryRole,
+  isShareableNote,
+  readableRoleMemory,
+} from "@t3tools/client-runtime/state/role-cards";
 import { isSwarmNote } from "@t3tools/client-runtime/state/swarm-knowledge";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   KNOWLEDGE_INTERNAL_ROOT_ID,
+  KNOWLEDGE_MAX_NOTE_BYTES,
 } from "@t3tools/contracts";
 import type {
   KnowledgeDocument,
@@ -19,6 +25,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
   BookOpenIcon,
+  BrainIcon,
   FileTextIcon,
   OrbitIcon,
   PaperclipIcon,
@@ -27,9 +34,11 @@ import {
   PlusIcon,
   SearchIcon,
   SettingsIcon,
+  UserRoundIcon,
 } from "lucide-react";
 import { lazy, Suspense, useId, useState } from "react";
 
+import { cn } from "~/lib/utils";
 import { knowledgeEnvironment } from "~/state/knowledge";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
@@ -38,7 +47,9 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { attachKnowledgeNote } from "../chat/KnowledgeComposer";
 import { KnowledgeProjectSettings } from "../settings/KnowledgeSettings";
+import { useRoles } from "../roles/useRoles";
 import { openTickets } from "../tickets/openTickets";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
@@ -192,8 +203,35 @@ function ProjectKnowledge(target: KnowledgeTarget) {
   );
 }
 
+function RoleNoteBadge({
+  note,
+  roleNames,
+}: {
+  readonly note: KnowledgeNote;
+  readonly roleNames: ReadonlyMap<string, string>;
+}) {
+  const gt = useGT();
+  const { roleMemory, roleGuidance } = note;
+  if (roleMemory === undefined && !roleGuidance) return null;
+  return (
+    <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+      <Badge size="sm" variant={roleMemory === undefined ? "chip-line" : "info"}>
+        {roleMemory === undefined
+          ? gt`Role instructions`
+          : gt({ context: "badge, a role's saved working memory" })`Memory`}
+      </Badge>
+      {roleMemory !== undefined && (
+        <bdi className="min-w-0 text-xs text-muted-foreground wrap-anywhere">
+          {roleNames.get(roleMemory) ?? roleMemory}
+        </bdi>
+      )}
+    </span>
+  );
+}
+
 function NoteList({
   notes,
+  roleNames,
   label,
   current,
   detail,
@@ -204,6 +242,7 @@ function NoteList({
   onTogglePin,
 }: {
   readonly notes: readonly KnowledgeNote[];
+  readonly roleNames: ReadonlyMap<string, string>;
   readonly label: string;
   readonly current: string | undefined;
   readonly detail: (note: KnowledgeNote) => string;
@@ -221,6 +260,14 @@ function NoteList({
     >
       {notes.map((note) => {
         const pinned = pins.includes(note.id);
+        // Role memories share their folder and file ending, so a cut-off one can't be told apart.
+        const lines = note.roleMemory === undefined ? "truncate" : "wrap-anywhere";
+        const NoteIcon =
+          note.roleMemory !== undefined
+            ? BrainIcon
+            : note.roleGuidance
+              ? UserRoundIcon
+              : FileTextIcon;
         return (
           <li
             key={note.id}
@@ -233,20 +280,18 @@ function NoteList({
               aria-current={current === note.id ? "true" : undefined}
               aria-description={note.summary || detail(note)}
             >
-              <FileTextIcon
-                className="size-3.5 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
+              <NoteIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
               <span className="min-w-0">
-                <span className="block truncate text-sm font-medium" dir="auto">
+                <span className={cn("block text-sm font-medium", lines)} dir="auto">
                   {note.title}
                 </span>
-                <span className="block truncate text-xs text-muted-foreground" dir="ltr">
+                <span className={cn("block text-xs text-muted-foreground", lines)} dir="ltr">
                   {detail(note)}
                 </span>
+                <RoleNoteBadge note={note} roleNames={roleNames} />
               </span>
             </button>
-            {(canPin || pinned) && (
+            {(pinned || (canPin && isShareableNote(note))) && (
               <Button
                 size="icon-sm"
                 variant={pinned ? "ghost" : "ghost-muted"}
@@ -282,6 +327,8 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
   const gt = useGT();
   const navigate = useNavigate();
   const selected = useKnowledgeNoteId(threadRef);
+  const { team } = useRoles({ environmentId, projectId });
+  const roleNames = new Map(team?.roles.map((role) => [role.id as string, role.name]));
   const [query, setQuery] = useState("");
   const [submitted, setSubmitted] = useState("");
   const [editor, setEditor] = useState<KnowledgeDocument | null>(null);
@@ -333,6 +380,7 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
   async function togglePin(note: KnowledgeNote) {
     if (!canPin || pinning) return;
     const pinned = project.pins.includes(note.id);
+    if (!pinned && !isShareableNote(note)) return;
     const pins = pinned ? project.pins.filter((id) => id !== note.id) : [...project.pins, note.id];
     const current = settings.projectSettingsOverrides[projectId]?.knowledge;
     setPinning(true);
@@ -364,8 +412,18 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
 
   const active = document.isSuccess && document.data?.note.id === current ? document.data : null;
   const swarmThreadId = active?.note.swarmThreadId;
+  const retired = (note: KnowledgeNote) => archivedMemoryRole(team, note) !== undefined;
+  const editable =
+    active !== null &&
+    canWrite &&
+    writableNote(project.mappings, active.note) &&
+    !retired(active.note);
+  const tooLong =
+    active !== null &&
+    new TextEncoder().encode(active.content).byteLength > KNOWLEDGE_MAX_NOTE_BYTES;
   const list = {
     current,
+    roleNames,
     pins: project.pins,
     canPin,
     pinning,
@@ -378,6 +436,7 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
         <KnowledgeEditor
           {...target}
           original={editor}
+          readOnly={retired(editor.note)}
           policy={state.policy}
           captureScopeKey={state.captureTarget?.scopeKey}
           destination={notePath(editor.note.id)}
@@ -488,7 +547,8 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
                 <h3 className="min-w-0 flex-1 basis-28 font-medium wrap-anywhere" dir="auto">
                   {active.note.title}
                 </h3>
-                {isSwarmNote(active.note) && (
+                <RoleNoteBadge note={active.note} roleNames={roleNames} />
+                {(isSwarmNote(active.note) || active.note.roleGuidance || retired(active.note)) && (
                   <span className="text-xs text-muted-foreground">{gt`Read-only`}</span>
                 )}
                 {swarmThreadId && (
@@ -497,7 +557,12 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
                     {gt`Open in Swarm`}
                   </Button>
                 )}
-                {canAttach && (
+                {active.note.roleMemory !== undefined && (
+                  <span className="min-w-0 text-xs text-muted-foreground wrap-anywhere">
+                    {gt`Only ${{ role: roleNames.get(active.note.roleMemory) ?? active.note.roleMemory }} reads this.`}
+                  </span>
+                )}
+                {canAttach && isShareableNote(active.note) && (
                   <Button
                     size="xs"
                     variant="outline"
@@ -515,16 +580,25 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
                     {gt`Attach`}
                   </Button>
                 )}
-                {canWrite && writableNote(project.mappings, active.note) && (
-                  <Button size="xs" variant="outline" onClick={() => setEditor(active)}>
-                    <PencilIcon aria-hidden="true" />
-                    {gt`Edit`}
-                  </Button>
-                )}
+                {editable &&
+                  (tooLong ? (
+                    <span className="text-xs text-muted-foreground">
+                      {gt`Too long to edit here`}
+                    </span>
+                  ) : (
+                    <Button size="xs" variant="outline" onClick={() => setEditor(active)}>
+                      <PencilIcon aria-hidden="true" />
+                      {gt`Edit`}
+                    </Button>
+                  ))}
               </div>
               <Suspense fallback={<p role="status">{gt`Reading note…`}</p>}>
                 <KnowledgeMarkdown
-                  content={active.content}
+                  content={
+                    active.note.roleMemory === undefined
+                      ? active.content
+                      : readableRoleMemory(active.content)
+                  }
                   title={active.note.title}
                   notes={knowledgeLinkNotes(state)}
                   onOpen={(id) => openKnowledge(threadRef, id)}

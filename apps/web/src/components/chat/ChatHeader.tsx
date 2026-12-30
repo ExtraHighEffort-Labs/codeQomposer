@@ -547,8 +547,7 @@ export const ChatHeader = memo(function ChatHeader(props: ChatHeaderProps) {
 function TeamChatHeader({ projectId, ...props }: ChatHeaderProps & { projectId: ProjectId }) {
   const gt = useGT();
   const threadRef = scopeThreadRef(props.activeThreadEnvironmentId, props.activeThreadId);
-  const controls = useRoles({ ...threadRef, projectId });
-  const { role } = controls;
+  const { role } = useRoles({ ...threadRef, projectId });
   if (!role) return <ThreadHeader {...props} />;
   const title = props.provisionalTitle
     ? gt`${{ role: role.name }} · New chat`
@@ -564,11 +563,7 @@ function TeamChatHeader({ projectId, ...props }: ChatHeaderProps & { projectId: 
           showName={!props.provisionalTitle && title !== role.name}
         />
       }
-      roleActions={
-        !role.archived && (
-          <RoleHeaderActions threadRef={threadRef} role={role} controls={controls} />
-        )
-      }
+      roleActions={!role.archived && <RoleHeaderActions threadRef={threadRef} role={role} />}
     />
   );
 }

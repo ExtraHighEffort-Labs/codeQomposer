@@ -26,6 +26,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -36,8 +37,11 @@ import * as Tracer from "effect/Tracer";
 import * as Config from "../config.ts";
 import * as Settings from "../serverSettings.ts";
 import * as KnowledgeIndex from "../knowledge/KnowledgeIndex.ts";
+import { internalDirectory } from "../knowledge/KnowledgeScope.ts";
 import * as KnowledgeVaultService from "../knowledge/KnowledgeVaultService.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as RoleFiles from "../roles/RoleFiles.ts";
+import * as RoleStore from "../roles/RoleStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -51,6 +55,7 @@ import {
   runEvent,
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import { draft } from "../../testkit/RoleFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 
 const threadId = ThreadId.make("thread:control-reads");
@@ -297,7 +302,7 @@ function controlSessions(getSession: () => ProviderAdapter.ProviderAdapterSessio
 const layerVault = KnowledgeVaultService.layer.pipe(
   Layer.provide(KnowledgeIndex.layer),
   Layer.provideMerge(Settings.layerTest()),
-  Layer.provide(Config.layerTest(".", { prefix: "cq-steer-" })),
+  Layer.provideMerge(Config.layerTest(".", { prefix: "cq-steer-" })),
   Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
 );
 
@@ -474,6 +479,99 @@ it.effect("records only the attached Knowledge notes after steer acceptance", ()
       [orchard.noteId, rules.noteId, auto.noteId],
     );
   }).pipe(Effect.provide(Layer.merge(Layer.fresh(layerPersistence), layerVault))),
+);
+
+it.effect("steers a role's memory only into that role's own chat", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const sink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const fs = yield* FileSystem.FileSystem;
+    const events = fixtureEvents(now);
+    yield* sink.write({ events });
+    const message = events.find((event) => event.type === "message.updated")!.payload;
+    const { projectId } = events.find((event) => event.type === "thread.created")!.payload;
+    const vault = yield* KnowledgeVaultService.KnowledgeVaultService;
+    const { noteId } = yield* vault.write({
+      projectId,
+      threadId,
+      title: "Orchard",
+      content: "Orchard guidance",
+    });
+    const roles = yield* RoleStore.RoleStore;
+    for (const slug of ["reviewer", "builder"])
+      yield* roles.save({ projectId, role: draft(slug), expectedRevision: null });
+    const { stateDir } = yield* Config.ServerConfig;
+    const internal = yield* Effect.promise(() => internalDirectory(stateDir, projectId));
+    yield* fs.writeFileString(`${internal}/roles/reviewer.memory.md`, "Quince decision");
+    const knowledge = { include: [noteId, "cq-internal/roles/reviewer.memory.md"], exclude: [] };
+    yield* sink.write({
+      events: [
+        messageUpdatedEvent("control:memory", {
+          ...message,
+          context: { version: 1, records: [], knowledge },
+        }),
+      ],
+    });
+    const calls: string[] = [];
+    const services = yield* Layer.build(
+      ProviderTurnControlService.layer.pipe(
+        Layer.provide(controlSessions(() => makeControlSession(now, calls))),
+        Layer.provide(McpAppModelContext.layerEmpty),
+      ),
+    );
+    const control = Context.get(services, ProviderTurnControlService.ProviderTurnControlServiceV2);
+    const thread = { projectId, threadId };
+    const cases = [
+      { arrange: Effect.void, role: null, copies: 0 },
+      { arrange: roles.bind({ ...thread, roleId: "builder" }), role: "builder", copies: 0 },
+      {
+        arrange: sql`UPDATE cq_roles SET card_json = '{' WHERE role_id = 'builder'`,
+        role: "unreadable",
+        copies: 0,
+      },
+      {
+        arrange: sql`DELETE FROM cq_role_threads WHERE thread_id = ${threadId}`.pipe(
+          Effect.andThen(roles.bind({ ...thread, roleId: "reviewer" })),
+        ),
+        role: "reviewer",
+        copies: 1,
+      },
+    ];
+    for (const { arrange, role, copies } of cases) {
+      yield* arrange;
+      const current = yield* roles.forThread(thread).pipe(
+        Effect.map((bound) => bound?.id ?? null),
+        Effect.orElseSucceed(() => "unreadable"),
+      );
+      assert.equal(current, role);
+      yield* control.steer({
+        threadId,
+        providerThreadId,
+        providerTurnId,
+        providerSessionId,
+        messageId,
+      });
+      const sent = calls.at(-1)!;
+      assert.include(sent, "Orchard guidance");
+      assert.include(sent, message.text);
+      assert.lengthOf(sent.split("Quince decision"), copies + 1);
+    }
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        layerVault,
+        RoleStore.layer.pipe(
+          Layer.provide(RoleFiles.layer),
+          Layer.provide(KnowledgeIndex.layer),
+          Layer.provide(layerVault),
+        ),
+      ).pipe(
+        Layer.provideMerge(Layer.fresh(layerPersistence)),
+        Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
 );
 
 it.effect("resolves pending steer attachments alongside the replacement's own selection", () =>
