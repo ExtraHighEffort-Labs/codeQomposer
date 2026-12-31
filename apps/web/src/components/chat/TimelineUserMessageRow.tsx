@@ -120,6 +120,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useFeedbackReceipts } from "../preview/FeedbackReceipts";
 import { matchSentFeedback } from "./SentFeedback.logic";
 import { SentFeedbackCard } from "./SentFeedbackCard";
+import { RoleMessageReceipt } from "../roles/RoleMessageReceipt";
+import { RoleReferences } from "../roles/RoleReferences";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -713,7 +715,12 @@ function UserTimelineRow({
   const userMessage = resolveUserMessagePresentation(row.message);
   const ownerAuthor =
     use(OwnerMessageAuthorContext) ?? gt({ context: "author of the user's own message" })`You`;
-  const author = userMessage.attribution === "t3code" ? "codeQomposer" : ownerAuthor;
+  const { roleHandoff } = userMessage;
+  const author = roleHandoff
+    ? gt`From @${{ role: roleHandoff.sourceName }}`
+    : userMessage.attribution === "t3code"
+      ? "codeQomposer"
+      : ownerAuthor;
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
   const [expanded, setExpanded] = useState(false);
@@ -724,7 +731,10 @@ function UserTimelineRow({
     sender?.title?.trim();
   const senderLabel =
     senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
-  const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
+  const resolvedContext = resolveUserMessageContext({
+    ...row.message,
+    text: roleHandoff?.summary ?? userMessage.text,
+  });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const feedbackReceipts = useFeedbackReceipts();
   const contextOccurrences = collectComposerContextReferences(resolvedContext.text);
@@ -1206,7 +1216,18 @@ function UserTimelineRow({
           <T>Sent by codeQomposer</T>
         </p>
       ) : null}
-      {/* The row's heading already names the guest for screen readers. */}
+      <RoleMessageReceipt threadRef={ctx.threadRef} messageId={row.message.id} />
+      {/* The row's heading already names the sender for screen readers. */}
+      {roleHandoff ? (
+        <p
+          aria-hidden
+          dir="auto"
+          className="me-1 max-w-[80%] truncate text-xs font-medium text-muted-foreground"
+          data-user-message-attribution="role"
+        >
+          {author}
+        </p>
+      ) : null}
       {userMessage.guestName !== undefined ? (
         <div aria-hidden>
           <GuestMessageName name={userMessage.guestName} />
@@ -1433,6 +1454,11 @@ function UserTimelineRow({
                     markdownCwd={ctx.markdownCwd}
                     collapsible={!folded}
                   />
+                  {roleHandoff ? (
+                    <div className="mt-2 empty:hidden" data-thread-find-ignore>
+                      <RoleReferences references={roleHandoff} threadRef={ctx.threadRef} />
+                    </div>
+                  ) : null}
                 </div>
               )}
             </div>

@@ -14,6 +14,11 @@ export function AboutReleases() {
   const gt = useGT();
   const milestones = [
     [
+      "0.2.1",
+      gt`Studio Room and shared Swarms`,
+      gt`Chat with your project team in Studio Room, approve handoffs and send a saved design to a teammate to build. Follow the shared Swarm board from any chat and start the next Swarm in the same conversation.`,
+    ],
+    [
       "0.2.0",
       gt`Role memory and faster history search`,
       gt`Each role now has one ongoing chat and a memory note you can edit. Search finds sections deep in long notes, and large conversation histories and pull request watches take less work to update.`,
@@ -103,7 +108,7 @@ export function AboutReleases() {
       <PreferenceSection
         id="release-history"
         title={gt`Release history`}
-        summary={gt`Show earlier milestones from before the public beta.`}
+        summary={gt`Show earlier milestones.`}
         icon={HistoryIcon}
         onDemand
       >

@@ -1,4 +1,8 @@
-import type { roleDraftProblems, RolePatch } from "@t3tools/client-runtime/state/role-cards";
+import {
+  roleAvatar,
+  type roleDraftProblems,
+  type RolePatch,
+} from "@t3tools/client-runtime/state/role-cards";
 import {
   type EnvironmentId,
   knowledgeRoleNoteId,
@@ -25,6 +29,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { RoleAvatarPicker } from "./RoleAvatarPicker";
 import { RoleAvatar } from "./RoleIdentity";
 import { RoleModelPicker } from "./RoleModelPicker";
 
@@ -262,6 +267,7 @@ function McpServerChoices({
 export function RoleFields({
   environmentId,
   projectId,
+  canChooseAvatar,
   draft,
   invalid,
   readOnly,
@@ -270,6 +276,7 @@ export function RoleFields({
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly canChooseAvatar: boolean;
   readonly draft: RoleCardDraft;
   readonly invalid: ReturnType<typeof roleDraftProblems> | null;
   readonly readOnly: boolean;
@@ -304,7 +311,7 @@ export function RoleFields({
       <div className="grid min-w-0 grid-cols-1 gap-1.5">
         <Label htmlFor={`${id}-name`}>{gt`Name`}</Label>
         <div className="flex min-w-0 items-center gap-2.5">
-          {draft.shortLabel ? (
+          {draft.shortLabel || roleAvatar(draft) ? (
             <RoleAvatar role={draft} />
           ) : (
             <UserRoundIcon
@@ -343,7 +350,15 @@ export function RoleFields({
         </p>
       </div>
 
-      <div className="grid min-w-0 grid-cols-1 gap-1.5 [&_textarea]:field-sizing-fixed">
+      {canChooseAvatar && (
+        <RoleAvatarPicker
+          role={draft}
+          disabled={readOnly}
+          onChange={(avatar) => onChange({ avatar })}
+        />
+      )}
+
+      <div className="grid min-w-0 grid-cols-1 gap-1.5 [&_textarea]:field-sizing-fixed [&_textarea]:resize-none">
         <div className="flex flex-wrap items-center justify-between gap-1">
           <Label htmlFor={`${id}-instructions`}>{gt`Standing instructions`}</Label>
           {showCount && (

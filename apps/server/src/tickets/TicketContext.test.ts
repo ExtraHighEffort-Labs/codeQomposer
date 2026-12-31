@@ -16,11 +16,14 @@ import {
   type TicketRecord,
   type TicketState,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { applyPatch } from "diff";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 import { makeMessage, makeRun, makeThread } from "../../testkit/PersistenceFixtures.ts";
+import * as TicketStore from "../workflows/TicketStore.ts";
 import { dispatchPrompt, type NoteReader, reworkPrompt } from "./TicketContext.ts";
 import { readTicketView, specDiff } from "./TicketHistory.ts";
 import { prepareTicketPrompt, repliesIncludedOnSteer } from "./TicketPrompt.ts";
@@ -91,6 +94,12 @@ const said = (index: number, from: TicketMessage["from"], text: string): TicketM
   createdAt: stamp,
 });
 
+const unshared = {
+  apply: () => Effect.die("Nothing here pauses a board."),
+  activeShared: () => Effect.succeed(null),
+  editable: () => Effect.succeed(null),
+};
+
 it.effect("pages a worker's history without loss and refuses other tasks", () =>
   Effect.gen(function* () {
     const reply = `a${"😀".repeat(TICKET_READ_LIMIT)}`;
@@ -150,6 +159,34 @@ it.effect("pages a worker's history without loss and refuses other tasks", () =>
       { view: "checks" },
     ];
     for (const input of refused) yield* Effect.flip(read(input));
+    const submitted = task(own.id, {
+      status: "reviewing",
+      submittedAt: stamp,
+      integration: {
+        checkedAt: stamp,
+        headSha: "abc",
+        leadSha: "def",
+        conflicts: [],
+        outsideScope: [],
+        overlaps: [],
+        checks: [
+          { command: "npm.cmd test", passed: true },
+          { command: "npm.cmd run typecheck", passed: false },
+        ],
+      },
+    });
+    const result = yield* readTicketView({
+      store: { spec: () => Effect.succeed(null), messages: () => Effect.succeed([]) },
+      board: { ...board, tickets: [submitted] },
+      input: { view: "checks", ticketId: own.id },
+      checks: () => Effect.succeed([]),
+      changes: () => Effect.succeed({ files: [] }),
+    });
+    assert.include(result.text, "No Lead checks");
+    assert.include(result.text, "Worker checks on abc");
+    assert.include(result.text, "passed · npm.cmd test");
+    assert.include(result.text, "failed · npm.cmd run typecheck");
+    assert.notInclude(result.text, "checkId");
   }),
 );
 
@@ -227,6 +264,16 @@ it.effect("tells a dispatched worker what its context leaves out", () =>
     assert.include(implemented, "refresh the existing live Preview");
     const draft = yield* followUp(true);
     assert.include(draft, "inside Design");
+    // A shared checkout has other workers' edits, so it gets no commit steps.
+    assert.notInclude(implemented, "Before you submit code changes");
+    const rework = (designing: boolean) =>
+      reworkPrompt({ store, board: revision, ticket: own, designing });
+    for (const text of [prompt, yield* rework(false)]) {
+      assert.include(text, "1. Commit all your changes in this worktree");
+      assert.include(text, "Give each check its own command call");
+      assert.include(text, "3. Submit that same commit.");
+    }
+    assert.notInclude(yield* rework(true), "Before you submit code changes");
     assert.notInclude(draft, "refresh the existing live Preview");
     assert.include(prompt, "last 3 of 19 messages");
     assert.include(prompt, "Note 18.");
@@ -279,7 +326,7 @@ it.effect("gives a worker the notes its spec cites within the spec's budget", ()
         spec: { version: 1, content: `${"s".repeat(30_000)}\n\n${links}` },
       };
       return prepareTicketPrompt(
-        { read: () => Effect.succeed(state), start: () => Effect.succeed(state) },
+        { ...unshared, read: () => Effect.succeed(state), start: () => Effect.succeed(state) },
         {
           thread,
           run,
@@ -371,7 +418,7 @@ it.effect("keeps every Lead reply and the Lead's tools until the board is settle
     const prepare = (state: TicketState, thread: ReturnType<typeof makeThread>) => {
       const run = makeRun(thread.id, runId, now);
       return prepareTicketPrompt(
-        { read: () => Effect.succeed(state), start: () => Effect.succeed(state) },
+        { ...unshared, read: () => Effect.succeed(state), start: () => Effect.succeed(state) },
         { thread, run, message: makeMessage(thread.id, run.userMessageId, now, { role: "user" }) },
       ).pipe(Effect.map(({ text }) => text));
     };
@@ -403,5 +450,224 @@ it.effect("keeps every Lead reply and the Lead's tools until the board is settle
         "First settle Spec v2: call ticket_reconcile once with specVersion 2 and T-1.",
       ),
     );
+  }),
+);
+
+it.effect("numbers a later Swarm's tasks after earlier ones and frees their workers", () =>
+  Effect.gen(function* () {
+    const { spec: _spec, ...rest } = board;
+    const fresh: TicketState = {
+      ...rest,
+      spec: null,
+      tickets: [],
+      messages: [],
+      previousSpecVersion: 2,
+      previousTicketNumber: 3,
+    };
+    const prepare = (state: TicketState, thread: ReturnType<typeof makeThread>) => {
+      const run = makeRun(thread.id, runId, now);
+      return prepareTicketPrompt(
+        { ...unshared, read: () => Effect.succeed(state), start: () => Effect.succeed(state) },
+        { thread, run, message: makeMessage(thread.id, run.userMessageId, now, { role: "user" }) },
+      );
+    };
+    const lead = makeThread(threadId, now, { projectId });
+    const numbering = "Number this Swarm's tasks from T-4";
+    assert.include((yield* prepare(fresh, lead)).text, numbering);
+    assert.include((yield* prepare({ ...fresh, paused: true }, lead)).text, numbering);
+    const { previousTicketNumber: _count, ...first } = fresh;
+    assert.notInclude((yield* prepare(first, lead)).text, "Number this Swarm's tasks");
+
+    // The worker of an earlier board can still be messaged, without any of the new board's work.
+    assert.deepEqual(yield* prepare(fresh, worker), { text: "" });
+    const later = { ...fresh, spec: { version: 3, content: "Export" }, tickets: [task("T-4")] };
+    assert.deepEqual(yield* prepare(later, worker), { text: "" });
+    yield* Effect.flip(prepare({ ...later, projectId: ProjectId.make("other") }, worker));
+    yield* Effect.flip(prepare({ ...board, tickets: [upstream] }, worker));
+
+    const store = {
+      spec: () => Effect.die("An earlier Swarm's spec is not the previous version."),
+      messages: () => Effect.succeed([]),
+    };
+    const none = () => Effect.die("unused");
+    const view = { store, board: later, checks: none, changes: none };
+    const diff = yield* readTicketView({ ...view, input: { view: "diff" } });
+    assert.equal(diff.text, "Spec v3 is the first version.");
+  }),
+);
+
+it.effect("a board without a spec gives way to another chat's open Swarm", () =>
+  Effect.gen(function* () {
+    const other = ThreadId.make("other");
+    const own: TicketState = { ...board, threadId: other, spec: null, tickets: [], messages: [] };
+    const replaced: (ThreadId | undefined)[] = [];
+    const prepare = (
+      shared: TicketState,
+      { live = true, editor = false, asks = false, state = own } = {},
+    ) => {
+      const run = makeRun(other, runId, now);
+      const message = makeMessage(other, run.userMessageId, now, { role: "user" });
+      return prepareTicketPrompt(
+        {
+          read: () => Effect.succeed(state),
+          start: ({ replaces }) => {
+            replaced.push(replaces);
+            return Effect.succeed(state);
+          },
+          apply: unshared.apply,
+          activeShared: () => Effect.succeed(shared),
+          editable: () => Effect.succeed(editor ? shared : null),
+        },
+        {
+          thread: makeThread(other, now, { projectId }),
+          run,
+          message: {
+            ...message,
+            createdBy: "user",
+            creationSource: "web",
+            ...(asks && { context: { version: 1, records: [], tickets: { autoDispatch: true } } }),
+          },
+        },
+        undefined,
+        () => Effect.succeed({ live, busy: false }),
+      );
+    };
+
+    assert.equal((yield* prepare(board)).text, "");
+    assert.isTrue((yield* prepare(board, { editor: true })).editor);
+    assert.include((yield* prepare(own)).text, "You lead this Swarm");
+    const settled = { ...board, tickets: [upstream] };
+    assert.include((yield* prepare(settled)).text, "You lead this Swarm");
+    const written = { ...board, threadId: other };
+    assert.include((yield* prepare(board, { state: written })).text, "You lead this Swarm");
+
+    assert.isTrue((yield* prepare(board, { asks: true, editor: true })).editor);
+    assert.deepEqual(replaced, []);
+    yield* prepare(board, { asks: true, live: false });
+    yield* prepare(own, { asks: true, live: false });
+    yield* prepare(board, { asks: true, live: false, state: written });
+    assert.deepEqual(replaced, [threadId, undefined, undefined]);
+  }),
+);
+
+it.effect("a person's request to pause binds a Lead's board until its spec exists", () =>
+  Effect.gen(function* () {
+    const pause = "Swarm this, pause after spec.";
+    const lead = makeThread(threadId, now, { projectId });
+    const from = (context: Omit<OrchestrationMessageContext, "version" | "records">) => ({
+      context: { version: 1 as const, records: [], ...context },
+    });
+    const handedOff = (summary: string) =>
+      from({
+        roleHandoff: {
+          handoffId: "handoff",
+          sourceRoleId: "product",
+          sourceName: "Product",
+          sourceThreadId: ThreadId.make("product"),
+          summary,
+          notes: [],
+        },
+      });
+    const reply = Effect.fn("test.reply")(
+      function* (
+        message: Partial<ReturnType<typeof makeMessage>>,
+        thread: Partial<typeof lead> = {},
+        written = false,
+      ) {
+        const store = yield* TicketStore.TicketStore;
+        const run = makeRun(threadId, RunId.make("follow-up"), now);
+        const started = yield* store.start({ threadId, projectId, runId, autoDispatch: true });
+        const before = written
+          ? yield* store.apply(threadId, {
+              type: "spec",
+              content: "Dates",
+              expectedVersion: 0,
+              tickets: [{ title: "Dates", task: "Read dates", checklist: ["Parse"] }],
+            })
+          : started;
+        const { text } = yield* prepareTicketPrompt(store, {
+          thread: { ...lead, ...thread },
+          run,
+          message: makeMessage(threadId, run.userMessageId, now, { role: "user", ...message }),
+        });
+        const after = yield* store.read(threadId);
+        assert.equal(after?.runId, before.runId);
+        return { after, before, text };
+      },
+      (effect) =>
+        effect.pipe(
+          Effect.provide(
+            TicketStore.layer.pipe(Layer.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+          ),
+        ),
+    );
+
+    for (const message of [
+      { text: pause },
+      { text: "Wait for my approval before you start any workers." },
+      { text: pause, ...from({ tickets: { autoDispatch: false } }) },
+      // Older clients can miss a hold and send the default auto-dispatch setting.
+      {
+        text: "Swarm this: no coding until I approve.",
+        ...from({ tickets: { autoDispatch: true } }),
+      },
+      { text: "**Handoff from Product**\n\nSee below.", ...handedOff(pause) },
+    ]) {
+      const { after, text } = yield* reply(message);
+      assert.isTrue(after?.paused, message.text);
+      assert.isFalse(after?.autoDispatch);
+      assert.include(text, "Wait for the user to resume.");
+    }
+
+    const guest = { guestMessageId: GuestMessageId.make("guest"), name: "Guest", text: pause };
+    for (const [message, thread] of [
+      [{ text: "Add a pause button to the player." }],
+      [{ text: "Start now." }],
+      [
+        {
+          text: "Pause after spec. Actually, start now.",
+          ...from({ tickets: { autoDispatch: true } }),
+        },
+      ],
+      // Only the approved summary counts, not what the server wrote around it.
+      [{ text: pause, ...handedOff("Import the rows.") }],
+      [{ text: pause, ...from({ guest }) }],
+      [{ text: pause, createdBy: "agent" }],
+      [{ text: pause, creationSource: "mcp" }],
+      [{ text: pause, senderThreadId: childThreadId }],
+      [{ text: pause, role: "assistant" }],
+      [{ text: pause, id: MessageId.make("another") }],
+      [{ text: pause }, { interactionMode: "plan" }],
+    ] satisfies [Parameters<typeof reply>[0], Parameters<typeof reply>[1]?][]) {
+      const { after, before } = yield* reply(message, thread);
+      assert.deepEqual(after, before, message.text);
+    }
+
+    const working = yield* reply({ text: pause }, {}, true);
+    assert.deepEqual(working.after, working.before);
+  }),
+);
+
+it.effect("gives a spec editor the board's state without the Lead's or worker's instructions", () =>
+  Effect.gen(function* () {
+    const product = ThreadId.make("product");
+    const run = makeRun(product, runId, now);
+    const { text, editor } = yield* prepareTicketPrompt(
+      {
+        read: () => Effect.succeed(null),
+        start: () => Effect.die("An editor cannot start a board."),
+        apply: () => Effect.die("An editor cannot pause a board."),
+        activeShared: () => Effect.succeed(board),
+        editable: () => Effect.succeed({ ...board, reconciliation: { fromVersion: 1 } }),
+      },
+      {
+        thread: makeThread(product, now, { projectId }),
+        run,
+        message: makeMessage(product, run.userMessageId, now, { role: "user" }),
+      },
+    );
+    assert.isTrue(editor);
+    assert.match(text, /^<codeqomposer_tickets\b/);
+    assert.include(text, '"access":"spec-editor","leadThreadId":"lead","specVersion":1');
   }),
 );

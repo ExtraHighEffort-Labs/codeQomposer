@@ -165,6 +165,18 @@ const brief = ({ task, checklist, scope, isolation }: TicketRecord) => [
     : []),
 ];
 
+/** The merge gate counts only a lone check the server saw run on the submitted commit. */
+export const submitSteps = ({ isolation }: Pick<TicketRecord, "isolation">) =>
+  isolation === "worktree"
+    ? [
+        "Before you submit code changes, in this order:",
+        "1. Commit all your changes in this worktree and leave it clean. Never push.",
+        "2. Then run the project's tests, lint or type check from the worktree root. Give each check its own command call with nothing else in it: no cd, ;, &&, pipe, redirect, echo, exit code variable or git status. The server records the result itself.",
+        'If T3_HEAVY_RUN is set, add only its prefix: "$T3_HEAVY_RUN" -- npm test (PowerShell: & $env:T3_HEAVY_RUN -- npm.cmd test). Use the project\'s own check command.',
+        "3. Submit that same commit. If you change anything after a check, commit and run the checks again first. If a check can't run or fails, say so in your submission.",
+      ]
+    : [];
+
 function dependencyContext(
   { id, title, status, summary, evidence, verification }: TicketRecord,
   messages: readonly TicketMessage[],
@@ -281,6 +293,7 @@ export const dispatchPrompt = Effect.fn("TicketContext.dispatch")(function* ({
     `${ticket.id} · ${ticket.title} · Spec v${spec.version}`,
     "Work only on this task. Use the rest for context.",
     ...brief(ticket),
+    ...submitSteps(ticket),
     ...(yield* completedTasks(store, board, ticket)),
     ...(yield* parentChat(threads, board)),
     `Spec v${spec.version}`,
@@ -337,6 +350,7 @@ export const reworkPrompt = Effect.fn("TicketContext.rework")(function* ({
       ? ["Your earlier submission no longer counts. Submit again when the change is done."]
       : []),
     ...brief(ticket),
+    ...(designing ? [] : submitSteps(ticket)),
     ...(yield* completedTasks(store, board, ticket)),
     ...(change === undefined
       ? [`The spec is still v${version}. Read it with ${readSpec(version)}.`]

@@ -22,6 +22,10 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as HostSlots from "./HostSlots.ts";
 import { headroomLimits, type HeadroomLimits, type Occupancy, waitReason } from "./policy.ts";
 
+const AGED_WAIT_MS = 30_000;
+// A job takes a while to grow into its cap, and until then a reading shows memory it will use.
+const WARM_UP_MS = 30_000;
+
 type Work = Omit<HeadroomEntry, "reason">;
 interface Lease {
   readonly release: Effect.Effect<void>;
@@ -57,7 +61,17 @@ const make = Effect.gen(function* () {
     string,
     { owner: Waiter; charge: number; sampledAt: number; unlock: Effect.Effect<void> }
   >();
-  const waits = yield* SubscriptionRef.make<readonly HeadroomEntry[]>([]);
+  const state = yield* SubscriptionRef.make<Required<HeadroomSnapshot>>({
+    entries: [],
+    activeHeavyJobs: 0,
+  });
+  const publish = Effect.fnUntraced(function* (entries: readonly HeadroomEntry[]) {
+    let activeHeavyJobs = 0;
+    for (const { owner } of active.values()) if (owner.work.kind === "heavy") activeHeavyJobs++;
+    const next = { entries, activeHeavyJobs };
+    if (!Equal.equals(next, yield* SubscriptionRef.get(state)))
+      yield* SubscriptionRef.set(state, next);
+  });
   const wake = yield* Queue.dropping<void>(1);
   const changed = Queue.offer(wake, undefined).pipe(Effect.asVoid);
   const mutex = yield* Semaphore.make(1);
@@ -100,7 +114,7 @@ const make = Effect.gen(function* () {
   const update = Effect.fn("Headroom.update")(
     function* (override: Waiter | undefined) {
       if (pending.size === 0 && !override) {
-        if ((yield* SubscriptionRef.get(waits)).length) yield* SubscriptionRef.set(waits, []);
+        yield* publish([]);
         return;
       }
       const resources = yield* host.read;
@@ -108,41 +122,43 @@ const make = Effect.gen(function* () {
         Effect.map((s) => s.headroom),
         Effect.orElseSucceed(() => DEFAULT_HEADROOM_SETTINGS),
       );
-      const limits = headroomLimits(config, resources);
-      latest = { limits, sampledAt: resources.sampledAt };
-      const now = yield* Clock.currentTimeMillis;
-      if (override && pending.get(override.work.id) !== override) {
-        return yield* new HeadroomError({ message: "This request is no longer waiting." });
-      }
-      // Stable ordering within each group. A busy foreground project cannot starve older work.
-      const priority = (request: Waiter) =>
-        request === override
-          ? 0
-          : now - request.since >= 30000
-            ? 1
-            : limits.prioritizeActiveProject && request.work.projectId === focused
-              ? 2
-              : 3;
-      const ordered = [...pending.values()].sort((a, b) => priority(a) - priority(b));
       const used: Occupancy = { agents: 0, heavy: 0, allocatedMiB: 0, freshMiB: 0 };
       for (const { owner, charge, sampledAt } of active.values()) {
         used[owner.work.kind === "agent" ? "agents" : "heavy"]++;
         used.allocatedMiB += charge;
-        if (sampledAt >= resources.sampledAt) used.freshMiB += charge;
+        const warming =
+          config.preset === "adaptive" &&
+          owner.work.kind === "heavy" &&
+          resources.sampledAt - sampledAt < WARM_UP_MS;
+        if (warming || sampledAt >= resources.sampledAt) used.freshMiB += charge;
       }
+      const { prioritizeActiveProject } = headroomLimits(config, resources, used);
+      const now = yield* Clock.currentTimeMillis;
+      if (override && pending.get(override.work.id) !== override) return;
+      // Stable ordering within each group. A busy foreground project cannot starve older work.
+      const aged = (request: Waiter) => now - request.since >= AGED_WAIT_MS;
+      const priority = (request: Waiter) =>
+        request === override
+          ? 0
+          : aged(request)
+            ? 1
+            : prioritizeActiveProject && request.work.projectId === focused
+              ? 2
+              : 3;
+      const ordered = [...pending.values()].sort((a, b) => priority(a) - priority(b));
       const entries: HeadroomEntry[] = [];
       for (const request of ordered) {
         const { work } = request;
         if (pending.get(work.id) !== request) continue;
         const force = request === override;
+        const limits = headroomLimits(config, resources, used, aged(request));
+        latest = { limits, sampledAt: resources.sampledAt };
         const reason = waitReason(work.kind, resources, limits, used, force);
         const maximum =
           (work.kind === "heavy" ? limits.maxHeavyJobs : limits.maxAgents) + Number(force);
         const unlock = !reason && slots ? yield* slots.tryAcquire(work.kind, maximum) : Effect.void;
         if (pending.get(work.id) !== request) {
           if (unlock) yield* unlock;
-          if (force)
-            return yield* new HeadroomError({ message: "This request is no longer waiting." });
           continue;
         }
         if (reason || !unlock) {
@@ -157,8 +173,7 @@ const make = Effect.gen(function* () {
         used.freshMiB += work.kind === "heavy" ? limits.memoryMiB : 128;
         yield* grant(request, limits, resources.sampledAt, unlock);
       }
-      if (!Equal.equals(entries, yield* SubscriptionRef.get(waits)))
-        yield* SubscriptionRef.set(waits, entries);
+      yield* publish(entries);
     },
     mutex.withPermit,
     Effect.uninterruptible,
@@ -210,14 +225,17 @@ const make = Effect.gen(function* () {
     }),
     runNow: Effect.fn("Headroom.runNow")(function* ({ threadId, id }) {
       const waiter = pending.get(id);
-      if (!waiter || waiter.work.threadId !== threadId) {
+      // Starting one wait can start others, so a request that already left the queue is done.
+      if (!waiter) return;
+      if (waiter.work.threadId !== threadId) {
         return yield* new HeadroomError({ message: "This request is no longer waiting." });
       }
       yield* update(waiter);
     }),
     changes: (threadId) =>
-      SubscriptionRef.changes(waits).pipe(
-        Stream.map((entries) => ({
+      SubscriptionRef.changes(state).pipe(
+        Stream.map(({ entries, activeHeavyJobs }) => ({
+          activeHeavyJobs,
           entries: entries.filter(
             (entry) => entry.threadId === threadId || entry.parentThreadId === threadId,
           ),

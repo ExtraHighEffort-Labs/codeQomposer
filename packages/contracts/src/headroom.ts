@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 const bounded = (minimum: number, maximum: number) =>
   Schema.Int.check(Schema.isBetween({ minimum, maximum }));
@@ -51,7 +51,11 @@ export const HeadroomEntry = Schema.Struct({
   reason: Schema.String,
 });
 export type HeadroomEntry = typeof HeadroomEntry.Type;
-export const HeadroomSnapshot = Schema.Struct({ entries: Schema.Array(HeadroomEntry) });
+export const HeadroomSnapshot = Schema.Struct({
+  entries: Schema.Array(HeadroomEntry),
+  /** Heavy jobs running now across every project on the server. Absent from older servers. */
+  activeHeavyJobs: Schema.optionalKey(NonNegativeInt),
+});
 export type HeadroomSnapshot = typeof HeadroomSnapshot.Type;
 
 export const HeadroomSubscribeInput = Schema.Struct({ threadId: ThreadId });

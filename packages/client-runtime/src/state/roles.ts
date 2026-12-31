@@ -19,6 +19,11 @@ export function createRoleAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegis
     tag: WS_METHODS.roleMemorySubscribe,
     idleTtlMs: 0,
   });
+  const studio = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:roles:studio",
+    tag: WS_METHODS.studioSubscribe,
+    idleTtlMs: 0,
+  });
   const scheduler = createAtomCommandScheduler();
   const concurrency = {
     mode: "serial",
@@ -29,6 +34,7 @@ export function createRoleAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegis
   return {
     state,
     memory,
+    studio,
     save: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:roles:save",
       tag: WS_METHODS.roleSave,
@@ -80,6 +86,12 @@ export function createRoleAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegis
     restoreChat: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:roles:restore-chat",
       tag: WS_METHODS.roleChatRestore,
+      scheduler,
+      concurrency,
+    }),
+    studioSend: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:roles:studio-send",
+      tag: WS_METHODS.studioSend,
       scheduler,
       concurrency,
     }),

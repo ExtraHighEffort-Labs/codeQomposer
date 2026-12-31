@@ -3,6 +3,7 @@ import { msg } from "gt-react";
 import {
   BookOpenIcon,
   CalendarClockIcon,
+  LampDeskIcon,
   OrbitIcon,
   PenToolIcon,
   UsersRoundIcon,
@@ -36,6 +37,11 @@ export const FEATURE_OPTIONS: Readonly<Record<FeatureKey, FeatureOption>> = {
     label: msg("Agent Team"),
     description: msg("Named specialists for each project, with handoffs you approve"),
     icon: UsersRoundIcon,
+  },
+  studioRoom: {
+    label: msg("Studio Room"),
+    description: msg("A shared room and group chat for each project. Uses Agent Team"),
+    icon: LampDeskIcon,
   },
   workflows: {
     label: msg("Workflows, Releases & Production"),

@@ -1,4 +1,3 @@
-import { swarmRequest } from "@t3tools/client-runtime/state/tickets";
 import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
@@ -14,62 +13,6 @@ import {
 
 const local = EnvironmentId.make("local");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
-
-it("only promotes an explicit request and respects a pause before dispatch", () => {
-  for (const prompt of [
-    "swarm this",
-    "Please split this across subagents.",
-    "Can you swarm this?",
-    "Swarm this: build the settings page",
-    "split this task across 3 sub-agents",
-    "Swarm this. Please make a dark theme.",
-    "swarm this and redesign the app",
-    "Please split this across three subagents",
-    "Swarm this: build an approval screen",
-  ]) {
-    expect(swarmRequest(prompt)).toEqual({ autoDispatch: true });
-  }
-  for (const prompt of [
-    "Swarm this, pause after spec.",
-    "Swarm this: do not auto-dispatch.",
-    "Swarm this — don’t automatically dispatch anything.",
-    "Swarm this: no agents until I approve.",
-    "Swarm this: wait for my approval before dispatching.",
-    "Please split this across three subagents. Let me review the plan first.",
-    "Swarm this! Pause after the spec.",
-    "Swarm this and wait for my go-ahead.",
-    "Swarm this. Wait to dispatch until approved.",
-    "Swarm this: do not use any agents until I confirm.",
-    "Swarm this: first get confirmation before dispatching.",
-    "Swarm this. Only start after I say go.",
-    "Swarm this: hold all tasks for review.",
-    "Swarm this: pause once the plan is written.",
-    "Swarm this: do not let workers start yet.",
-    "Swarm this: ask me before launching the agents.",
-    "Swarm this: auto-dispatch off.",
-  ]) {
-    expect(swarmRequest(prompt), prompt).toEqual({ autoDispatch: false });
-  }
-  for (const prompt of [
-    "",
-    "don't swarm this",
-    "Explain how to swarm this",
-    "‘swarm this’",
-    "swarm this weekend",
-    "swarm this evening",
-    "swarm this. No, do it yourself.",
-    "swarm this and that",
-    "split this among zero subagents",
-    "/side swarm this",
-    "Swarm this? No, do it yourself.",
-    "Swarm this, but do not dispatch",
-    "split this across subagents? Just explain.",
-    "swarm this code example",
-    "Use a swarm of bees",
-  ]) {
-    expect(swarmRequest(prompt)).toBeUndefined();
-  }
-});
 
 it("recognizes only the lead's own explicitly enrolled user turn", () => {
   const threadId = ThreadId.make("lead");

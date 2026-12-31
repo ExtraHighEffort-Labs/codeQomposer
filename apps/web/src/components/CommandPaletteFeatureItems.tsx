@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isManagedSettingPath, type FeatureKey } from "@t3tools/contracts";
+import { isFeatureManaged } from "@t3tools/client-runtime/state/server";
+import type { FeatureKey } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import { useState } from "react";
@@ -36,6 +37,7 @@ const FEATURE_SEARCH_TERMS: Readonly<Record<FeatureKey, ReadonlyArray<string>>> 
     "personas",
     "handoffs",
   ],
+  studioRoom: ["studio room", "group chat", "team chat", "workstations", "focus chat"],
   workflows: ["workflows", "releases", "production", "pipelines", "deployments", "alerts"],
   automations: [
     "automations",
@@ -71,7 +73,7 @@ export function useCommandPaletteFeatures(searching: boolean) {
     const Icon = on ? CheckIcon : option.icon;
     const feature = m(option.label);
     const locked =
-      !on && policy !== undefined && isManagedSettingPath(policy, `features.${key}`)
+      !on && policy !== undefined && isFeatureManaged(policy, features, key)
         ? gt`Managed by ${{ organization: policy.organization }}.`
         : null;
     return {

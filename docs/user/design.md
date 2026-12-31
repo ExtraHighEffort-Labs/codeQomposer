@@ -39,6 +39,8 @@ Antigravity and other ACP agents can use verified read-only tools without prompt
 
 Choose **Implement in repo**. The chat switches to **Code** and the agent builds the page with your project's own components and styles. **Live preview 1 (from D2)** is the running page built from design D2.
 
+In a chat that belongs to a Design role in **Agent Team**, **Implement in repo** sends the saved version to a teammate who can write code: whoever last sent work to this chat, or else the Lead Dev. That teammate gets its own copy of the version to build from and compare with, so later changes here don't affect the build, and this chat stays in **Design**. A teammate who is still working can't take a new design until they finish. Open the menu beside the button to choose another teammate or **Implement in this chat**.
+
 **Compare** lays the two over each other. **Live Tokens** in Preview changes your running app's style variables and saves them to your style file. **Approve** opens the commit, push or pull request step that fits your branch. **Back to Design** protects the project again.
 
 If there’s no saved page yet, **Open in Preview** lets you enter the local address of the running app. Save the page to compare it with the design.

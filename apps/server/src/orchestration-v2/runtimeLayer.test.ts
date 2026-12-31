@@ -5541,7 +5541,10 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           INSERT INTO cq_roles (project_id, role_id, card_json, revision, primary_thread_id)
           VALUES (${SCRATCH_PROJECT_ID}, ${role}, '{}', 1, ${threadId})
         `;
-        yield* sql`INSERT INTO cq_role_threads VALUES (${threadId}, ${SCRATCH_PROJECT_ID}, ${role})`;
+        yield* sql`
+          INSERT INTO cq_role_threads (thread_id, project_id, role_id)
+          VALUES (${threadId}, ${SCRATCH_PROJECT_ID}, ${role})
+        `;
       }
       for (const [id, threadId, status, targetThreadId] of [
         ["1-waiting", sender, "pending", null],

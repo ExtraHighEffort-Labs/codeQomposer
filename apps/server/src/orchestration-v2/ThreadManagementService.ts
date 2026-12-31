@@ -12,6 +12,7 @@ import type {
 import {
   canonicalJsonDigest,
   type ChatAttachment,
+  type DesignSnapshotId,
   CommandId,
   isCompactionCommandMessage,
   isDelegatedAppThread,
@@ -194,6 +195,8 @@ export interface ThreadManagementSendInput {
   readonly freshContext?: boolean;
   /** Ask the run for a result as data matching this JSON Schema; it is queued, never steered. */
   readonly outputSchema?: Readonly<Record<string, Schema.Json>>;
+  /** Build this saved design of the thread. Only for a person's own request. */
+  readonly implementDesign?: DesignSnapshotId;
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
 }
@@ -582,6 +585,13 @@ export interface ThreadManagementServiceShape {
   }) => Effect.Effect<boolean>;
   /** Receipt replays start no work; skip enablement checks with the same command id so settings cannot reject accepted retries. */
   readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
+  /** A new request ID is safe only after a confirmed rejection. */
+  readonly receiptStatus: (
+    commandId: CommandId,
+  ) => Effect.Effect<
+    CommandReceiptStore.CommandReceiptV2Status | null,
+    CommandReceiptStore.CommandReceiptStoreV2Error
+  >;
   /** Only accepted commands made a message and a run; dispatch replays a rejected one. */
   readonly hasAcceptedReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
   readonly waitForThread: (
@@ -767,9 +777,13 @@ const make = Effect.gen(function* () {
       Effect.map(Option.isSome),
     );
 
+  const receiptStatus: ThreadManagementServiceShape["receiptStatus"] = (commandId) =>
+    receipts
+      .getByCommandId(commandId)
+      .pipe(Effect.map((receipt) => (Option.isSome(receipt) ? receipt.value.status : null)));
   const hasAcceptedReceipt: ThreadManagementServiceShape["hasAcceptedReceipt"] = (commandId) =>
-    receipts.getByCommandId(commandId).pipe(
-      Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
+    receiptStatus(commandId).pipe(
+      Effect.map((status) => status === "accepted"),
       Effect.orElseSucceed(() => false),
     );
 
@@ -1103,6 +1117,7 @@ const make = Effect.gen(function* () {
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
+      ...(input.implementDesign === undefined ? {} : { implementDesign: input.implementDesign }),
       dispatchMode,
       ...(mode === "auto" ? { deliveryIntent: "auto" } : {}),
       ...(mode === "queue" ? { explicitQueue: true as const } : {}),
@@ -2593,6 +2608,7 @@ const make = Effect.gen(function* () {
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
     hasReceipt,
+    receiptStatus,
     hasAcceptedReceipt,
     waitForThread,
     settleAfterRun,

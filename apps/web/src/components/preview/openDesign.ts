@@ -4,7 +4,11 @@ import { use } from "react";
 
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useCanApprove } from "../GitApprove";
-import { DesignStudioContext, useMainDesignStudio } from "../design/designStudio";
+import {
+  DesignStudioContext,
+  useDesignViewRequest,
+  useMainDesignStudio,
+} from "../design/designStudio";
 
 /**
  * Shows the Design tab from outside its provider. The main chat also switches to Design, as its
@@ -15,6 +19,14 @@ export function backToDesign(threadRef: ScopedThreadRef) {
   if (studio && scopedThreadKey(studio.threadRef) === scopedThreadKey(threadRef))
     studio.backToDesign();
   else useRightPanelStore.getState().open(threadRef, "design");
+}
+
+/** Shows a saved version in its own chat's Design tab. The caller goes to that chat. */
+export function openDesignVersion(threadRef: ScopedThreadRef, snapshotId: string) {
+  useDesignViewRequest.setState({
+    request: { threadKey: scopedThreadKey(threadRef), snapshotId },
+  });
+  useRightPanelStore.getState().open(threadRef, "design");
 }
 
 /** Whether a design is built and its changes can go on to a commit, a push or a pull request. */

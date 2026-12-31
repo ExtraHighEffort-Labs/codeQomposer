@@ -1,0 +1,26 @@
+[data-studio-timeline] {
+  position: relative;
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 0;
+  container: studio-timeline / inline-size;
+}
+
+[data-studio-message] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 0.625rem;
+  align-items: center;
+}
+
+[data-studio-message-body] {
+  grid-column: 2;
+  min-inline-size: 0;
+}
+
+/* A phone needs the avatar's column for the text. */
+@container studio-timeline (width < 28rem) {
+  [data-studio-message-body] {
+    grid-column: 1 / -1;
+  }
+}

@@ -169,7 +169,12 @@ export const TicketsToolkit = Toolkit.make(
       .annotate(Tool.Destructive, true)
       .annotate(Tool.Idempotent, false)
       .annotate(Tool.OpenWorld, true)
-      .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutTickets),
+      .annotate(
+        McpSchema.EnabledWhen,
+        tool.name === "spec_write" || tool.name === "spec_update"
+          ? McpInvocationContext.hiddenWithoutTicketSpec
+          : McpInvocationContext.hiddenWithoutTickets,
+      ),
   ),
   ...Object.values(childTools.tools).map((tool) =>
     tool

@@ -3,6 +3,7 @@ import { useGT, useMessages } from "gt-react";
 import { useId } from "react";
 
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { RoleAvatar } from "./RoleIdentity";
 
 const BLANK = "blank";
 
@@ -39,6 +40,7 @@ export function RoleTemplates({
           </Toggle>
           {ROLE_TEMPLATES.map((template) => (
             <Toggle key={template.id} value={template.id}>
+              <RoleAvatar role={{ ...template.draft, slug: template.id }} size="sm" />
               {m(template.label)}
             </Toggle>
           ))}

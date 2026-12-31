@@ -9,10 +9,14 @@ import type {
   DesignSnapshot,
   DesignStarterId,
   DesignState,
+  ProjectId,
+  ProjectRole,
 } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react";
 import {
+  ChevronDownIcon,
   EraserIcon,
   FileTextIcon,
   HammerIcon,
@@ -25,17 +29,19 @@ import {
   TextCursorInputIcon,
   Undo2Icon,
 } from "lucide-react";
-import { use, useId, useRef, useState } from "react";
+import { type ComponentProps, use, useId, useRef, useState } from "react";
 
 import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
 import { announce } from "~/lib/announce";
 import { designEnvironment } from "~/state/design";
+import { useQuietThreadShellSelector } from "~/state/entities";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DesignPinButton, DesignPinCover, useDesignPins } from "../preview/DesignPins";
 import { ApproveButton } from "../GitApprove";
 import { StudioTool } from "../preview/StudioTool";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { DesignDevice } from "./Design.logic";
@@ -51,15 +57,19 @@ import { DesignTextEditor } from "./DesignTextEditor";
 import { DesignTweaks } from "./DesignTweaks";
 import { DesignVersionActions, DesignVersions } from "./DesignVersions";
 import { useDesignCanvas } from "./useDesignCanvas";
+import { type DesignHandoff, useDesignHandoff } from "./useDesignHandoff";
 import { useDesignEdits } from "./useDesignEdits";
 import { useDesignDraft } from "./useDesignDraft";
 import { useDesignText } from "./useDesignText";
 import { useProjectStyle } from "./useProjectStyle";
 
+const selectProjectId = (shell: EnvironmentThreadShell | null) => shell?.projectId ?? null;
+
 /** The conversation's prototype, which lives outside its project. */
 export function DesignPanel({ visible }: { readonly visible: boolean }) {
   const gt = useGT();
   const studio = use(DesignStudioContext);
+  const projectId = useQuietThreadShellSelector(studio?.threadRef ?? null, selectProjectId);
   if (studio === null)
     return (
       <Empty>
@@ -72,16 +82,29 @@ export function DesignPanel({ visible }: { readonly visible: boolean }) {
       </Empty>
     );
   // Nothing chosen or still saving in one chat may carry over to the next.
-  return (
-    <DesignWorkspace key={scopedThreadKey(studio.threadRef)} studio={studio} visible={visible} />
+  const key = scopedThreadKey(studio.threadRef);
+  return projectId === null ? (
+    <DesignWorkspace key={key} studio={studio} visible={visible} team={null} />
+  ) : (
+    <DesignTeamWorkspace key={key} studio={studio} visible={visible} projectId={projectId} />
   );
+}
+
+function DesignTeamWorkspace({
+  projectId,
+  ...props
+}: Omit<ComponentProps<typeof DesignWorkspace>, "team"> & { readonly projectId: ProjectId }) {
+  return <DesignWorkspace {...props} team={useDesignHandoff(props.studio.threadRef, projectId)} />;
 }
 
 function DesignWorkspace({
   studio,
+  team,
   visible,
 }: {
   readonly studio: DesignStudio & DesignChat;
+  /** The roles that can build this chat's design; null or none builds it in this chat. */
+  readonly team: DesignHandoff | null;
   readonly visible: boolean;
 }) {
   const gt = useGT();
@@ -226,8 +249,9 @@ function DesignWorkspace({
         (viewing === null && !canSave
           ? gt`This connection can't save a version of the design to build from.`
           : null));
-  /** Builds `chosen`, or saves the draft and builds that. */
-  const implement = async (chosen: DesignSnapshot | null) => {
+  const builder = team?.builders[0] ?? null;
+  /** Builds `chosen`, or saves the draft and builds that: in `role`'s chat, or in this one. */
+  const implement = async (chosen: DesignSnapshot | null, role: ProjectRole | null = builder) => {
     // A second press can come before the first one renders.
     if (!editable || working !== null || implementing.current) return;
     if (implementBlock !== null) {
@@ -236,7 +260,11 @@ function DesignWorkspace({
     }
     implementing.current = true;
     setWorking("implement");
-    await studio.implement(chosen ?? saveForBuild);
+    if (role === null || team === null) await studio.implement(chosen ?? saveForBuild);
+    else {
+      const snapshot = chosen ?? (await saveForBuild());
+      if (snapshot !== null) await team.send(snapshot, role);
+    }
     implementing.current = false;
     setWorking(null);
   };
@@ -391,7 +419,7 @@ function DesignWorkspace({
               <Button
                 size="xs"
                 disabled={working !== null}
-                onClick={() => void implement(building)}
+                onClick={() => void implement(building, null)}
               >
                 {gt`Implement D${{ number: building.number }} again`}
               </Button>
@@ -402,6 +430,11 @@ function DesignWorkspace({
                 <ApproveButton showReason onReview={studio.review} />
               </>
             ) : null}
+          </div>
+        ) : null}
+        {team?.error ? (
+          <div className="cq-design-notice">
+            <p role="alert">{team.error}</p>
           </div>
         ) : null}
         {latest && state ? (
@@ -650,9 +683,13 @@ function DesignWorkspace({
                   }
                   hint={
                     implementBlock ??
-                    (viewing
-                      ? gt`The agent builds D${{ number: viewing.number }} in your project. This chat switches to Code.`
-                      : gt`The agent builds the draft in your project, saved as a version first. This chat switches to Code.`)
+                    (builder
+                      ? viewing
+                        ? gt`Sends D${{ number: viewing.number }} to ${{ role: builder.name }}, who builds it in your project. This chat stays in Design.`
+                        : gt`Saves the draft as a version and sends it to ${{ role: builder.name }}, who builds it in your project. This chat stays in Design.`
+                      : viewing
+                        ? gt`The agent builds D${{ number: viewing.number }} in your project. This chat switches to Code.`
+                        : gt`The agent builds the draft in your project, saved as a version first. This chat switches to Code.`)
                   }
                   // Kept pressable, so the reason can be reached by keyboard and shown on tap.
                   aria-disabled={implementBlock !== null || working !== null || undefined}
@@ -672,6 +709,32 @@ function DesignWorkspace({
                         : gt`Implement in repo`}
                   </span>
                 </StudioTool>
+              ) : null}
+              {team && builder && (viewing !== null || hasPage) ? (
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt`Choose who implements the design`}
+                        disabled={implementBlock !== null || working !== null}
+                      />
+                    }
+                  >
+                    <ChevronDownIcon aria-hidden="true" />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    {team.builders.map((role) => (
+                      <MenuItem key={role.id} onClick={() => void implement(viewing, role)}>
+                        {gt`Send to ${{ role: role.name }}`}
+                      </MenuItem>
+                    ))}
+                    <MenuSeparator />
+                    <MenuItem onClick={() => void implement(viewing, null)}>
+                      {gt`Implement in this chat`}
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
               ) : null}
             </div>
           </div>

@@ -121,9 +121,9 @@ import { watchForFinishedSite } from "../preview/finishedSiteTurns";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { swarmRequest } from "@t3tools/client-runtime/state/tickets";
-import { requestsDispatchHold } from "@t3tools/shared/swarmDispatch";
+import { requestsDispatchHold, swarmRequest } from "@t3tools/shared/swarmDispatch";
 import { openTickets } from "../tickets/openTickets";
+import { forgetPickedSwarm } from "../tickets/useTickets";
 import { environmentPresentations } from "../../state/presentation";
 import {
   approvalRedirectNotice,
@@ -1155,9 +1155,13 @@ export function useComposerSend(input: ComposerSendInput) {
       composerRef.current?.getAttachmentTargetKey() === composerTargetKey(composerDraftTarget)
         ? swarmRequest(draftPrompt)
         : undefined;
+    const after = sendCtx.swarmAfter;
     const promotion = request
-      ? { ...request, environmentId, projectId: activeProject.id }
+      ? { ...request, environmentId, projectId: activeProject.id, ...(after && { after }) }
       : undefined;
+    const savedTickets = useComposerDraftStore
+      .getState()
+      .getComposerDraft(composerDraftTarget)?.tickets;
     const selectedSwarm =
       ticketMode?.autoDispatch && requestsDispatchHold(draftPrompt)
         ? { ...ticketMode, autoDispatch: false }
@@ -1767,7 +1771,7 @@ export function useComposerSend(input: ComposerSendInput) {
       if (
         sendSnapshot.tickets &&
         !Equal.equals(
-          ticketMode,
+          savedTickets,
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.tickets,
         )
       ) {
@@ -1907,9 +1911,16 @@ export function useComposerSend(input: ComposerSendInput) {
       const onArrived = () => {
         if (sendSnapshot.tickets) {
           const drafts = useComposerDraftStore.getState();
-          if (promotion && !drafts.getComposerDraft(threadRefForSend)?.tickets) {
+          const current = drafts.getComposerDraft(threadRefForSend)?.tickets;
+          if (sendSnapshot.tickets.after) {
+            // Used up, so the next message is a follow-up. A choice made during the send stays.
+            if (Equal.equals(current, savedTickets)) {
+              drafts.setTickets(threadRefForSend, undefined);
+            }
+          } else if (promotion && !current) {
             drafts.setTickets(threadRefForSend, promotion);
           }
+          forgetPickedSwarm(threadRefForSend);
           if (submissionIntent === "foreground" && isCurrentRouteThread()) {
             openTickets(threadRefForSend, "tickets");
           }

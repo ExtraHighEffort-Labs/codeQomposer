@@ -1,8 +1,11 @@
 import {
   isListedThreadLineage,
+  isSwarmOpen,
+  type OrchestrationV2ThreadShell,
   type ProviderInstanceId,
   type ThreadId,
   type TicketError,
+  type TicketState,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
@@ -11,14 +14,25 @@ import type {
   ProjectionStoreV2Shape,
 } from "../orchestration-v2/ProjectionStore.ts";
 import type { TicketStore } from "../workflows/TicketStore.ts";
-import { isSwarmOpen, ticketRequest } from "../tickets/TicketPrompt.ts";
+import { ticketRequest } from "../tickets/TicketPrompt.ts";
 
-type Access = "tickets" | "ticket-child" | "design-child";
+type Access = "tickets" | "ticket-spec" | "ticket-child" | "design-child";
+
+/** Whether a board's Lead can still be reached in the board's project on this machine. */
+export const isLiveLead = (
+  board: Pick<TicketState, "projectId">,
+  lead: OrchestrationV2ThreadShell | null,
+): lead is OrchestrationV2ThreadShell =>
+  lead !== null &&
+  lead.deletedAt === null &&
+  lead.archivedAt === null &&
+  (!lead.handoff || lead.handoff.state === "failed") &&
+  lead.projectId === board.projectId;
 
 export const ticketAccess = Effect.fn("mcp.ticketAccess")(
   function* (
     projections: Pick<ProjectionStoreV2Shape, "getThreadShell" | "getThreadRecords">,
-    store: Pick<TicketStore["Service"], "read">,
+    store: Pick<TicketStore["Service"], "read" | "editable" | "activeShared">,
     threadId: ThreadId,
     provider: ProviderInstanceId,
     preparing: boolean,
@@ -40,7 +54,13 @@ export const ticketAccess = Effect.fn("mcp.ticketAccess")(
       if (ticket || !isListedThreadLineage(thread.lineage) || thread.interactionMode === "plan")
         return undefined;
       const board = yield* store.read(threadId);
-      if (!board && !preparing) return undefined;
+      // An idle chat without a spec can lose the project before its next turn.
+      const current = board && !board.spec ? yield* store.activeShared(thread.projectId) : null;
+      const replaced = current && current.threadId !== threadId && isSwarmOpen(current);
+      const leads = board !== null && !replaced && isSwarmOpen(board);
+      // A Swarm of its own comes first. Only a person's grant on the shared board counts here.
+      const shared = leads ? null : yield* store.editable(thread.projectId, threadId);
+      if (!board && !shared && !preparing) return undefined;
       if (board && (board.threadId !== threadId || board.projectId !== thread.projectId))
         return undefined;
       // The first provider session can be prepared before turn startup persists the board.
@@ -63,8 +83,14 @@ export const ticketAccess = Effect.fn("mcp.ticketAccess")(
         message.context?.guest
       )
         return undefined;
-      if (ticketRequest({ thread, run, message })) return "tickets";
-      return board && isSwarmOpen(board) ? "tickets" : undefined;
+      if (leads) return "tickets";
+      const editor =
+        shared !== null && isLiveLead(shared, yield* projections.getThreadShell(shared.threadId));
+      if (replaced && !preparing) return editor ? "ticket-spec" : undefined;
+      if (ticketRequest({ thread, run, message })) {
+        return editor && isSwarmOpen(shared) ? "ticket-spec" : "tickets";
+      }
+      return editor ? "ticket-spec" : undefined;
     }
 
     if (!ticket || !parentThreadId || thread.forkedFrom?.type !== "node") return undefined;

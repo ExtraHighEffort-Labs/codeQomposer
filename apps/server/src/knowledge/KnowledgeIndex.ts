@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 
 import {
+  isKnowledgeDesignNoteId,
   KNOWLEDGE_INTERNAL_ROOT_ID,
   KNOWLEDGE_NOTE_PAGE_SIZE,
   type KnowledgeDocument,
@@ -37,6 +38,7 @@ import { parse } from "yaml";
 import { ServerConfig } from "../config.ts";
 import * as Settings from "../serverSettings.ts";
 import type { KnowledgeContext } from "./KnowledgeDelivery.ts";
+import { designNoteSource } from "./KnowledgeDesignMirror.ts";
 import * as Scope from "./KnowledgeScope.ts";
 import * as Search from "./KnowledgeSearch.ts";
 
@@ -88,6 +90,7 @@ const unavailableRole = () =>
 
 interface Entry {
   readonly note: KnowledgeNote;
+  readonly roleName: string | undefined;
   readonly roles: readonly string[];
   readonly revision: string;
   readonly text: string;
@@ -104,7 +107,7 @@ type SwarmSpec = Pick<KnowledgeNote, "swarmThreadId" | "swarmSpecVersion">;
 interface Snapshot {
   readonly receiptScopes: Scope.ReceiptScopes;
   readonly entries: readonly Entry[];
-  /** Specs with a newer version. A person can still find them, but nothing suggests them. */
+  /** Older specs, and older designs nobody approved. A person can find them, but nothing suggests them. */
   readonly superseded: ReadonlySet<string>;
   readonly incoming: ReadonlyMap<string, number>;
   readonly state: KnowledgeState;
@@ -150,17 +153,35 @@ function swarmSpec(id: string, data: object): SwarmSpec {
   return { swarmThreadId: ThreadId.make(thread), swarmSpecVersion: version };
 }
 
-type Owned = Pick<KnowledgeNote, "roleGuidance" | "roleMemory">;
+/** Notes that replace each other: a Swarm's specs, or the designs of one chat. */
+function versionOf({ swarmThreadId, swarmSpecVersion, design }: Partial<KnowledgeNote>) {
+  if (design) {
+    const { threadId, number, approved } = design;
+    return { series: "design:" + threadId, version: number, kept: approved };
+  }
+  return swarmThreadId === undefined || swarmSpecVersion === undefined
+    ? undefined
+    : { series: "spec:" + swarmThreadId, version: swarmSpecVersion, kept: false };
+}
+type Version = NonNullable<ReturnType<typeof versionOf>>;
+
+interface Owned extends Pick<KnowledgeNote, "roleGuidance" | "roleMemory"> {
+  /** The card name of the role whose memory this is. */
+  readonly roleName?: string;
+}
 
 function owned(roleNotes: Scope.RoleNotes, id: string): Owned {
   const roleMemory = roleNotes.memoryOf(id);
+  const roleName = roleMemory === undefined ? undefined : roleNotes.nameOf(roleMemory);
   return {
     ...(roleNotes.has(id) && { roleGuidance: true }),
     ...(roleMemory !== undefined && { roleMemory }),
+    ...(roleName !== undefined && { roleName }),
   };
 }
 
-function memoryTitle(roleId: string) {
+function memoryTitle(roleId: string, roleName: string | undefined) {
+  if (roleName) return roleName + " memory";
   const name = roleId.replaceAll("-", " ").trim();
   return name.charAt(0).toUpperCase() + name.slice(1) + " memory";
 }
@@ -179,7 +200,7 @@ function metadata(id: string, header: string) {
   let title = "";
   let summary = "";
   let roles: readonly string[] = [];
-  let swarm: SwarmSpec = {};
+  let source: SwarmSpec | Pick<KnowledgeNote, "design"> = {};
   if (header) {
     try {
       const data: unknown = parse(header, { maxAliasCount: 0, logLevel: "silent" });
@@ -188,24 +209,24 @@ function metadata(id: string, header: string) {
         if ("summary" in data) summary = oneLine(data.summary, 180);
         if (!summary && "description" in data) summary = oneLine(data.description, 180);
         if ("cq-roles" in data) roles = roleNames(data["cq-roles"]);
-        swarm = swarmSpec(id, data);
+        source = designNoteSource(id, data) ?? swarmSpec(id, data);
       }
     } catch {
       // Invalid optional metadata still leaves a readable Markdown document.
     }
   }
-  return { title, summary, roles, swarm };
+  return { title, summary, roles, source };
 }
 
 function toEntry(
   id: string,
   { content, modifiedAt }: Awaited<ReturnType<typeof Scope.readFile>>,
   pinned: boolean,
-  owner: Owned,
+  { roleName, ...owner }: Owned,
   revision = Scope.hash(content),
 ): Entry {
   const { header, body } = Search.splitFrontmatter(content);
-  const { title, summary, roles, swarm } = metadata(id, header);
+  const { title, summary, roles, source } = metadata(id, header);
   const links = wikilinks(content);
   const { roleMemory } = owner;
   const prose = content.slice(body);
@@ -216,7 +237,7 @@ function toEntry(
       oneLine(Search.firstTitle(content, body), 120) ||
       (roleMemory === undefined
         ? id.split("/").at(-1)!.slice(0, -3).slice(0, 120)
-        : memoryTitle(roleMemory)),
+        : memoryTitle(roleMemory, roleName)),
     summary:
       summary ||
       oneLine(
@@ -229,9 +250,9 @@ function toEntry(
     modifiedAt,
     pinned,
     ...owner,
-    ...swarm,
+    ...source,
   };
-  return { note, roles, revision, text: content, header, body, links };
+  return { note, roleName, roles, revision, text: content, header, body, links };
 }
 
 // Most rescans follow one edit, so unchanged notes keep their parsed text and search index.
@@ -246,6 +267,7 @@ function reuse(
   if (
     previous?.revision !== revision ||
     previous.note.roleMemory !== owner.roleMemory ||
+    previous.roleName !== owner.roleName ||
     previous.note.roleGuidance !== owner.roleGuidance
   )
     return toEntry(id, file, pinned, owner, revision);
@@ -365,19 +387,18 @@ function section({ entry, hit, ...source }: Ranked, limit = 600) {
   };
 }
 
-/** Reads the spec versions among files that will not all fit, so the order can respect them. */
-async function specsIn(files: readonly Scope.VaultFile[], signal: AbortSignal) {
-  const specs = new Map<string, { readonly thread: string; readonly version: number }>();
+/** Reads the spec and design versions among files that will not all fit, so the order can respect them. */
+async function versionsIn(files: readonly Scope.VaultFile[], signal: AbortSignal) {
+  const versions = new Map<string, Version>();
   for (const { id, path } of files) {
     if (signal.aborted) break;
-    if (!Scope.inInternalFolder(id, "swarm")) continue;
+    if (!Scope.inInternalFolder(id, "swarm") && !isKnowledgeDesignNoteId(id)) continue;
     const file = await Scope.readFile(path, Scope.KNOWLEDGE_MAX_READ_BYTES).catch(() => undefined);
     if (!file) continue;
-    const { swarm } = metadata(id, Search.splitFrontmatter(file.content).header);
-    const { swarmThreadId: thread, swarmSpecVersion: version } = swarm;
-    if (thread !== undefined && version !== undefined) specs.set(id, { thread, version });
+    const version = versionOf(metadata(id, Search.splitFrontmatter(file.content).header).source);
+    if (version) versions.set(id, version);
   }
-  return specs;
+  return versions;
 }
 
 async function scan(
@@ -421,35 +442,36 @@ async function scan(
   const crowded =
     notes.size + files.length > NOTE_LIMIT ||
     files.reduce((sum, { size }) => sum + size, bytes) > BYTE_LIMIT;
-  const specs = crowded ? await specsIn(files, signal) : new Map<string, never>();
+  const known = crowded ? await versionsIn(files, signal) : new Map<string, never>();
   const latest = new Map<string, number>();
-  const sawSpec = (thread: string, version: number) =>
-    latest.set(thread, Math.max(version, latest.get(thread) ?? 0));
-  for (const { thread, version } of specs.values()) sawSpec(thread, version);
+  const saw = ({ series, version }: Version) =>
+    latest.set(series, Math.max(version, latest.get(series) ?? 0));
+  const isReplaced = ({ series, version, kept }: Version) => !kept && version < latest.get(series)!;
+  for (const version of known.values()) saw(version);
   const replaced = ({ id }: Scope.VaultFile) => {
-    const spec = specs.get(id);
-    return spec && spec.version < latest.get(spec.thread)! ? spec.version : undefined;
+    const version = known.get(id);
+    return version && isReplaced(version) ? version.version : undefined;
   };
-  // Replaced specs go last, newest version first, whatever their file dates say.
+  // Replaced versions go last, newest version first, whatever their file dates say.
   const queue = files
     .toSorted((a, b) => (replaced(b) ?? Infinity) - (replaced(a) ?? Infinity) || 0)
     .map((file) => ({ ...file, waited: false }));
-  const omittedSpecs = new Set<string>();
+  const omitted = new Set<string>();
   let longBytes = 0;
   for (const file of queue) {
     if (signal.aborted) break;
     const { id, path, size, waited } = file;
-    const spec = specs.get(id);
-    if (spec && omittedSpecs.has(spec.thread)) continue;
+    const version = known.get(id);
+    if (version && !version.kept && omitted.has(version.series)) continue;
     const long = size > Scope.KNOWLEDGE_MAX_NOTE_BYTES;
     // Long notes get half the index, then whatever the short ones leave.
-    if (long && !spec && !waited && longBytes + size > BYTE_LIMIT / 2) {
+    if (long && !version && !waited && longBytes + size > BYTE_LIMIT / 2) {
       queue.push({ ...file, waited: true });
       continue;
     }
     if (notes.size >= NOTE_LIMIT || bytes + size > BYTE_LIMIT) {
       warn("The knowledge index limit was reached.");
-      if (spec) omittedSpecs.add(spec.thread);
+      if (version) omitted.add(version.series);
       continue;
     }
     try {
@@ -461,13 +483,11 @@ async function scan(
   }
   const entries = [...notes.values()];
   const versions = entries.flatMap(({ note }) => {
-    const { id, swarmThreadId: thread, swarmSpecVersion: version } = note;
-    return thread === undefined || version === undefined ? [] : [{ id, thread, version }];
+    const version = versionOf(note);
+    return version ? [{ id: note.id, ...version }] : [];
   });
-  for (const { thread, version } of versions) sawSpec(thread, version);
-  const superseded = new Set(
-    versions.filter(({ thread, version }) => version < latest.get(thread)!).map(({ id }) => id),
-  );
+  for (const version of versions) saw(version);
+  const superseded = new Set(versions.filter(isReplaced).map(({ id }) => id));
   const incoming = new Map<string, number>();
   for (const { links } of entries) {
     for (const key of new Set(links.map(linkKey))) incoming.set(key, (incoming.get(key) ?? 0) + 1);
@@ -549,13 +569,14 @@ const make = Effect.gen(function* () {
   // RoleStore writes through this index. Read its ownership rows directly, including archived roles.
   const roleNotes = Effect.fn("KnowledgeIndex.roleNotes")(function* ({ projectId }: Project) {
     if (!sql) return Scope.roleNotes([], platform);
-    const rows = yield* sql<{ role_id: string; archived: number }>`
-      SELECT role_id, archived FROM cq_roles WHERE project_id = ${projectId} ORDER BY role_id
+    const rows = yield* sql<{ id: string; name: string | null; archived: number }>`
+      SELECT role_id AS id, archived,
+        CASE WHEN json_valid(card_json) THEN json_extract(card_json, '$.name') END AS name
+      FROM cq_roles WHERE project_id = ${projectId} ORDER BY role_id
     `.pipe(Effect.mapError(unavailableRole));
     return Scope.roleNotes(
-      rows.map(({ role_id }) => role_id),
+      rows.map((row) => ({ ...row, archived: row.archived === 1 })),
       platform,
-      rows.filter(({ archived }) => archived === 1).map(({ role_id }) => role_id),
     );
   });
 
@@ -688,6 +709,7 @@ const make = Effect.gen(function* () {
         title: note.title,
         ...(note.swarmThreadId !== undefined && { swarmThreadId: note.swarmThreadId }),
         ...(note.swarmSpecVersion !== undefined && { swarmSpecVersion: note.swarmSpecVersion }),
+        ...(note.design && { design: note.design }),
       }));
     return { ...state, moreLinkTargets };
   });
@@ -750,7 +772,10 @@ const make = Effect.gen(function* () {
     input: KnowledgeReadInput,
     reader?: Scope.AgentReader,
   ) {
-    const { path, pinned, roleGuidance, roleMemory } = yield* resolve({ ...input, mode: "read" });
+    const { path, pinned, roleGuidance, roleMemory, roleName } = yield* resolve({
+      ...input,
+      mode: "read",
+    });
     const unreadable = () =>
       new KnowledgeError({ message: "The knowledge note could not be read." });
     if (!Scope.canRead(reader, roleMemory)) return yield* unreadable();
@@ -761,6 +786,7 @@ const make = Effect.gen(function* () {
     const { note, revision } = toEntry(input.noteId, file, pinned, {
       ...(roleGuidance && { roleGuidance }),
       ...(roleMemory !== undefined && { roleMemory }),
+      ...(roleName !== undefined && { roleName }),
     });
     return { content: file.content, revision, note };
   });
@@ -846,7 +872,7 @@ const make = Effect.gen(function* () {
     const text = file ? Scope.roleMemoryText(file.content) : "";
     if (!file || !text) return undefined;
     const pinned = snapshot.entries.some(({ note }) => note.id === id && note.pinned);
-    return { ...toEntry(id, file, pinned, { roleMemory: role }), text };
+    return { ...toEntry(id, file, pinned, owned(snapshot.receiptScopes.roleNotes, id)), text };
   });
 
   const lookup = Effect.fn("KnowledgeIndex.lookup")(function* ({

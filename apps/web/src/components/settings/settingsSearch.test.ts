@@ -320,6 +320,7 @@ describe("optional features", () => {
       ["swarm", "feature-swarm"],
       ["knowledge vault", "feature-knowledge"],
       ["agent team", "feature-roles"],
+      ["group chat", "feature-studioRoom"],
       ["production", "feature-workflows"],
       ["devices", "feature-automations"],
     ] as const) {

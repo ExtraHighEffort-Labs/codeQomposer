@@ -2246,6 +2246,8 @@ it.effect("matches an ASCII query against accented and differently cased branche
     const cwd = yield* makeTmpDir();
     yield* initRepoWithCommit(cwd);
     yield* git(cwd, ["branch", "Feature/Cafe-menu"]);
+    // Loose refs would share one directory spelling on a case-insensitive filesystem.
+    yield* git(cwd, ["pack-refs", "--all"]);
     yield* git(cwd, ["branch", "feature/café"]);
     yield* git(cwd, ["branch", "other"]);
     const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -9915,6 +9917,17 @@ it.layer(Layer.merge(layerTest, templates))("GitVcsDriver core integration", (it
           )
           .pipe(Effect.flip);
         assert.match(rootError.detail, /not a drive root/);
+
+        // A folder synced from macOS or Linux must not land on whichever drive the server uses.
+        if (pathService.sep === "\\") {
+          const foreignError = yield* driver
+            .createWorktree(
+              { cwd, path: null, refName: initialBranch, newRefName: "feature/foreign-dir" },
+              { worktreesDirectory: "/t3-missing-home/worktrees" },
+            )
+            .pipe(Effect.flip);
+          assert.match(foreignError.detail, /must be an absolute folder on this machine/);
+        }
       }),
     );
 
@@ -10285,7 +10298,10 @@ it.layer(Layer.merge(layerTest, templates))("GitVcsDriver core integration", (it
         yield* driver.removeWorktree({ cwd: worktreePath, path: worktreePath, force: true });
 
         assert.isFalse(NodeFS.existsSync(worktreePath));
-        assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
+        assert.notInclude(
+          yield* git(cwd, ["worktree", "list", "--porcelain"]),
+          worktreePath.replaceAll(pathService.sep, "/"),
+        );
       }),
     );
 
@@ -10311,7 +10327,10 @@ it.layer(Layer.merge(layerTest, templates))("GitVcsDriver core integration", (it
 
         assert.isTrue(Result.isFailure(result));
         assert.isTrue(NodeFS.existsSync(pathService.join(worktreePath, ".git")));
-        assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
+        assert.include(
+          yield* git(cwd, ["worktree", "list", "--porcelain"]),
+          worktreePath.replaceAll(pathService.sep, "/"),
+        );
       }),
     );
 

@@ -54,10 +54,15 @@ const seedReleased = Effect.gen(function* () {
 // What 0.1.1 and earlier 0.1.2 builds lack.
 const dropHandoffLifecycle = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`DROP TRIGGER IF EXISTS cq_role_handoffs_source_detached`;
-  yield* sql`DROP TRIGGER IF EXISTS cq_role_handoffs_source_removed`;
+  yield* sql`DROP TRIGGER IF EXISTS cq_role_handoffs_source_detached_settled`;
+  yield* sql`DROP TRIGGER IF EXISTS cq_role_handoffs_source_removed_settled`;
   yield* sql`DROP TRIGGER IF EXISTS cq_role_memory_seen_role_removed`;
   yield* sql`DROP TABLE IF EXISTS cq_role_memory_seen`;
+});
+
+const dropStudio = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE cq_role_threads DROP COLUMN studio`;
 });
 
 const dropRoleLifecycle = Effect.gen(function* () {
@@ -106,6 +111,7 @@ describe("codeQomposer schema", () => {
       if (columns.some(({ name }) => name === "create_request_id")) {
         yield* sql`ALTER TABLE cq_roles DROP COLUMN create_request_id`;
       }
+      yield* dropStudio;
       yield* insertProject;
       yield* sql`
         INSERT INTO projection_projects
@@ -124,7 +130,7 @@ describe("codeQomposer schema", () => {
           INSERT INTO cq_roles (project_id, role_id, card_json, revision, primary_thread_id)
           VALUES (${id}, 'lead', '{}', 1, ${id})
         `;
-        yield* sql`INSERT INTO cq_role_threads VALUES (${id}, ${id}, 'lead')`;
+        yield* sql`INSERT INTO cq_role_threads (thread_id, project_id, role_id) VALUES (${id}, ${id}, 'lead')`;
         yield* sql`
           INSERT INTO cq_role_handoffs (
             id, project_id, thread_id, source_role_id, target_role_id, request_json, origin, status, created_at
@@ -141,8 +147,8 @@ describe("codeQomposer schema", () => {
           { project_id: "web", primary_thread_id: null, create_request_id: null },
         ],
       );
-      assert.deepStrictEqual(yield* sql`SELECT thread_id FROM cq_role_threads`, [
-        { thread_id: "other" },
+      assert.deepStrictEqual(yield* sql`SELECT thread_id, studio FROM cq_role_threads`, [
+        { thread_id: "other", studio: 0 },
       ]);
       for (const id of ["web", "other"]) {
         yield* sql`INSERT INTO cq_role_memory_seen VALUES (${id}, 'lead', '{}')`;
@@ -171,7 +177,7 @@ describe("codeQomposer schema", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("dismisses only the waiting handoffs of a chat that is gone", () =>
+  it.effect("settles the waiting handoffs of a chat that is gone by whether they were sent", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
@@ -185,7 +191,7 @@ describe("codeQomposer schema", () => {
             created_at, updated_at, payload_json
           ) VALUES (${id}, 'web', 'Role', 'codex', 'auto', 'default', '', '', '{}')
         `;
-        yield* sql`INSERT INTO cq_role_threads VALUES (${id}, 'web', ${id})`;
+        yield* sql`INSERT INTO cq_role_threads (thread_id, project_id, role_id) VALUES (${id}, 'web', ${id})`;
         for (const status of ["pending", "sent"]) {
           yield* sql`
             INSERT INTO cq_role_handoffs (
@@ -197,7 +203,30 @@ describe("codeQomposer schema", () => {
             )
           `;
         }
+        yield* sql`
+          INSERT INTO cq_role_handoffs (
+            id, project_id, thread_id, source_role_id, target_role_id, request_json, origin,
+            status, created_at
+          ) VALUES (${`${id}-accepted`}, 'web', ${id}, ${id}, 'reviewer', '{}', 'human', 'pending', '')
+        `;
+        yield* sql`
+          INSERT INTO orchestration_command_receipts (
+            command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status
+          ) VALUES
+            (${`role-handoff:${id}-pending:1`}, 'thread', 'kept', '', 1, 'rejected'),
+            (${`role-handoff:${id}-accepted:1`}, 'thread', 'kept', '', 1, 'rejected'),
+            (${`role-handoff:${id}-accepted:2`}, 'thread', 'kept', '', 1, 'accepted')
+        `;
       }
+      // Releases with these triggers dismissed delivered handoffs too.
+      yield* sql`
+        CREATE TRIGGER cq_role_handoffs_source_removed
+        AFTER DELETE ON orchestration_v2_projection_threads
+        BEGIN
+          UPDATE cq_role_handoffs SET status = 'dismissed'
+          WHERE thread_id = OLD.thread_id AND status = 'pending';
+        END
+      `;
       const waiting = Effect.map(
         sql<{ id: string }>`SELECT id FROM cq_role_handoffs WHERE status = 'pending' ORDER BY id`,
         (rows) => rows.map(({ id }) => id),
@@ -207,8 +236,11 @@ describe("codeQomposer schema", () => {
       assert.isTrue((yield* checkMigrations()).pending);
       yield* runMigrations();
       assert.deepStrictEqual(yield* waiting, [
+        "deleted-accepted",
         "deleted-pending",
+        "kept-accepted",
         "kept-pending",
+        "removed-accepted",
         "removed-pending",
       ]);
 
@@ -217,10 +249,21 @@ describe("codeQomposer schema", () => {
         WHERE thread_id = 'deleted'
       `;
       yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = 'removed'`;
-      assert.deepStrictEqual(yield* waiting, ["kept-pending"]);
+      assert.deepStrictEqual(yield* waiting, ["kept-accepted", "kept-pending"]);
       assert.deepStrictEqual(
-        yield* sql`SELECT COUNT(*) AS sent FROM cq_role_handoffs WHERE status = 'sent'`,
-        [{ sent: threads.length }],
+        yield* sql`
+          SELECT id, target_thread_id AS target FROM cq_role_handoffs
+          WHERE status = 'sent' ORDER BY id
+        `,
+        [
+          "deleted-accepted",
+          "deleted-sent",
+          "kept-sent",
+          "removed-accepted",
+          "removed-sent",
+          "stranded-accepted",
+          "stranded-sent",
+        ].map((id) => ({ id, target: "kept" })),
       );
       yield* assertSecondRunWritesNothing;
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -260,6 +303,11 @@ describe("codeQomposer schema", () => {
       name: "a codeQomposer 0.1.0",
       seed: seedWithoutRoles,
       projects: [{ project_id: "web", illustration_json: DRAWING }],
+    },
+    {
+      name: "a codeQomposer without Studio Room",
+      seed: runMigrations().pipe(Effect.andThen(dropStudio)),
+      projects: [],
     },
   ])("adds what is missing to $name database", ({ seed, projects }) =>
     Effect.gen(function* () {

@@ -16,9 +16,11 @@ import {
   type DesignSnapshotInput,
   type DesignStarterId,
   type DesignState,
+  type KnowledgeNoteId,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   type OrchestrationV2RunStatus,
   PositiveInt,
+  type ProjectId,
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -40,6 +42,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import { makeDesignMirror } from "../knowledge/KnowledgeDesignMirror.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -119,11 +122,31 @@ export class DesignSandbox extends Context.Service<
       readonly snapshotId: DesignSnapshotId;
       readonly previewVersionId: string;
     }) => Effect.Effect<DesignSnapshot, DesignError>;
+    /**
+     * Gives another chat of the same project its own copy of a saved design, under the same id, so
+     * that chat can build it and compare with it even after this one is deleted. The copy has no
+     * pictures: callers use `DesignPictures.copySnapshot`. Repeating it answers the first copy,
+     * under the original's current name unless the receiving chat renamed it.
+     */
+    readonly copySnapshot: (input: {
+      readonly sourceThreadId: ThreadId;
+      readonly targetThreadId: ThreadId;
+      readonly snapshotId: DesignSnapshotId;
+    }) => Effect.Effect<DesignSnapshot, DesignError>;
     /** Records the snapshot being implemented, or fails when it does not exist. */
     readonly setReference: (input: {
       readonly threadId: ThreadId;
       readonly snapshotId: DesignSnapshotId;
     }) => Effect.Effect<DesignState, DesignError>;
+    /**
+     * Rewrites a saved design's read-only copy in Knowledge and answers its ID once it is on disk.
+     * Null when it can't be there. A copy of another chat's design answers the original's note.
+     */
+    readonly ensureKnowledgeNote: (input: {
+      readonly projectId: ProjectId;
+      readonly threadId: ThreadId;
+      readonly snapshotId: DesignSnapshotId;
+    }) => Effect.Effect<KnowledgeNoteId | null>;
     readonly saveToRepo: (
       input: DesignSaveToRepoInput,
     ) => Effect.Effect<DesignSaveToRepoResult, DesignError>;
@@ -143,6 +166,7 @@ export class DesignSandbox extends Context.Service<
       readonly replaceStyle?: boolean;
     }) => Effect.Effect<DesignState, DesignError>;
     readonly remove: (threadId: ThreadId) => Effect.Effect<void, DesignError>;
+    readonly refreshProject: (threadId: ThreadId) => Effect.Effect<void, DesignError>;
     readonly sweep: Effect.Effect<void, DesignError>;
   }
 >()("t3/design/DesignSandbox") {}
@@ -244,6 +268,7 @@ export const make = Effect.gen(function* () {
   const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const setupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+  const mirror = yield* makeDesignMirror;
   const locks = yield* KeyedLock.make<ThreadId>();
   const changed = yield* PubSub.unbounded<ThreadId>();
   const storeRoot = path.join(config.stateDir, STORE_FOLDER);
@@ -277,7 +302,7 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const readFiles = Effect.fn("DesignSandbox.readFiles")(function* (folder: string) {
+  const readRawFiles = Effect.fn("DesignSandbox.readRawFiles")(function* (folder: string) {
     const [html, rules, tokens] = yield* Effect.all(
       (["index.html", "DESIGN.md", "tokens.css"] as const).map((file) =>
         fileSystem
@@ -285,9 +310,14 @@ export const make = Effect.gen(function* () {
           .pipe(Effect.catchIf(isNotFound, () => Effect.succeed(""))),
       ),
     );
+    return { "index.html": html!, "DESIGN.md": rules!, "tokens.css": tokens! };
+  }, storageFailure(READ_FAILED));
+
+  const readFiles = Effect.fn("DesignSandbox.readFiles")(function* (folder: string) {
+    const files = yield* readRawFiles(folder);
+    const html = files["index.html"];
     // Pages saved before some elements had ids can be edited too.
-    const page = html === "" ? "" : yield* readableDesignHtml(html!);
-    return { "index.html": page, "DESIGN.md": rules!, "tokens.css": tokens! };
+    return html === "" ? files : { ...files, "index.html": yield* readableDesignHtml(html) };
   }, storageFailure(READ_FAILED));
 
   const readDraft = (stored: StoredDesign): Effect.Effect<DesignFiles, DesignError> =>
@@ -440,25 +470,74 @@ export const make = Effect.gen(function* () {
     Effect.catch((cause) => Effect.logWarning("Old design snapshots were kept.", { cause })),
   );
 
-  /** The one way to write. `change` returns the same value to leave everything as it is. */
+  /** Runs under the thread's lock, so a slow copy never replaces a newer one. */
+  const mirrorSnapshot = Effect.fn("DesignSandbox.mirrorSnapshot")(function* (
+    projectId: ProjectId,
+    { threadId, referenceSnapshotId }: StoredDesign,
+    snapshot: DesignSnapshot,
+    onlyOutdated = false,
+  ) {
+    return yield* mirror.write({
+      projectId,
+      threadId,
+      snapshot: yield* namedSnapshot(threadId, snapshot),
+      approved: referenceSnapshotId === snapshot.id,
+      files: readFiles(snapshotFolder(threadId, snapshot.id)),
+      onlyOutdated,
+    });
+  });
+  /** A copy from another chat has its note there. */
+  const ownSnapshots = ({ snapshots }: StoredDesign) =>
+    snapshots.filter(({ source }) => source === undefined);
+
+  const mirrorChanges = Effect.fn("DesignSandbox.mirrorChanges")(function* (
+    projectId: ProjectId,
+    before: StoredDesign,
+    after: StoredDesign,
+    always: DesignSnapshotId | undefined,
+  ) {
+    const kept = ownSnapshots(after);
+    for (const snapshot of kept) {
+      const { id, name } = snapshot;
+      const old = before.snapshots.find((entry) => entry.id === id);
+      const sameApproval =
+        (before.referenceSnapshotId === id) === (after.referenceSnapshotId === id);
+      if (id !== always && old && old.name === name && sameApproval) continue;
+      yield* mirrorSnapshot(projectId, after, snapshot);
+    }
+    if (ownSnapshots(before).some(({ id }) => !kept.some((entry) => entry.id === id))) {
+      yield* mirror.prune(projectId, after.threadId, new Set(kept.map(({ id }) => id)));
+    }
+  });
+
+  /**
+   * The one way to write. `change` returns the same value to leave everything as it is.
+   * `mirrored` names a snapshot whose Knowledge copy is written again even if nothing changed.
+   */
   const update = Effect.fn("DesignSandbox.update")(function* (
     threadId: ThreadId,
     change: (stored: StoredDesign) => Effect.Effect<StoredDesign, DesignError>,
+    mirrored?: (stored: StoredDesign) => DesignSnapshotId | undefined,
   ) {
     return yield* locks.withLock(
       threadId,
       Effect.gen(function* () {
         // Inside the lock, so nothing is written again after a deletion removed the folder.
-        yield* requireThread(threadId);
+        const { projectId } = yield* requireThread(threadId);
         const stored = yield* readStored(threadId);
         const next = yield* change(stored);
-        if (next === stored) return stored;
+        const always = mirrored?.(next);
+        if (next === stored) {
+          if (always !== undefined) yield* mirrorChanges(projectId, stored, next, always);
+          return stored;
+        }
         yield* writeStored(next).pipe(storageFailure(SAVE_FAILED));
         yield* PubSub.publish(changed, threadId);
         if (next.snapshots.length !== stored.snapshots.length) yield* removeOldSnapshots(next);
         yield* removeOldDrafts(next).pipe(
           Effect.catch((cause) => Effect.logWarning("Old design drafts were kept.", { cause })),
         );
+        yield* mirrorChanges(projectId, stored, next, always);
         return next;
       }).pipe(Effect.uninterruptible),
     );
@@ -767,51 +846,135 @@ export const make = Effect.gen(function* () {
   const saveSnapshot: DesignSandbox["Service"]["saveSnapshot"] = Effect.fn(
     "DesignSandbox.saveSnapshot",
   )(function* (input) {
-    const stored = yield* update(input.threadId, (current) =>
+    const stored = yield* update(
+      input.threadId,
+      (current) =>
+        Effect.gen(function* () {
+          yield* expectRevision(current, input.expectedRevision);
+          const files = yield* readDraft(current);
+          if (files["index.html"] === "") {
+            return yield* fail("invalid", "There is no page to save yet.");
+          }
+          const newest = current.snapshots.at(-1);
+          if (
+            newest !== undefined &&
+            newest.appearance === input.appearance &&
+            (input.name === undefined || input.name === newest.name)
+          ) {
+            const saved = yield* readFiles(snapshotFolder(input.threadId, newest.id));
+            if (FILES.every((file) => saved[file] === files[file])) return current;
+          }
+          if (current.snapshots.length >= MAX_SNAPSHOTS) {
+            return yield* fail(
+              "too-large",
+              `This conversation has ${MAX_SNAPSHOTS} saved designs. Delete one to make room.`,
+            );
+          }
+          const name = input.name ?? (yield* designSnapshotName(files["index.html"]));
+          const id = yield* random.uuidV4();
+          yield* writeFiles(snapshotFolder(input.threadId, id), files).pipe(
+            storageFailure(SAVE_FAILED),
+          );
+          const snapshot: DesignSnapshot = {
+            id,
+            number: lastSnapshotNumber(current) + 1,
+            name,
+            createdAt: DateTime.formatIso(yield* DateTime.now),
+            createdBy: input.createdBy,
+            runId: input.runId,
+            appearance: input.appearance,
+            previewVersionId: null,
+          };
+          return {
+            ...current,
+            lastSnapshotNumber: snapshot.number,
+            snapshots: [...current.snapshots, snapshot],
+          };
+        }),
+      ({ snapshots }) => snapshots.at(-1)?.id,
+    );
+    return yield* namedSnapshot(stored.threadId, stored.snapshots.at(-1)!);
+  });
+
+  const copySnapshot: DesignSandbox["Service"]["copySnapshot"] = Effect.fn(
+    "DesignSandbox.copySnapshot",
+  )(function* ({ sourceThreadId, targetThreadId, snapshotId }) {
+    const source = yield* requireThread(sourceThreadId);
+    const target = yield* requireThread(targetThreadId);
+    if (source.projectId !== target.projectId) {
+      return yield* fail("unsupported", "A design can only go to a chat in the same project.");
+    }
+    const saved = yield* locks.withLock(
+      sourceThreadId,
       Effect.gen(function* () {
-        yield* expectRevision(current, input.expectedRevision);
-        const files = yield* readDraft(current);
-        if (files["index.html"] === "") {
-          return yield* fail("invalid", "There is no page to save yet.");
-        }
-        const newest = current.snapshots.at(-1);
-        if (
-          newest !== undefined &&
-          newest.appearance === input.appearance &&
-          (input.name === undefined || input.name === newest.name)
-        ) {
-          const saved = yield* readFiles(snapshotFolder(input.threadId, newest.id));
-          if (FILES.every((file) => saved[file] === files[file])) return current;
+        const stored = yield* readStored(sourceThreadId);
+        const snapshot = stored.snapshots.find(({ id }) => id === snapshotId);
+        if (snapshot === undefined) return yield* snapshotGone();
+        const files = yield* readRawFiles(snapshotFolder(sourceThreadId, snapshotId));
+        if (files["index.html"] === "") return yield* snapshotGone();
+        return { snapshot: yield* namedSnapshot(sourceThreadId, snapshot), files };
+      }),
+    );
+    // The copy counts as a change, after which the project's own style would never load.
+    yield* loadProjectStyle(targetThreadId);
+    const stored = yield* update(targetThreadId, (current) =>
+      Effect.gen(function* () {
+        const { name } = saved.snapshot;
+        const copied = current.snapshots.find(({ id }) => id === snapshotId);
+        if (copied !== undefined) {
+          const { source } = copied;
+          if (
+            !source ||
+            name === undefined ||
+            name === copied.name ||
+            copied.name !== source.name
+          ) {
+            return current;
+          }
+          const renamed = { ...copied, name, source: { ...source, name } };
+          return {
+            ...current,
+            revision: current.revision + 1,
+            snapshots: current.snapshots.map((entry) => (entry === copied ? renamed : entry)),
+          };
         }
         if (current.snapshots.length >= MAX_SNAPSHOTS) {
           return yield* fail(
             "too-large",
-            `This conversation has ${MAX_SNAPSHOTS} saved designs. Delete one to make room.`,
+            `The receiving chat has ${MAX_SNAPSHOTS} saved designs. Delete one there to make room.`,
           );
         }
-        const name = input.name ?? (yield* designSnapshotName(files["index.html"]));
-        const id = yield* random.uuidV4();
-        yield* writeFiles(snapshotFolder(input.threadId, id), files).pipe(
+        yield* writeFiles(snapshotFolder(targetThreadId, snapshotId), saved.files).pipe(
           storageFailure(SAVE_FAILED),
         );
-        const snapshot: DesignSnapshot = {
-          id,
-          number: lastSnapshotNumber(current) + 1,
-          name,
-          createdAt: DateTime.formatIso(yield* DateTime.now),
-          createdBy: input.createdBy,
-          runId: input.runId,
-          appearance: input.appearance,
-          previewVersionId: null,
-        };
+        const number = Math.max(saved.snapshot.number, lastSnapshotNumber(current) + 1);
         return {
           ...current,
-          lastSnapshotNumber: snapshot.number,
-          snapshots: [...current.snapshots, snapshot],
+          revision: Math.max(1, current.revision),
+          lastSnapshotNumber: number,
+          snapshots: [
+            ...current.snapshots,
+            {
+              ...saved.snapshot,
+              number,
+              runId: null,
+              previewVersionId: null,
+              source: {
+                ...(saved.snapshot.source ?? {
+                  threadId: sourceThreadId,
+                  number: saved.snapshot.number,
+                }),
+                ...(name === undefined ? {} : { name }),
+              },
+            },
+          ],
         };
       }),
     );
-    return yield* namedSnapshot(stored.threadId, stored.snapshots.at(-1)!);
+    return yield* namedSnapshot(
+      targetThreadId,
+      stored.snapshots.find(({ id }) => id === snapshotId)!,
+    );
   });
 
   const setSnapshotPictures: DesignSandbox["Service"]["setSnapshotPictures"] = Effect.fn(
@@ -836,16 +999,42 @@ export const make = Effect.gen(function* () {
   const setReference: DesignSandbox["Service"]["setReference"] = Effect.fn(
     "DesignSandbox.setReference",
   )(function* ({ threadId, snapshotId }) {
-    return yield* update(threadId, (stored) =>
-      !stored.snapshots.some((snapshot) => snapshot.id === snapshotId)
-        ? Effect.fail(snapshotGone())
-        : Effect.succeed(
-            stored.referenceSnapshotId === snapshotId
-              ? stored
-              : { ...stored, referenceSnapshotId: snapshotId },
-          ),
+    return yield* update(
+      threadId,
+      (stored) =>
+        !stored.snapshots.some((snapshot) => snapshot.id === snapshotId)
+          ? Effect.fail(snapshotGone())
+          : Effect.succeed(
+              stored.referenceSnapshotId === snapshotId
+                ? stored
+                : { ...stored, referenceSnapshotId: snapshotId },
+            ),
+      () => snapshotId,
     ).pipe(Effect.flatMap(describe));
   });
+
+  const ensureKnowledgeNote: DesignSandbox["Service"]["ensureKnowledgeNote"] = Effect.fn(
+    "DesignSandbox.ensureKnowledgeNote",
+  )(
+    function* ({ projectId, threadId, snapshotId }) {
+      const ensure = Effect.fnUntraced(function* (owner: ThreadId) {
+        const thread = yield* requireThread(owner);
+        const stored = yield* readStored(owner);
+        const snapshot = stored.snapshots.find(({ id }) => id === snapshotId);
+        if (snapshot === undefined || thread.projectId !== projectId) return null;
+        return snapshot.source ?? (yield* mirrorSnapshot(projectId, stored, snapshot));
+      });
+      const found = yield* locks.withLock(threadId, ensure(threadId));
+      if (found === null || typeof found === "string") return found;
+      const original = yield* locks.withLock(found.threadId, ensure(found.threadId));
+      return typeof original === "string" ? original : null;
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("A design's Knowledge note is unavailable.", { cause }).pipe(
+        Effect.as(null),
+      ),
+    ),
+  );
 
   const requestOpen: DesignSandbox["Service"]["requestOpen"] = Effect.fn(
     "DesignSandbox.requestOpen",
@@ -933,10 +1122,31 @@ export const make = Effect.gen(function* () {
   const remove = Effect.fn("DesignSandbox.remove")(function* (threadId: ThreadId) {
     yield* locks.withLock(
       threadId,
-      fileSystem.remove(folderOf(threadId), { recursive: true, force: true }),
+      Effect.gen(function* () {
+        yield* fileSystem.remove(folderOf(threadId), { recursive: true, force: true });
+        yield* mirror.pruneElsewhere(threadId, null);
+      }),
     );
     yield* PubSub.publish(changed, threadId);
   }, storageFailure("The design couldn't be removed. Try again."));
+
+  const refreshProject = Effect.fn("DesignSandbox.refreshProject")(function* (threadId: ThreadId) {
+    yield* locks.withLock(
+      threadId,
+      Effect.gen(function* () {
+        if (!(yield* fileSystem.exists(path.join(folderOf(threadId), STATE_FILE)))) return;
+        const { projectId } = yield* requireThread(threadId);
+        yield* mirror.pruneElsewhere(threadId, projectId);
+        const design = yield* readStored(threadId);
+        yield* removeOldSnapshots(design);
+        const own = ownSnapshots(design);
+        for (const snapshot of own) {
+          yield* mirrorSnapshot(projectId, design, snapshot, true);
+        }
+        yield* mirror.prune(projectId, threadId, new Set(own.map(({ id }) => id)));
+      }),
+    );
+  }, storageFailure(READ_FAILED));
 
   const sweep = Effect.gen(function* () {
     for (const folder of yield* listFolder(storeRoot)) {
@@ -949,12 +1159,7 @@ export const make = Effect.gen(function* () {
       // An unknown conversation keeps its files; a restored database may bring it back.
       const thread = yield* projectionStore.findThread(threadId);
       if (thread !== null && thread.deletedAt !== null) yield* remove(threadId);
-      else if (thread !== null) {
-        yield* locks.withLock(
-          threadId,
-          readStored(threadId).pipe(Effect.flatMap(removeOldSnapshots)),
-        );
-      }
+      else if (thread !== null) yield* refreshProject(threadId);
     }
   }).pipe(Effect.withSpan("DesignSandbox.sweep"), storageFailure(READ_FAILED));
 
@@ -968,12 +1173,15 @@ export const make = Effect.gen(function* () {
     replace,
     edit,
     saveSnapshot,
+    copySnapshot,
     setSnapshotPictures,
     setReference,
+    ensureKnowledgeNote,
     saveToRepo,
     isSavedCopy,
     requestOpen,
     remove,
+    refreshProject,
     sweep,
   });
 });

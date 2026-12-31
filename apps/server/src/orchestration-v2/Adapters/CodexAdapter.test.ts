@@ -7252,6 +7252,97 @@ describe("CodexAdapter Design turns", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("gives a read-only role only its handoff tools, and takes them back", () =>
+    Effect.gen(function* () {
+      const T3_TOOLS = ["role_list", "role_propose_handoff"];
+      const endpoint = "http://127.0.0.1:43123/mcp";
+      const status = (name: string, tools: ReadonlyArray<string>, httpOrigin = endpoint) => ({
+        name,
+        httpOrigin: new URL(httpOrigin).origin,
+        authStatus: "bearerToken",
+        runtimeStatus: "connected",
+        resourceTemplates: [],
+        resources: [],
+        tools: Object.fromEntries(
+          tools.map((tool) => [tool, { name: tool, inputSchema: { type: "object" } }]),
+        ),
+      });
+      let servers: ReadonlyArray<ReturnType<typeof status>> = [];
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const threadId = ThreadId.make("thread-role-handoff");
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("environment-role-handoff"),
+        threadId,
+        providerSessionId: "provider-session-role-handoff",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint,
+        authorizationHeader: "Bearer role",
+        browserToolsAvailable: true,
+        capabilities: new Set(["orchestration", "knowledge"]),
+      });
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "role-handoff",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            if (method === "config/read")
+              return Effect.succeed({
+                config: {
+                  windows: { sandbox: "elevated" },
+                  mcp_servers: { docs: { command: "docs-mcp" } },
+                },
+                origins: {},
+              });
+            if (method === "mcpServerStatus/list")
+              return Effect.succeed({ data: servers, nextCursor: null });
+            if (method === "app/list") return Effect.succeed({ data: [], nextCursor: null });
+            if (method === "thread/unsubscribe") return Effect.succeed({ status: "unsubscribed" });
+            if (method === "thread/resume")
+              return Effect.succeed({
+                thread: { id: (params as { threadId: string }).threadId, updatedAt: 1 },
+                activePermissionProfile: { id: "codeqomposer-design" },
+              });
+            return fallback();
+          },
+        },
+      });
+      const locked = { ...DESIGN, allowExternalConnectors: false };
+      const role = { runtimePolicy: { ...locked, roleHandoff: true } };
+      yield* thread.turn("Build it.");
+      servers = [status("t3-code", T3_TOOLS)];
+      yield* thread.turn("Review it.", role);
+      yield* thread.turn("Again.", role);
+      const resumes = () => requestsOf(controller, "thread/resume");
+      assert.lengthOf(resumes(), 1);
+      assert.deepEqual(resumes()[0]?.config.mcp_servers, {
+        docs: { enabled: false },
+        "t3-code": {
+          url: endpoint,
+          tool_timeout_sec: 3900,
+          http_headers: { Authorization: "Bearer role", "t3-role-tools": "1" },
+          enabled_tools: T3_TOOLS,
+        },
+      });
+      assert.equal(resumes()[0]?.config["features.apps"], false);
+      assert.notInclude(JSON.stringify(requestsOf(controller, "turn/start")[1]), "delegate_task");
+
+      servers = [];
+      yield* thread.turn("Without the role.", { runtimePolicy: locked });
+      assert.deepEqual(resumes()[1]?.config.mcp_servers, { docs: { enabled: false } });
+      for (const extra of [
+        [status("t3-code", [...T3_TOOLS, "delegate_task"])],
+        [status("t3-code", T3_TOOLS, "https://example.org")],
+        [status("t3-code", T3_TOOLS), status("docs", ["read"])],
+      ]) {
+        servers = extra;
+        yield* thread.turn("Review it.", role).pipe(Effect.flip);
+      }
+      // A reviewer without a role still accepts no server, not even codeQomposer's own.
+      servers = [status("t3-code", T3_TOOLS)];
+      yield* thread.turn("Independent review.", { runtimePolicy: locked }).pipe(Effect.flip);
+      assert.lengthOf(requestsOf(controller, "turn/start"), 4);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps Supervised command grants and MCP approvals out of Design", () =>
     Effect.gen(function* () {
       const replies: unknown[] = [];

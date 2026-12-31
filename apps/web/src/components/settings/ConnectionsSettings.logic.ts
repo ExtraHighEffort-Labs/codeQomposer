@@ -21,6 +21,7 @@ import {
   type DesktopBridge,
   type DesktopServerExposureState,
   type DesktopSshEnvironmentTarget,
+  type DesktopTailscaleServeProblem,
   type DesktopUpdateState,
   type DesktopWslState,
   type EnvironmentId,
@@ -63,6 +64,36 @@ type WslEnableBridge = Pick<DesktopBridge, "setWslBackendEnabled" | "setWslDistr
 /** Never offer loopback URLs as QR targets; scanning devices would connect to themselves. */
 export function isQrShareableEndpoint(endpoint: AdvertisedEndpoint): boolean {
   return endpoint.status !== "unavailable" && endpoint.reachability !== "loopback";
+}
+
+/** Why a pairing link made on this desktop would be a bare code, or `ready` when it has an address. */
+export function sharingSetupState(
+  state: Pick<DesktopServerExposureState, "endpointUrl" | "mode" | "tailscaleServeEnabled"> | null,
+  endpoints: ReadonlyArray<AdvertisedEndpoint>,
+): "ready" | "off" | "tailscale-unavailable" | "no-address" {
+  if (state === null || state.endpointUrl || endpoints.some(isQrShareableEndpoint)) return "ready";
+  if (state.mode === "network-accessible") return "no-address";
+  return state.tailscaleServeEnabled ? "tailscale-unavailable" : "off";
+}
+
+export function tailscaleServeProblemText(
+  { reason, port }: DesktopTailscaleServeProblem,
+  resolve: MessageResolver = mSource,
+): string {
+  switch (reason) {
+    case "in-use":
+      return resolve(
+        msg`Another service already uses Tailscale port ${{ port: String(port) }}. It was left unchanged.`,
+      );
+    case "stopped-route":
+      return resolve(
+        msg`Tailscale port ${{ port: String(port) }} points to a server that is not running. It may be left over from an earlier codeQomposer session or belong to another app, so it was left unchanged.`,
+      );
+    case "unreadable":
+      return resolve(
+        msg("Could not read which ports Tailscale already uses. Check that Tailscale is running."),
+      );
+  }
 }
 
 /** Desktop skips Tailscale probing until network/Serve is enabled to avoid macOS prompts; absence then

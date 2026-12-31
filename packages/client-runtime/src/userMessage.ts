@@ -3,6 +3,7 @@ import {
   type ChatFileAttachment,
   type ComposerContextRecord,
   type GuestMessageAttribution,
+  type RoleHandoffAttribution,
   type OrchestrationMessageContext,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
@@ -143,13 +144,20 @@ export function resolveUserMessagePresentation(message: {
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
-  readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
+  readonly context?:
+    | {
+        readonly guest?: GuestMessageAttribution | undefined;
+        readonly roleHandoff?: RoleHandoffAttribution | undefined;
+      }
+    | undefined;
 }): {
   readonly text: string;
-  readonly attribution: "automation" | "agent" | "t3code" | "guest" | null;
+  readonly attribution: "automation" | "agent" | "t3code" | "guest" | "role" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
+  /** Set when `attribution` is "role". `text` stays the whole message, sender and links included. */
+  readonly roleHandoff?: RoleHandoffAttribution;
 } {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
@@ -163,6 +171,10 @@ export function resolveUserMessagePresentation(message: {
       scheduledTaskId: undefined,
       guestName: guest.name,
     };
+  }
+  const roleHandoff = message.context?.roleHandoff;
+  if (roleHandoff !== undefined) {
+    return { text: message.text, attribution: "role", scheduledTaskId: undefined, roleHandoff };
   }
   if (message.scheduledTaskId !== undefined) {
     return {

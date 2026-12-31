@@ -3,6 +3,7 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -97,6 +98,7 @@ function layer(input: {
   readonly spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>;
   readonly desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings>;
   readonly managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>;
+  readonly otherLive?: boolean;
 }) {
   const env = { T3CODE_HOME: input.baseDir, ...input.env };
   const layerEnvironment = layerEnvironmentFor(input.baseDir, env);
@@ -107,6 +109,12 @@ function layer(input: {
   return DesktopServerExposure.layer.pipe(
     Layer.provideMerge(input.desktopSettingsLayer ?? DesktopAppSettings.layer),
     Layer.provideMerge(input.managedPolicyLayer ?? DesktopManagedPolicy.layerTest()),
+    Layer.provideMerge(
+      Layer.succeed(NetService.NetService, {
+        ...NetService.make(),
+        hasListenerOnHost: () => Effect.succeed(input.otherLive ?? false),
+      }),
+    ),
     Layer.provideMerge(NodeFileSystem.layer),
     Layer.provideMerge(NodeHttpClient.layerUndici),
     Layer.provideMerge(input.spawnerLayer ?? layerMockSpawner()),
@@ -131,6 +139,7 @@ const withHarness = <A, E, R>(
   spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>,
   desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings>,
   managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>,
+  otherLive = false,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -143,6 +152,7 @@ const withHarness = <A, E, R>(
           baseDir,
           networkInterfaces,
           env,
+          otherLive,
           ...(spawnerLayer ? { spawnerLayer } : {}),
           ...(desktopSettingsLayer ? { desktopSettingsLayer } : {}),
           ...(managedPolicyLayer ? { managedPolicyLayer } : {}),
@@ -367,6 +377,63 @@ describe("DesktopServerExposure", () => {
         assert.equal(persisted.tailscaleServePort, 8443);
       }),
     ),
+  );
+
+  it.effect.each([
+    { reason: "in-use", otherLive: true, readable: true },
+    // An earlier session's own route looks the same as a stopped app's.
+    { reason: "stopped-route", otherLive: false, readable: true },
+    { reason: "unreadable", otherLive: false, readable: false },
+  ] as const)(
+    "leaves Tailscale HTTPS unsaved and running when its port is $reason",
+    ({ reason, otherLive, readable }) => {
+      const taken = JSON.stringify({
+        TCP: { "443": { HTTPS: true } },
+        Web: {
+          "desktop.tail.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:41999" } } },
+        },
+      });
+      let status = readable ? taken : "not json";
+      return withHarness(
+        emptyNetworkInterfaces,
+        Effect.gen(function* () {
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+          yield* serverExposure.configureFromSettings({ port: 3873 });
+
+          const refused = yield* serverExposure.setTailscaleServeEnabled({
+            enabled: true,
+            port: 443,
+          });
+          assert.equal(refused.requiresRelaunch, false);
+          assert.equal(refused.state.tailscaleServeEnabled, false);
+          assert.deepEqual(refused.state.tailscaleServeProblem, { reason, port: 443 });
+          assert.equal((yield* settings.get).tailscaleServeEnabled, false);
+
+          status = taken;
+          const moved = yield* serverExposure.setTailscaleServeEnabled({
+            enabled: true,
+            port: 8443,
+          });
+          assert.equal(moved.requiresRelaunch, true);
+          assert.isUndefined((yield* serverExposure.getState).tailscaleServeProblem);
+
+          // A saved port can be lost later, or left behind when the backend port changes.
+          yield* settings.setTailscaleServe({ enabled: true, port: Option.some(443) });
+          yield* serverExposure.configureFromSettings({ port: 3873 });
+          status = readable ? taken : "not json";
+          assert.deepEqual((yield* serverExposure.getState).tailscaleServeProblem, {
+            reason,
+            port: 443,
+          });
+        }),
+        {},
+        layerMockSpawner(() => status),
+        undefined,
+        undefined,
+        otherLive,
+      );
+    },
   );
 
   it.effect("selects an available port only on the effective startup interface", () =>

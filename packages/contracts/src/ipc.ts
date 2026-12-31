@@ -565,12 +565,23 @@ export const DesktopServerExposureModeSchema = Schema.Literals([
   "network-accessible",
 ]);
 
+/**
+ * Why Tailscale HTTPS was not set up on `port`: a running service holds it, a route to a stopped
+ * server is still there, or the current routes could not be read.
+ */
+export const DesktopTailscaleServeProblemSchema = Schema.Struct({
+  reason: Schema.Literals(["in-use", "stopped-route", "unreadable"]),
+  port: Schema.Number,
+});
+export type DesktopTailscaleServeProblem = typeof DesktopTailscaleServeProblemSchema.Type;
+
 export interface DesktopServerExposureState {
   mode: DesktopServerExposureMode;
   endpointUrl: string | null;
   advertisedHost: string | null;
   tailscaleServeEnabled: boolean;
   tailscaleServePort: number;
+  tailscaleServeProblem?: DesktopTailscaleServeProblem;
 }
 
 export const DesktopServerExposureStateSchema = Schema.Struct({
@@ -579,6 +590,7 @@ export const DesktopServerExposureStateSchema = Schema.Struct({
   advertisedHost: Schema.NullOr(Schema.String),
   tailscaleServeEnabled: Schema.Boolean,
   tailscaleServePort: Schema.Number,
+  tailscaleServeProblem: Schema.optionalKey(DesktopTailscaleServeProblemSchema),
 });
 
 export interface PickFolderOptions {

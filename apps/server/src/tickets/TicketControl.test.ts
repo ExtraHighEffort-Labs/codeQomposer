@@ -9,16 +9,21 @@ import {
   ProviderInstanceId,
   ThreadId,
   type TicketPlan,
+  TurnItemId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { makeTurnItem, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import { DesignSandbox } from "../design/DesignSandbox.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
@@ -29,6 +34,9 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { PreviewVersions } from "../preview/PreviewVersions.ts";
 import * as PreviewVersionsTestkit from "../preview/PreviewVersions.testkit.ts";
 import * as ReviewService from "../review/ReviewService.ts";
+import { draft, setup as roleFixture } from "../../testkit/RoleFixtures.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import { makeTicketControl } from "./TicketControl.ts";
@@ -57,8 +65,22 @@ const base = McpToolkitSupport.makeMcpTestBaseLayer({
     }),
   ]),
 });
+const reader = ThreadId.make("reader");
 const layer = Layer.mergeAll(
   TicketStore.layer,
+  Layer.effect(
+    RoleStore,
+    Effect.gen(function* () {
+      const roles = yield* RoleStore;
+      yield* roles.save({ projectId, role: draft("reader"), expectedRevision: null });
+      yield* roles.bind({ projectId, threadId: reader, roleId: "reader" });
+      return roles;
+    }),
+  ).pipe(
+    Layer.provide(
+      Layer.unwrap(Effect.sync(() => roleFixture(new Map(), { projectId, threadIds: [reader] }))),
+    ),
+  ),
   DesignFixtures.layerUnused,
   PreviewVersionsTestkit.layerEmpty(),
   ReviewService.layer.pipe(Layer.provide(KnownWorkspaces.layer)),
@@ -534,3 +556,233 @@ it("keeps file boundaries and partial patches when untracked totals exceed the p
     { path: "lib", additions: 1, deletions: 1 },
   ]);
 });
+
+it.effect(
+  "merges for a person only while the owning Lead is idle, and never verifies the task",
+  () =>
+    Effect.gen(function* () {
+      const { bind, messages, store } = yield* setup();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const git = yield* GitVcsDriver;
+      const projection = yield* ProjectionStoreV2;
+      const threads = yield* ThreadManagementService;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "swarm-control-" });
+      const main = path.join(root, "lead");
+      const worktree = path.join(root, "worker");
+      const exec = (cwd: string, ...args: string[]) =>
+        git.execute({ cwd, operation: "test.git", args }).pipe(Effect.map((v) => v.stdout.trim()));
+      yield* fs.makeDirectory(main);
+      yield* exec(main, "init", "-b", "main");
+      yield* exec(main, "config", "user.name", "Test");
+      yield* exec(main, "config", "user.email", "test@example.invalid");
+      yield* exec(main, "config", "commit.gpgsign", "false");
+      yield* exec(main, "config", "core.hooksPath", path.join(main, ".git", "hooks"));
+      yield* exec(main, "commit", "--allow-empty", "-m", "base");
+      yield* exec(main, "worktree", "add", "-b", "worker", worktree);
+      yield* exec(worktree, "commit", "--allow-empty", "-m", "work");
+      const headSha = yield* exec(worktree, "rev-parse", "HEAD");
+      const leadSha = yield* exec(main, "rev-parse", "HEAD");
+
+      yield* store.apply(threadId, { type: "resume" });
+      const childId = yield* bind("T-2");
+      const task = { ticketId: "T-2", specVersion: 1 };
+      const { taskId } = (yield* store.read(threadId))!.tickets[1]!;
+      yield* store.apply(threadId, {
+        ...task,
+        type: "bind",
+        taskId: taskId!,
+        childThreadId: childId,
+        worktree,
+      });
+      const run = (yield* threads.getThreadRecords(childId, ["runs"])).runs[0]!;
+      yield* store.apply(threadId, { ...task, type: "progress", completed: [0] });
+      yield* store.apply(threadId, { ...task, type: "submit", runId: run.id, summary: "Ready" });
+      const checkedAt = "1970-01-01T00:00:00.000Z";
+      yield* store.apply(threadId, {
+        type: "integration",
+        ticketId: "T-2",
+        integration: { checkedAt, headSha, leadSha, conflicts: [], outsideScope: [], overlaps: [] },
+      });
+      const completed = { status: "completed" as const, completedAt: run.requestedAt };
+      yield* projection.apply({
+        type: "run.updated",
+        id: EventId.make("done"),
+        threadId: childId,
+        occurredAt: run.requestedAt,
+        payload: { ...run, ...completed },
+      });
+      const subagent = (yield* threads.getThreadRecords(threadId, ["subagents"])).subagents.find(
+        ({ childThreadId }) => childThreadId === childId,
+      )!;
+      yield* projection.apply({
+        type: "subagent.updated",
+        id: EventId.make("task-done"),
+        threadId,
+        occurredAt: run.requestedAt,
+        payload: { ...subagent, ...completed },
+      });
+      // A worker is not done while its workspace is still being prepared.
+      for (const item of (yield* threads.getThreadRecords(childId, ["turnItems"])).turnItems) {
+        if (item.status === "completed") continue;
+        yield* projection.apply(
+          turnItemUpdatedEvent(EventId.make(`settled-${item.id}`), {
+            ...item,
+            status: "completed",
+            completedAt: run.requestedAt,
+          }),
+        );
+      }
+      const observedAt = DateTime.makeUnsafe(1000);
+      const itemId = TurnItemId.make("worker-check");
+      yield* projection.apply(
+        turnItemUpdatedEvent(
+          itemId,
+          makeTurnItem(childId, itemId, observedAt, {
+            type: "command_execution",
+            runId: run.id,
+            ordinal: 100,
+            input: "vp test",
+            output: "ok",
+            exitCode: 0,
+            swarmCheck: { headSha, observedAt: DateTime.formatIso(observedAt) },
+          }),
+        ),
+      );
+
+      let leadBusy = true;
+      const control = yield* makeTicketControl.pipe(
+        Effect.provideService(ThreadManagementService, {
+          ...threads,
+          getThreadShell: (id) =>
+            threads.getThreadShell(id).pipe(
+              Effect.map(
+                (shell) =>
+                  shell && {
+                    ...shell,
+                    worktreePath: id === threadId ? main : worktree,
+                    ...(id === threadId && !leadBusy && { activeRunId: null }),
+                  },
+              ),
+            ),
+        }),
+      );
+      const input = { threadId, ticketId: "T-2", expectedVersion: 1, headSha, leadSha };
+      yield* Effect.flip(control.integrate({ ...input, threadId: childId }));
+      expect((yield* Effect.flip(control.integrate(input))).message).toContain("still working");
+      expect(yield* exec(main, "rev-parse", "HEAD")).toBe(leadSha);
+
+      leadBusy = false;
+      const merged = yield* control.integrate(input);
+      const commit = yield* exec(main, "rev-parse", "HEAD");
+      expect(merged.tickets[1]).toMatchObject({
+        status: "reviewing",
+        integration: { mergedSha: commit, checks: [{ command: "vp test", passed: true }] },
+      });
+      expect(merged.tickets[1]?.verification).toBeUndefined();
+      yield* control.integrate(input);
+      expect(yield* exec(main, "rev-parse", "HEAD")).toBe(commit);
+      const told = (yield* messages(threadId)).filter((m) =>
+        m.text.includes("T-2 is in your branch"),
+      );
+      expect(told).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("lists the shared board live and moves its Lead only before a worker exists", () =>
+  Effect.gen(function* () {
+    const { bind, control, messages, store } = yield* setup();
+    const orchestrator = yield* OrchestratorV2;
+    const threads = yield* ThreadManagementService;
+    const other = ThreadId.make("lead-dev");
+    const planner = ThreadId.make("planner");
+    for (const id of [other, reader, planner]) {
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create-${id}`),
+        threadId: id,
+        projectId,
+        title: id,
+        modelSelection,
+        runtimeMode: "approval-required",
+        interactionMode: id === planner ? "plan" : "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+    }
+    const pull = yield* Stream.toPull(control.boards({ projectId }));
+    expect((yield* pull)[0]).toMatchObject({
+      current: threadId,
+      boards: [{ threadId, title: "Dates", available: true, open: true, specVersion: 1 }],
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("rename"),
+      threadId,
+      title: "Calendars",
+    });
+    expect((yield* pull)[0]).toMatchObject({ boards: [{ title: "Calendars" }] });
+    const { revision } = (yield* store.read(threadId))!;
+    for (const id of [ThreadId.make("missing"), reader, planner]) {
+      yield* Effect.flip(control.specAccess({ threadId, writerThreadId: id, allowed: true }));
+      yield* Effect.flip(
+        control.transfer({ threadId, toThreadId: id, expectedRevision: revision }),
+      );
+    }
+    yield* control.specAccess({ threadId, writerThreadId: other, allowed: true });
+
+    const board = (yield* store.read(threadId))!;
+    const moved = yield* control.transfer({
+      threadId,
+      toThreadId: other,
+      expectedRevision: board.revision,
+    });
+    expect(moved).toMatchObject({ threadId: other, paused: true });
+    expect(moved.specWriters).toBeUndefined();
+    expect(yield* messages(other)).toHaveLength(0);
+    expect((yield* pull)[0]).toMatchObject({ current: other });
+    const back = yield* control.transfer({
+      threadId: other,
+      toThreadId: threadId,
+      expectedRevision: moved.revision,
+    });
+    expect((yield* pull)[0]).toMatchObject({ current: threadId });
+
+    const resumed = yield* control.resume({ threadId, expectedVersion: 1 });
+    // The new Lead is mid-turn, so its notice waits for a turn that has the Swarm tools.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-other"),
+      threadId: other,
+      messageId: MessageId.make("other-request"),
+      text: "Look around",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const active = yield* control.transfer({
+      threadId,
+      toThreadId: other,
+      expectedRevision: resumed.revision,
+    });
+    const { runs } = yield* threads.getThreadRecords(other, ["runs"]);
+    expect(runs).toHaveLength(2);
+    expect(runs[1]).toMatchObject({ status: "queued" });
+    expect((yield* messages(other)).at(-1)?.text).toContain("You lead this Swarm now");
+    yield* control.transfer({
+      threadId: other,
+      toThreadId: threadId,
+      expectedRevision: active.revision,
+    });
+    yield* bind(ticketId);
+    const started = (yield* store.read(threadId))!;
+    expect(started.revision).toBeGreaterThan(back.revision);
+    yield* Effect.flip(
+      control.transfer({ threadId, toThreadId: other, expectedRevision: started.revision }),
+    );
+    expect((yield* store.read(threadId))?.threadId).toBe(threadId);
+  }).pipe(Effect.provide(layer)),
+);

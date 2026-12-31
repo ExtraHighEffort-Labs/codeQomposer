@@ -400,6 +400,15 @@ function QueueSource({
         </small>
       );
     }
+    case "role":
+      return (
+        <small>
+          <MessagesSquareIcon size={14} aria-hidden />
+          <span dir="auto">
+            {gt`From @${{ role: row.presentation?.roleHandoff?.sourceName ?? "" }}`}
+          </span>
+        </small>
+      );
     case "t3code":
       return (
         <small>

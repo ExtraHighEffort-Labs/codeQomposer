@@ -82,6 +82,7 @@ export * from "./knowledge.ts";
 export * from "./headroom.ts";
 export * from "./tickets.ts";
 export * from "./roles.ts";
+export * from "./studioRouting.ts";
 export * from "./previewAutomation.ts";
 export * from "./previewCapture.ts";
 export * from "./usage.ts";

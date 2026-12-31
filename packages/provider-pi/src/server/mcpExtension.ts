@@ -703,7 +703,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         if (
           tool.annotations?.readOnlyHint === true ||
           (runtimeMode() === "read-only" &&
-            ((name === "knowledge_capture" && env(piMcpConfig.RUNTIME_MODE_ENV) === "read-only") ||
+            (((name === "knowledge_capture" || name === "role_propose_handoff") &&
+              env(piMcpConfig.RUNTIME_MODE_ENV) === "read-only") ||
               piMcpConfig.TICKET_CHILD_TOOLS.some((childTool) => childTool === name)))
         ) {
           readOnlyMcpTools.add(toolName);

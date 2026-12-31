@@ -29,6 +29,7 @@ import {
   ProviderInstanceId,
   ProviderInteractionMode,
   ProviderDriverKind,
+  RunId,
   ProviderOptionSelection,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderOptionSelections,
@@ -287,6 +288,8 @@ const ComposerTickets = Schema.Struct({
   environmentId: EnvironmentId,
   projectId: ProjectId,
   autoDispatch: Schema.Boolean,
+  /** The finished Swarm in this chat the choice was made on. */
+  after: Schema.optionalKey(RunId),
 });
 export type ComposerTickets = typeof ComposerTickets.Type;
 const isComposerTickets = Schema.is(ComposerTickets);

@@ -8,6 +8,7 @@ import {
   type EnvironmentId,
   hasKnowledgeMapping,
   internalKnowledgeEnabled,
+  isKnowledgeDesignNoteId,
   type KnowledgeMapping,
   type KnowledgeNote,
   type ProjectId,
@@ -64,7 +65,7 @@ export function writableNote(
   mappings: readonly KnowledgeMapping[],
   { id, roleGuidance }: KnowledgeNote,
 ) {
-  if (isSwarmNote({ id }) || roleGuidance) return false;
+  if (isSwarmNote({ id }) || isKnowledgeDesignNoteId(id) || roleGuidance) return false;
   if (id.startsWith(KNOWLEDGE_INTERNAL_ROOT_ID + "/")) return true;
   let closest: KnowledgeMapping | undefined;
   let length = -1;

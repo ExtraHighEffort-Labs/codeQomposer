@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Use nanosecond timestamps and inode checks around native link, rename and unlink.
 import * as NodeFSP from "node:fs/promises";
-import { KnowledgeError, ROLE_MEMORY_LIMIT } from "@t3tools/contracts";
+import { isKnowledgeDesignNoteId, KnowledgeError, ROLE_MEMORY_LIMIT } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -32,9 +32,9 @@ export const fitsRoleMemory = (content: string) => content.length <= ROLE_MEMORY
 
 export const SWARM_FOLDER = "swarm";
 
-/** Swarm specs and role guidance have their own writers. Note edits and imports skip them. */
+/** Swarm specs, saved designs and role guidance have their own writers. Note edits and imports skip them. */
 export function isSystemNote(noteId: string, roleGuidance: boolean) {
-  return roleGuidance || inInternalFolder(noteId, SWARM_FOLDER);
+  return roleGuidance || inInternalFolder(noteId, SWARM_FOLDER) || isKnowledgeDesignNoteId(noteId);
 }
 
 export function writable(target: Target, capture: boolean) {

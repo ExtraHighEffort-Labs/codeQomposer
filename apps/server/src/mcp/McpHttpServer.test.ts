@@ -43,6 +43,7 @@ import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from 
 import * as NetAddress from "effect/net/NetAddress";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import {
   makeMessage,
@@ -2066,6 +2067,28 @@ const seedTicketFollowup = Effect.fn("test.seedTicketFollowup")(function* () {
     runId: leadRun.id,
     autoDispatch: true,
   });
+  // A chat can lose the project while it waits for a reply before drafting its spec.
+  const other = ThreadId.make("replacement-lead");
+  yield* store.start({
+    threadId: other,
+    projectId: lead.projectId,
+    runId: RunId.make("replacement-run"),
+    replaces: lead.id,
+    autoDispatch: true,
+  });
+  expect(
+    yield* ticketAccess(projections, store, lead.id, lead.providerInstanceId, false),
+  ).toBeUndefined();
+  yield* store.start({
+    threadId: lead.id,
+    projectId: lead.projectId,
+    runId: leadRun.id,
+    replaces: other,
+    autoDispatch: true,
+  });
+  expect(yield* ticketAccess(projections, store, lead.id, lead.providerInstanceId, false)).toBe(
+    "tickets",
+  );
   yield* store.apply(lead.id, {
     type: "spec",
     expectedVersion: 0,
@@ -2245,6 +2268,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           ),
           Layer.provide(RoleFixtures.gatewayLayer),
           Layer.provide(RoleFixtures.layerMemory()),
+          Layer.provide(
+            DesignFixtures.layerPictures.pipe(Layer.provideMerge(DesignFixtures.layerUnused)),
+          ),
           Layer.provide(Layer.succeedContext(support)),
         ),
       );
@@ -2316,12 +2342,17 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const session = (token: string, exposure?: "deferred" | "deferred-proxy") =>
+      const session = (
+        token: string,
+        exposure?: "deferred" | "deferred-proxy",
+        extraHeaders?: Record<string, string>,
+      ) =>
         Effect.gen(function* () {
           const headers = {
             accept: "application/json, text/event-stream",
             authorization: `Bearer ${token}`,
             ...(exposure === undefined ? {} : { "t3-tool-exposure": exposure }),
+            ...extraHeaders,
           };
           const initialize = yield* httpClient.post("/mcp", {
             headers,
@@ -2627,7 +2658,11 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       yield* roleStore.save({ projectId, role: builder, expectedRevision: null });
       yield* roleStore.save({
         projectId,
-        role: { ...RoleFixtures.draft("qa-review"), name: "Reviewer" },
+        role: {
+          ...RoleFixtures.draft("qa-review", "Standing prompt."),
+          name: "Reviewer",
+          workspaceMode: "design",
+        },
         expectedRevision: null,
       });
       for (const id of [planId, fencedId, threadId]) {
@@ -2644,6 +2679,15 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const bound = yield* roleSession(false);
       expect(yield* roleTools(bound)).toEqual(["role_list", "role_propose_handoff"]);
       expect(yield* roleTools(design)).toEqual([]);
+      // Claude and Codex send this for a read-only role. It holds whatever the role becomes.
+      const handoffOnly = (id = threadId) =>
+        issueVault(false, id).pipe(
+          Effect.flatMap((token) => session(token, undefined, { "t3-role-tools": "1" })),
+        );
+      const handoffs = yield* handoffOnly();
+      expect(yield* handoffs.listed).toEqual(["role_list", "role_propose_handoff"]);
+      expect((yield* handoffs.call("delegate_task", {})).error?.message).toContain("not found");
+      expect(yield* (yield* handoffOnly(fencedId)).listed).toEqual(["role_list"]);
       for (const reader of [
         yield* roleSession(true),
         yield* roleSession(false, planId),
@@ -2660,8 +2704,20 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(team.result?.structuredContent, JSON.stringify(team)).toEqual({
         current: "builder",
         roles: [
-          { id: "builder", name: "Builder" },
-          { id: "qa-review", name: "Reviewer" },
+          {
+            id: "builder",
+            name: "Builder",
+            workspaceMode: builder.workspaceMode,
+            permissionMode: builder.permissionMode,
+            summary: "Works on code in the project.",
+          },
+          {
+            id: "qa-review",
+            name: "Reviewer",
+            workspaceMode: "design",
+            permissionMode: "read-only",
+            summary: "Designs UI in Design mode. Cannot edit files.",
+          },
         ],
       });
 
@@ -2759,10 +2815,40 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         role: { ...builder, permissionMode: "read-only" },
         expectedRevision: 1,
       });
-      expect(yield* roleTools(bound)).toEqual(["role_list"]);
-      expect(yield* bound.listed).toEqual(["role_list"]);
+      // A read-only role may propose, because only a person can send it. Nothing else opens up.
+      expect(yield* bound.listed).toEqual(["role_list", "role_propose_handoff"]);
+      expect(yield* handoffs.listed).toEqual(["role_list", "role_propose_handoff"]);
+      expect((yield* handoffs.call("knowledge_read", {})).error?.message).toContain("not found");
+      const asked = yield* handoffs.call("role_propose_handoff", {
+        ...handoff,
+        summary: "Fix the failing retry test.",
+      });
+      expect(asked.result?.structuredContent, JSON.stringify(asked)).toMatchObject({
+        status: "pending",
+      });
+      expect(yield* proposals).toHaveLength(2);
+      expect((yield* proposals).every(({ targetThreadId }) => targetThreadId === null)).toBe(true);
+      for (const name of ["delegate_task", "schedule_task", "knowledge_propose_edit"]) {
+        expect((yield* bound.call(name, {})).error?.message, name).toContain("not found");
+      }
+      const ownRole = yield* bound.call("role_propose_handoff", {
+        ...handoff,
+        targetRoleId: "builder",
+      });
+      expect(ownRole.result?.isError, JSON.stringify(ownRole)).toBe(true);
+      for (const reader of [
+        yield* roleSession(true),
+        yield* roleSession(false, planId),
+        yield* roleSession(false, fencedId),
+      ]) {
+        expect(yield* roleTools(reader)).toEqual(["role_list"]);
+        const refused = yield* reader.call("role_propose_handoff", handoff);
+        expect(refused.error?.message).toContain("not found");
+      }
+      expect(yield* proposals).toHaveLength(2);
       yield* settings.updateSettings({ features: { roles: false } });
       expect(yield* bound.listed).toEqual([]);
+      expect(yield* handoffs.listed).toEqual([]);
       yield* settings.updateSettings({ features: { roles: true } });
       yield* roleStore.archive({
         projectId,
@@ -2771,6 +2857,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         archived: true,
       });
       expect(yield* roleTools(bound)).toEqual([]);
+      expect(yield* handoffs.listed).toEqual([]);
       yield* roleStore.archive({
         projectId,
         roleId: "builder",
@@ -2782,7 +2869,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(yield* roleTools(bound)).toEqual([]);
       const off = yield* bound.call("role_propose_handoff", handoff);
       expect(off.error?.message).toContain("not found");
-      expect(yield* proposals).toHaveLength(1);
+      expect(yield* proposals).toHaveLength(2);
 
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);

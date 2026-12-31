@@ -16,11 +16,14 @@
   letter-spacing: -0.12px;
   color-scheme: dark;
 }
-/* A Sizes column is a scroll container, so its picture's overhang must not reach it. */
 [data-cswipe="root"][data-compact] {
   --cswipe-knob-w: 2.429rem;
   --cswipe-knob-h: 1.429rem;
   --cswipe-gutter: 0px;
+}
+/* The slider overhangs its picture and must not widen the Sizes scroller. Without a slider the
+   notice may lean past a narrow picture, so nothing clips there. */
+[data-cswipe="root"][data-compact][data-view="split"] {
   overflow: clip;
 }
 [data-cswipe="root"][data-view="none"] {
@@ -501,10 +504,11 @@
   --contrast-input: #3f8a72;
   --contrast-foreground: #b6f0da;
 }
-/* A Sizes column clips to its picture, so the notice sits on the picture's lower edge. */
+/* In a Sizes column the notice sits on the column's lower edge. */
 [data-cswipe="root"][data-compact] > [data-cswipe="note"] {
   flex-direction: column;
   flex-wrap: nowrap;
+  align-items: safe center;
   gap: 0.643rem;
   max-width: none;
   max-height: calc(100% - 0.857rem);
@@ -516,9 +520,15 @@
 }
 [data-cswipe="root"][data-compact][data-view="apart"] > [data-cswipe="note"] {
   position: absolute;
-  right: 0;
   bottom: 0;
-  left: 0;
+  left: 50%;
+  margin-inline: 0;
+  translate: -50% 0;
+}
+[data-cswipe="root"][data-compact] > [data-cswipe="note"] > [data-cswipe="sides"] {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
 }
 [data-cswipe="root"][data-compact] > [data-cswipe="note"] > p {
   flex: none;

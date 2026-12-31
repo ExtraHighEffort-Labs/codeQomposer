@@ -46,7 +46,7 @@ export function attachKnowledgeNote(thread: ScopedThreadRef, projectId: ProjectI
   return activeComposers.get(panelKey(thread, projectId))?.(noteId) ?? false;
 }
 
-function useNoteOptions(
+export function useNoteOptions(
   project: ScopedProjectRef | null,
   remaining: readonly KnowledgeNote[],
   attached: readonly KnowledgeNote[],

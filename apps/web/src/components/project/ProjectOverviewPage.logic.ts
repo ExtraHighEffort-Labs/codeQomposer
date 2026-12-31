@@ -44,6 +44,10 @@ function checkoutKey(physicalProjectKey: string, worktreePath: string | null) {
   ]);
 }
 
+export function projectCheckoutKey(project: Parameters<typeof derivePhysicalProjectKey>[0]) {
+  return checkoutKey(derivePhysicalProjectKey(project), null);
+}
+
 export function projectToolTarget(
   groups: readonly Pick<SidebarProjectSnapshot, "projectKey" | "memberProjects">[],
   project: Project,

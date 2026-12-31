@@ -13,7 +13,6 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
-  buildProjectGroups,
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -92,7 +91,8 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { projectKeyToPath } from "../../sidebarProjectGrouping";
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import { useProjectOverviewKey } from "../project/useProjectOverviewKey";
+import { StudioHome } from "../studio/StudioFocus";
 import { GuestShareIndicator } from "./GuestShareControls";
 import "./ChatHeader.css";
 import "./ConversationPage.css";
@@ -161,22 +161,7 @@ function ProjectCrumb(props: {
   const { project, name } = props;
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(project, groupingSettings);
-  // Grouped from projects alone, so other conversations' activity does not reach this header.
-  const overviewKey =
-    buildProjectGroups(
-      {
-        projects: useProjects(),
-        groupScratchProjects: true,
-        settings: groupingSettings,
-        preferredEnvironmentId: usePrimaryEnvironmentId(),
-      },
-      useMessages(),
-    ).find((group) =>
-      group.members.some(
-        ({ project: member }) =>
-          member.environmentId === project.environmentId && member.id === project.id,
-      ),
-    )?.key ?? null;
+  const overviewKey = useProjectOverviewKey(project);
   const newThreadLabel = gt`New thread in ${{ project: name }}`;
   const label = overviewKey === null ? newThreadLabel : gt`Overview of ${{ project: name }}`;
   const openOverview =
@@ -547,7 +532,12 @@ export const ChatHeader = memo(function ChatHeader(props: ChatHeaderProps) {
 function TeamChatHeader({ projectId, ...props }: ChatHeaderProps & { projectId: ProjectId }) {
   const gt = useGT();
   const threadRef = scopeThreadRef(props.activeThreadEnvironmentId, props.activeThreadId);
-  const { role } = useRoles({ ...threadRef, projectId });
+  const { studioRoom } = useFeatures(props.activeThreadEnvironmentId);
+  const { role, team } = useRoles({ ...threadRef, projectId });
+  // The desk marks a role's own chat. A thread doing the Room's shared work is not one.
+  const ownChat = !team?.bindings.some(
+    (binding) => binding.threadId === props.activeThreadId && binding.studio,
+  );
   if (!role) return <ThreadHeader {...props} />;
   const title = props.provisionalTitle
     ? gt`${{ role: role.name }} · New chat`
@@ -556,6 +546,13 @@ function TeamChatHeader({ projectId, ...props }: ChatHeaderProps & { projectId: 
     <ThreadHeader
       {...props}
       activeThreadTitle={title}
+      // A pop-out holds one chat, so it has no Room to go back to.
+      studioHome={
+        studioRoom &&
+        ownChat &&
+        props.activeProject &&
+        props.onNewThreadInProject && <StudioHome project={props.activeProject} role={role} />
+      }
       roleBadge={
         <RoleHeaderBadge
           threadRef={threadRef}
@@ -569,6 +566,7 @@ function TeamChatHeader({ projectId, ...props }: ChatHeaderProps & { projectId: 
 }
 
 function ThreadHeader({
+  studioHome,
   roleBadge,
   roleActions,
   activeThreadEnvironmentId,
@@ -587,7 +585,7 @@ function ThreadHeader({
   onOpenProjectSettings,
   onFindInThread,
   checkout,
-}: ChatHeaderProps & { roleBadge?: ReactNode; roleActions?: ReactNode }) {
+}: ChatHeaderProps & { studioHome?: ReactNode; roleBadge?: ReactNode; roleActions?: ReactNode }) {
   const gt = useGT();
   const m = useMessages();
   const projects = useProjects();
@@ -737,6 +735,7 @@ function ThreadHeader({
       )}
       onContextMenu={handleHeaderContextMenu}
     >
+      {!titleOnly && studioHome}
       {roleBadge}
       {!draftHome && (
         <WorkspaceBreadcrumb
@@ -908,6 +907,7 @@ function ThreadHeader({
   );
   return titleOnly && roleBadge ? (
     <div data-role-header="">
+      {studioHome}
       {heading}
       {renamingTitle === null && roleActions}
     </div>

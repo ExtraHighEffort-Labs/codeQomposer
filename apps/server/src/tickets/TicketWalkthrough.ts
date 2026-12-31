@@ -578,7 +578,7 @@ export function walkthroughSteps(
       const reason = `The change names ${list(names)}.`;
       return step({ ...fields, link: "named" }, reason, tasksOf(matches), matches, names);
     }
-    const mentioned = new Set(text.match(/\bT-[1-9]\d{0,3}\b/g));
+    const mentioned = new Set(text.match(/\bT-[1-9]\d{0,8}\b/g));
     const referred = tasks.filter(({ ticketId }) => mentioned.has(ticketId));
     if (referred.length) {
       const reason = `It mentions ${list(referred.map(({ ticketId }) => ticketId))}, so this opens all files of that work.`;

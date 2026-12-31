@@ -358,7 +358,13 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
 );
 const layerProviderContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerThreadManagementProvided, IdAllocator.layer, EffectOutbox.layer),
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      IdAllocator.layer,
+      EffectOutbox.layer,
+      ProjectStore.layer,
+      GitVcsDriver.layer,
+    ),
   ),
 );
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(

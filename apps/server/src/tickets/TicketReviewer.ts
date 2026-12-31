@@ -1,8 +1,15 @@
 import {
+  filesOutsideTicketScope,
+  isDelegatedAppThread,
+  MessageId,
+  type NodeId,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ThreadShell,
   type OrchestratorMcpTarget,
+  type ThreadId,
   TicketError,
+  ticketHold,
+  ticketScopePath,
   type TicketRecord,
   type TicketReview,
   type TicketReviewVerdict,
@@ -12,14 +19,17 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
-import type { Caller } from "../mcp/threadAccess.ts";
+import { assertTargetWithinLimits, type Caller } from "../mcp/threadAccess.ts";
+import type { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isLocalTicketTarget } from "../workflows/ticketState.ts";
+import { isLocalTicketTarget, reviewFindings } from "../workflows/ticketState.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
 import { cleanTicketHead } from "./TicketCommandCapture.ts";
-import { childBusy } from "./TicketDispatch.ts";
+import { submitSteps } from "./TicketContext.ts";
+import { childBusy, nextChange, ownsChild } from "./TicketDispatch.ts";
 import { checkText, clip } from "./TicketHistory.ts";
 import { listTicketChecks } from "./TicketEvidence.ts";
 import { isCommitId, leadCheckout, reviewRange } from "./TicketIntegration.ts";
@@ -27,6 +37,7 @@ import { isCommitId, leadCheckout, reviewRange } from "./TicketIntegration.ts";
 const PASS = "VERDICT: PASS";
 const CHANGES = "VERDICT: CHANGES";
 const SUMMARY_LIMIT = 4000;
+const NO_DETAILS = "The reviewer added no details.";
 
 const mayWrite = new Set<OrchestrationV2RuntimeRequest["kind"]>([
   "command",
@@ -59,6 +70,7 @@ const reviewPrompt = Effect.fn("TicketReviewer.prompt")(function* (
     readonly head: string;
     readonly files: readonly string[];
     readonly checks: TicketVerification["checks"];
+    readonly independentReviewerRequired: boolean;
   },
 ) {
   const { base, head, cwd, files } = commit;
@@ -91,12 +103,17 @@ const reviewPrompt = Effect.fn("TicketReviewer.prompt")(function* (
     "Task\n" + ticket.task,
     ["Acceptance checklist", ...ticket.checklist.map(({ text }) => "- " + text)].join("\n"),
     "Spec v" + spec.version + "\n" + spec.content,
+    `Current board at review request: independentReviewerRequired=${commit.independentReviewerRequired}. This replaces earlier reports of that setting in the spec.`,
     "Swarm record: all checklist items completed via ticket_progress before ticket_submit_for_review at " +
       ticket.submittedAt +
       ".",
     "Changed paths: " +
       clip(files.join(", ") || "See patch", 1800, "Use " + source + " --name-only for the rest."),
-    "Report problems with file and line. End with one verdict line. Use " +
+    ...(ticket.scope?.length
+      ? ["Declared scope: " + clip(ticket.scope.join(", "), 800, "More paths omitted.")]
+      : []),
+    "Write one final message without progress updates, headings or a summary. Give each confirmed defect one line with the repo-relative path, line number, observed result and requirement:\nsrc/example.ts:12 returns 200. The task requires 202.\nName every other file that must change, even outside the declared scope. Omit suggested fixes, code and API names that could be mistaken for other files. State any uncertainty or decision for the Lead plainly instead of wording it as a defect.",
+    "End with one verdict line. Use " +
       PASS +
       " only if you can confirm every requirement. Use " +
       CHANGES +
@@ -210,12 +227,199 @@ export const finishedReview = Effect.fn("TicketReviewer.finishedReview")(functio
         : "The reviewer did not return a clear verdict.",
     );
   }
-  const report = messages.at(-1)?.text.trimEnd().slice(0, -last.length).trim();
+  const answer = messages.at(-1)?.text.trimEnd().slice(0, -last.length).trim();
+  const earlier = messages.slice(0, -1).flatMap(({ text }) => text.trim() || []);
+  // The Lead needs findings from every message. The final ones come first in case of a cut.
+  const report =
+    last === CHANGES && earlier.length
+      ? [answer, "Earlier reviewer messages:", ...earlier].filter(Boolean).join("\n\n")
+      : answer;
   return settled(
     last === PASS ? "pass" : "changes_requested",
-    report
-      ? clip(report, SUMMARY_LIMIT, "Read the reviewer thread for the rest.")
-      : "The reviewer added no details.",
+    report ? clip(report, SUMMARY_LIMIT, "Read the reviewer thread for the rest.") : NO_DETAILS,
+  );
+});
+
+const finding =
+  /^(?:[-*•]\s+|\d+[.)]\s+)?([^\s:()#,;]+)(?::L?\d+(?:[-–:]L?\d+)?|#L\d+(?:-L?\d+)?|\s+\(?(?:lines?|L)\s?\d+(?:\s*[-–]\s*\d+)?\)?)(?:\s*[:.,–—-]\s*|\s+)(\S.*)$/iu;
+const pathLike =
+  /[\\/]|^\.[a-z]|^[\w@.-]+\.[a-z][a-z0-9]*$|^(?:docker|make|proc|jenkins|gem|rake|brew|pod|vagrant|just)file$|^(?:readme|license|changelog|codeowners)$/iu;
+const undecided =
+  /\?|\b(?:lead|decid\w*|decision|clarif\w*|ambigu\w*|unclear|unsure|uncertain|unknown|not (?:sure|certain|clear)|(?:cannot|can not|can['’]t|could not|couldn['’]t|unable to) (?:tell|confirm|determine|verify|know|say|judge|establish)|may|might|maybe|perhaps|possibl[ey]|probably|likely|seems?|appears?|either|conflict\w*|contradict\w*|spec(?:ification)? (?:needs?|should|is|does|has|lacks|omits|changes?)|scope|folder|directory)\b/iu;
+
+/**
+ * Whether every line is one definite finding that names a place, and every path in it is inside
+ * the declared scope. Any other wording needs the Lead's judgment.
+ */
+export function routableFindings(scope: TicketRecord["scope"], summary: string | undefined) {
+  if (!scope?.length || !summary || summary.length > SUMMARY_LIMIT) return false;
+  const lines = summary.split("\n").flatMap((line) => line.trim() || []);
+  return (
+    lines.length > 0 &&
+    lines.every((line) => {
+      const [, file, text] = finding.exec(line.replaceAll(/`|\*\*/gu, "")) ?? [];
+      if (!file || !text || undecided.test(text)) return false;
+      const mentioned = text
+        .split(/[\s'"“”‘’()[\]{}<>,;:!?*|=#]+/u)
+        .map((word) => word.replace(/\.+$/u, ""))
+        .filter((word) => pathLike.test(word));
+      const paths = [file, ...mentioned].map(ticketScopePath);
+      return paths.every(
+        (path) => path !== null && filesOutsideTicketScope(scope, [path]).length === 0,
+      );
+    })
+  );
+}
+
+// Leftover subagents keep running after a stop, so `stoppedChild` would miss a stopped Lead.
+const leadStopped = ({ status, activeRunId }: OrchestrationV2ThreadShell) =>
+  !activeRunId && (status === "cancelled" || status === "failed" || status === "interrupted");
+
+interface Routing {
+  readonly threads: Caller["threads"];
+  readonly store: TicketStore.TicketStore["Service"];
+  readonly git: GitVcsDriver.GitVcsDriver["Service"];
+  readonly projects: ProjectStoreV2["Service"];
+}
+
+const routeRejection = Effect.fn("TicketReviewer.routeRejection")(function* (
+  { threads, store, git, projects }: Routing,
+  leadId: ThreadId,
+  taskId: NodeId,
+) {
+  let board = yield* store.read(leadId);
+  const found = board?.tickets.find(
+    ({ review, rework }) => (review?.taskId ?? rework?.reviewTaskId) === taskId,
+  );
+  if (board?.threadId !== leadId || !board.spec || !found?.childThreadId) return false;
+  const delivered = (state: TicketState) =>
+    store.apply(
+      leadId,
+      { type: "reworked", ticketId: found.id, specVersion: state.spec?.version ?? 0 },
+      state.revision,
+    );
+  if (!found.review) {
+    if (found.rework?.sent) return true;
+    // A crash can hide a delivery. One that never happened waits for the Lead's ticket_dispatch.
+    if (!(yield* nextChange(threads, board, found)).delivered) return false;
+    yield* delivered(board);
+    return true;
+  }
+
+  if (found.reviewIssue) return false;
+  const recorded = found.review.verdict !== undefined;
+  const review = recorded ? found.review : yield* finishedReview(threads, board, found);
+  if (review?.verdict !== "changes_requested") return false;
+  if (!recorded) {
+    board = yield* store.apply(
+      leadId,
+      { type: "review", ticketId: found.id, review },
+      board.revision,
+    );
+  }
+
+  const lead = yield* threads.getThreadShell(leadId);
+  const child = yield* threads.getThreadShell(found.childThreadId);
+  if (
+    !review.summary ||
+    !routableFindings(found.scope, review.summary) ||
+    !lead ||
+    !child ||
+    lead.projectId !== board.projectId ||
+    lead.deletedAt !== null ||
+    lead.archivedAt !== null ||
+    (lead.handoff && lead.handoff.state !== "failed") ||
+    lead.interactionMode === "plan" ||
+    isDelegatedAppThread(lead) ||
+    leadStopped(lead) ||
+    !ownsChild(board, found, child) ||
+    child.lineage.rootThreadId !== lead.lineage.rootThreadId ||
+    childBusy(child) ||
+    child.status !== "completed" ||
+    child.latestRunId !== found.submittedRunId
+  )
+    return false;
+  yield* assertTargetWithinLimits(lead, child);
+  // Work that moved after the review may already answer it, or may need another plan.
+  const leadCwd =
+    lead.worktreePath ?? Option.getOrUndefined(yield* projects.get(lead.projectId))?.workspaceRoot;
+  if (!leadCwd || (yield* cleanTicketHead(git, leadCwd)) !== review.headSha) return false;
+  if (
+    found.isolation === "worktree" &&
+    (!child.worktreePath ||
+      !found.integration ||
+      (yield* cleanTicketHead(git, child.worktreePath)) !== found.integration.headSha)
+  )
+    return false;
+
+  // Check the wait this change would have before recording it. The Lead orders overlapping work.
+  const specVersion = board.spec?.version ?? found.specVersion;
+  const change = { specVersion, reason: review.summary, review: true, sent: false };
+  if (ticketHold(board.tickets, { ...found, rework: change })) return false;
+
+  board = yield* store.apply(
+    leadId,
+    { type: "reject", ticketId: found.id, taskId },
+    board.revision,
+  );
+  const ticket = board.tickets.find(({ id }) => id === found.id);
+  if (!ticket) return false;
+  const { commandId } = yield* nextChange(threads, board, ticket);
+  const sent = threads.sendToThread({
+    commandId,
+    messageId: MessageId.make(`message:${commandId}`),
+    projectId: board.projectId,
+    threadId: child.id,
+    senderThreadId: leadId,
+    createdBy: "agent",
+    creationSource: "mcp",
+    attachments: [],
+    text: [
+      `[${ticket.id} · Spec v${board.spec?.version} · Independent Reviewer] Fix requested.`,
+      reviewFindings(review.summary),
+      "Fix the defects they describe within your task's declared scope.",
+      "Your earlier submission no longer counts. Submit again when the change is done.",
+      ...submitSteps(ticket),
+    ].join("\n"),
+    mode: "auto",
+  });
+  yield* sent.pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("Reviewer findings not delivered", { taskId, cause }),
+    ),
+  );
+  if (!(yield* nextChange(threads, board, ticket)).delivered) {
+    const text = `The worker has not received these findings. Call ticket_dispatch for ${ticket.id} to send them.`;
+    yield* store.apply(
+      leadId,
+      { type: "message", ticketId: ticket.id, from: "lead", text },
+      board.revision,
+    );
+    return false;
+  }
+  yield* delivered(board);
+  return true;
+});
+
+/**
+ * Sends each clear rejection among these finished tasks to the worker that owns it. Returns the
+ * tasks the Lead no longer has to wake for. Anything else, failures included, stays with the Lead.
+ */
+export const routeRejections = Effect.fn("TicketReviewer.routeRejections")(function* (
+  routing: Routing,
+  leadId: ThreadId,
+  taskIds: readonly NodeId[],
+) {
+  return yield* Effect.filter(taskIds, (taskId) =>
+    routing.store
+      .withLeadLock(leadId, routeRejection(routing, leadId, taskId))
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Reviewer rejection left to the Lead", { leadId, taskId, cause }).pipe(
+            Effect.as(false),
+          ),
+        ),
+      ),
   );
 });
 
@@ -337,6 +541,7 @@ export const makeReviewer = Effect.gen(function* () {
             cwd: leadCwd,
             files,
             checks,
+            independentReviewerRequired: !!board.reviewer,
           }).pipe(Effect.tapError(unavailableReview)),
           role: "review",
           runtimeMode: "approval-required",

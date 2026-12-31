@@ -1,4 +1,4 @@
-import type { KnowledgeNote } from "@t3tools/contracts";
+import type { DesignSnapshot, KnowledgeNote } from "@t3tools/contracts";
 import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -19,25 +19,43 @@ const URL_OR_LINK =
 
 const normalize = (value: string) => value.trim().replace(/\.md$/i, "").toLowerCase();
 
-/** Maps every name a wikilink can use to its note ID, or to null when two notes share the name. */
+/**
+ * Maps every name a wikilink can use to its note ID, or to null when two notes share the name.
+ * Each chat numbers its designs itself, and renumbers one copied from a teammate. "Design D2" alone
+ * is therefore a name only when `designs`, the chat's own list, is known and one design fits.
+ */
 export function noteIndex(
-  notes: readonly Pick<KnowledgeNote, "id" | "title" | "swarmThreadId" | "swarmSpecVersion">[],
+  notes: readonly Pick<
+    KnowledgeNote,
+    "id" | "title" | "swarmThreadId" | "swarmSpecVersion" | "design"
+  >[],
   threadId?: KnowledgeNote["swarmThreadId"],
+  designs?: readonly Pick<DesignSnapshot, "id" | "number" | "name">[],
 ): Map<string, string | null> {
   const index = new Map<string, string | null>();
-  for (const { id, title, swarmThreadId, swarmSpecVersion } of notes) {
+  const add = (name: string, id: string | null) => {
+    const key = normalize(name);
+    if (!index.has(key)) index.set(key, id);
+    else if (index.get(key) !== id) index.set(key, null);
+  };
+  for (const { id, title, swarmThreadId, swarmSpecVersion, design } of notes) {
     const path = id.slice(id.indexOf("/") + 1);
     const names = [id, path];
     // Other Swarms can have the same Spec vN. Only qualified paths may link to theirs.
     if (!threadId || !swarmThreadId || swarmThreadId === threadId) {
-      names.push(path.slice(path.lastIndexOf("/") + 1), title);
+      names.push(path.slice(path.lastIndexOf("/") + 1));
+      // An unnamed design's title is only its number.
+      if (!design || title !== "Design D" + design.number) names.push(title);
       if (swarmSpecVersion !== undefined) names.push("Spec v" + swarmSpecVersion);
     }
-    for (const name of names) {
-      const key = normalize(name);
-      if (!index.has(key)) index.set(key, id);
-      else if (index.get(key) !== id) index.set(key, null);
-    }
+    if (design && designs) names.push("Design D" + design.number);
+    for (const name of names) add(name, id);
+  }
+  for (const { id, number, name } of designs ?? []) {
+    // Without a note, the number still belongs to this chat's design, so it can't mean another.
+    const noteId = notes.find(({ design }) => design?.snapshotId === id)?.id ?? null;
+    add("Design D" + number, noteId);
+    if (name !== undefined) add(`Design D${number} · ${name}`, noteId);
   }
   return index;
 }

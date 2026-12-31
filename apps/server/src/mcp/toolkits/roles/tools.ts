@@ -1,4 +1,9 @@
-import { OrchestratorMcpFailure, ProposeRoleHandoffInput, RoleHandoff } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  ProposeRoleHandoffInput,
+  RoleCardDraft,
+  RoleHandoff,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -18,7 +23,15 @@ export const RolesToolkit = Toolkit.make(
     description: "Project roles. current is yours.",
     success: Schema.Struct({
       current: Schema.String,
-      roles: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+      roles: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          name: Schema.String,
+          workspaceMode: RoleCardDraft.fields.workspaceMode,
+          permissionMode: RoleCardDraft.fields.permissionMode,
+          summary: Schema.String,
+        }),
+      ),
     }),
   })
     .annotate(Tool.Readonly, true)
@@ -30,7 +43,9 @@ export const RolesToolkit = Toolkit.make(
     ...common,
     description:
       "Propose a self-contained handoff to another role_list ID. Only user approval sends it. Cite only known commits, verified Swarm tasks and notes.",
-    parameters: ProposeRoleHandoffInput.mapFields(Struct.omit(["projectId", "threadId"])),
+    parameters: ProposeRoleHandoffInput.mapFields(
+      Struct.omit(["projectId", "threadId", "designSnapshotId", "receiptLeadId"]),
+    ),
     success: Schema.Struct({
       handoffId: Schema.String,
       targetRoleId: Schema.String,

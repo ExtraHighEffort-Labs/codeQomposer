@@ -41,6 +41,7 @@ type StoreResult<A> = Effect.Effect<A, RoleError>;
 const StoredProposal = Schema.Struct({
   ...ProposeRoleHandoffInput.fields,
   receiptSpecVersion: RoleHandoff.fields.receiptSpecVersion,
+  receiptLeadTitle: RoleHandoff.fields.receiptLeadTitle,
 });
 type StoredProposal = typeof StoredProposal.Type;
 
@@ -58,15 +59,24 @@ export class RoleStore extends Context.Service<
     readonly save: (input: SaveRoleInput) => StoreResult<ProjectRole>;
     /** Archives or restores. The role's note and threads stay as they are. */
     readonly archive: (input: ArchiveRoleInput) => StoreResult<ProjectRole>;
-    /** Makes this thread the role's one chat. Its earlier chats stay bound to it. */
-    readonly bind: (input: RoleThreadRef & { readonly roleId: string }) => StoreResult<void>;
+    /**
+     * Makes this thread the role's one chat. Its earlier chats stay bound to it. With `studio` the
+     * thread runs the role's Studio Room work instead, and never becomes or replaces that chat.
+     */
+    readonly bind: (
+      input: RoleThreadRef & { readonly roleId: string; readonly studio?: true },
+    ) => StoreResult<void>;
     /** Repeating a proposal that is still pending returns the pending one. */
     readonly propose: (
       input: StoredProposal,
       origin: RoleHandoff["origin"],
     ) => StoreResult<RoleHandoff>;
     readonly handoffForDecision: (input: DecideRoleHandoffInput) => StoreResult<RoleHandoff>;
-    readonly saveSummary: (handoff: RoleHandoff, summary: string) => StoreResult<RoleHandoff>;
+    /** Saves a person's edits before the send. Fails when the handoff changed since it was read. */
+    readonly saveApproval: (
+      handoff: RoleHandoff,
+      edits: Pick<RoleHandoff, "summary" | "targetRoleId">,
+    ) => StoreResult<RoleHandoff>;
     readonly recoverDelivery: (
       handoff: RoleHandoff,
       targetThreadId: ThreadId,
@@ -91,8 +101,9 @@ interface RoleRow {
   readonly unread: number;
 }
 
-interface BindingRow extends Required<Omit<RoleBinding, "archived">> {
+interface BindingRow extends Required<Omit<RoleBinding, "archived" | "studio">> {
   readonly archived: number;
+  readonly studio: number;
   readonly departed: number;
 }
 
@@ -104,6 +115,8 @@ interface HandoffRow {
   readonly status: RoleHandoff["status"];
   readonly target_thread_id: ThreadId | null;
   readonly read: number;
+  /** Set where a page reads it. The queued message was removed, so nothing is left to read. */
+  readonly withdrawn?: number;
   readonly created_at: string;
 }
 
@@ -165,7 +178,7 @@ const toHandoff = Effect.fnUntraced(function* (row: HandoffRow) {
     status: row.status,
     targetThreadId: row.target_thread_id,
     createdAt: row.created_at,
-    read: row.read === 1,
+    read: row.read === 1 || row.withdrawn === 1,
   } satisfies RoleHandoff;
 });
 
@@ -191,7 +204,11 @@ const make = Effect.gen(function* () {
               ? stored.event.type === "thread.metadata-updated" ||
                 stored.event.type === "thread.deleted" ||
                 stored.event.type === "thread.archived" ||
-                stored.event.type === "thread.unarchived"
+                stored.event.type === "thread.unarchived" ||
+                // Removing a queued message can take a handoff out of the unread count.
+                (stored.event.type === "run.updated" &&
+                  stored.event.payload.status === "cancelled" &&
+                  stored.event.payload.startedAt === null)
               : stored.type === "project.deleted",
           project: (stored) => ({
             sequence: stored.sequence,
@@ -250,14 +267,36 @@ const make = Effect.gen(function* () {
       AND thread.deleted_at IS NULL
   `;
 
+  // Matches what the chat hides: a queued message whose run was cancelled before it started.
+  // A steered message moves to the run it joined, so it stays visible and unread.
+  const withdrawn = (handoff: Statement.Fragment) => sql`EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_messages message
+    JOIN orchestration_v2_projection_runs run ON run.run_id = message.run_id
+    WHERE message.message_id >= 'message:role-handoff:' || ${handoff}.id || ':'
+      AND message.message_id < 'message:role-handoff:' || ${handoff}.id || ';'
+      AND message.thread_id = ${handoff}.target_thread_id
+      AND run.status = 'cancelled' AND json_extract(run.payload_json, '$.startedAt') IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_turn_items item
+          INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+        WHERE item.thread_id = message.thread_id
+          AND item.type IN ('user_message', 'assistant_message') AND json_valid(item.payload_json)
+          AND json_extract(item.payload_json, '$.messageId') = message.message_id
+          AND json_extract(item.payload_json, '$.inputIntent') IS NOT 'queued_turn'
+      )
+  )`;
+
   const unreadIn = (threadId: Statement.Fragment) => sql`(
     SELECT COUNT(*) FROM cq_role_handoffs handoff
     WHERE handoff.target_thread_id = ${threadId} AND handoff.status = 'sent' AND handoff.read = 0
+      AND NOT ${withdrawn(sql`handoff`)}
   )`;
   // A chat that moved to another machine only reads here, so it counts as gone.
+  // Studio Room threads are never one of the role's own chats.
   const roleChats = sql`
     ${boundThreads}
     WHERE binding.project_id = role.project_id AND binding.role_id = role.role_id
+      AND binding.studio = 0
       AND json_extract(thread.payload_json, '$.handoff.state') IS NOT 'departed'
   `;
 
@@ -363,6 +402,7 @@ const make = Effect.gen(function* () {
       const bindings = yield* sql<BindingRow>`
         SELECT binding.role_id AS "roleId", binding.thread_id AS "threadId", thread.title,
           thread.archived_at IS NOT NULL AS archived, thread.updated_at AS "updatedAt",
+          binding.studio,
           ${unreadIn(sql`binding.thread_id`)} AS unread,
           (
             SELECT COUNT(*) FROM cq_role_handoffs handoff
@@ -381,7 +421,9 @@ const make = Effect.gen(function* () {
           ? []
           : yield* sql<HandoffRow>`
               SELECT * FROM (
-                SELECT *, rowid AS position FROM cq_role_handoffs
+                SELECT *, rowid AS position,
+                  read = 0 AND ${withdrawn(sql`cq_role_handoffs`)} AS withdrawn
+                FROM cq_role_handoffs
                 WHERE project_id = ${projectId}
                   AND (thread_id = ${threadId} OR target_thread_id = ${threadId})
                 ORDER BY CASE
@@ -390,7 +432,7 @@ const make = Effect.gen(function* () {
                     WHERE project_id = ${projectId} AND thread_id = ${threadId} AND status = 'pending'
                     ORDER BY created_at DESC, rowid DESC LIMIT ${ROLE_HANDOFF_PAGE_SIZE / 2}
                   ) THEN 0
-                  WHEN target_thread_id = ${threadId} AND read = 0 THEN 1
+                  WHEN target_thread_id = ${threadId} AND read = 0 AND withdrawn = 0 THEN 1
                   WHEN status = 'pending' THEN 2
                   ELSE 3
                 END, created_at DESC, rowid DESC
@@ -400,18 +442,22 @@ const make = Effect.gen(function* () {
       const team: RoleTeam = {
         projectId,
         roles: roles.map(withGuidanceStatus),
-        bindings: bindings.flatMap(({ archived, departed, pendingHandoffs, ...binding }) =>
-          departed === 1
-            ? []
-            : [
-                {
-                  ...binding,
-                  archived: archived === 1,
-                  ...(pendingHandoffs > 0 ? { pendingHandoffs } : {}),
-                },
-              ],
+        bindings: bindings.flatMap(
+          ({ archived, departed, pendingHandoffs, studio, unread, ...binding }) =>
+            departed === 1
+              ? []
+              : [
+                  {
+                    ...binding,
+                    ...(studio === 1 ? { studio: true as const } : { unread }),
+                    archived: archived === 1,
+                    ...(pendingHandoffs > 0 ? { pendingHandoffs } : {}),
+                  },
+                ],
         ),
         handoffs: yield* Effect.forEach(handoffs, toHandoff),
+        handoffRedirect: true,
+        roleAvatars: true,
       };
       // A chat that moved to another machine is not offered, but its return still has to show.
       return { team, threadIds };
@@ -546,8 +592,15 @@ const make = Effect.gen(function* () {
       const undo = change ? change.rollback.pipe(Effect.ignore({ log: true })) : Effect.void;
 
       if (saved) {
+        // A client from before avatars sends none. Its edit must not take the picture away.
+        const updated =
+          role.avatar === undefined && saved.avatar !== undefined
+            ? yield* encodeCard({ ...role, instructions, avatar: saved.avatar }).pipe(
+                Effect.mapError(damaged),
+              )
+            : card;
         const written = yield* sql`
-          UPDATE cq_roles SET card_json = ${card}, revision = revision + 1
+          UPDATE cq_roles SET card_json = ${updated}, revision = revision + 1
           WHERE project_id = ${projectId} AND role_id = ${slug}
             AND revision = ${saved.revision} AND archived = 0
           RETURNING role_id
@@ -568,8 +621,9 @@ const make = Effect.gen(function* () {
           if (!existing) yield* undo;
           return yield* Option.isNone(inserted) ? unsaved() : staleRole();
         }
-        yield* files.invalidate({ projectId });
       }
+      // Knowledge takes note ownership and memory titles from the row, which only now has them.
+      yield* files.invalidate({ projectId });
       yield* PubSub.publish(changes, projectId);
       return (yield* find(projectId, slug)) ?? (yield* missingRole());
     },
@@ -603,7 +657,7 @@ const make = Effect.gen(function* () {
   );
 
   const bind: RoleStore["Service"]["bind"] = Effect.fn("RoleStore.bind")(
-    function* ({ projectId, threadId, roleId }) {
+    function* ({ projectId, threadId, roleId, studio }) {
       const changed = yield* sql.withTransaction(
         Effect.gen(function* () {
           const role = yield* find(projectId, roleId);
@@ -616,14 +670,26 @@ const make = Effect.gen(function* () {
           if (!thread || thread.project_id !== projectId || thread.deleted_at !== null) {
             return yield* refuse("This thread is not in this project.");
           }
-          yield* sql`
-            INSERT INTO cq_role_threads (thread_id, project_id, role_id)
-            VALUES (${threadId}, ${projectId}, ${roleId})
-            ON CONFLICT DO NOTHING
+          const added = yield* sql`
+            INSERT INTO cq_role_threads (thread_id, project_id, role_id, studio)
+            VALUES (${threadId}, ${projectId}, ${roleId}, ${studio ? 1 : 0})
+            ON CONFLICT DO NOTHING RETURNING thread_id
           `;
-          if ((yield* lookupThread({ projectId, threadId }))?.id !== roleId) {
+          const [binding] = yield* sql<{ role_id: string; studio: number }>`
+            SELECT role_id, studio FROM cq_role_threads
+            WHERE thread_id = ${threadId} AND project_id = ${projectId}
+          `;
+          if (binding?.role_id !== roleId) {
             return yield* refuse("This thread already belongs to another role.");
           }
+          if ((binding.studio === 1) !== (studio === true)) {
+            return yield* refuse(
+              studio
+                ? `This is one of ${role.name}'s own chats, so the Studio Room cannot use it.`
+                : `This thread belongs to the Studio Room, so it cannot be ${role.name}'s chat.`,
+            );
+          }
+          if (studio) return added;
           return yield* sql`
             UPDATE cq_roles SET primary_thread_id = ${threadId}
             WHERE project_id = ${projectId} AND role_id = ${roleId}
@@ -700,19 +766,30 @@ const make = Effect.gen(function* () {
     Effect.catchTags({ SqlError: () => Effect.fail(unreadable()) }),
   );
 
-  const editedRequest = (handoff: RoleHandoff, summary: string) =>
-    encodeRequest({ ...handoff, summary }).pipe(
+  const editedRequest = (
+    handoff: RoleHandoff,
+    edits: Partial<Pick<RoleHandoff, "summary" | "targetRoleId">>,
+  ) =>
+    encodeRequest({ ...handoff, ...edits }).pipe(
       Effect.mapError(() => refuse("Invalid summary. Edit it and retry.")),
     );
 
-  const saveSummary = Effect.fn("RoleStore.saveSummary")(
-    function* (handoff: RoleHandoff, summary: string) {
-      const request = yield* editedRequest(handoff, summary);
+  const saveApproval: RoleStore["Service"]["saveApproval"] = Effect.fn("RoleStore.saveApproval")(
+    function* (handoff, { summary, targetRoleId }) {
+      const request = yield* editedRequest(handoff, { summary, targetRoleId });
+      // Archiving or restoring a role is another writer, so one statement checks and saves.
       const [row] = yield* sql<HandoffRow>`
-        UPDATE cq_role_handoffs SET request_json = ${request}
+        UPDATE cq_role_handoffs SET request_json = ${request}, target_role_id = ${targetRoleId}
         WHERE id = ${handoff.id} AND project_id = ${handoff.projectId}
           AND thread_id = ${handoff.threadId} AND status = 'pending'
           AND json_extract(request_json, '$.summary') = ${handoff.summary}
+          AND target_role_id = ${handoff.targetRoleId}
+          AND source_role_id <> ${targetRoleId}
+          AND EXISTS (
+            SELECT 1 FROM cq_roles role
+            WHERE role.project_id = ${handoff.projectId} AND role.role_id = ${targetRoleId}
+              AND role.archived = 0
+          )
         RETURNING *
       `;
       if (!row) return yield* unsaved();
@@ -767,7 +844,7 @@ const make = Effect.gen(function* () {
           }
           const request =
             approved && summary !== undefined
-              ? yield* editedRequest(handoff, summary)
+              ? yield* editedRequest(handoff, { summary })
               : saved.request_json;
           const [decided] = yield* sql<HandoffRow>`
             UPDATE cq_role_handoffs SET
@@ -839,7 +916,7 @@ const make = Effect.gen(function* () {
     bind,
     propose,
     handoffForDecision,
-    saveSummary,
+    saveApproval,
     recoverDelivery,
     decide,
     markRead,

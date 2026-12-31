@@ -84,8 +84,10 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import {
   CODEX_DIRECT_ONLY_T3_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
+  MCP_ROLE_TOOLS_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
+  ROLE_HANDOFF_TOOLS,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
@@ -502,7 +504,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     // A provider may retain its credential across a project settings change.
     const capabilities = new Set(limited.capabilities);
     let ticketDesignChild = false;
-    if (capabilities.has("tickets") || capabilities.has("ticket-child")) {
+    if (
+      capabilities.has("tickets") ||
+      capabilities.has("ticket-spec") ||
+      capabilities.has("ticket-child")
+    ) {
       const caller = limited.thread;
       const role =
         caller && Option.isSome(projections) && Option.isSome(tickets)
@@ -515,6 +521,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             )
           : undefined;
       if (role !== "tickets" || caller?.subagent) capabilities.delete("tickets");
+      if (role !== "ticket-spec" || caller?.subagent) capabilities.delete("ticket-spec");
       ticketDesignChild = role === "design-child" && capabilities.has("design");
       if (!caller?.subagent || (role !== "ticket-child" && !ticketDesignChild)) {
         capabilities.delete("ticket-child");
@@ -572,16 +579,18 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     }
     const readTools = [
       "role_list",
+      ...(role?.access === "propose" ? ["role_propose_handoff"] : []),
       "knowledge_search",
       "knowledge_read",
       "tool_search",
       ...(thread?.design?.mode === "design" ? Object.keys(DesignToolkit.tools) : []),
     ];
+    const handoffOnly = request.headers[MCP_ROLE_TOOLS_HEADER] !== undefined;
     return {
       ...limited,
-      ...(readOnly
+      ...(readOnly || handoffOnly
         ? {
-            toolNames: readTools.filter(
+            toolNames: (handoffOnly ? ROLE_HANDOFF_TOOLS : readTools).filter(
               (name) => !limited.toolNames || limited.toolNames.includes(name),
             ),
           }

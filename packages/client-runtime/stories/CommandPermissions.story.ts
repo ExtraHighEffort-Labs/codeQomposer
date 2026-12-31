@@ -377,6 +377,14 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
             AuthOrchestrationReadScope,
           ],
         },
+        {
+          method: WS_METHODS.ticketIntegrate,
+          required: [
+            AuthSourceControlWriteScope,
+            AuthOrchestrationOperateScope,
+            AuthOrchestrationReadScope,
+          ],
+        },
         { method: WS_METHODS.machineHandoffInbox, required: [AuthOrchestrationReadScope] },
         { method: WS_METHODS.machineHandoffDismiss, required: [AuthOrchestrationReadScope] },
         ...(
@@ -389,6 +397,9 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
             WS_METHODS.ticketTaskEdit,
             WS_METHODS.ticketTaskCancel,
             WS_METHODS.ticketReviewer,
+            WS_METHODS.ticketShare,
+            WS_METHODS.ticketSpecAccess,
+            WS_METHODS.ticketTransfer,
           ] as const
         ).map((method) => ({
           method,
@@ -414,6 +425,7 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
             WS_METHODS.roleChatReset,
             WS_METHODS.roleChatRestore,
             WS_METHODS.roleMemoryRefresh,
+            WS_METHODS.studioSend,
           ] as const
         ).map((method) => ({
           method,

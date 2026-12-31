@@ -1,4 +1,4 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem, TicketState, TicketVerification } from "@t3tools/contracts";
 import { isSameOrInsideProjectPath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -21,6 +21,50 @@ export const cleanTicketHead = Effect.fn("Tickets.cleanHead")(function* (
     .pipe(Effect.orElseSucceed(() => undefined));
   return status?.isRepo && !status.hasWorkingTreeChanges ? status.headSha : undefined;
 });
+
+export function ticketChecks(
+  items: readonly OrchestrationV2TurnItem[],
+  threadId: TicketState["threadId"],
+  head: string,
+  submittedAt: string | undefined,
+): TicketVerification["checks"] {
+  const after = Date.parse(submittedAt ?? "");
+  if (!Number.isFinite(after)) return [];
+  return items.flatMap((item) => {
+    if (
+      item.type !== "command_execution" ||
+      item.threadId !== threadId ||
+      !item.runId ||
+      !item.startedAt ||
+      !item.completedAt ||
+      !item.swarmCheck ||
+      item.swarmCheck.headSha !== head ||
+      item.parentItemId ||
+      item.monitor ||
+      item.toolNonExecutionKind ||
+      item.outputIndicatesDenial ||
+      (item.exitCode == null) !== (item.swarmCheck.confirmedBy === "claude") ||
+      !item.input.trim() ||
+      (item.status !== "completed" && item.status !== "failed") ||
+      ((item.exitCode === 0 || item.exitCode == null) &&
+        (item.status !== "completed" || item.outputIndicatesFailure)) ||
+      !(Date.parse(item.swarmCheck.observedAt) > after) ||
+      !(DateTime.toEpochMillis(item.startedAt) > after) ||
+      DateTime.toEpochMillis(item.completedAt) < DateTime.toEpochMillis(item.startedAt)
+    )
+      return [];
+    return [
+      {
+        itemId: item.id,
+        command: item.input,
+        ...(item.exitCode === undefined
+          ? { exitCode: null, confirmedBy: "claude" as const }
+          : { exitCode: item.exitCode }),
+        outputTail: (item.output ?? "").trimEnd().slice(-1000),
+      },
+    ];
+  });
+}
 
 interface CommandStart {
   readonly command: string;

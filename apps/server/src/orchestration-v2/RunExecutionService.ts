@@ -2106,7 +2106,8 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             nodeId: input.rootNode.id,
             event: deliveredEvent,
-            ...(input.ticketLead &&
+            ...((input.ticketLead ||
+              (input.appThread.lineage.ticket && input.appThread.worktreePath !== null)) &&
             deliveredEvent.type === "turn_item.updated" &&
             deliveredEvent.turnItem.providerThreadId === input.providerThread.id
               ? { ticketCwd: input.checkpointScope.cwd }

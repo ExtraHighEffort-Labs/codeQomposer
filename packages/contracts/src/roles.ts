@@ -3,12 +3,16 @@ import * as Schema from "effect/Schema";
 
 import {
   IsoDateTime,
+  MessageId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "./chatAttachment.ts";
+import { DesignSnapshotId } from "./design.ts";
 import { KnowledgeNoteId, validKnowledgeSegment } from "./knowledge.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
@@ -33,6 +37,10 @@ export const RoleCardDraft = Schema.Struct({
   slug: RoleSlug,
   name: label(64),
   shortLabel: label(6),
+  /** A picture's id, or "initials". Any id is allowed, so a client can meet one it can't draw. */
+  avatar: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(32), Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)),
+  ),
   modelSelection: Schema.NullOr(ModelSelection),
   permissionMode: Schema.Union([RuntimeMode, Schema.Literal("read-only")]),
   workspaceMode: Schema.Literals(["code", "design", "swarm"]),
@@ -109,6 +117,8 @@ export const RoleBinding = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
   archived: Schema.optionalKey(Schema.Boolean),
   updatedAt: Schema.optionalKey(IsoDateTime),
+  /** The role's chat for team room posts, kept apart from its private chats. */
+  studio: Schema.optionalKey(Schema.Literal(true)),
 });
 export type RoleBinding = typeof RoleBinding.Type;
 
@@ -149,12 +159,17 @@ export const ProposeRoleHandoffInput = Schema.Struct({
   receiptId: Schema.optionalKey(
     TicketId.annotate({ description: "Verified Swarm task ID from this chat (e.g. T-1)." }),
   ),
+  /** A task number is local to its board. Older handoffs always used the sender's board. */
+  receiptLeadId: Schema.optionalKey(ThreadId),
   noteIds: Schema.optionalKey(Schema.Array(KnowledgeNoteId).check(Schema.isMaxLength(12))),
+  /** A saved design of this chat for the other role to build. Only a person can choose this. */
+  designSnapshotId: Schema.optionalKey(DesignSnapshotId),
 });
 export type ProposeRoleHandoffInput = typeof ProposeRoleHandoffInput.Type;
 export const RoleHandoff = Schema.Struct({
   ...ProposeRoleHandoffInput.fields,
   receiptSpecVersion: Schema.optionalKey(PositiveInt),
+  receiptLeadTitle: Schema.optionalKey(label(120)),
   id: label(160),
   sourceRoleId: RoleSlug,
   origin: Schema.Literals(["human", "agent"]),
@@ -182,6 +197,10 @@ export const DecideRoleHandoffInput = Schema.Struct({
   decision: Schema.Literals(["approve", "dismiss"]),
   expectedSummary: Schema.optionalKey(summary),
   summary: Schema.optionalKey(summary),
+  /** Sends an approved handoff to this role instead. Needs `expectedTargetRoleId`. */
+  targetRoleId: Schema.optionalKey(RoleSlug),
+  /** The recipient the person was shown. An approval fails when the saved one differs. */
+  expectedTargetRoleId: Schema.optionalKey(RoleSlug),
 });
 export type DecideRoleHandoffInput = typeof DecideRoleHandoffInput.Type;
 
@@ -195,8 +214,64 @@ export const RoleTeam = Schema.Struct({
   roles: Schema.Array(ProjectRole),
   bindings: Schema.Array(RoleBinding),
   handoffs: Schema.Array(RoleHandoff),
+  /** The host can change a handoff's recipient on approval. Older hosts would ignore the change. */
+  handoffRedirect: Schema.optionalKey(Schema.Literal(true)),
+  /** Older hosts accept a role edit but discard the avatar field. */
+  roleAvatars: Schema.optionalKey(Schema.Literal(true)),
 });
 export type RoleTeam = typeof RoleTeam.Type;
+
+export const StudioRoomInput = Schema.Struct({ projectId: ProjectId });
+export type StudioRoomInput = typeof StudioRoomInput.Type;
+export const StudioSendInput = Schema.Struct({
+  projectId: ProjectId,
+  /** Reused when a client retries the same post. */
+  requestId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
+  noteIds: ProposeRoleHandoffInput.fields.noteIds,
+});
+export type StudioSendInput = typeof StudioSendInput.Type;
+/** A message to the team, with the answer of the role it went to. */
+export const StudioPost = Schema.Struct({
+  id: Schema.String,
+  threadId: ThreadId,
+  messageId: MessageId,
+  roleId: RoleSlug,
+  roleName: Schema.String,
+  /** Who wrote the text. Absent for a person's post. */
+  author: Schema.optionalKey(Schema.Literals(["human", "agent"])),
+  /** The role a handoff came from. */
+  sourceRoleId: Schema.optionalKey(RoleSlug),
+  text: Schema.String,
+  createdAt: IsoDateTime,
+  noteIds: Schema.optionalKey(Schema.Array(KnowledgeNoteId)),
+  handoffId: Schema.optionalKey(RoleHandoff.fields.id),
+  reply: Schema.optionalKey(Schema.String),
+  status: Schema.Literals(["pending", "working", "completed", "failed", "cancelled"]),
+  runId: Schema.optionalKey(RunId),
+  error: Schema.optionalKey(Schema.String),
+  designs: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ id: DesignSnapshotId, number: PositiveInt, title: Schema.String }),
+    ),
+  ),
+  files: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ path: Schema.String, added: NonNegativeInt, removed: NonNegativeInt }),
+    ),
+  ),
+  specVersion: Schema.optionalKey(PositiveInt),
+  /** Handoffs the role drafted while answering. */
+  suggestions: Schema.optionalKey(Schema.Array(RoleHandoff)),
+});
+export type StudioPost = typeof StudioPost.Type;
+export const StudioRoomState = Schema.Struct({
+  projectId: ProjectId,
+  posts: Schema.Array(StudioPost),
+  /** Pending room handoffs whose original post is outside the visible timeline. */
+  pendingHandoffs: Schema.optionalKey(Schema.Array(RoleHandoff)),
+});
+export type StudioRoomState = typeof StudioRoomState.Type;
 export class RoleError extends Schema.TaggedError<RoleError>()("RoleError", {
   message: Schema.String,
 }) {}

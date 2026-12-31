@@ -69,6 +69,11 @@ export type ProviderAdapterRuntimeWorkspace = typeof ProviderAdapterRuntimeWorks
 
 export const ProviderAdapterRuntimePolicy = Schema.Struct({
   allowExternalConnectors: Schema.optionalKey(Schema.Boolean),
+  /**
+   * With `allowExternalConnectors: false`, still offers T3's own `ROLE_HANDOFF_TOOLS`. Set only for
+   * a thread bound to a read-only role that may propose a handoff.
+   */
+  roleHandoff: Schema.optionalKey(Schema.Boolean),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   cwd: Schema.NullOr(Schema.String),

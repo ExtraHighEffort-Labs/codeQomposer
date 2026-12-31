@@ -10,6 +10,7 @@ import {
   resolveCurrentOriginPairingUrl,
   resolveLocalVersionStatusLabel,
   selectQrEndpointOption,
+  sharingSetupState,
   sortDesktopClientSessions,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
@@ -122,6 +123,22 @@ it("does not redirect access management to another host when a saved machine dis
       selected: EnvironmentId.make("laptop"),
     }),
   ).toBeNull();
+});
+
+it("tells sharing that is off from sharing that is on without an address", () => {
+  const off = { mode: "local-only", endpointUrl: null, tailscaleServeEnabled: false } as const;
+  expect(sharingSetupState(null, [])).toBe("ready");
+  expect(sharingSetupState(off, [])).toBe("off");
+  expect(sharingSetupState({ ...off, tailscaleServeEnabled: true }, [])).toBe(
+    "tailscale-unavailable",
+  );
+  expect(sharingSetupState({ ...off, mode: "network-accessible" }, [])).toBe("no-address");
+  expect(
+    sharingSetupState(
+      { ...off, mode: "network-accessible", endpointUrl: "http://192.168.1.20:3873" },
+      [],
+    ),
+  ).toBe("ready");
 });
 
 describe("isServerNetworkAccessible", () => {

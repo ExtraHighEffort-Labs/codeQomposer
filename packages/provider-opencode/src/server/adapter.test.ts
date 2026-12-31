@@ -1390,6 +1390,9 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         }),
       });
       assert.equal(action(`${alias}_search_screens`), "deny");
+      // A read-only role's turn: T3's server decides which of its tools that role gets.
+      assert.equal(action("t3-code_role_propose_handoff"), "allow");
+      for (const denied of ["bash", "edit", "task"]) assert.equal(action(denied), "deny");
       yield* ctx.push(ev.user(ctx.promptIds[1]!), ev.status("busy"), ev.status("idle"));
       yield* blocked.awaitTerminal();
       yield* ctx.thread.startTurn("Build", { runtimePolicy: ctx.policy });

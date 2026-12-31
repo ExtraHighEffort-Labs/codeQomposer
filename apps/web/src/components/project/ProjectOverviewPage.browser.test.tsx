@@ -31,6 +31,9 @@ const fixture = vi.hoisted(() => ({
   readable: false,
   directory: false,
   workflows: true,
+  studioRoom: false,
+  offline: false,
+  denied: false,
   refreshStatus: vi.fn(),
   threads: [] as unknown[],
   projects: [] as unknown[],
@@ -56,9 +59,25 @@ vi.mock(import("../../state/features"), async (original) => {
   const { ALL_FEATURES } = await import("@t3tools/contracts");
   return {
     ...(await original()),
-    useFeatures: () => ({ ...ALL_FEATURES, workflows: fixture.workflows }),
+    useFeatures: () => ({
+      ...ALL_FEATURES,
+      workflows: fixture.workflows,
+      studioRoom: fixture.studioRoom,
+    }),
   };
 });
+vi.mock(import("../studio/StudioRoom"), () => ({
+  StudioRoom: ({ projectId, restoreDesk, onNewChat, onFocusRole }) => (
+    <section aria-label="Studio" data-desk={restoreDesk}>
+      <button type="button" onClick={onNewChat}>
+        New chat
+      </button>
+      <button type="button" onClick={() => onFocusRole({ ...role("lead", "Lead"), projectId })}>
+        Lead’s desk
+      </button>
+    </section>
+  ),
+}));
 vi.mock(import("../../hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
   useNewThreadHandler: (() => fixture.newThread) as never,
@@ -71,10 +90,11 @@ vi.mock(import("../sidebar/useWorkspaceNavigation"), () => ({
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  useConnectedEnvironmentIds: () => [LOCAL],
+  useConnectedEnvironmentIds: () => (fixture.offline ? [] : [LOCAL]),
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
+  useEnvironmentScopeDenied: () => fixture.denied,
   useEnvironmentScope: (id, scope) =>
     id === LOCAL &&
     (scope === AuthOrchestrationOperateScope ||
@@ -151,6 +171,7 @@ vi.mock(import("../../state/vcs"), async (original) => {
   };
 });
 
+import { STUDIO_VIEW_STORAGE_KEY } from "../studio/studioView";
 import { ProjectOverviewPage } from "./ProjectOverviewPage";
 
 const LOCAL = EnvironmentId.make("local");
@@ -240,6 +261,10 @@ function seed() {
   fixture.readable = false;
   fixture.directory = false;
   fixture.workflows = true;
+  fixture.studioRoom = false;
+  fixture.offline = false;
+  fixture.denied = false;
+  localStorage.removeItem(STUDIO_VIEW_STORAGE_KEY);
   fixture.refreshStatus.mockClear();
   const recently = minutesAgo(30);
   fixture.projects = [project({ id: RECEIPTS })];
@@ -336,6 +361,134 @@ it("opens a role chat from the overview unless the person has left", async () =>
       params: { environmentId: LOCAL, threadId: "south-chat" },
     }),
   );
+});
+
+it("opens on the Room, keeps the choice of Overview and still follows section links", async () => {
+  seed();
+  fixture.readable = true;
+  await page.viewport(1280, 720);
+  const room = page.getByRole("region", { name: "Studio" });
+  const toggle = (name: string) =>
+    page.getByRole("group", { name: "Project page" }).getByRole("button", { name });
+  {
+    await using _off = await render(ui);
+    await expect.element(page.getByRole("heading", { name: "receipts" })).toBeVisible();
+    await expect.element(toggle("Room")).not.toBeInTheDocument();
+  }
+  fixture.studioRoom = true;
+  fixture.team = {
+    projectId: RECEIPTS,
+    roles: [role("lead", "Lead")],
+    bindings: [],
+    handoffs: [],
+  } satisfies RoleTeam;
+  fixture.openRole.mockResolvedValue(ThreadId.make("lead-chat"));
+  {
+    await using screen = await render(ui);
+    await expect.element(room).toBeVisible();
+    const pane = document.querySelector("[data-studio-pane]")!;
+    expect(pane.getBoundingClientRect().bottom).toBeCloseTo(720, 0);
+    expect(room.element().getBoundingClientRect().height).toBeCloseTo(pane.clientHeight, 0);
+
+    await act(() =>
+      screen.router?.history.push("/", {
+        projectOverview: {
+          projectKey: RECEIPTS_KEY,
+          checkout: JSON.stringify([derivePhysicalProjectKey(project({ id: RECEIPTS })), null]),
+          desk: "lead",
+        },
+      } as never),
+    );
+    await expect.element(room).toHaveAttribute("data-desk", "lead");
+
+    await screen.getByRole("button", { name: "Lead’s desk" }).click();
+    await vi.waitFor(() =>
+      expect(fixture.navigate).toHaveBeenCalledExactlyOnceWith({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: LOCAL, threadId: "lead-chat" },
+      }),
+    );
+    expect(fixture.openRole).toHaveBeenCalledExactlyOnceWith({
+      projectId: RECEIPTS,
+      roleId: "lead",
+      fresh: false,
+    } satisfies RoleOpenInput);
+
+    // The project's name and both pages stay readable, and the other tools stay in reach.
+    for (const width of [390, 980]) {
+      await page.viewport(width, 844);
+      const bar = document.querySelector(".cq-overview-bar")!;
+      const name = bar.querySelector<HTMLElement>(".cq-overview-project > span:last-of-type")!;
+      await vi.waitFor(() => {
+        expect(name.textContent).toBe("receipts");
+        expect(name.clientWidth).toBeGreaterThan(0);
+        expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth);
+        for (const button of bar.querySelectorAll("button")) {
+          expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+        }
+      });
+    }
+    await page.viewport(390, 844);
+    await screen.getByRole("button", { name: "More actions" }).click();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Unattributed helper requests" }))
+      .toBeVisible();
+    await page.getByRole("menuitem", { name: "Explore workspace" }).click();
+    expect(fixture.workspace).toHaveBeenCalledOnce();
+    await page.viewport(1280, 720);
+
+    await toggle("Overview").click();
+    await expect.element(room).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Agent Setup" })).toBeVisible();
+    // Choosing the Room again starts afresh instead of moving focus to the old desk.
+    await toggle("Room").click();
+    await expect.element(room).not.toHaveAttribute("data-desk");
+    await toggle("Overview").click();
+  }
+  {
+    await using _reopened = await render(ui);
+    await expect.element(toggle("Overview")).toHaveAttribute("aria-pressed", "true");
+    await expect.element(room).not.toBeInTheDocument();
+    await toggle("Room").click();
+    await expect.element(room).toBeVisible();
+  }
+  await using linked = await render(ui, { router: "/#releases" });
+  await expect
+    .element(linked.getByRole("button", { name: "Releases" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(room).not.toBeInTheDocument();
+});
+
+it("pauses an open Room while its machine is away, and closes it when access is gone", async () => {
+  seed();
+  fixture.readable = true;
+  fixture.studioRoom = true;
+  const room = () => document.querySelector('[aria-label="Studio"]');
+  const pane = () => document.querySelector("[data-studio-pane]");
+  await using screen = await render(overviewOf(RECEIPTS_KEY));
+  await vi.waitFor(() => expect(room()).not.toBeNull());
+  const opened = room();
+
+  fixture.offline = true;
+  fixture.readable = false;
+  await screen.rerender(overviewOf(RECEIPTS_KEY));
+  expect(room()).toBe(opened);
+  expect(pane()?.hasAttribute("inert")).toBe(true);
+  await expect.element(screen.getByRole("button", { name: "Connections" })).toBeVisible();
+
+  // Reconnected, with the host yet to confirm this session.
+  fixture.offline = false;
+  await screen.rerender(overviewOf(RECEIPTS_KEY));
+  expect(pane()?.hasAttribute("inert")).toBe(true);
+  fixture.readable = true;
+  await screen.rerender(overviewOf(RECEIPTS_KEY));
+  expect(room()).toBe(opened);
+  expect(pane()?.hasAttribute("inert")).toBe(false);
+
+  fixture.readable = false;
+  fixture.denied = true;
+  await screen.rerender(overviewOf(RECEIPTS_KEY));
+  expect(room()).toBeNull();
 });
 
 it("starts nothing new from an archived checkout", async () => {

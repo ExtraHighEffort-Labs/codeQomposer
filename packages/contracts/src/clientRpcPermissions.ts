@@ -57,6 +57,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.roleChatRestore]: AuthOrchestrationOperateScope,
   [WS_METHODS.roleMemorySave]: AuthOrchestrationOperateScope,
   [WS_METHODS.roleMemoryRefresh]: AuthOrchestrationOperateScope,
+  [WS_METHODS.studioSend]: AuthOrchestrationOperateScope,
   [WS_METHODS.knowledgeImport]: AuthSettingsWriteScope,
   [WS_METHODS.knowledgeWrite]: AuthOrchestrationOperateScope,
   [WS_METHODS.knowledgeDecide]: AuthOrchestrationOperateScope,
@@ -69,6 +70,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.ticketTaskEdit]: AuthOrchestrationOperateScope,
   [WS_METHODS.ticketTaskCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.ticketReviewer]: AuthOrchestrationOperateScope,
+  [WS_METHODS.ticketShare]: AuthOrchestrationOperateScope,
+  [WS_METHODS.ticketSpecAccess]: AuthOrchestrationOperateScope,
+  [WS_METHODS.ticketTransfer]: AuthOrchestrationOperateScope,
+  [WS_METHODS.ticketIntegrate]: AuthSourceControlWriteScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
@@ -250,7 +255,8 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.roleChatRestore ||
     method === WS_METHODS.roleMemoryRefresh ||
     method === WS_METHODS.rolePropose ||
-    method === WS_METHODS.roleDecide
+    method === WS_METHODS.roleDecide ||
+    method === WS_METHODS.studioSend
   ) {
     return [AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthFilesystemReadScope];
   }
@@ -302,6 +308,9 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.ticketTaskEdit ||
     method === WS_METHODS.ticketTaskCancel ||
     method === WS_METHODS.ticketReviewer ||
+    method === WS_METHODS.ticketShare ||
+    method === WS_METHODS.ticketSpecAccess ||
+    method === WS_METHODS.ticketTransfer ||
     method === WS_METHODS.modelComparisonApply ||
     method === WS_METHODS.modelComparisonReview ||
     method === WS_METHODS.toolGuideApply ||
@@ -309,6 +318,14 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.toolGuideAnswer
   ) {
     return [CLIENT_GUARDED_RPC_SCOPES[method], AuthOrchestrationReadScope];
+  }
+  // Commits to the Lead's branch and then messages the Lead.
+  if (method === WS_METHODS.ticketIntegrate) {
+    return [
+      CLIENT_GUARDED_RPC_SCOPES[method],
+      AuthOrchestrationOperateScope,
+      AuthOrchestrationReadScope,
+    ];
   }
   if (method === WS_METHODS.vcsPreviewStaged || method === WS_METHODS.vcsCommitStaged) {
     return [CLIENT_GUARDED_RPC_SCOPES[method], AuthFilesystemReadScope];

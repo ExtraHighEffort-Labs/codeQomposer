@@ -475,17 +475,23 @@ import {
   HeadroomSubscribeInput,
 } from "./headroom.ts";
 import {
+  TicketBoards,
+  TicketBoardsInput,
   TicketDiff,
   TicketDiffInput,
   TicketEditInput,
   TicketError,
+  TicketIntegrateInput,
   TicketResumeInput,
   TicketReviewerInput,
+  TicketShareInput,
+  TicketSpecAccessInput,
   TicketState,
   TicketSteerInput,
   TicketSubscribeInput,
   TicketTaskCancelInput,
   TicketTaskEditInput,
+  TicketTransferInput,
   TicketWalkthrough,
   TicketWalkthroughInput,
 } from "./tickets.ts";
@@ -508,6 +514,9 @@ import {
   RoleTeamInput,
   RoleThreadRef,
   SaveRoleInput,
+  StudioRoomInput,
+  StudioRoomState,
+  StudioSendInput,
 } from "./roles.ts";
 import {
   DeviceActionInput,
@@ -840,7 +849,12 @@ export const WS_METHODS = {
   ticketSteer: "ticket.steer",
   ticketTaskEdit: "ticket.taskEdit",
   ticketTaskCancel: "ticket.taskCancel",
+  ticketIntegrate: "ticket.integrate",
   ticketReviewer: "ticket.reviewer",
+  ticketBoards: "ticket.boards",
+  ticketShare: "ticket.share",
+  ticketSpecAccess: "ticket.specAccess",
+  ticketTransfer: "ticket.transfer",
   roleSubscribe: "role.subscribe",
   roleSave: "role.save",
   roleArchive: "role.archive",
@@ -854,6 +868,8 @@ export const WS_METHODS = {
   roleMemorySubscribe: "role.memory.subscribe",
   roleMemorySave: "role.memory.save",
   roleMemoryRefresh: "role.memory.refresh",
+  studioSubscribe: "studio.subscribe",
+  studioSend: "studio.send",
 
   deviceConfigure: "device.configure",
   deviceList: "device.list",
@@ -2775,8 +2791,39 @@ const WsTicketTaskCancelRpc = Rpc.make(WS_METHODS.ticketTaskCancel, {
   error: TicketRpcError,
 });
 
+const WsTicketIntegrateRpc = Rpc.make(WS_METHODS.ticketIntegrate, {
+  payload: TicketIntegrateInput,
+  success: TicketState,
+  error: TicketRpcError,
+});
+
 const WsTicketReviewerRpc = Rpc.make(WS_METHODS.ticketReviewer, {
   payload: TicketReviewerInput,
+  success: TicketState,
+  error: TicketRpcError,
+});
+
+const WsTicketBoardsRpc = Rpc.make(WS_METHODS.ticketBoards, {
+  payload: TicketBoardsInput,
+  success: TicketBoards,
+  error: TicketRpcError,
+  stream: true,
+});
+
+const WsTicketShareRpc = Rpc.make(WS_METHODS.ticketShare, {
+  payload: TicketShareInput,
+  success: TicketState,
+  error: TicketRpcError,
+});
+
+const WsTicketSpecAccessRpc = Rpc.make(WS_METHODS.ticketSpecAccess, {
+  payload: TicketSpecAccessInput,
+  success: TicketState,
+  error: TicketRpcError,
+});
+
+const WsTicketTransferRpc = Rpc.make(WS_METHODS.ticketTransfer, {
+  payload: TicketTransferInput,
   success: TicketState,
   error: TicketRpcError,
 });
@@ -2860,6 +2907,19 @@ const WsRoleMemorySaveRpc = Rpc.make(WS_METHODS.roleMemorySave, {
 const WsRoleMemoryRefreshRpc = Rpc.make(WS_METHODS.roleMemoryRefresh, {
   payload: RoleThreadRef,
   success: RoleMemoryRefresh,
+  error: RoleRpcError,
+});
+
+const WsStudioSubscribeRpc = Rpc.make(WS_METHODS.studioSubscribe, {
+  payload: StudioRoomInput,
+  success: StudioRoomState,
+  error: RoleRpcError,
+  stream: true,
+});
+
+const WsStudioSendRpc = Rpc.make(WS_METHODS.studioSend, {
+  payload: StudioSendInput,
+  success: ThreadId,
   error: RoleRpcError,
 });
 
@@ -3819,7 +3879,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsTicketSteerRpc,
   WsTicketTaskEditRpc,
   WsTicketTaskCancelRpc,
+  WsTicketIntegrateRpc,
   WsTicketReviewerRpc,
+  WsTicketBoardsRpc,
+  WsTicketShareRpc,
+  WsTicketSpecAccessRpc,
+  WsTicketTransferRpc,
   WsRoleSubscribeRpc,
   WsRoleSaveRpc,
   WsRoleArchiveRpc,
@@ -3833,6 +3898,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsRoleMemorySubscribeRpc,
   WsRoleMemorySaveRpc,
   WsRoleMemoryRefreshRpc,
+  WsStudioSubscribeRpc,
+  WsStudioSendRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,

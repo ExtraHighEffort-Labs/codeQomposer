@@ -1,6 +1,6 @@
 import "~/index.css";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ALL_FEATURES, EnvironmentId, FOCUSED_FEATURES, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -16,10 +16,7 @@ const showContextMenu = vi.hoisted(() => vi.fn());
 const featuresOn = vi.hoisted(() => ({ current: true }));
 vi.mock(import("~/state/features"), async (original) => ({
   ...(await original()),
-  useFeatures: () => {
-    const on = featuresOn.current;
-    return { design: on, swarm: on, knowledge: on, roles: on, workflows: on, automations: on };
-  },
+  useFeatures: () => (featuresOn.current ? ALL_FEATURES : FOCUSED_FEATURES),
 }));
 vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
 vi.mock(import("../localApi"), async (original) => ({

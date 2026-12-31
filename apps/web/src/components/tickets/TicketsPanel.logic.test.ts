@@ -16,6 +16,7 @@ import {
   createSteerDrafts,
   dependentTickets,
   isCurrentReview,
+  mergeState,
   openTaskDraft,
   readyForReview,
   reviewerStatus,
@@ -78,6 +79,38 @@ describe("Tickets review", () => {
   type Board = Parameters<typeof readyForReview>[0];
   const ready = (version: number, tickets: Board["tickets"], rest: Partial<Board> = {}) =>
     readyForReview({ spec: { version }, tickets, ...rest });
+
+  it("offers a merge only for the latest submission with passing checks", () => {
+    const at = "2026-12-30T10:00:00.000Z";
+    const integration = {
+      checkedAt: at,
+      headSha: "a",
+      leadSha: "b",
+      conflicts: [],
+      outsideScope: [],
+      overlaps: [],
+      checks: [{ command: "vp test", passed: true }],
+    };
+    const submitted = {
+      status: "reviewing",
+      isolation: "worktree",
+      submittedAt: at,
+      integration,
+    } as const;
+    const current = { spec: { version: 2 } };
+    expect(mergeState(current, submitted)).toMatchObject({ type: "ready", expectedVersion: 2 });
+    expect(
+      mergeState(current, { ...submitted, integration: { ...integration, checks: [] } }),
+    ).toEqual({ type: "unchecked" });
+    const failing = [{ command: "vp lint", passed: false }, ...integration.checks];
+    expect(
+      mergeState(current, { ...submitted, integration: { ...integration, checks: failing } }),
+    ).toEqual({ type: "failed", command: "vp lint" });
+    expect(mergeState(current, { ...submitted, submittedAt: "2026-12-30T11:00:00.000Z" })).toEqual({
+      type: "manual",
+    });
+    expect(mergeState({ ...current, reconciliation: { fromVersion: 1 } }, submitted)).toBeNull();
+  });
 
   it("requires current server verification across shared and isolated tickets", () => {
     const isolated = { ...verified, isolation: "worktree", worktree: "other" } as const;

@@ -1,5 +1,8 @@
 import {
+  ALL_FEATURES,
   EnvironmentId,
+  FEATURE_KEYS,
+  FOCUSED_FEATURES,
   ProviderInstanceId,
   UsageDay,
   type ServerConfig,
@@ -21,14 +24,17 @@ import { RpcClientError } from "effect/rpc";
 import * as Socket from "effect/socket/Socket";
 
 import {
+  allowedFeaturePatch,
   diagnosticsHistorySinceTimestamp,
   hydrateUsageSummary,
+  isFeatureManaged,
   isLegacyUpdateHandoffLoss,
   matchesServerUpdateReadyEvent,
   mergeIncrementalDiagnosticsBuckets,
   nudgeReconnectDuringUpdateRestart,
   resolveServerUpdateProgressResult,
   serverUpdateStateAtom,
+  supportedFeatureKeys,
   validateServerUpdateReadyEvent,
   waitForDesktopUpdateTarget,
 } from "./server.ts";
@@ -56,6 +62,47 @@ const snapshotEvent = (config: ServerConfig): ServerConfigStreamEvent => ({
 });
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
+
+describe("optional features", () => {
+  it.each([
+    [{}, ["roles", "studioRoom"]],
+    [{ agentRoles: true }, ["studioRoom"]],
+    [{ studioRoom: true }, ["roles", "studioRoom"]],
+    [{ agentRoles: true, studioRoom: true }, []],
+  ])("offers only what a server with %j keeps", (capabilities, missing) => {
+    const environment = { capabilities } as unknown as ServerConfig["environment"];
+    expect(supportedFeatureKeys({ environment })).toEqual(
+      FEATURE_KEYS.filter((key) => !missing.some((absent) => absent === key)),
+    );
+  });
+
+  it("turns Agent Team on with Studio Room and leaves the room's choice when Team goes off", () => {
+    const patch = (features: Parameters<typeof allowedFeaturePatch>[2]) =>
+      allowedFeaturePatch(undefined, FOCUSED_FEATURES, features);
+    expect(patch({ studioRoom: true })).toEqual({ roles: true, studioRoom: true });
+    expect(patch({ studioRoom: false })).toEqual({ studioRoom: false });
+    expect(patch({ roles: false })).toEqual({ roles: false });
+    expect(patch(ALL_FEATURES)).toEqual(ALL_FEATURES);
+    expect(patch(FOCUSED_FEATURES)).toEqual(FOCUSED_FEATURES);
+  });
+
+  it("locks Studio Room only where policy holds it or keeps Agent Team off", () => {
+    const policy = (lockedSettings: ReadonlyArray<string>) => ({
+      organization: "Acme",
+      lockedSettings,
+    });
+    const team = policy(["features.roles"]);
+    expect(isFeatureManaged(team, { roles: false }, "studioRoom")).toBe(true);
+    expect(isFeatureManaged(team, { roles: true }, "studioRoom")).toBe(false);
+    expect(isFeatureManaged(policy(["features.studioRoom"]), ALL_FEATURES, "studioRoom")).toBe(
+      true,
+    );
+    expect(allowedFeaturePatch(team, { roles: false }, { studioRoom: true })).toEqual({});
+    expect(allowedFeaturePatch(team, { roles: true }, { studioRoom: true })).toEqual({
+      studioRoom: true,
+    });
+  });
+});
 
 describe("update restart reconnect nudges", () => {
   it.effect("retries a desktop commit that was lost before delivery", () =>

@@ -2,7 +2,7 @@ import { CompletionCheck } from "./plannedTasks.ts";
 import * as Schema from "effect/Schema";
 
 import { SnapShotSource } from "./chatAttachment.ts";
-import { KnowledgeSelection } from "./knowledge.ts";
+import { KnowledgeNoteId, KnowledgeSelection } from "./knowledge.ts";
 
 import { AssistantCitation } from "./assistantCitations.ts";
 import {
@@ -16,7 +16,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { DesignPinSource } from "./design.ts";
+import { DesignPinSource, DesignSnapshotId } from "./design.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
@@ -349,12 +349,36 @@ export const GuestMessageAttribution = Schema.Struct({
 });
 export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 
+/**
+ * Marks a message as an approved Agent Team handoff. The message `text` keeps the form the agent
+ * reads; clients show these fields instead. Names are the ones in use when it was sent. Only the
+ * server sets it.
+ */
+export const RoleHandoffAttribution = Schema.Struct({
+  handoffId: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  sourceRoleId: Schema.String.check(Schema.isMaxLength(48)),
+  sourceName: Schema.String.check(Schema.isMaxLength(64)),
+  sourceThreadId: ThreadId,
+  /** Who drafted the handoff. Absent on messages sent before this was recorded. */
+  origin: Schema.optionalKey(Schema.Literals(["human", "agent"])),
+  summary: Schema.String.check(Schema.isMaxLength(1_600)),
+  notes: Schema.Array(Schema.Struct({ id: KnowledgeNoteId, title: Schema.String })).check(
+    Schema.isMaxLength(12),
+  ),
+  commitSha: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+  receiptId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+  receiptLeadTitle: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(120))),
+  designSnapshotId: Schema.optionalKey(DesignSnapshotId),
+});
+export type RoleHandoffAttribution = typeof RoleHandoffAttribution.Type;
+
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
   knowledge: Schema.optionalKey(KnowledgeSelection),
   tickets: Schema.optionalKey(Schema.Struct({ autoDispatch: Schema.Boolean })),
   guest: Schema.optional(GuestMessageAttribution),
+  roleHandoff: Schema.optionalKey(RoleHandoffAttribution),
   planBasis: Schema.optionalKey(
     Schema.Struct({
       revision: NonNegativeInt,

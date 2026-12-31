@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure, type RoleError } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type ProjectRole, type RoleError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -17,6 +17,32 @@ const denied = () =>
   });
 const refused = ({ message }: RoleError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+/** What the roles offered in Team are for. Applies while the role keeps that preset's mode. */
+const PRESETS: Record<string, Pick<ProjectRole, "workspaceMode"> & { readonly work: string }> = {
+  "lead-dev": { workspaceMode: "swarm", work: "Leads development, with a Swarm for larger work" },
+  "product-qa": { workspaceMode: "code", work: "Sets acceptance criteria and tests the product" },
+  "ui-designer": { workspaceMode: "design", work: "Designs the interface in Design mode" },
+  reviewer: { workspaceMode: "code", work: "Reviews finished work" },
+};
+const WORK = {
+  code: "Works on code in the project",
+  design: "Designs UI in Design mode",
+  swarm: "Plans and runs work with a Swarm",
+} satisfies Record<ProjectRole["workspaceMode"], string>;
+
+/** Built from the role's ID and modes. Its instructions are private to it and never go in. */
+function roleSummary({ id, workspaceMode, permissionMode }: ProjectRole) {
+  const readOnly = permissionMode === "read-only";
+  const preset = Object.hasOwn(PRESETS, id) ? PRESETS[id] : undefined;
+  const work =
+    preset?.workspaceMode === workspaceMode
+      ? preset.work
+      : readOnly && workspaceMode === "code"
+        ? "Reads code and reports back"
+        : WORK[workspaceMode];
+  return readOnly ? `${work}. Cannot edit files.` : `${work}.`;
+}
 
 const make = Effect.gen(function* () {
   const roles = yield* Effect.serviceOption(RoleStore);
@@ -52,7 +78,13 @@ const make = Effect.gen(function* () {
           current,
           roles: team.roles
             .filter(({ archived }) => !archived)
-            .map(({ id, name }) => ({ id, name })),
+            .map((role) => ({
+              id: role.id,
+              name: role.name,
+              workspaceMode: role.workspaceMode,
+              permissionMode: role.permissionMode,
+              summary: roleSummary(role),
+            })),
         };
       }),
     ),

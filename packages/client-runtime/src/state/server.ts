@@ -11,6 +11,7 @@ import {
   type DesktopUpdateChannel,
   type EnvironmentId,
   FEATURE_KEYS,
+  type FeatureKey,
   type FeatureSettings,
   isManagedSettingPath,
   type ProjectId,
@@ -29,6 +30,7 @@ import {
   type UsageSummaryInput,
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
+  visibleFeatures,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { displayedVersion } from "@t3tools/shared/releaseResource";
@@ -124,6 +126,47 @@ export function hasFeatureFlag(
   flag: keyof ServerFeatureFlags,
 ): boolean {
   return config?.featureFlags?.[flag] === true;
+}
+
+type FeatureConfig = Pick<ServerConfig, "environment" | "managedPolicy">;
+
+/** The features an environment can keep a choice for. Older servers drop the ones they lack. */
+export function supportedFeatureKeys(
+  config: Pick<FeatureConfig, "environment">,
+): ReadonlyArray<FeatureKey> {
+  const { agentRoles, studioRoom } = config.environment.capabilities;
+  return FEATURE_KEYS.filter(
+    (key) =>
+      (key !== "roles" && key !== "studioRoom") ||
+      (agentRoles === true && (key === "roles" || studioRoom === true)),
+  );
+}
+
+/** Whether policy decides a feature, itself or by locking off the one it needs. */
+export function isFeatureManaged(
+  policy: FeatureConfig["managedPolicy"],
+  features: Pick<FeatureSettings, "roles">,
+  key: FeatureKey,
+): boolean {
+  return (
+    isManagedSettingPath(policy, `features.${key}`) ||
+    (key === "studioRoom" && !features.roles && isManagedSettingPath(policy, "features.roles"))
+  );
+}
+
+/** The part of a feature change that policy allows, with what Studio Room needs turned on too. */
+export function allowedFeaturePatch(
+  policy: FeatureConfig["managedPolicy"],
+  features: Pick<FeatureSettings, "roles">,
+  patch: Partial<FeatureSettings>,
+): Partial<FeatureSettings> {
+  const wanted = patch.studioRoom === true ? { roles: true, ...patch } : patch;
+  const allowed: Partial<Record<FeatureKey, boolean>> = {};
+  for (const key of FEATURE_KEYS) {
+    const visible = wanted[key];
+    if (visible !== undefined && !isFeatureManaged(policy, features, key)) allowed[key] = visible;
+  }
+  return allowed;
 }
 
 export function diagnosticsHistorySinceTimestamp(
@@ -1202,11 +1245,13 @@ export function createServerEnvironmentAtoms<R, E>(
   const featuresAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): FeatureSettings => {
       const features = get(settingsValueAtom(environmentId))?.features ?? ALL_FEATURES;
-      // A server without Agent Team omits the choice, which decodes as on.
-      return features.roles &&
-        get(configValueAtom(environmentId))?.environment.capabilities.agentRoles !== true
-        ? { ...features, roles: false }
-        : features;
+      const capabilities = get(configValueAtom(environmentId))?.environment.capabilities;
+      // A server without one of these omits the choice, which decodes as on.
+      return visibleFeatures({
+        ...features,
+        roles: features.roles && capabilities?.agentRoles === true,
+        studioRoom: features.studioRoom && capabilities?.studioRoom === true,
+      });
     }).pipe(
       // Every settings push decodes a new object; keep equal choices stable.
       Atom.withEquality(sameData),
@@ -1219,7 +1264,9 @@ export function createServerEnvironmentAtoms<R, E>(
       const config = get(configValueAtom(environmentId));
       return (
         config?.environment.capabilities.featureSettings === true &&
-        FEATURE_KEYS.some((key) => !isManagedSettingPath(config.managedPolicy, `features.${key}`))
+        supportedFeatureKeys(config).some(
+          (key) => !isFeatureManaged(config.managedPolicy, get(featuresAtom(environmentId)), key),
+        )
       );
     }).pipe(Atom.withLabel(`environment-data:server:features-editable:${environmentId}`)),
   );

@@ -28,6 +28,7 @@ const featureStore = vi.hoisted(() => {
     swarm: false,
     knowledge: false,
     roles: false,
+    studioRoom: false,
     workflows: false,
     automations: false,
   };

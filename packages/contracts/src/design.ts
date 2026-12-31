@@ -63,6 +63,15 @@ export const DesignSnapshot = Schema.Struct({
   appearance: DesignAppearance,
   /** Null until its pictures exist, or when no capture browser is available. */
   previewVersionId: Schema.NullOr(Schema.String.check(Schema.isUUID())),
+  /** Set on a copy handed to another role's chat: where it was designed, with its details there. */
+  source: Schema.optionalKey(
+    Schema.Struct({
+      threadId: ThreadId,
+      number: PositiveInt,
+      /** The name it last arrived with. The copy was renamed since when its own name differs. */
+      name: Schema.optionalKey(Schema.String),
+    }),
+  ),
 });
 export type DesignSnapshot = typeof DesignSnapshot.Type;
 

@@ -23,8 +23,10 @@ const denied = () =>
 const refused = ({ message }: TicketError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 
-/** The active Lead or ticket child, or a refusal when the tool belongs to the other role. */
-const authorize = Effect.fn("TicketsToolkit.authorize")(function* (role?: "lead" | "child") {
+/** The active Lead, a spec editor or a ticket child, when the tool belongs to that role. */
+const authorize = Effect.fn("TicketsToolkit.authorize")(function* (
+  role?: "lead" | "spec" | "child",
+) {
   const caller = yield* readCaller();
   const { scope, caller: thread } = caller;
   const child = scope.thread?.subagent === true;
@@ -34,18 +36,23 @@ const authorize = Effect.fn("TicketsToolkit.authorize")(function* (role?: "lead"
     thread.activeRunId === null ||
     (role !== undefined && (role === "child") !== child) ||
     (thread.lineage.relationshipToParent === "subagent") !== child ||
-    !scope.capabilities.has(child ? "ticket-child" : "tickets")
+    !(
+      scope.capabilities.has(child ? "ticket-child" : "tickets") ||
+      (!child && role !== "lead" && scope.capabilities.has("ticket-spec"))
+    )
   )
     return yield* denied();
   return { caller, thread };
 });
+
+const isSpecAction = ({ type }: TicketAction) => type === "spec_write" || type === "spec_update";
 
 type ChildAction = Extract<TicketAction, { type: (typeof TICKET_CHILD_TOOLS)[number] }>;
 const make = Effect.gen(function* () {
   const service = yield* TicketOrchestrationService;
   const execute = Effect.fn("TicketsToolkit.execute")(function* (
     action: TicketAction,
-    role: "lead" | "child",
+    role: "lead" | "spec" | "child",
   ) {
     const { caller, thread } = yield* authorize(role);
     const state = yield* service.execute(caller, action).pipe(Effect.mapError(refused));
@@ -75,8 +82,12 @@ const make = Effect.gen(function* () {
   const lead = Effect.fn("TicketsToolkit.lead")(function* (
     action: Exclude<TicketAction, ChildAction>,
   ) {
-    const { state, version, threadId, caller } = yield* execute(action, "lead");
-    if (state.threadId !== threadId) return yield* denied();
+    const { state, version, threadId, caller } = yield* execute(
+      action,
+      isSpecAction(action) ? "spec" : "lead",
+    );
+    const leads = state.threadId === threadId;
+    if (!leads && !state.specWriters?.includes(threadId)) return yield* denied();
     const { reconciliation, tickets } = state;
     return {
       version,
@@ -99,7 +110,8 @@ const make = Effect.gen(function* () {
           ...(overlaps.length ? { overlaps } : {}),
         };
       }),
-      ...(reconciliation
+      // Only the Lead can settle the change.
+      ...(reconciliation && leads
         ? { reconcile: yield* unsettled(caller, state, reconciliation.fromVersion, version) }
         : {}),
     };

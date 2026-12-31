@@ -726,14 +726,35 @@ export const parseTailscaleServeRootHolders = (
       ];
     },
   );
-  return [...tcp, ...web];
+  // A foreground route lasts as long as its command, so even a dead target is still in use.
+  const foreground = Object.values(config?.Foreground ?? {}).flatMap(
+    (session): ReadonlyArray<TailscaleServeRootHolder> => {
+      const held =
+        session.TCP?.[String(servePort)] !== undefined ||
+        Object.keys(session.Web ?? {}).some(
+          (hostPort) => Number(hostPort.slice(hostPort.lastIndexOf(":") + 1)) === servePort,
+        );
+      if (!held) return [];
+      const ours = Object.entries(session.Web ?? {}).some(([hostPort, site]) => {
+        const proxy = site.Handlers?.["/"]?.Proxy;
+        return (
+          Number(hostPort.slice(hostPort.lastIndexOf(":") + 1)) === servePort &&
+          proxy !== undefined &&
+          reachesTarget(expandProxy(proxy), target) !== undefined
+        );
+      });
+      return [ours ? { ours: true } : { ours: false }];
+    },
+  );
+  return [...tcp, ...web, ...foreground];
 };
 
 const readTailscaleServeRootHolders = (
   servePort: number,
   target: { readonly host: string; readonly port: number },
+  timeout: Duration.Duration = TAILSCALE_SERVE_TIMEOUT,
 ) =>
-  readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT).pipe(
+  readTailscaleOutput("serve", ["serve", "status", "--json"], timeout).pipe(
     Effect.flatMap((status) => {
       const holders = parseTailscaleServeRootHolders(status, servePort, target);
       return holders === undefined
@@ -744,12 +765,17 @@ const readTailscaleServeRootHolders = (
 
 /**
  * Who holds the root of `servePort`: nobody, the server at `target`, only dead loopback ports (an
- * unclean exit leaves one), or another live server or app, whose route must be left alone.
+ * unclean exit leaves one), or another live server or app, whose route must be left alone. A dead
+ * port does not say whose route it was, so only an explicit request may replace it.
  */
 export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleServeRootHolder")(
-  function* (servePort: number, target: { readonly host: string; readonly port: number }) {
+  function* (
+    servePort: number,
+    target: { readonly host: string; readonly port: number },
+    timeout?: Duration.Duration,
+  ) {
     const net = yield* NetService.NetService;
-    const holders = yield* readTailscaleServeRootHolders(servePort, target);
+    const holders = yield* readTailscaleServeRootHolders(servePort, target, timeout);
     if (holders.length === 0) return "none" as const;
     if (holders.some((holder) => holder.ours)) return "ours" as const;
     const live = yield* Effect.forEach(holders, (holder) =>
@@ -765,9 +791,9 @@ const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
 
 /**
  * Publishes `localHost:localPort` on Tailscale Serve's HTTPS `servePort` for the lifetime of the
- * scope, leaving another live server's route alone, claiming the port once it is empty or left on
- * a dead port, and turning off only the root route we still own on release. Returns whether
- * startup published the route.
+ * scope, leaving another service's route alone even while that service is stopped, claiming the
+ * port once it is empty, and turning off only the root route we still own on release. Returns
+ * whether startup published the route.
  */
 export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(function* (input: {
   readonly localPort: number;
@@ -794,18 +820,18 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   const readHolder = readTailscaleServeRootHolder(route.servePort, target).pipe(
     Effect.tap((holder) =>
       Effect.sync(() => {
-        if (holder !== "other") mayOwnRoute = true;
+        if (holder === "none" || holder === "ours") mayOwnRoute = true;
       }),
     ),
   );
   const configured = yield* Effect.acquireRelease(
     Effect.gen(function* () {
       const holder = yield* readHolder.pipe(Effect.orElseSucceed(() => "unreadable" as const));
-      if (holder === "other" || holder === "unreadable") {
+      if (holder !== "none" && holder !== "ours") {
         yield* Effect.logWarning(
-          holder === "other"
-            ? "Tailscale Serve left off; its port already serves another server or app"
-            : "Tailscale Serve left off; its current routes could not be read",
+          holder === "unreadable"
+            ? "Tailscale Serve left off; its current routes could not be read"
+            : "Tailscale Serve left off; its port already belongs to another server or app",
           { localPort: route.localPort, servePort: route.servePort },
         );
         return { route, published: false };
@@ -891,12 +917,11 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
 
   if (configured === null) return false;
 
-  // Startup can fail to publish and the route can go stale later, so whoever finds the port
-  // empty or held by a dead port takes it.
+  // Startup can fail to publish and a route can be removed later, so claim the port once empty.
   yield* Effect.sleep(TAILSCALE_SERVE_REPAIR_INTERVAL).pipe(
     Effect.andThen(readHolder),
     Effect.flatMap((holder) =>
-      holder === "none" || holder === "dead"
+      holder === "none"
         ? ensureTailscaleServe({
             localPort: configured.route.localPort,
             servePort: configured.route.servePort,

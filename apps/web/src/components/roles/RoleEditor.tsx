@@ -284,6 +284,7 @@ function RoleEditor({
             <RoleFields
               environmentId={environmentId}
               projectId={projectId}
+              canChooseAvatar={roles.team?.roleAvatars === true}
               draft={role}
               invalid={checked ? problems : null}
               readOnly={readOnly}

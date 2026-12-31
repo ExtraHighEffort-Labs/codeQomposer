@@ -479,7 +479,7 @@ it.effect(
 );
 
 it.effect(
-  "allows only ticket reporting for an authenticated Design child and respects project rules",
+  "allows only reports, captures and handoff proposals in Design and respects project rules",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -511,6 +511,12 @@ it.effect(
           expect(
             (yield* authorize("knowledge_capture", { ...lead, knowledgeWrite: undefined })).allowed,
           ).toBe(false);
+          const designer = { ...context, roles: "propose" as const };
+          const propose = "role_propose_handoff";
+          expect((yield* authorize(propose, designer)).allowed).toBe(true);
+          expect((yield* authorize(propose, { ...designer, roles: "read" })).allowed).toBe(false);
+          expect((yield* authorize(propose, { ...scope, roles: "propose" })).allowed).toBe(false);
+          expect((yield* authorize("knowledge_propose_edit", designer)).allowed).toBe(false);
           expect((yield* authorize(tool)).allowed).toBe(true);
           expect((yield* authorize(tool, { ...scope, ticketDesignChild: false })).allowed).toBe(
             false,

@@ -86,8 +86,10 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.knowledgeSubscribe
   | typeof WS_METHODS.headroomSubscribe
   | typeof WS_METHODS.ticketSubscribe
+  | typeof WS_METHODS.ticketBoards
   | typeof WS_METHODS.roleSubscribe
   | typeof WS_METHODS.roleMemorySubscribe
+  | typeof WS_METHODS.studioSubscribe
   | typeof WS_METHODS.subscribeHtmlPreviewTheme
   | typeof WS_METHODS.subscribeDiscoveredLocalServers
   | typeof WS_METHODS.subscribeDeviceState

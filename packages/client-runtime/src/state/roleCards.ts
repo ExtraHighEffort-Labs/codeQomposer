@@ -52,6 +52,32 @@ function roleInitials(name: string): string {
   return letters.join("").toUpperCase().slice(0, 6);
 }
 
+/** The pictures a role can wear. An id is saved with the role, so it can't be renamed. */
+export const ROLE_AVATARS = [
+  { id: "fox", label: msg("Fox") },
+  { id: "rabbit", label: msg("Rabbit") },
+  { id: "parrot", label: msg("Parrot") },
+  { id: "owl", label: msg("Owl") },
+  { id: "bear", label: msg("Bear") },
+  { id: "cat", label: msg("Cat") },
+  { id: "frog", label: msg("Frog") },
+  { id: "whale", label: msg("Whale") },
+  { id: "penguin", label: msg("Penguin") },
+  { id: "hedgehog", label: msg("Hedgehog") },
+  { id: "octopus", label: msg("Octopus") },
+  { id: "turtle", label: msg("Turtle") },
+] as const;
+export type RoleAvatarId = (typeof ROLE_AVATARS)[number]["id"];
+/** Saved when someone picks initials, so a preset's own picture doesn't come back. */
+export const ROLE_INITIALS = "initials";
+
+/** The picture to draw, or null for initials. Roles saved before avatars get their preset's. */
+export function roleAvatar(role: Pick<RoleCardDraft, "slug" | "avatar">): RoleAvatarId | null {
+  const id =
+    role.avatar ?? ROLE_TEMPLATES.find((template) => template.id === role.slug)?.draft.avatar;
+  return ROLE_AVATARS.find((avatar) => avatar.id === id)?.id ?? null;
+}
+
 export const BLANK_ROLE: RoleCardDraft = {
   slug: "",
   name: "",
@@ -70,6 +96,7 @@ export function roleDraft(role: RoleCardDraft): RoleCardDraft {
     slug: role.slug,
     name: role.name,
     shortLabel: role.shortLabel,
+    ...(role.avatar ? { avatar: role.avatar } : {}),
     modelSelection: role.modelSelection,
     permissionMode: role.permissionMode,
     workspaceMode: role.workspaceMode,
@@ -130,13 +157,18 @@ export function roleDraftProblems(draft: RoleCardDraft) {
   };
 }
 
+/**
+ * Names the role behind a thread, so Chats can leave it out. While Studio Room is off nothing else
+ * leads to its threads, so they count as ordinary chats.
+ */
 export function roleThreadIndex(
-  teams: ReadonlyArray<{ environmentId: EnvironmentId; team: RoleTeam }>,
+  teams: ReadonlyArray<{ environmentId: EnvironmentId; team: RoleTeam; studioRoom: boolean }>,
 ) {
   const byThread = new Map<string, ProjectRole>();
-  for (const { environmentId, team } of teams) {
+  for (const { environmentId, team, studioRoom } of teams) {
     const roles = new Map(team.roles.map((role) => [role.id, role]));
-    for (const { threadId, roleId } of team.bindings) {
+    for (const { threadId, roleId, studio } of team.bindings) {
+      if (studio && !studioRoom) continue;
       const role = roles.get(roleId);
       if (role?.projectId === team.projectId) {
         byThread.set(scopedThreadKey(scopeThreadRef(environmentId, threadId)), role);
@@ -197,7 +229,7 @@ export function earlierRoleChats(
   const byId = new Map(shells.map((shell) => [shell.id, shell]));
   return bindings
     .flatMap((binding): EarlierRoleChat[] => {
-      if (binding.roleId !== role.id || binding.threadId === currentId) return [];
+      if (binding.studio || binding.roleId !== role.id || binding.threadId === currentId) return [];
       const shell = byId.get(binding.threadId);
       if (shell && (shell.projectId !== role.projectId || shell.deletedAt !== null)) return [];
       const archived = binding.archived ?? (shell ? shell.archivedAt !== null : false);
@@ -247,8 +279,39 @@ export function roleActivity(
     return { status: "idle", threadId: primaryThreadId, resumeOnHost: false };
   }
   const resumeOnHost =
-    role.memoryPath === undefined && bindings.some((binding) => binding.roleId === role.id);
+    role.memoryPath === undefined &&
+    bindings.some((binding) => binding.roleId === role.id && !binding.studio);
   return { status: "idle", threadId: null, resumeOnHost };
+}
+
+export interface StudioRoleActivity {
+  readonly threadId: ThreadId;
+  readonly status: RoleChatStatus;
+  readonly pendingHandoffs: number;
+}
+
+/** The role's Studio Room thread that most needs someone, or null when none has anything going on. */
+export function studioRoleActivity(
+  role: Pick<ProjectRole, "id" | "projectId">,
+  bindings: ReadonlyArray<RoleBinding>,
+  shells: ReadonlyArray<RoleChatShell>,
+): StudioRoleActivity | null {
+  const byId = new Map(shells.map((shell) => [shell.id, shell]));
+  const rooms = bindings.flatMap((binding): StudioRoleActivity[] => {
+    if (!binding.studio || binding.roleId !== role.id || binding.archived) return [];
+    const { threadId, pendingHandoffs = 0 } = binding;
+    const shell = byId.get(threadId);
+    if (shell && (shell.projectId !== role.projectId || shell.archivedAt || shell.deletedAt)) {
+      return [];
+    }
+    return [{ threadId, pendingHandoffs, status: shell ? roleChatStatus(shell) : "idle" }];
+  });
+  return (
+    rooms.find(({ status }) => status === "needs-you") ??
+    rooms.find(({ pendingHandoffs }) => pendingHandoffs > 0) ??
+    rooms.find(({ status }) => status === "working") ??
+    null
+  );
 }
 
 /** Where "Open @role" leads now, whichever chat a handoff was sent in. Null when it has none. */
@@ -352,7 +415,7 @@ export interface RoleTemplate {
     | "workspaceMode"
     | "autoRefreshMemory"
     | "instructions"
-  >;
+  > & { readonly avatar: RoleAvatarId };
 }
 
 /** Optional starting points. Nothing is created until the user saves one. */
@@ -363,6 +426,7 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
     draft: {
       name: "Lead Dev",
       shortLabel: "LD",
+      avatar: "fox",
       permissionMode: "auto",
       workspaceMode: "swarm",
       autoRefreshMemory: true,
@@ -380,6 +444,7 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
     draft: {
       name: "Product & QA",
       shortLabel: "PQ",
+      avatar: "rabbit",
       permissionMode: "approval-required",
       workspaceMode: "code",
       autoRefreshMemory: true,
@@ -397,6 +462,7 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
     draft: {
       name: "UI Designer",
       shortLabel: "UI",
+      avatar: "parrot",
       permissionMode: "approval-required",
       workspaceMode: "design",
       autoRefreshMemory: true,
@@ -414,6 +480,7 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
     draft: {
       name: "Reviewer",
       shortLabel: "RV",
+      avatar: "owl",
       permissionMode: "read-only",
       workspaceMode: "code",
       autoRefreshMemory: true,

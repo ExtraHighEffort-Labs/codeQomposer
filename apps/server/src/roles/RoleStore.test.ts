@@ -167,7 +167,18 @@ it.effect("replays a lost create response only for the original request in its p
       ...draft("reviewer", "Check the revised scope."),
       sessionCadence: "fresh-per-task",
     } as const;
-    yield* store.save({ projectId, role: updated, expectedRevision: saved.revision });
+    yield* store.save({
+      projectId,
+      role: { ...updated, avatar: "fox" },
+      expectedRevision: saved.revision,
+    });
+    // A client from before avatars leaves the picture out, which must not remove it.
+    const kept = yield* store.save({
+      projectId,
+      role: updated,
+      expectedRevision: saved.revision + 1,
+    });
+    expect(kept.avatar).toBe("fox");
     expect(
       yield* sql`SELECT json_extract(card_json, '$.sessionCadence') AS cadence FROM cq_roles`,
     ).toEqual([{ cadence: "continuous" }]);
@@ -402,6 +413,63 @@ it.effect(
       yield* archive(older);
       expect(yield* reviewer).toMatchObject({ primaryThreadId: null, older: { archived: true } });
     }).pipe(Effect.provide(setup())),
+);
+
+it.effect("keeps a role's Studio Room thread apart from its own chats", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const store = yield* openTeam;
+    const room = ThreadId.make("room-thread");
+    yield* seedRoleThreads(projectId, [room]);
+    yield* sql`UPDATE orchestration_v2_projection_threads SET updated_at = '2026-02-01' WHERE thread_id = ${room}`;
+    const inRoom = { projectId, threadId: room, roleId: "reviewer", studio: true } as const;
+    const next = yield* Stream.toPull(store.changes({ projectId }));
+    yield* next;
+
+    yield* store.bind(inRoom);
+    const [announced] = yield* next;
+    expect(announced.roles[1]?.primaryThreadId).toBe(reviewThread);
+    expect(announced.bindings.filter(({ studio }) => studio)).toEqual([
+      {
+        roleId: "reviewer",
+        threadId: room,
+        title: "Role",
+        updatedAt: "2026-02-01",
+        archived: false,
+        studio: true,
+      },
+    ]);
+    expect(yield* store.forThread({ projectId, threadId: room })).toMatchObject({
+      id: "reviewer",
+      primaryThreadId: reviewThread,
+    });
+
+    // Repeating the binding is fine. Turning either kind into the other is not.
+    yield* store.bind(inRoom);
+    const { studio: _, ...asChat } = inRoom;
+    expect(yield* message(store.bind(asChat))).toContain("belongs to the Studio Room");
+    expect(yield* message(store.bind({ ...inRoom, threadId: reviewThread }))).toContain(
+      "own chats",
+    );
+    expect(yield* message(store.bind({ ...inRoom, roleId: "lead" }))).toContain("another role");
+
+    // The room never stands in for a missing chat, even as the most recent and only one left.
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-02-02' WHERE thread_id = ${reviewThread}`;
+    const alone = yield* store.team({ projectId });
+    expect(alone.roles[1]).toMatchObject({ primaryThreadId: null, unread: 0 });
+    expect(alone.bindings.map(({ threadId }) => threadId)).toContain(room);
+
+    const { revision } = alone.roles[1]!;
+    const role = { projectId, roleId: "reviewer" };
+    yield* store.archive({ ...role, expectedRevision: revision, archived: true });
+    expect(yield* message(store.bind(inRoom))).toContain("archived");
+    expect(yield* store.forThread({ projectId, threadId: room })).toMatchObject({ archived: true });
+    yield* store.archive({ ...role, expectedRevision: revision + 1, archived: false });
+
+    yield* sql`UPDATE orchestration_v2_projection_threads SET project_id = ${otherProject} WHERE thread_id = ${room}`;
+    expect((yield* store.team({ projectId })).bindings.some(({ studio }) => studio)).toBe(false);
+    expect(yield* store.forThread({ projectId: otherProject, threadId: room })).toBeNull();
+  }).pipe(Effect.provide(setup())),
 );
 
 it.effect("sends an approved handoff once and clears its unread mark", () =>

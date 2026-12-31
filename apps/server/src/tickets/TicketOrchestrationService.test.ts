@@ -9,6 +9,8 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
+  RunId,
   ThreadId,
   type TicketAction,
   type TicketPlan,
@@ -20,7 +22,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import { ChildProcessSpawner } from "effect/process";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -29,15 +33,23 @@ import { ServerConfig } from "../config.ts";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import * as ThreadWorkService from "../mcp/ThreadWorkService.ts";
 import type { Caller } from "../mcp/threadAccess.ts";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as Quiescence from "@t3tools/shared/Quiescence";
+import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderContinuationService from "../orchestration-v2/ProviderContinuationService.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
+import { ticketAccess } from "../mcp/ticketAccess.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
 import * as Tickets from "./TicketOrchestrationService.ts";
+import { nextChange } from "./TicketDispatch.ts";
+import { routableFindings, routeRejections } from "./TicketReviewer.ts";
 
 const threadId = ThreadId.make("lead");
 const projectId = ProjectId.make("invoices");
@@ -733,7 +745,12 @@ it.effect("shows a blocked reviewer attempt until a fresh launch succeeds", () =
 it.effect("a board reviewer must pass the exact submission before verification", () =>
   Effect.gen(function* () {
     const { execute, finish, record, store, submit, threads, texts } = yield* setup(true);
-    yield* execute({ type: "spec_write", content: "Return 202", tickets: [api] });
+    yield* execute({
+      type: "spec_write",
+      content:
+        "Return 202. The board reports independentReviewerRequired=false. Enable before review.",
+      tickets: [api],
+    });
     const options = [
       { id: "reasoningEffort", value: "high" },
       { id: "fastMode", value: false },
@@ -758,6 +775,7 @@ it.effect("a board reviewer must pass the exact submission before verification",
       assert.include(prompt, "exit 0");
       assert.include(prompt, "vp test");
       assert.include(prompt, "ticket_progress");
+      assert.include(prompt, "Current board at review request: independentReviewerRequired=true");
       assert.include(prompt, "Status test passed");
       assert.include((yield* Effect.flip(execute(verify))).message, "Wait for the reviewer");
       const run = (yield* threads.getThreadRecords(review.threadId, ["runs"])).runs[0]!;
@@ -801,6 +819,337 @@ it.effect("a board reviewer must pass the exact submission before verification",
     assert.equal(receipt?.review?.threadId, passed);
     assert.equal(receipt?.review?.verdict, "pass");
     assert.equal(receipt?.review?.summary, "Every status matches.");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+const reviewedTask = Effect.fn("test.reviewedTask")(function* () {
+  const test = yield* setup(true);
+  const { execute, finish, lead, leadPath, record, store, submit, texts, threads } = test;
+  const board = yield* execute({
+    type: "spec_write",
+    content: "Return 202",
+    tickets: [{ ...api, scope: ["src"] }],
+  });
+  const childId = board.tickets[0]!.childThreadId!;
+  yield* store.apply(threadId, { type: "reviewer", reviewer: {} });
+  const review = Effect.fn("test.review")(function* (...answers: string[]) {
+    const state = yield* execute({ type: "ticket_review", ticketId: "T-1", specVersion: 1 });
+    const { threadId: reviewId, taskId } = state.tickets[0]!.review!;
+    const run = (yield* threads.getThreadRecords(reviewId, ["runs"])).runs[0]!;
+    for (const [index, text] of answers.entries()) {
+      const itemId = TurnItemId.make(`answer:${reviewId}:${index}`);
+      yield* record(
+        makeTurnItem(reviewId, itemId, run.requestedAt, {
+          type: "assistant_message",
+          runId: run.id,
+          ordinal: 100 + index,
+          messageId: MessageId.make(itemId),
+          text,
+          streaming: false,
+        }),
+      );
+    }
+    yield* finish(reviewId);
+    return taskId;
+  });
+  // The checked-in scope lets the shared range name this task's files.
+  const change = Effect.fn("test.change")(function* (text: string) {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.makeDirectory(`${leadPath}/src`, { recursive: true });
+    yield* fs.writeFileString(`${leadPath}/src/handler.ts`, text);
+    yield* test.git("add", "--", "src");
+    yield* test.git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-m",
+      "Work",
+    );
+  });
+  const routing = {
+    threads: lead.threads,
+    store,
+    git: yield* GitVcsDriver,
+    projects: yield* ProjectStoreV2,
+  };
+  const ticket = store
+    .read(threadId)
+    .pipe(Effect.map((state) => state!.tickets.find(({ id }) => id === "T-1")!));
+  const fixes = texts(childId).pipe(
+    Effect.map((all) => all.filter((text) => text.includes("Fix requested."))),
+  );
+  yield* change("return 200");
+  yield* submit("T-1");
+  return { ...test, change, childId, fixes, review, routing, ticket };
+});
+
+const rejection = "src/handler.ts:1 still returns 200.\nVERDICT: CHANGES";
+
+it.effect("routes a clear rejection to its worker once and leaves the last round to the Lead", () =>
+  Effect.gen(function* () {
+    const { change, fixes, review, routing, store, submit, ticket } = yield* reviewedTask();
+    const route = (taskId: Parameters<typeof routeRejections>[2][number]) =>
+      routeRejections(routing, threadId, [taskId]);
+    const first = yield* review(rejection);
+    // The worker got the message, but the server stopped before the board recorded it.
+    const interrupted = {
+      ...routing,
+      store: {
+        ...store,
+        apply: (...args: Parameters<typeof store.apply>) =>
+          args[1].type === "reworked" ? Effect.die("stopped") : store.apply(...args),
+      },
+    };
+    assert.deepEqual(yield* routeRejections(interrupted, threadId, [first]), []);
+    assert.isFalse((yield* ticket).rework?.sent);
+    yield* store.apply(threadId, { type: "message", ticketId: "T-1", from: "lead", text: "Note" });
+    assert.deepEqual(yield* route(first), [first]);
+    assert.deepEqual(yield* route(first), [first]);
+    assert.lengthOf(yield* fixes, 1);
+    const routed = yield* ticket;
+    assert.equal(routed.status, "working");
+    assert.equal(routed.fixes, 1);
+    assert.isTrue(routed.rework?.sent);
+    assert.isUndefined(routed.review);
+
+    yield* change("return 201");
+    yield* submit("T-1");
+    const second = yield* review(rejection);
+    assert.deepEqual(yield* route(first), []);
+    assert.deepEqual(yield* route(second), [second]);
+    yield* change("return 203");
+    yield* submit("T-1");
+    const third = yield* review(rejection);
+    assert.deepEqual(yield* route(third), []);
+    const exhausted = yield* ticket;
+    assert.equal(exhausted.status, "reviewing");
+    assert.equal(exhausted.review?.verdict, "changes_requested");
+    assert.lengthOf(yield* fixes, 2);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("resends a refused rejection under a new ID only when the Lead dispatches it", () =>
+  Effect.gen(function* () {
+    const { childId, execute, review, routing, store, texts, ticket } = yield* reviewedTask();
+    const events = yield* EventSink.EventSinkV2;
+    const { threads } = routing;
+    const refusing: typeof threads = {
+      ...threads,
+      sendToThread: (input) =>
+        events
+          .commitRejectedCommand({
+            commandId: input.commandId,
+            threadId: input.threadId,
+            commandType: "message.dispatch",
+            rejectedAt: DateTime.makeUnsafe(0),
+            error: "Refused",
+          })
+          .pipe(Effect.orDie, Effect.andThen(threads.sendToThread(input))),
+    };
+    const taskId = yield* review(rejection);
+    assert.deepEqual(
+      yield* routeRejections({ ...routing, threads: refusing }, threadId, [taskId]),
+      [],
+    );
+    const refused = (yield* store.read(threadId))!;
+    assert.isFalse((yield* ticket).rework?.sent);
+    assert.include(refused.messages.at(-1)?.text, "Call ticket_dispatch for T-1");
+    assert.deepEqual(yield* routeRejections(routing, threadId, [taskId]), []);
+
+    yield* execute({ type: "ticket_dispatch", ticketId: "T-1" });
+    const sent = (yield* texts(childId)).filter((text) => text.includes("still returns 200"));
+    assert.lengthOf(sent, 1);
+    assert.include(sent[0], "<reviewer_findings>");
+    assert.isTrue((yield* ticket).rework?.sent);
+    // A crash that hid this delivery finds it again instead of sending a third one.
+    const settled = yield* nextChange(threads, refused, yield* ticket);
+    assert.isTrue(settled.delivered);
+    assert.match(settled.clientRequestId, /:retry-1$/);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE orchestration_command_receipts RENAME TO unavailable_receipts`;
+    const unreadable = yield* Effect.exit(nextChange(threads, refused, yield* ticket)).pipe(
+      Effect.ensuring(
+        sql`ALTER TABLE unavailable_receipts RENAME TO orchestration_command_receipts`.pipe(
+          Effect.orDie,
+        ),
+      ),
+    );
+    assert.equal(unreadable._tag, "Failure");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it("routes only definite findings that stay inside the declared scope", () => {
+  const cited = "src/handler.ts:1 returns 200";
+  for (const text of [
+    cited,
+    "- **src/handler.ts:4** - returns 200.\n\n2. `src/a.ts` (lines 4-7): returns 200",
+    "src/handler.ts:L4 returns 200, unlike `src/routes.ts`.",
+  ]) {
+    assert.isTrue(routableFindings(["src"], text), text);
+    assert.isFalse(routableFindings(undefined, text), text);
+  }
+  for (const text of [
+    "`docs/api.md`:4 is outdated",
+    "**docs/api.md**:4 is outdated",
+    "docs/api.md:L4 is outdated",
+    "docs/api.md (line 4) is outdated",
+    "Dockerfile:3 uses an old image",
+    "src/../docs/api.md:4 is outdated",
+    `${cited}, and docs/api.md still says so.`,
+    `${cited}, and docs\\api.md still says so.`,
+    `${cited}, and the Dockerfile exposes it.`,
+    `${cited}\nI can't tell which status the spec wants. The Lead must decide.`,
+    `${cited}, but I can't tell which status the spec wants.`,
+    `${cited}\nThe client needs the same change.`,
+    `${cited}\n[4000 of 9000 characters shown. Read the reviewer thread for the rest.]`,
+  ]) {
+    assert.isFalse(routableFindings(["src"], text), text);
+  }
+});
+
+it.effect.each([
+  ["a pass", "Every status matches.\nVERDICT: PASS", undefined],
+  ["an unclear verdict", "The handler might be wrong.", undefined],
+  ["a rejection without findings", "VERDICT: CHANGES", undefined],
+  ["findings outside the scope", "docs/api.md:4 is outdated.\nVERDICT: CHANGES", undefined],
+  ["a moved commit", rejection, "commit"],
+  ["an uncommitted edit", rejection, "edit"],
+  ["a changed spec", rejection, "spec"],
+  ["a reviewer turned off", rejection, "reviewer"],
+  ["a stopped Lead", rejection, "stop"],
+  ["findings split across messages", rejection, "split"],
+  ["a fix that has to wait for overlapping work", rejection, "hold"],
+] as const)("leaves %s to the Lead", ([, text, interfere]) =>
+  Effect.gen(function* () {
+    const { change, fixes, leadPath, review, routing, store, ticket } = yield* reviewedTask();
+    const earlier = "src/routes.ts:2 drops the header.";
+    const taskId = yield* interfere === "split" ? review(earlier, text) : review(text);
+    const fs = yield* FileSystem.FileSystem;
+    if (interfere === "commit") yield* change("return 204");
+    if (interfere === "edit") yield* fs.writeFileString(`${leadPath}/src/handler.ts`, "Edited");
+    if (interfere === "spec") {
+      yield* store.apply(threadId, { type: "spec", content: "Return 204", expectedVersion: 1 });
+    }
+    if (interfere === "reviewer") {
+      yield* store.apply(threadId, { type: "reviewer", reviewer: null });
+    }
+    const { threads } = routing;
+    const stopped = {
+      ...threads,
+      getThreadShell: (id: ThreadId) =>
+        threads
+          .getThreadShell(id)
+          .pipe(
+            Effect.map((shell) =>
+              shell && id === threadId
+                ? { ...shell, status: "interrupted" as const, activeRunId: null }
+                : shell,
+            ),
+          ),
+    };
+    const overlap = (board: TicketState): TicketState => ({
+      ...board,
+      tickets: [...board.tickets, { ...board.tickets[0]!, id: "T-2", status: "working" }],
+    });
+    const held: typeof store = {
+      ...store,
+      read: (id) => store.read(id).pipe(Effect.map((board) => board && overlap(board))),
+      apply: (...args) => store.apply(...args).pipe(Effect.map(overlap)),
+    };
+    const used = {
+      ...routing,
+      ...(interfere === "stop" && { threads: stopped }),
+      ...(interfere === "hold" && { store: held }),
+    };
+    assert.deepEqual(yield* routeRejections(used, threadId, [taskId]), []);
+    const kept = yield* ticket;
+    assert.equal(kept.status, "reviewing");
+    assert.equal(kept.fixes, 0);
+    if (interfere === "split") assert.include(kept.review?.summary, earlier);
+    assert.lengthOf(yield* fixes, 0);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("a routed rejection does not wake the Lead, and a pass still does", () =>
+  Effect.gen(function* () {
+    const { change, fixes, lead, review, submit, texts, threads } = yield* reviewedTask();
+    const projection = yield* ProjectionStoreV2;
+    type Request = ProviderContinuationRequests.ProviderContinuationRequest;
+    const queue = yield* Queue.unbounded<Request>();
+    const taken = yield* Queue.unbounded<void>();
+    const background = Quiescence.makeController();
+    // The base layer already built this worker with a queue that never delivers.
+    yield* Layer.build(
+      Layer.fresh(ProviderContinuationService.layer).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(Quiescence.Quiescence, background.tracker),
+            Layer.succeed(ThreadManagement.ThreadManagementService, lead.threads),
+            Layer.succeed(ProviderContinuationRequests.ProviderContinuationRequests, {
+              offer: (request) => Queue.offer(queue, request).pipe(Effect.asVoid),
+              take: Queue.take(queue).pipe(
+                Effect.map((request) => ({
+                  request,
+                  release: () => void Queue.offerUnsafe(taken, undefined),
+                })),
+              ),
+            }),
+          ),
+        ),
+      ),
+    );
+    const target = { threadId, providerThreadId: ProviderThreadId.make("lead-provider"), driver };
+    const deliver = Effect.fn("test.deliver")(function* (text: string, generation: number) {
+      const taskId = yield* review(text);
+      const records = yield* threads.getThreadRecords(threadId, ["runs", "subagents"]);
+      const run = records.runs.find(({ id }) => id === lead.caller.activeRunId)!;
+      const task = records.subagents.find(({ id }) => id === taskId)!;
+      const messageId = MessageId.make(`wake-${generation}`);
+      yield* projection.apply({
+        type: "run.updated",
+        id: EventId.make(`cohort-${generation}`),
+        threadId,
+        occurredAt: run.requestedAt,
+        payload: {
+          ...run,
+          delegatedCompletion: {
+            disposition: "open",
+            nextGeneration: generation + 1,
+            delivery: { generation, messageId, taskIds: [taskId] },
+          },
+        },
+      });
+      yield* projection.apply({
+        type: "subagent.updated",
+        id: EventId.make(`claimed-${generation}`),
+        threadId,
+        occurredAt: run.requestedAt,
+        payload: { ...task, completionDelivery: { state: "claimed", observedByRunId: null } },
+      });
+      yield* Queue.offer(queue, {
+        ...target,
+        detail: null,
+        delivery: "message_text",
+        delegatedCompletion: { parentRunId: run.id, generation, messageId },
+      });
+      // The queue releases a request once its handler starts, so wait for the handler too.
+      yield* Queue.take(taken);
+      yield* background.awaitIdle;
+      const after = yield* threads.getThreadRecords(threadId, ["messages", "subagents"]);
+      return {
+        woken: after.messages.some(({ id }) => id === messageId),
+        delivery: after.subagents.find(({ id }) => id === taskId)?.completionDelivery?.state,
+      };
+    });
+    assert.deepEqual(yield* deliver(rejection, 1), { woken: false, delivery: "disposed" });
+    assert.lengthOf(yield* fixes, 1);
+    assert.isFalse((yield* texts(threadId)).some((text) => text.includes("still returns 200")));
+    yield* change("return 202");
+    yield* submit("T-1");
+    const passed = yield* deliver("Every status matches.\nVERDICT: PASS", 2);
+    assert.isTrue(passed.woken);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
@@ -1104,5 +1453,201 @@ it.effect("a Design ticket requires a completed run implementing an approved sna
     assert.include((yield* Effect.flip(execute(verify))).message, "Wait");
     yield* finish(id);
     assert.equal((yield* execute(verify)).tickets[0]?.status, "verified");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("a chat a person allows can revise the shared spec and nothing else", () =>
+  Effect.gen(function* () {
+    const { context, execute, service, store, texts, threads } = yield* setup(false);
+    const projections = yield* ProjectionStoreV2;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const product = ThreadId.make("product");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("create-product"),
+      threadId: product,
+      projectId,
+      title: "Product & QA",
+      modelSelection: selection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("start-product"),
+      threadId: product,
+      messageId: MessageId.make("product-request"),
+      text: "Tighten the spec",
+      attachments: [],
+      modelSelection: selection,
+      dispatchMode: { type: "start_immediately" },
+    });
+    const access = () => ticketAccess(projections, store, product, instanceId, false);
+    const base = yield* context(product);
+    const editor = {
+      ...base,
+      scope: {
+        ...base.scope,
+        capabilities: new Set(["orchestration", "ticket-spec"]),
+        thread: { ...base.scope.thread, subagent: false },
+      },
+    } satisfies Caller;
+    const revise = (content: string, expectedVersion: number) =>
+      service.execute(editor, { type: "spec_update", content, expectedVersion });
+
+    yield* execute({ type: "spec_write", content: "Add alerts", tickets: [api] });
+    assert.isUndefined(yield* access());
+    yield* Effect.flip(revise("Mine now", 1));
+    yield* store.specAccess(threadId, product, true);
+    assert.equal(yield* access(), "ticket-spec");
+
+    // The Lead refuses the first notice. The same call must still be able to tell it later.
+    const refused = {
+      ...editor,
+      threads: {
+        ...editor.threads,
+        sendToThread: (input) =>
+          orchestrator
+            .dispatch({
+              type: "message.dispatch",
+              commandId: input.commandId,
+              threadId: input.threadId,
+              messageId: input.messageId,
+              text: input.text,
+              attachments: [],
+              dispatchMode: { type: "steer_active", targetRunId: RunId.make("missing") },
+              createdBy: "agent",
+              creationSource: "mcp",
+            })
+            .pipe(Effect.ignore, Effect.andThen(threads.sendToThread(input))),
+      },
+    } satisfies Caller;
+    yield* Effect.flip(
+      service.execute(refused, {
+        type: "spec_update",
+        content: "Add alerts and a digest",
+        expectedVersion: 1,
+      }),
+    );
+    const revised = yield* revise("Add alerts and a digest", 1);
+    assert.equal(revised.threadId, threadId);
+    assert.equal(revised.spec?.version, 2);
+    assert.isTrue(revised.paused);
+    assert.deepEqual(yield* revise("Add alerts and a digest", 1), revised);
+    const told = (yield* texts(threadId)).filter((text) => text.includes("lets edit this spec"));
+    assert.lengthOf(told, 1);
+    assert.include(told[0]!, "ticket_reconcile");
+    yield* Effect.flip(revise("Written from an old copy", 1));
+    assert.equal((yield* service.read(editor, { view: "spec" })).specVersion, 2);
+
+    for (const action of [
+      { type: "ticket_dispatch" },
+      { type: "ticket_create", ticket: api },
+      { type: "ticket_cancel", ticketId: "T-1" },
+      { type: "ticket_message_lead", message: "Forged" },
+      { ...verify, specVersion: 2 },
+    ] satisfies TicketAction[]) {
+      yield* Effect.flip(service.execute(editor, action));
+    }
+    assert.lengthOf((yield* threads.getThreadRecords(threadId, ["subagents"])).subagents, 0);
+
+    yield* store.specAccess(threadId, product, false);
+    assert.isUndefined(yield* access());
+    yield* Effect.flip(revise("After access ended", 2));
+    yield* Effect.flip(service.read(editor, { view: "spec" }));
+    assert.equal((yield* store.read(threadId))?.spec?.version, 2);
+
+    // Repeating the first spec of a later Swarm is still the same edit, not a conflict.
+    yield* execute({ type: "ticket_cancel", ticketId: "T-1" });
+    yield* store.start({ threadId, projectId, runId: RunId.make("later"), autoDispatch: false });
+    yield* store.specAccess(threadId, product, true);
+    const write = { type: "spec_write", content: "Export invoices", tickets: [api] } as const;
+    const written = yield* service.execute(editor, write);
+    assert.equal(written.spec?.version, 3);
+    assert.deepEqual(yield* service.execute(editor, write), written);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("a finished Swarm's worker and reviewer cannot touch the chat's next Swarm", () =>
+  Effect.gen(function* () {
+    const { context, execute, service, store, submit, texts, threads } = yield* setup(true);
+    const projections = yield* ProjectionStoreV2;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const git = yield* GitVcsDriver;
+    const projects = yield* ProjectStoreV2;
+    const first = yield* execute({ type: "spec_write", content: "Add alerts", tickets: [api] });
+    const former = first.tickets[0]!.childThreadId!;
+    yield* submit("T-1");
+    yield* execute(verify);
+
+    const runId = RunId.make("later");
+    yield* store.start({ threadId, projectId, runId, autoDispatch: true });
+    const next = yield* execute({
+      type: "spec_write",
+      content: "Export invoices",
+      tickets: [
+        { ...api, title: "Export" },
+        { ...api, title: "Download", dependsOn: ["T-2"] },
+      ],
+    });
+    assert.deepEqual(
+      next.tickets.map(({ id, status }) => [id, status]),
+      [
+        ["T-2", "working"],
+        ["T-3", "queued"],
+      ],
+    );
+    assert.notEqual(next.tickets[0]?.childThreadId, former);
+    assert.notEqual(next.spec?.artifactId, first.spec?.artifactId);
+    assert.equal(next.spec?.publishedSpecVersion, 2);
+
+    // A late message wakes the old worker, which then reports with either version.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("late"),
+      threadId: former,
+      messageId: MessageId.make("late"),
+      text: "One more thing",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    assert.isUndefined(yield* ticketAccess(projections, store, former, instanceId, false));
+    const stale = yield* context(former);
+    assert.isNotNull(stale.caller.activeRunId);
+    const told = yield* texts(threadId);
+    for (const specVersion of [1, 2]) {
+      yield* Effect.flip(
+        service.execute(stale, { type: "ticket_progress", specVersion, completed: [0] }),
+      );
+      yield* Effect.flip(
+        service.execute(stale, { type: "ticket_submit_for_review", specVersion, summary: "Late" }),
+      );
+    }
+    yield* Effect.flip(service.execute(stale, { type: "ticket_message_lead", message: "Late" }));
+    yield* Effect.flip(service.read(stale, { view: "tasks" }));
+    const routed = yield* routeRejections({ threads, store, git, projects }, threadId, [
+      first.tickets[0]!.taskId!,
+    ]);
+    assert.lengthOf(routed, 0);
+    yield* Effect.flip(execute(verify));
+    assert.deepEqual(yield* store.read(threadId), next);
+    assert.deepEqual(yield* texts(threadId), told);
+
+    // The earlier worker does not count as a launch of the new, unstarted task.
+    yield* execute({ type: "ticket_cancel", ticketId: "T-3" });
+    yield* submit("T-2", 2);
+    const done = yield* execute({ ...verify, ticketId: "T-2", specVersion: 2 });
+    assert.deepEqual(
+      done.tickets.map(({ status }) => status),
+      ["verified", "cancelled"],
+    );
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

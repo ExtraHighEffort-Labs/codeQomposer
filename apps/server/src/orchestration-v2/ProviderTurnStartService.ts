@@ -1,4 +1,9 @@
-import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
+import {
+  WORKSPACE_MISSING_ERROR_CODE,
+  visibleFeatures,
+  missingWorkspaceMessage,
+  TicketError,
+} from "@t3tools/contracts";
 import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
@@ -125,9 +130,12 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import * as DesignPromptComposer from "../design/DesignPromptComposer.ts";
 import { knowledgeQuery, makeKnowledgeDelivery } from "../knowledge/KnowledgeDelivery.ts";
 import { KnowledgeVaultService } from "../knowledge/KnowledgeVaultService.ts";
+import { roleHandoffContext } from "../roles/DesignHandoffRouting.ts";
+import { studioTurnContext } from "../roles/StudioContext.ts";
 import { RoleStore } from "../roles/RoleStore.ts";
 import * as HeavyLeaseHost from "../headroom/HeavyLeaseHost.ts";
 import { HEADROOM_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { isLiveLead } from "../mcp/ticketAccess.ts";
 import { prepareTicketPrompt, type TicketTurnContext } from "../tickets/TicketPrompt.ts";
 import { TicketStore } from "../workflows/TicketStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -1736,6 +1744,17 @@ export const layer: Layer.Layer<
             message: providerMessage,
           },
           Option.getOrUndefined(knowledge),
+          (board) =>
+            projectionStore.getThreadShell(board.threadId).pipe(
+              Effect.map((lead) => ({
+                live: isLiveLead(board, lead),
+                busy: lead?.activeRunId != null,
+              })),
+              Effect.tapError((error) => Effect.logWarning("Swarm Lead lookup failed", error)),
+              Effect.mapError(
+                () => new TicketError({ message: "Could not check the project's Swarm. Retry." }),
+              ),
+            ),
         ).pipe(Effect.result);
         if (result._tag === "Failure") {
           yield* settleStartFailure({
@@ -1749,12 +1768,16 @@ export const layer: Layer.Layer<
         ticket = result.success;
       }
       const ticketContext = ticket.text;
+      const ticketEditor = ticket.editor === true;
       const ticketLead =
-        ticketContext !== "" && projection.thread.lineage.relationshipToParent !== "subagent";
+        ticketContext !== "" &&
+        !ticketEditor &&
+        projection.thread.lineage.relationshipToParent !== "subagent";
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
           ticketLead,
+          ticketEditor,
           initialTurnAllowsPromptSuggestions: canSuggestPrompt({
             appThread: projection.thread,
             message,
@@ -2295,6 +2318,40 @@ export const layer: Layer.Layer<
           (candidate) => candidate.id === continuedId && candidate.ordinal < ordinal,
         );
       }
+      // A resumed turn already has this, and new context would replace its native resume.
+      const resumed =
+        unsentResumeMessage === undefined &&
+        (run.manualContinuationOfRunId ??
+          run.restartContinuationOfRunId ??
+          run.usageLimitContinuationOfRunId) !== undefined;
+      const roleFeatures =
+        role === null ||
+        Option.isNone(roles) ||
+        resumed ||
+        slashCommand ||
+        goalCommand ||
+        compactionMessageIds().has(run.userMessageId)
+          ? undefined
+          : yield* serverSettings.getSettings.pipe(
+              Effect.map(({ features }) => visibleFeatures(features)),
+              Effect.orElseSucceed(() => undefined),
+            );
+      const roomContext =
+        role && Option.isSome(roles) && roleFeatures?.studioRoom
+          ? yield* studioTurnContext(roles.value, projectionStore, role, providerMessage)
+          : "";
+      const roleHandoffGuidance =
+        !roleFeatures || Option.isNone(roles)
+          ? ""
+          : yield* roleHandoffContext(roles.value, {
+              role,
+              thread: projection.thread,
+              run,
+              message: providerMessage,
+              features: roleFeatures,
+              leading: ticketLead,
+              building: ticket.building === true,
+            });
       const baseTurnContext = [
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
@@ -2309,6 +2366,8 @@ export const layer: Layer.Layer<
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
         scheduledContext,
         ticketContext,
+        roomContext,
+        roleHandoffGuidance,
         Option.isSome(heavyJobs) &&
         (ticketLead || isDelegatedAppThread(projection.thread)) &&
         (opensThread || run.freshContext === true || providerMessage.context?.tickets) &&

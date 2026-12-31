@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import { DESIGN_HANDOFF_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -26,6 +27,8 @@ import {
 } from "../../testkit/CapturingCodexAdapter.ts";
 import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as RoleFixtures from "../../testkit/RoleFixtures.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -270,6 +273,98 @@ it.effect("a message in the running turn's own mode still steers it", () =>
   }).pipe(Effect.provide(layerWith(true))),
 );
 
+it.effect.each([
+  {
+    name: "a restart that asks for a Swarm stops the turn and gets its own run",
+    intent: "restart",
+    swarm: true,
+  },
+  { name: "a restart without a Swarm keeps its run", intent: "restart", swarm: false },
+  { name: "a steer that asks for a Swarm waits for its own run", intent: "steer", swarm: true },
+] as const)("$name", ({ intent, swarm }) =>
+  Effect.gen(function* () {
+    const context = { version: 1, records: [], tickets: { autoDispatch: true } } as const;
+    const bench = yield* makeWorkbench;
+    yield* bench.create("code");
+    yield* bench.send("first", { context });
+    yield* bench.awaitTurn(1);
+    const first = yield* bench.run("first");
+    yield* bench.send("second", { deliveryIntent: intent, ...(swarm && { context }) });
+    const { runs } = yield* bench.orchestrator.getThreadProjection(threadId);
+    if (!swarm) {
+      assert.deepEqual(
+        runs.map((run) => [run.id, run.userMessageId]),
+        [[first.id, "message:second"]],
+      );
+      return;
+    }
+    assert.deepEqual(
+      runs.map((run) => run.userMessageId),
+      ["message:first", "message:second"],
+    );
+    assert.equal(runs[0]?.id, first.id);
+    if (intent === "steer") yield* bench.finishTurn;
+    yield* bench.awaitTurn(2);
+    assert.equal(
+      (yield* bench.run("first")).status,
+      intent === "restart" ? "interrupted" : "completed",
+    );
+  }).pipe(Effect.provide(layerWith(true))),
+);
+
+it.effect("Send now leaves a queued Swarm request for its own turn and still steers others", () =>
+  Effect.gen(function* () {
+    const context = { version: 1, records: [], tickets: { autoDispatch: false } } as const;
+    const bench = yield* makeWorkbench;
+    const queue = { dispatchMode: { type: "queue_after_active" } } as const;
+    yield* bench.create("code");
+    yield* bench.send("first");
+    yield* bench.awaitTurn(1);
+    const first = yield* bench.run("first");
+    yield* bench.send("swarm", { ...queue, context });
+    yield* bench.send("dropped", { ...queue, context });
+    yield* bench.send("plain", queue);
+    const swarm = yield* bench.run("swarm");
+    const promote = (queuedRunId: typeof swarm.id) =>
+      bench.orchestrator.dispatch({
+        type: "queued-message.promote-to-steer",
+        commandId: CommandId.make(`promote:${queuedRunId}`),
+        threadId,
+        queuedRunId,
+        targetRunId: first.id,
+      });
+    const refused = yield* promote(swarm.id).pipe(Effect.flip);
+    assert.include(String(refused.cause ?? refused), "stays queued");
+    assert.deepEqual(yield* bench.run("swarm"), swarm);
+
+    yield* bench.orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("cancel"),
+      threadId,
+      runId: (yield* bench.run("dropped")).id,
+    });
+    assert.equal((yield* bench.run("dropped")).status, "cancelled");
+
+    yield* promote((yield* bench.run("plain")).id);
+    const { messages, turnItems } = yield* bench.orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      turnItems.flatMap((item) =>
+        item.type === "user_message" && item.inputIntent === "promoted_queued_to_steer"
+          ? [item.messageId]
+          : [],
+      ),
+      [MessageId.make("message:plain")],
+    );
+    assert.deepEqual(
+      messages.find((message) => message.id === "message:swarm")?.context?.tickets,
+      context.tickets,
+    );
+    yield* bench.finishTurn;
+    yield* bench.awaitTurn(2);
+    assert.equal((yield* bench.run("swarm")).status, "running");
+  }).pipe(Effect.provide(layerWith(true))),
+);
+
 it.effect("implementing a design switches to Code, takes its own turn and records the design", () =>
   Effect.gen(function* () {
     const bench = yield* makeWorkbench;
@@ -452,3 +547,32 @@ it.effect.each([
     );
   }).pipe(Effect.provide(layerWith(true))),
 );
+
+it.effect("a role's Code turn is told about its design teammate and its Design turn is not", () => {
+  const projectId = ProjectId.make("project:design");
+  const roles = RoleFixtures.setup(new Map(), { projectId, threadIds: [threadId] });
+  return Effect.gen(function* () {
+    const store = yield* RoleStore;
+    for (const [slug, workspaceMode] of [
+      ["lead-dev", "swarm"],
+      ["ui-designer", "design"],
+    ] as const) {
+      const role = { ...RoleFixtures.draft(slug), permissionMode: "auto", workspaceMode } as const;
+      yield* store.save({ projectId, expectedRevision: null, role });
+    }
+    yield* store.bind({ projectId, threadId, roleId: "lead-dev" });
+    const bench = yield* makeWorkbench;
+    yield* bench.create("code");
+    yield* bench.send("first");
+    yield* bench.awaitTurn(1);
+    yield* bench.setMode("design", "switch");
+    yield* bench.send("second", { dispatchMode: { type: "queue_after_active" } });
+    yield* bench.finishTurn;
+    yield* bench.awaitTurn(2);
+    const turns = yield* Ref.get(bench.captured);
+    assert.deepEqual(
+      turns.map(({ text }) => text.includes(DESIGN_HANDOFF_INSTRUCTIONS)),
+      [true, false],
+    );
+  }).pipe(Effect.provide(layerWith(true).pipe(Layer.provideMerge(roles))));
+});

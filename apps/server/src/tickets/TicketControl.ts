@@ -1,20 +1,28 @@
 import {
   CommandId,
   isDelegatedAppThread,
+  isListedThreadLineage,
+  isSwarmOpen,
   MessageId,
   type ThreadId,
+  type TicketBoards,
+  type TicketBoardsInput,
   type TicketDiffInput,
   type TicketEditInput,
   TicketError,
+  type TicketIntegrateInput,
   type TicketRecord,
   type TicketResumeInput,
   type TicketReview,
   type TicketReviewerInput,
+  type TicketShareInput,
+  type TicketSpecAccessInput,
   type TicketState,
   type TicketSteerInput,
   type TicketSubscribeInput,
   type TicketTaskCancelInput,
   type TicketTaskEditInput,
+  type TicketTransferInput,
   type TicketWalkthroughInput,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -22,14 +30,28 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { assertCheckoutIdle } from "../git/sharedCheckoutGuard.ts";
+import { isLiveLead } from "../mcp/ticketAccess.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
-import { TicketStore } from "../workflows/TicketStore.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
+import { pickShared, type ProjectBoards, TicketStore } from "../workflows/TicketStore.ts";
 import { walkthroughTickets } from "../workflows/ticketState.ts";
-import { assertNotLaunched, ownsChild, recoveryIssue, stoppedChild } from "./TicketDispatch.ts";
+import {
+  assertNotLaunched,
+  childBusy,
+  ownsChild,
+  reconcileFirst,
+  recoveryIssue,
+  stoppedChild,
+} from "./TicketDispatch.ts";
 import { makeTicketDiff } from "./TicketDiff.ts";
 import { reconcileMessage } from "./TicketHistory.ts";
+import { checkSubmission, integrateWorktree } from "./TicketIntegration.ts";
 import { updateResume } from "./TicketMessaging.ts";
+import { checkChild } from "./TicketOrchestrationService.ts";
 import { repliesIncludedOnSteer } from "./TicketPrompt.ts";
 import { finishedReview } from "./TicketReviewer.ts";
 import { makeTicketWalkthrough } from "./TicketWalkthrough.ts";
@@ -52,9 +74,16 @@ export const makeTicketControl = Effect.gen(function* () {
   const store = yield* TicketStore;
   const threads = yield* ThreadManagementService;
   const projects = yield* ProjectStoreV2;
+  const roles = yield* RoleStore;
   const readDiff = yield* makeTicketDiff;
   const buildWalkthrough = yield* makeTicketWalkthrough;
   const random = yield* SecureRandom.SecureRandom;
+  const git = yield* GitVcsDriver;
+  const projectService = yield* ProjectService;
+  const services = yield* Effect.context<
+    | Effect.Services<ReturnType<typeof assertCheckoutIdle>>
+    | Effect.Services<ReturnType<typeof integrateWorktree>>
+  >();
 
   const scope = Effect.fn("TicketControl.scope")(function* (
     threadId: ThreadId,
@@ -159,15 +188,22 @@ export const makeTicketControl = Effect.gen(function* () {
     ticket: TicketRecord | null,
     text: string,
     once?: string,
+    newTurn = false,
   ) {
     const target = ticket ? yield* child(board, ticket.id) : null;
     const threadId = target?.threadId ?? (yield* scope(board.threadId, board)).lead.id;
     const fresh = yield* random.uuidV4().pipe(Effect.orDie);
     let id = `ticket-control:${once ?? fresh}`;
-    if (once !== undefined && (yield* threads.hasReceipt(CommandId.make(id)))) {
-      if (yield* threads.hasAcceptedReceipt(CommandId.make(id))) return;
-      // A refused send keeps its receipt, so the same ID would only fail again.
-      id = `${id}:${fresh}`;
+    if (once !== undefined) {
+      const first = id;
+      for (let retry = 1; ; retry++) {
+        const status = yield* threads
+          .receiptStatus(CommandId.make(id))
+          .pipe(Effect.mapError(unavailable));
+        if (status === null) break;
+        if (status === "accepted") return;
+        id = `${first}:retry-${retry}`;
+      }
     }
     yield* threads
       .sendToThread({
@@ -177,7 +213,7 @@ export const makeTicketControl = Effect.gen(function* () {
         messageId: MessageId.make(id),
         createdBy: "user",
         creationSource: "web",
-        mode: target?.cwd === null ? "queue" : "auto",
+        mode: newTurn || target?.cwd === null ? "queue" : "auto",
         attachments: [],
         text,
       })
@@ -288,6 +324,145 @@ export const makeTicketControl = Effect.gen(function* () {
     );
   }, Effect.uninterruptible);
 
+  /** Another merge moves the branch the other waiting tasks were checked against. */
+  const recheckOthers = Effect.fn("TicketControl.recheckOthers")(function* (
+    board: TicketState,
+    merged: string,
+  ) {
+    const { lead } = yield* scope(board.threadId, board);
+    let state = board;
+    for (const ticket of board.tickets) {
+      const { integration } = ticket;
+      if (
+        ticket.id === merged ||
+        ticket.status !== "reviewing" ||
+        ticket.isolation !== "worktree" ||
+        !integration ||
+        integration.mergedSha
+      )
+        continue;
+      const target = yield* child(state, ticket.id).pipe(Effect.orElseSucceed(() => null));
+      if (!target) continue;
+      const { integration: next } = yield* checkSubmission({
+        threads,
+        git,
+        projects: projectService,
+        board: state,
+        ticket,
+        lead,
+        child: target.shell,
+      });
+      if (next?.headSha !== integration.headSha) continue;
+      state = yield* store.apply(
+        board.threadId,
+        { type: "integration", ticketId: ticket.id, integration: next },
+        state.revision,
+      );
+    }
+    return state;
+  });
+
+  // Only a person reaches this. A Lead tool would merge without the approval its commands need.
+  const integrate = Effect.fn("TicketControl.integrate")(function* ({
+    threadId,
+    ticketId,
+    expectedVersion,
+    headSha,
+    leadSha,
+  }: TicketIntegrateInput) {
+    const board = yield* current(threadId);
+    // A role that shares the board can edit its spec, but only its Lead owns this checkout.
+    if (board.threadId !== threadId) return yield* unavailable();
+    const { spec } = board;
+    if (spec?.version !== expectedVersion) {
+      return yield* new TicketError({ message: "Review the latest spec before merging." });
+    }
+    if (board.reconciliation) return yield* reconcileFirst(spec.version);
+    const ticket = board.tickets.find((item) => item.id === ticketId);
+    const { shell } = yield* child(board, ticketId);
+    if (
+      ticket?.status !== "reviewing" ||
+      !ticket.submittedRunId ||
+      ticket.submittedRunId !== shell.latestRunId ||
+      shell.status !== "completed" ||
+      childBusy(shell)
+    ) {
+      return yield* new TicketError({
+        message: "Wait for this task's agent to finish and submit its work, then merge it.",
+      });
+    }
+    if (
+      ticket.review?.submittedRunId === ticket.submittedRunId &&
+      ticket.review.verdict === "changes_requested"
+    ) {
+      return yield* new TicketError({ message: "The reviewer asked for changes to this work." });
+    }
+    yield* checkChild({ threads }, board, ticket, shell, "verify");
+    const { lead } = yield* scope(threadId, board);
+    const assertIdle = Effect.fn("TicketControl.assertLeadIdle")(function* (cwd: string) {
+      const latest = (yield* scope(threadId, board)).lead;
+      if (latest.activeRunId || latest.worktreePath !== lead.worktreePath) {
+        return yield* new TicketError({
+          message: "The Lead is still working. Nothing was merged. Try again when it stops.",
+        });
+      }
+      yield* assertCheckoutIdle("ticket.integrate", cwd).pipe(
+        Effect.mapError(({ detail }) => new TicketError({ message: detail })),
+        Effect.provide(services),
+      );
+    });
+    const { integration, refusal } = yield* integrateWorktree({
+      threads,
+      git,
+      projects: projectService,
+      board,
+      ticket,
+      lead,
+      child: shell,
+      headSha,
+      leadSha,
+      assertIdle,
+    }).pipe(Effect.provide(services));
+    const save = store.apply(
+      threadId,
+      { type: "integration", ticketId, integration },
+      board.revision,
+    );
+    if (refusal !== undefined) {
+      yield* save.pipe(Effect.ignore);
+      return yield* new TicketError({ message: refusal });
+    }
+    const commit = integration.mergedSha ?? integration.leadSha;
+    const saved = yield* save.pipe(
+      Effect.tapError((cause) => Effect.logWarning("Could not record merged task", { cause })),
+      Effect.mapError(
+        () =>
+          new TicketError({
+            message: `${ticketId} is merged, but the board could not record it. Merge it again to finish.`,
+          }),
+      ),
+    );
+    const checked = yield* recheckOthers(saved, ticketId).pipe(
+      Effect.catch(() => store.read(threadId)),
+      Effect.orElseSucceed(() => saved),
+    );
+    yield* send(
+      saved,
+      null,
+      `${ticketId} is in your branch at ${commit}. Do not merge it again. Run its checks on this commit, then ${board.reviewer ? "call ticket_review and " : ""}call ticket_verify.`,
+      `${board.runId}:${ticketId}:merged:${headSha}`,
+    ).pipe(
+      Effect.tapError((cause) => Effect.logWarning("Could not notify Lead after merge", { cause })),
+      Effect.mapError(
+        () =>
+          new TicketError({
+            message: `${ticketId} is merged, but the Lead could not be told. Ask it to check and verify ${ticketId}.`,
+          }),
+      ),
+    );
+    return checked ?? saved;
+  }, Effect.uninterruptible);
+
   const reviewer = Effect.fn("TicketControl.reviewer")(function* (input: TicketReviewerInput) {
     const board = yield* current(input.threadId);
     return yield* store.apply(
@@ -295,6 +470,171 @@ export const makeTicketControl = Effect.gen(function* () {
       { type: "reviewer", reviewer: input.reviewer },
       board.revision,
     );
+  }, Effect.uninterruptible);
+
+  const liveProject = Effect.fn("TicketControl.liveProject")(function* (
+    projectId: TicketBoardsInput["projectId"],
+  ) {
+    const project = yield* projects.get(projectId).pipe(Effect.mapError(unavailable));
+    if (Option.isNone(project) || project.value.archivedAt !== null) return yield* unavailable();
+  });
+
+  const summarize = Effect.fn("TicketControl.summarize")(function* (
+    projectId: TicketBoardsInput["projectId"],
+    listed: ProjectBoards,
+  ) {
+    yield* liveProject(projectId);
+    const summaries = (yield* Effect.forEach(
+      listed.boards,
+      (board) =>
+        threads.getThreadShell(board.threadId).pipe(
+          Effect.mapError(unavailable),
+          Effect.map((lead) =>
+            !lead || lead.deletedAt !== null
+              ? []
+              : [
+                  {
+                    threadId: board.threadId,
+                    title: lead.title,
+                    available: isLiveLead(board, lead),
+                    open: isSwarmOpen(board),
+                    specVersion: board.spec?.version ?? null,
+                    createdAt: board.createdAt,
+                  },
+                ],
+          ),
+        ),
+      { concurrency: 4 },
+    )).flat();
+    const leads = new Map(
+      summaries.map((board) => [board.threadId, board.available ? "live" : "closed"] as const),
+    );
+    return {
+      projectId,
+      current: pickShared(listed, leads)?.threadId ?? null,
+      boards: summaries,
+    } satisfies TicketBoards;
+  });
+
+  // Closing, renaming or moving a Lead changes no board, so its thread events refresh the list too.
+  const boards = ({ projectId }: TicketBoardsInput) => {
+    const leadEvents = threads.streamDomainEvents.pipe(
+      Stream.filter(
+        ({ type }) =>
+          type === "thread.archived" ||
+          type === "thread.unarchived" ||
+          type === "thread.deleted" ||
+          type === "thread.metadata-updated",
+      ),
+      Stream.mapError(unavailable),
+      Stream.mapEffect(() => store.listBoards(projectId)),
+    );
+    return Stream.merge(store.boards(projectId), leadEvents).pipe(
+      Stream.buffer({ capacity: 1, strategy: "sliding" }),
+      Stream.mapEffect((listed) => summarize(projectId, listed)),
+      Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+    );
+  };
+
+  const readBoard = Effect.fn("TicketControl.readBoard")(function* (threadId: ThreadId) {
+    const board = yield* store.read(threadId);
+    if (!board) return yield* unavailable();
+    yield* scope(threadId, board);
+    return board;
+  });
+
+  /** A chat a person can bring into the Swarm: a regular one, open in the same project. */
+  const teammate = Effect.fn("TicketControl.teammate")(function* (
+    board: TicketState,
+    threadId: ThreadId,
+  ) {
+    const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+    if (
+      threadId === board.threadId ||
+      !isLiveLead(board, shell) ||
+      isDelegatedAppThread(shell) ||
+      shell.linkOrigin ||
+      !isListedThreadLineage(shell.lineage)
+    ) {
+      return yield* new TicketError({ message: "Choose an open chat in this project." });
+    }
+    // These chats never get Swarm tools, so access here would look on and do nothing.
+    if (shell.interactionMode === "plan" || shell.design?.mode === "design") {
+      return yield* new TicketError({
+        message: "Turn off Plan or Design mode in that chat first.",
+      });
+    }
+    const role = yield* roles
+      .forThread({ projectId: board.projectId, threadId })
+      .pipe(Effect.mapError(({ message }) => new TicketError({ message })));
+    if (role?.permissionMode === "read-only") {
+      return yield* new TicketError({
+        message: "That chat's role is read-only. Choose another chat or change the role's access.",
+      });
+    }
+  });
+
+  const share = Effect.fn("TicketControl.share")(function* (input: TicketShareInput) {
+    const { projectId, threadId, expectedCurrent } = input;
+    yield* readBoard(threadId);
+    const listed = yield* store.listBoards(projectId);
+    const { current } = yield* summarize(projectId, listed);
+    if (current !== threadId && current !== expectedCurrent) {
+      return yield* new TicketError({
+        message: "The project now shares another Swarm. Check it and retry.",
+      });
+    }
+    return yield* store.share(projectId, threadId, listed.chosen);
+  }, Effect.uninterruptible);
+
+  const specAccess = Effect.fn("TicketControl.specAccess")(function* ({
+    threadId,
+    writerThreadId,
+    allowed,
+  }: TicketSpecAccessInput) {
+    const board = yield* readBoard(threadId);
+    if (allowed) {
+      yield* teammate(board, writerThreadId);
+      const listed = yield* store.listBoards(board.projectId);
+      const { current } = yield* summarize(board.projectId, listed);
+      // A board from before sharing is shown as shared, so granting access makes it the choice.
+      if (current === threadId && listed.chosen !== threadId) {
+        yield* store.share(board.projectId, threadId, listed.chosen);
+      }
+    }
+    return yield* store.specAccess(threadId, writerThreadId, allowed);
+  }, Effect.uninterruptible);
+
+  const transfer = Effect.fn("TicketControl.transfer")(function* ({
+    threadId,
+    toThreadId,
+    expectedRevision,
+  }: TicketTransferInput) {
+    const board = yield* readBoard(threadId);
+    yield* teammate(board, toThreadId);
+    // A worker can exist just before the board records it, and it would lose its Lead.
+    for (const { id } of board.tickets) yield* assertNotLaunched(threads, board, id);
+    const moved = yield* store.transfer(threadId, toThreadId, expectedRevision);
+    const { reconciliation: _settled, ...previous } = board;
+    yield* updateResume(threads, previous, false);
+    if (!moved.spec || moved.paused || !isSwarmOpen(moved)) return moved;
+    yield* send(
+      moved,
+      null,
+      `You lead this Swarm now. I moved it here from another chat. ${nextStep(moved)}`,
+      `${moved.runId}:lead:${moved.revision}`,
+      // A running turn keeps the tools it started with, so the new Lead needs a turn of its own.
+      true,
+    ).pipe(
+      Effect.tapError((error) => Effect.logWarning("Swarm transfer notice failed", error)),
+      Effect.mapError(
+        () =>
+          new TicketError({
+            message: "This chat leads the Swarm now, but it could not be told. Send it a message.",
+          }),
+      ),
+    );
+    return moved;
   }, Effect.uninterruptible);
 
   const resume = Effect.fn("TicketControl.resume")(function* ({
@@ -465,7 +805,16 @@ export const makeTicketControl = Effect.gen(function* () {
     taskEdit: (input: TicketTaskEditInput) => store.withLeadLock(input.threadId, taskEdit(input)),
     taskCancel: (input: TicketTaskCancelInput) =>
       store.withLeadLock(input.threadId, taskCancel(input)),
+    integrate: (input: TicketIntegrateInput) =>
+      store.withLeadLock(input.threadId, integrate(input)),
     reviewer: (input: TicketReviewerInput) => store.withLeadLock(input.threadId, reviewer(input)),
+    boards,
+    share: (input: TicketShareInput) =>
+      // A spec editor holds the shared board's lock while it saves, so its access cannot end midway.
+      store.withLeadLock(input.expectedCurrent ?? input.threadId, share(input)),
+    specAccess: (input: TicketSpecAccessInput) =>
+      store.withLeadLock(input.threadId, specAccess(input)),
+    transfer: (input: TicketTransferInput) => store.withLeadLock(input.threadId, transfer(input)),
     resume: (input: TicketResumeInput) => store.withLeadLock(input.threadId, resume(input)),
     steer: (input: TicketSteerInput) => store.withLeadLock(input.threadId, steer(input)),
     diff,

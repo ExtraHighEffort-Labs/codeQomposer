@@ -1,5 +1,5 @@
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
-import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { McpServerStatus, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -36,6 +36,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { beforeEach, vi } from "vite-plus/test";
 
+import { DESIGN_ACCESS } from "../RuntimePolicy.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
@@ -71,6 +72,7 @@ interface TurnOptions {
   readonly selection?: ModelSelection;
   readonly allowExternalConnectors?: boolean;
   readonly resume?: true;
+  readonly policy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
 }
 
 const frame = (value: Record<string, unknown>) =>
@@ -83,6 +85,7 @@ type LaunchArgs = (
 
 const makeHarness = Effect.fn("makeModeSwitchHarness")(function* (options?: {
   readonly launchArgs?: LaunchArgs;
+  readonly mcpServerStatus?: () => ReadonlyArray<McpServerStatus>;
   readonly setPermissionMode?: () => Effect.Effect<
     void,
     ClaudeAdapter.ClaudeAgentSdkQueryRunnerError
@@ -148,7 +151,7 @@ const makeHarness = Effect.fn("makeModeSwitchHarness")(function* (options?: {
               ),
             renameSession: () => Effect.void,
             backgroundTasks: () => Effect.succeed(false),
-            mcpServerStatus: Effect.succeed([]),
+            mcpServerStatus: Effect.sync(() => options?.mcpServerStatus?.() ?? []),
             readMcpResource: () => Effect.die("unexpected MCP resource read"),
             callMcpTool: () => Effect.die("unexpected MCP tool call"),
             mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -218,6 +221,7 @@ const makeHarness = Effect.fn("makeModeSwitchHarness")(function* (options?: {
         ...(turn.allowExternalConnectors === undefined
           ? {}
           : { allowExternalConnectors: turn.allowExternalConnectors }),
+        ...turn.policy,
       });
       yield* runtime.startTurn({
         appThread: {
@@ -693,6 +697,77 @@ describe("ClaudeAdapter live plan-to-build switch", () => {
           setPermissionMode: [],
           prompts: [1],
         });
+      }),
+    ),
+  );
+});
+
+describe("Claude read-only role handoffs", () => {
+  const T3_TOOLS = ["role_list", "role_propose_handoff"];
+  const t3Server = (tools = T3_TOOLS, name = "t3-code") =>
+    ({
+      name,
+      status: "connected",
+      tools: tools.map((tool) => ({ name: tool })),
+    }) as McpServerStatus;
+  const locked = { ...DESIGN_ACCESS, allowExternalConnectors: false } as const;
+  const role = { mode: "default", policy: { ...locked, roleHandoff: true } } as const;
+
+  it.effect("offers only the two role tools, and none once the role loses them", () =>
+    scenario(
+      Effect.gen(function* () {
+        let servers = [t3Server()];
+        const h = yield* makeHarness({ mcpServerStatus: () => servers });
+        yield* h.setMcp("Bearer role", ["orchestration", "knowledge", "preview", "device"]);
+        yield* h.turn(role);
+        yield* h.turn(role);
+        assert.equal(h.processes.length, 1);
+        const { options } = h.processes[0]!;
+        assert.deepEqual(Object.keys(options.mcpServers ?? {}), ["t3-code"]);
+        assert.deepInclude(options.mcpServers?.["t3-code"], {
+          headers: { Authorization: "Bearer role", "t3-role-tools": "1" },
+        });
+        assert.isTrue(options.strictMcpConfig);
+        assert.equal(options.permissionMode, "dontAsk");
+        assert.deepEqual(options.tools, ["Read", "Glob", "Grep"]);
+        assert.deepEqual(
+          options.allowedTools?.filter((tool) => tool.startsWith("mcp__")),
+          T3_TOOLS.map((tool) => `mcp__t3-code__${tool}`),
+        );
+        assert.notInclude(JSON.stringify(options.systemPrompt), "delegate_task");
+
+        servers = [];
+        yield* h.turn({ mode: "default", policy: locked });
+        assert.equal(h.processes.length, 2);
+        assert.isTrue(h.processes[0]!.closed);
+        assert.isUndefined(h.processes[1]!.options.mcpServers);
+        assert.deepEqual(h.processes[1]!.options.disallowedTools, ["mcp__*"]);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    ["another server", [t3Server(), t3Server(["read"], "docs")]],
+    ["another codeQomposer tool", [t3Server([...T3_TOOLS, "delegate_task"])]],
+  ] as const)("withholds the prompt when Claude also reports %s", ([, servers]) =>
+    scenario(
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ mcpServerStatus: () => servers });
+        yield* h.setMcp("Bearer role", ["orchestration"]);
+        yield* h.startTurn(role).pipe(Effect.flip);
+        assert.deepEqual(h.counts().prompts, [0]);
+      }),
+    ),
+  );
+
+  it.effect("keeps a reviewer without a role away from codeQomposer's server", () =>
+    scenario(
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ mcpServerStatus: () => [t3Server()] });
+        yield* h.setMcp("Bearer role", ["orchestration"]);
+        yield* h.startTurn({ mode: "default", policy: locked }).pipe(Effect.flip);
+        assert.isUndefined(h.processes[0]?.options.mcpServers);
+        assert.deepEqual(h.counts().prompts, [0]);
       }),
     ),
   );

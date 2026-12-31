@@ -53,20 +53,43 @@ export function useHeadroomRunNow(environmentId: ScopedThreadRef["environmentId"
   const allowed = useAtomValue(headroomEnvironment.runNow.permissionAtom(environmentId));
   const send = useAtomCommand(headroomEnvironment.runNow, { reportFailure: false });
   const [starting, setStarting] = useState<string | null>(null);
+  const [startingAll, setStartingAll] = useState(false);
 
-  async function start({ threadId, id }: HeadroomEntry) {
-    if (starting !== null) return;
+  /** Resolves to why the server refused, or null once it started. */
+  async function request({ threadId, id }: HeadroomEntry) {
     setStarting(id);
     const result = await send({ environmentId, input: { threadId, id } });
+    return result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, resolve) : null;
+  }
+
+  async function start(entry: HeadroomEntry) {
+    if (starting !== null) return;
+    const refusal = await request(entry);
     setStarting(null);
-    if (result._tag === "Failure") {
+    if (refusal !== null) {
+      toastManager.add({ type: "error", title: gt`Could not run now`, description: refusal });
+    }
+  }
+
+  /** One at a time, because each start leaves less room for the next. */
+  async function startAll(entries: readonly HeadroomEntry[]) {
+    if (starting !== null) return;
+    setStartingAll(true);
+    const refusals: string[] = [];
+    for (const entry of entries) {
+      const refusal = await request(entry);
+      if (refusal !== null) refusals.push(refusal);
+    }
+    setStarting(null);
+    setStartingAll(false);
+    if (refusals[0] !== undefined) {
       toastManager.add({
         type: "error",
-        title: gt`Could not run now`,
-        description: formatEnvironmentQueryError(result.cause, resolve),
+        title: gt`${{ count: refusals.length }} of ${{ total: entries.length }} could not run now`,
+        description: refusals[0],
       });
     }
   }
 
-  return allowed ? { starting, start } : null;
+  return allowed ? { starting, startingAll, start, startAll } : null;
 }

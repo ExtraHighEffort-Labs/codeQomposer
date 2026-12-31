@@ -13,7 +13,7 @@ import SideThreadPane from "./chat/SideThreadPane";
 import { AgentRunActions } from "./chat/AgentRunActions";
 import { useAgentNavigation } from "./chat/useAgentNavigation";
 import { SideAnswer } from "./chat/SideAnswer";
-import { RoleHandoffFocus, RoleHandoffs } from "./roles/RoleHandoffs";
+import { RoleHandoffs } from "./roles/RoleHandoffs";
 import { InboxReturn } from "./sidebar/InboxReturn";
 import { useHomeLocation } from "./sidebar/mainAppLocation";
 import { supportsModelComparison } from "./chat/modelComparison.logic";
@@ -6281,12 +6281,7 @@ export default function ChatView(props: ChatViewProps) {
                       : null
                   }
                 >
-                  <RoleHandoffFocus
-                    covered={conversationCovered || (shouldUsePanelSheet && rightPanelPresent)}
-                    onRevealChat={revealChatStable}
-                  >
-                    <AgentRunsContext value={agents}>{content}</AgentRunsContext>
-                  </RoleHandoffFocus>
+                  <AgentRunsContext value={agents}>{content}</AgentRunsContext>
                 </PreviewVersionsProvider>
               </DesignStudioProvider>
             </GitApproveProvider>

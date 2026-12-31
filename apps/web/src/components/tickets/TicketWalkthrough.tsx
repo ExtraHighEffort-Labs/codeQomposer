@@ -161,6 +161,7 @@ function SnapshotLinks({
   );
 }
 
+/** Opens a file from the Lead's checkout, so only the Lead's own panel offers it. */
 function OpenFileButton({
   threadRef,
   path,
@@ -200,12 +201,13 @@ function TaskEvidence({
   viewKey,
   expanded,
   threadRef,
+  viewerRef,
   board,
 }: {
   readonly task: TicketWalkthroughTask;
   readonly viewKey: string;
   readonly expanded: ReadonlySet<string>;
-} & Pick<BoardProps, "threadRef" | "board">) {
+} & Pick<BoardProps, "threadRef" | "viewerRef" | "board">) {
   const gt = useGT();
   const childThreadId = board.tickets.find((ticket) => ticket.id === task.ticketId)?.childThreadId;
 
@@ -311,11 +313,13 @@ function TaskEvidence({
                           <span className="text-muted-foreground tabular-nums">
                             {gt`Line ${{ line: hunk.newStart }} · ${{ count: hunk.newLines }} lines`}
                           </span>
-                          <OpenFileButton
-                            threadRef={threadRef}
-                            path={file.path}
-                            line={hunkLine(hunk)}
-                          />
+                          {!viewerRef && (
+                            <OpenFileButton
+                              threadRef={threadRef}
+                              path={file.path}
+                              line={hunkLine(hunk)}
+                            />
+                          )}
                         </div>
                         {hunk.patch ? (
                           <pre
@@ -367,11 +371,12 @@ function Steps({
   walkthrough,
   viewKey,
   threadRef,
+  viewerRef,
   board,
 }: {
   readonly walkthrough: Walkthrough;
   readonly viewKey: string;
-} & Pick<BoardProps, "threadRef" | "board">) {
+} & Pick<BoardProps, "threadRef" | "viewerRef" | "board">) {
   const gt = useGT();
   const stepId = useAtomValue(
     walkthroughsAtom,
@@ -472,7 +477,7 @@ function Steps({
               <Button
                 size="xs"
                 variant="ghost-muted"
-                onClick={() => openTickets(threadRef, "spec")}
+                onClick={() => openTickets(viewerRef ?? threadRef, "spec")}
               >
                 {step.line ? gt`Open spec · line ${{ line: step.line }}` : gt`Open spec`}
               </Button>
@@ -497,17 +502,19 @@ function Steps({
                   >
                     {line === null ? target.file.path : `${target.file.path}:${line}`}
                   </button>
-                  <OpenFileButton
-                    threadRef={threadRef}
-                    path={target.file.path}
-                    line={first ? hunkLine(first) : null}
-                  />
+                  {!viewerRef && (
+                    <OpenFileButton
+                      threadRef={threadRef}
+                      path={target.file.path}
+                      line={first ? hunkLine(first) : null}
+                    />
+                  )}
                 </li>
               );
             })}
           </ul>
         )}
-        {tasks.length > 0 && (
+        {!viewerRef && tasks.length > 0 && (
           <p className="text-xs text-muted-foreground">
             {gt`Files open as they are now. Lines may have moved since the verified commit.`}
           </p>
@@ -519,6 +526,7 @@ function Steps({
             viewKey={viewKey}
             expanded={expanded}
             threadRef={threadRef}
+            viewerRef={viewerRef}
             board={board}
           />
         ))}
@@ -633,7 +641,13 @@ export function TicketWalkthrough(props: WalkthroughProps) {
       )}
       {walkthrough && (
         <>
-          <Steps walkthrough={walkthrough} viewKey={key} threadRef={threadRef} board={board} />
+          <Steps
+            walkthrough={walkthrough}
+            viewKey={key}
+            threadRef={threadRef}
+            viewerRef={props.viewerRef}
+            board={board}
+          />
           <SnapshotLinks
             snapshots={walkthrough.snapshots}
             environmentId={threadRef.environmentId}

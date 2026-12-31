@@ -487,6 +487,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     { feature: "roles" },
   ),
   features(
+    featureSettingId("studioRoom"),
+    FEATURE_OPTIONS.studioRoom.label,
+    msg("studio room group chat team chat workstations focus chat start focused"),
+    { feature: "studioRoom" },
+  ),
+  features(
     featureSettingId("workflows"),
     FEATURE_OPTIONS.workflows.label,
     msg("workflows releases production pipelines deployments deploys start focused"),

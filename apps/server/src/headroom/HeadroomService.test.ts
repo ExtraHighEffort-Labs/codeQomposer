@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Headroom from "./HeadroomService.ts";
+import { headroomLimits } from "./policy.ts";
 
 const GiB = 1024 ** 3;
 const host: HostResourcesSnapshot = {
@@ -76,7 +77,10 @@ it.effect(
       );
       assert.match(entries.find((e) => e.kind === "heavy")!.reason, /1\/1 heavy/);
       const unrelated = yield* slots.changes(ThreadId.make("unrelated")).pipe(Stream.runHead);
-      assert.deepEqual(unrelated._tag === "Some" && unrelated.value.entries, []);
+      assert.deepEqual(unrelated._tag === "Some" && unrelated.value, {
+        activeHeavyJobs: 1,
+        entries: [],
+      });
       yield* Fiber.interrupt(cancelled);
       assert.equal((yield* view(1))[0]?.id, "next");
       yield* job.release;
@@ -89,7 +93,10 @@ it.effect(
       yield* reused.release;
       yield* agent.release;
       yield* (yield* Fiber.join(waiting)).release;
-      yield* view(0);
+      yield* slots.changes(lead).pipe(
+        Stream.filter((s) => s.entries.length === 0 && s.activeHeavyJobs === 0),
+        Stream.runHead,
+      );
     }),
 );
 
@@ -110,7 +117,8 @@ it.effect(
       yield* Effect.flip(slots.runNow({ threadId: lead, id: "b" }));
       yield* slots.runNow({ threadId: work("b").threadId, id: "b" });
       const extra = yield* Fiber.join(earlier);
-      yield* Effect.flip(slots.runNow({ threadId: work("b").threadId, id: "b" }));
+      // Run all can reach a wait that an earlier start already let through.
+      yield* slots.runNow({ threadId: work("b").threadId, id: "b" });
       const third = yield* slots.acquire(work("d")).pipe(Effect.forkChild);
       yield* view(1);
       yield* Effect.flip(slots.runNow({ threadId: work("d").threadId, id: "d" }));
@@ -141,5 +149,69 @@ it.effect("Adaptive holds a heavy job under pressure and admits it on a fresh ho
     assert.equal(admitted.limits.maxHeavyJobs, 2);
     yield* admitted.release;
     yield* view(0);
+  }),
+);
+
+// The 32 GB Windows desktop where Adaptive stalled a Swarm with 12.3 GiB free.
+const desktop = { ...host, cpuCount: 16, totalMemoryBytes: 31_908 * 1024 ** 2 };
+
+it("Adaptive never gives a job less because more memory is free", () => {
+  for (const heavy of [0, 1, 2]) {
+    const used = { agents: 0, heavy, allocatedMiB: 0, freshMiB: 0 };
+    let previous = 0;
+    for (let free = 0; free <= 31_908; free += 10) {
+      const reading = { ...desktop, availableMemoryBytes: free * 1024 ** 2 };
+      const { memoryMiB } = headroomLimits(DEFAULT_HEADROOM_SETTINGS, reading, used);
+      assert.isAtLeast(memoryMiB, previous, `${free} MiB free, ${heavy} running`);
+      previous = memoryMiB;
+    }
+  }
+});
+
+it.effect("Adaptive holds memory for new jobs, then lets settled and old waits through", () =>
+  Effect.gen(function* () {
+    const { slots, controls, sample, view } = yield* setup;
+    yield* controls.updateSettings({ headroom: { preset: "adaptive" } });
+    const free = (mib: number, sampledAt: number) =>
+      Ref.set(sample, { ...desktop, sampledAt, availableMemoryBytes: mib * 1024 ** 2 });
+    const heavy = (id: string) => slots.acquire(work(id, first, "heavy"));
+
+    yield* free(12_577, 0);
+    const one = yield* heavy("one");
+    const two = yield* heavy("two");
+    for (const { limits } of [one, two]) assert.isAtLeast(limits.memoryMiB, 4096);
+    assert.isAtMost(one.limits.memoryMiB + two.limits.memoryMiB + one.limits.reservedMiB, 12_577);
+    const queued = yield* heavy("three").pipe(Effect.forkChild);
+    assert.include((yield* view(1))[0]!.reason, "3.6 GB available");
+    // A newer reading still shows the memory the first two have yet to use.
+    yield* free(12_400, 5_000);
+    yield* TestClock.adjust("3 seconds");
+    assert.include((yield* view(1))[0]!.reason, "3.5 GB available");
+    yield* free(11_000, 30_000);
+    yield* TestClock.adjust("3 seconds");
+    const three = yield* Fiber.join(queued);
+    for (const lease of [one, two, three]) yield* lease.release;
+    yield* view(0);
+
+    yield* free(5_120, 40_000);
+    const small = yield* heavy("small");
+    assert.equal(small.limits.memoryMiB, 3072);
+    yield* free(4_096, 70_000);
+    const old = yield* heavy("old").pipe(Effect.forkChild);
+    assert.include((yield* view(1))[0]!.reason, "4.0 GB available, 6.0 GB required");
+    yield* TestClock.adjust("32 seconds");
+    const smaller = yield* Fiber.join(old);
+    assert.equal(smaller.limits.memoryMiB, 2048);
+    yield* small.release;
+    yield* smaller.release;
+    yield* view(0);
+
+    yield* free(3_072, 110_000);
+    const short = yield* heavy("short").pipe(Effect.forkChild);
+    assert.include(
+      (yield* view(1))[0]!.reason,
+      "3.0 GB available, 3.5 GB required (2.0 GB reserve + 1.5 GB to start)",
+    );
+    yield* Fiber.interrupt(short);
   }),
 );

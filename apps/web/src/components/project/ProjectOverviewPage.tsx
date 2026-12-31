@@ -22,6 +22,7 @@ import {
   ArrowUpRightIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  EllipsisVerticalIcon,
   FileDiffIcon,
   FolderCogIcon,
   FolderIcon,
@@ -129,19 +130,26 @@ import { usePreviewAvailable } from "../../browser/previewRuntime";
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import {
   projectCheckouts,
   projectHostName,
   type ProjectCheckout,
 } from "./ProjectOverviewPage.logic";
+import { StudioFocusButton, StudioRoomPane, StudioViewSwitch } from "../studio/StudioRoomPane";
+import { useStudioView, type StudioView } from "../studio/studioView";
 import { ProjectSite } from "./ProjectSite";
 import { ProjectTools, projectToolSection, type ProjectToolSection } from "./ProjectTools";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
-    projectOverview?: { projectKey: string; checkout: string };
+    projectOverview?: {
+      projectKey: string;
+      checkout: string;
+      /** The role whose chat led back here, so the Room returns to its desk. */
+      desk?: string;
+    };
   }
 }
 
@@ -226,7 +234,7 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
   );
   const member = selected?.member;
   const environmentId = member?.environmentId ?? null;
-  const { workflows } = useFeatures(member?.environmentId);
+  const { workflows, roles, studioRoom } = useFeatures(member?.environmentId);
   // A saved link to a page whose feature is off shows the overview instead of an empty page.
   const section = workflows || linkedSection === "agent-setup" ? linkedSection : undefined;
   const online = environmentId !== null && connected.includes(environmentId);
@@ -237,6 +245,27 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const canPreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const supportsPreview = usePreviewAvailable(environmentId);
+  const [studioView, setStudioView] = useStudioView(group?.projectKey ?? projectKey);
+  const [leftRoom, setLeftRoom] = useState<string | null>(null);
+  const readsDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationReadScope);
+  const filesDenied = useEnvironmentScopeDenied(environmentId, AuthFilesystemReadScope);
+  const [openedRoom, setOpenedRoom] = useState<string | null>(null);
+  const roomKey = member ? JSON.stringify([member.environmentId, member.id]) : null;
+  const roomLive = online && canRead && canReadFiles;
+  // A dropped connection only pauses an open Room, so its place and draft are there afterwards.
+  // A host never reached here, or one that took access away, shows no Room.
+  const room =
+    roles &&
+    studioRoom &&
+    member &&
+    (roomLive || (openedRoom === roomKey && !readsDenied && !filesDenied)) &&
+    isPickableProjectMember(member)
+      ? member
+      : null;
+  const nextOpenedRoom = room ? roomKey : null;
+  if (openedRoom !== nextOpenedRoom) setOpenedRoom(nextOpenedRoom);
+  // A link to one of the overview's sections opens that section.
+  const inRoom = room !== null && studioView === "room" && !linkedSection;
   const cwd = selected?.worktreePath ?? member?.workspaceRoot;
   const status = useEnvironmentQuery(
     !section && online && canRead && cwd
@@ -286,7 +315,13 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
   };
   const setView = (view: typeof page.view) => {
     setPage({ key: projectKey, view });
+    if (room) setStudioView("overview");
     if (linkedSection) openView(undefined);
+  };
+  const chooseStudioView = (next: StudioView) => {
+    setStudioView(next);
+    if (next === "overview") setLeftRoom(projectKey);
+    else if (linkedSection) openView(undefined);
   };
   const choose = (choice: ProjectCheckout) => {
     if (!section) setPage({ key: projectKey, view: "overview" });
@@ -399,7 +434,11 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
           {group && (
-            <div className="cq-overview-tools">
+            <div className="cq-overview-tools" data-studio={room ? "" : undefined}>
+              {inRoom && <StudioFocusButton />}
+              {room && (
+                <StudioViewSwitch view={inRoom ? "room" : "overview"} onChange={chooseStudioView} />
+              )}
               <ProjectUsage members={group.memberProjects} project={group.displayName} />
               <button
                 type="button"
@@ -415,476 +454,510 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
                   {gt`Explore`}
                 </span>
               </button>
+              {room && (
+                <ProjectMoreMenu
+                  project={group.displayName}
+                  members={group.memberProjects}
+                  onExplore={() => go("explore", latestRef)}
+                />
+              )}
             </div>
           )}
         </WorkspacePageHeader>
-        <main
-          className="mh-project min-h-0 flex-1 overflow-y-auto"
-          aria-label={gt`Project overview`}
-        >
-          {group === null && !projectsListed ? (
-            <div className="mh-page mh-project-missing" role="status">
-              <h1>{gt`Opening this project…`}</h1>
-            </div>
-          ) : group === null ? (
-            <div className="mh-page mh-project-missing">
-              <ProjectSummit project={projectKey} />
-              <h1>{gt`This project is not available`}</h1>
-              <p>
-                {groups.length === 0
-                  ? gt`Its server has not listed its projects yet, or the project was removed.`
-                  : gt`It may have been removed, or regrouped under another name.`}
-              </p>
-              <Button variant="outline" size="sm" onClick={connections}>
-                {gt`Connections`}
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => conversations("history")}>
-                {gt`Go to conversations`}
-              </Button>
-            </div>
-          ) : (
-            <div className="mh-page" key={group.projectKey}>
-              <Panorama picture={{ projectKey: group.projectKey, artwork: groupPostcard(group) }}>
-                <div data-panorama-kicker="">
-                  <FolderIcon aria-hidden />
-                  {gt`Project overview`}
-                </div>
-                <div className="cq-project-title">
-                  <h1 dir="auto">{group.displayName}</h1>
-                  <button type="button" aria-label={gt`Project settings`} onClick={settings}>
-                    <FolderCogIcon aria-hidden />
-                  </button>
-                </div>
-                <div data-panorama-meta="">
-                  {choices.length > 1 || !member ? (
-                    <Menu>
-                      <MenuTrigger
-                        render={
-                          <button type="button" aria-label={gt`Choose machine and checkout`} />
-                        }
-                      >
-                        <MonitorIcon aria-hidden />
-                        {member ? host(member) : gt`Choose machine and checkout`}
-                        <ChevronDownIcon aria-hidden />
-                      </MenuTrigger>
-                      <MenuPopup align="start">
-                        <MenuRadioGroup
-                          value={selected?.key ?? ""}
-                          onValueChange={(key) => {
-                            const choice = choices.find((item) => item.key === key);
-                            if (choice) choose(choice);
-                          }}
-                        >
-                          {choices.map((choice) => (
-                            <MenuRadioItem key={choice.key} value={choice.key} closeOnClick>
-                              <span className="cq-checkout-option">
-                                <strong>{host(choice.member)}</strong>
-                                {!connected.includes(choice.member.environmentId) && (
-                                  <> · {gt`Unavailable`}</>
-                                )}
-                                {!isPickableProjectMember(choice.member) && <> · {gt`Archived`}</>}
-                                <small>{choice.worktreePath ?? choice.member.workspaceRoot}</small>
-                              </span>
-                              <MenuRadioItemIndicator />
-                            </MenuRadioItem>
-                          ))}
-                        </MenuRadioGroup>
-                      </MenuPopup>
-                    </Menu>
-                  ) : (
-                    <button type="button" onClick={connections}>
-                      <MonitorIcon aria-hidden />
-                      {host(member)}
-                      <ArrowUpRightIcon aria-hidden />
+        {inRoom ? (
+          <StudioRoomPane
+            key={roomKey}
+            paused={!roomLive}
+            onConnections={connections}
+            environmentId={room.environmentId}
+            projectId={room.id}
+            projectTitle={group?.displayName ?? room.title}
+            branch={git?.refName ?? undefined}
+            host={host(room)}
+            onNewChat={canOperate ? start : undefined}
+            restoreDesk={
+              remembered?.projectKey === projectKey && leftRoom !== projectKey
+                ? remembered.desk
+                : undefined
+            }
+          />
+        ) : (
+          <main
+            className="mh-project min-h-0 flex-1 overflow-y-auto"
+            aria-label={gt`Project overview`}
+          >
+            {group === null && !projectsListed ? (
+              <div className="mh-page mh-project-missing" role="status">
+                <h1>{gt`Opening this project…`}</h1>
+              </div>
+            ) : group === null ? (
+              <div className="mh-page mh-project-missing">
+                <ProjectSummit project={projectKey} />
+                <h1>{gt`This project is not available`}</h1>
+                <p>
+                  {groups.length === 0
+                    ? gt`Its server has not listed its projects yet, or the project was removed.`
+                    : gt`It may have been removed, or regrouped under another name.`}
+                </p>
+                <Button variant="outline" size="sm" onClick={connections}>
+                  {gt`Connections`}
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => conversations("history")}>
+                  {gt`Go to conversations`}
+                </Button>
+              </div>
+            ) : (
+              <div className="mh-page" key={group.projectKey}>
+                <Panorama picture={{ projectKey: group.projectKey, artwork: groupPostcard(group) }}>
+                  <div data-panorama-kicker="">
+                    <FolderIcon aria-hidden />
+                    {gt`Project overview`}
+                  </div>
+                  <div className="cq-project-title">
+                    <h1 dir="auto">{group.displayName}</h1>
+                    <button type="button" aria-label={gt`Project settings`} onClick={settings}>
+                      <FolderCogIcon aria-hidden />
                     </button>
-                  )}
-                  {cwd && (
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={<button type="button" />}
-                        onClick={latestRef && canReadFiles ? openFiles : settings}
-                      >
-                        <FolderIcon aria-hidden />
-                        <span dir="auto">{cwd}</span>
+                  </div>
+                  <div data-panorama-meta="">
+                    {choices.length > 1 || !member ? (
+                      <Menu>
+                        <MenuTrigger
+                          render={
+                            <button type="button" aria-label={gt`Choose machine and checkout`} />
+                          }
+                        >
+                          <MonitorIcon aria-hidden />
+                          {member ? host(member) : gt`Choose machine and checkout`}
+                          <ChevronDownIcon aria-hidden />
+                        </MenuTrigger>
+                        <MenuPopup align="start">
+                          <MenuRadioGroup
+                            value={selected?.key ?? ""}
+                            onValueChange={(key) => {
+                              const choice = choices.find((item) => item.key === key);
+                              if (choice) choose(choice);
+                            }}
+                          >
+                            {choices.map((choice) => (
+                              <MenuRadioItem key={choice.key} value={choice.key} closeOnClick>
+                                <span className="cq-checkout-option">
+                                  <strong>{host(choice.member)}</strong>
+                                  {!connected.includes(choice.member.environmentId) && (
+                                    <> · {gt`Unavailable`}</>
+                                  )}
+                                  {!isPickableProjectMember(choice.member) && (
+                                    <> · {gt`Archived`}</>
+                                  )}
+                                  <small>
+                                    {choice.worktreePath ?? choice.member.workspaceRoot}
+                                  </small>
+                                </span>
+                                <MenuRadioItemIndicator />
+                              </MenuRadioItem>
+                            ))}
+                          </MenuRadioGroup>
+                        </MenuPopup>
+                      </Menu>
+                    ) : (
+                      <button type="button" onClick={connections}>
+                        <MonitorIcon aria-hidden />
+                        {host(member)}
                         <ArrowUpRightIcon aria-hidden />
-                      </TooltipTrigger>
-                      <TooltipPopup>
-                        {latestRef && canReadFiles ? gt`Files` : gt`Project settings`}
-                      </TooltipPopup>
-                    </Tooltip>
-                  )}
-                </div>
-              </Panorama>
-              {(problems.length > 0 || checking || !online) && (
-                <div
-                  className="mh-project-status"
-                  role="status"
-                  data-stale={problems.length > 0 || undefined}
-                >
-                  {problems.length > 0 ? (
-                    <ListProblems problems={problems} />
-                  ) : checking ? (
-                    gt`Connecting…`
-                  ) : member ? (
-                    gt`${{ server: host(member) }} is unavailable.`
-                  ) : selection ? (
-                    gt`This checkout is no longer available.`
-                  ) : section ? (
-                    gt`Choose a machine and checkout to open this section.`
-                  ) : (
-                    gt`Choose a checkout to use its tools. Conversations from all machines are shown below.`
-                  )}
-                  <button type="button" onClick={connections}>
-                    {gt`Connections`} <ArrowUpRightIcon aria-hidden />
-                  </button>
-                </div>
-              )}
-              {member && online && (
-                <ProjectQuickActions
-                  environmentId={member.environmentId}
-                  projectId={member.id}
-                  showTeam={isPickableProjectMember(member) && canRead && canReadFiles}
-                  onNewChat={isPickableProjectMember(member) && canOperate ? start : undefined}
-                />
-              )}
-              {!section && member && online && (
-                <div data-workspace-status="">
-                  {!canRead ? (
-                    <span>{gt`Project status is restricted.`}</span>
-                  ) : folderUnavailable ? (
-                    <span role="status">
-                      {gt`This folder is missing or inaccessible. Restore access and refresh status.`}
-                    </span>
-                  ) : status.error || folder.error ? (
-                    <span role="status">{gt`Couldn’t read changes in this folder.`}</span>
-                  ) : git?.isRepo ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={!latestRef || !canReadFiles}
-                        onClick={() => changes("branch")}
-                      >
-                        <GitBranchIcon aria-hidden />
-                        <span>{git.refName ?? gt`Detached checkout`}</span>
                       </button>
+                    )}
+                    {cwd && (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={<button type="button" />}
+                          onClick={latestRef && canReadFiles ? openFiles : settings}
+                        >
+                          <FolderIcon aria-hidden />
+                          <span dir="auto">{cwd}</span>
+                          <ArrowUpRightIcon aria-hidden />
+                        </TooltipTrigger>
+                        <TooltipPopup>
+                          {latestRef && canReadFiles ? gt`Files` : gt`Project settings`}
+                        </TooltipPopup>
+                      </Tooltip>
+                    )}
+                  </div>
+                </Panorama>
+                {(problems.length > 0 || checking || !online) && (
+                  <div
+                    className="mh-project-status"
+                    role="status"
+                    data-stale={problems.length > 0 || undefined}
+                  >
+                    {problems.length > 0 ? (
+                      <ListProblems problems={problems} />
+                    ) : checking ? (
+                      gt`Connecting…`
+                    ) : member ? (
+                      gt`${{ server: host(member) }} is unavailable.`
+                    ) : selection ? (
+                      gt`This checkout is no longer available.`
+                    ) : section ? (
+                      gt`Choose a machine and checkout to open this section.`
+                    ) : (
+                      gt`Choose a checkout to use its tools. Conversations from all machines are shown below.`
+                    )}
+                    <button type="button" onClick={connections}>
+                      {gt`Connections`} <ArrowUpRightIcon aria-hidden />
+                    </button>
+                  </div>
+                )}
+                {member && online && (
+                  <ProjectQuickActions
+                    environmentId={member.environmentId}
+                    projectId={member.id}
+                    showTeam={isPickableProjectMember(member) && canRead && canReadFiles}
+                    onNewChat={isPickableProjectMember(member) && canOperate ? start : undefined}
+                  />
+                )}
+                {!section && member && online && (
+                  <div data-workspace-status="">
+                    {!canRead ? (
+                      <span>{gt`Project status is restricted.`}</span>
+                    ) : folderUnavailable ? (
+                      <span role="status">
+                        {gt`This folder is missing or inaccessible. Restore access and refresh status.`}
+                      </span>
+                    ) : status.error || folder.error ? (
+                      <span role="status">{gt`Couldn’t read changes in this folder.`}</span>
+                    ) : git?.isRepo ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={!latestRef || !canReadFiles}
+                          onClick={() => changes("branch")}
+                        >
+                          <GitBranchIcon aria-hidden />
+                          <span>{git.refName ?? gt`Detached checkout`}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!latestRef || !canReadFiles}
+                          onClick={() => changes("unstaged")}
+                        >
+                          <FileDiffIcon aria-hidden />
+                          {git.workingTree.files.length
+                            ? gt`${plural(
+                                { count: git.workingTree.files.length },
+                                {
+                                  one: gtPart`${n} changed file`,
+                                  other: gtPart`${n} changed files`,
+                                },
+                              )}`
+                            : git.hasWorkingTreeChanges
+                              ? gt`Local changes`
+                              : gt`No local changes`}
+                          {git.workingTree.files.length > 0 && (
+                            <>
+                              <b>+{git.workingTree.insertions}</b>
+                              <i>−{git.workingTree.deletions}</i>
+                            </>
+                          )}
+                        </button>
+                      </>
+                    ) : (
+                      <span>
+                        {!git || (checkFolder && !folder.isSuccess)
+                          ? gt`Checking changes…`
+                          : checkFolder
+                            ? gt`This folder isn’t a Git repository.`
+                            : gt`No Git repository detected.`}
+                      </span>
+                    )}
+                    {canRead && (
                       <button
                         type="button"
-                        disabled={!latestRef || !canReadFiles}
+                        aria-label={gt`Refresh status`}
+                        onClick={refreshCheckout}
+                      >
+                        <RefreshCwIcon aria-hidden />
+                      </button>
+                    )}
+                    {latestRef && canReadFiles && git?.isRepo && (
+                      <button
+                        type="button"
+                        data-review-changes=""
                         onClick={() => changes("unstaged")}
                       >
-                        <FileDiffIcon aria-hidden />
-                        {git.workingTree.files.length
-                          ? gt`${plural(
-                              { count: git.workingTree.files.length },
-                              {
-                                one: gtPart`${n} changed file`,
-                                other: gtPart`${n} changed files`,
-                              },
-                            )}`
-                          : git.hasWorkingTreeChanges
-                            ? gt`Local changes`
-                            : gt`No local changes`}
-                        {git.workingTree.files.length > 0 && (
-                          <>
-                            <b>+{git.workingTree.insertions}</b>
-                            <i>−{git.workingTree.deletions}</i>
-                          </>
-                        )}
+                        {gt`Review changes`} <ArrowUpRightIcon aria-hidden />
                       </button>
-                    </>
-                  ) : (
-                    <span>
-                      {!git || (checkFolder && !folder.isSuccess)
-                        ? gt`Checking changes…`
-                        : checkFolder
-                          ? gt`This folder isn’t a Git repository.`
-                          : gt`No Git repository detected.`}
-                    </span>
-                  )}
-                  {canRead && (
-                    <button type="button" aria-label={gt`Refresh status`} onClick={refreshCheckout}>
-                      <RefreshCwIcon aria-hidden />
-                    </button>
-                  )}
-                  {latestRef && canReadFiles && git?.isRepo && (
+                    )}
+                    {git?.isRepo && (!latestRef || !canReadFiles) && (
+                      <span>
+                        {!canReadFiles
+                          ? gt`File access is restricted.`
+                          : gt`Start a conversation in this checkout to review changes.`}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <div data-project-switcher="" role="group" aria-label={gt`Project views`}>
+                  <div
+                    className={cn(
+                      "@max-[42rem]/project:grid! @max-[42rem]/project:w-full",
+                      workflows
+                        ? "@max-[42rem]/project:grid-cols-3 @max-[22rem]/project:grid-cols-2"
+                        : "@max-[42rem]/project:grid-cols-2",
+                    )}
+                  >
                     <button
                       type="button"
-                      data-review-changes=""
-                      onClick={() => changes("unstaged")}
+                      aria-pressed={view === "overview"}
+                      onClick={() => setView("overview")}
                     >
-                      {gt`Review changes`} <ArrowUpRightIcon aria-hidden />
+                      {gt`Overview`}
                     </button>
-                  )}
-                  {git?.isRepo && (!latestRef || !canReadFiles) && (
-                    <span>
-                      {!canReadFiles
-                        ? gt`File access is restricted.`
-                        : gt`Start a conversation in this checkout to review changes.`}
-                    </span>
-                  )}
-                </div>
-              )}
-              <div data-project-switcher="" role="group" aria-label={gt`Project views`}>
-                <div
-                  className={cn(
-                    "@max-[42rem]/project:grid! @max-[42rem]/project:w-full",
-                    workflows
-                      ? "@max-[42rem]/project:grid-cols-3 @max-[22rem]/project:grid-cols-2"
-                      : "@max-[42rem]/project:grid-cols-2",
-                  )}
-                >
-                  <button
-                    type="button"
-                    aria-pressed={view === "overview"}
-                    onClick={() => setView("overview")}
-                  >
-                    {gt`Overview`}
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={view === "threads"}
-                    onClick={() => setView("threads")}
-                  >
-                    {gt`Threads`}{" "}
-                    {!(hidingTags && olderCount > 0) && (
-                      <span>{overview.conversations.length + olderCount}</span>
+                    <button
+                      type="button"
+                      aria-pressed={view === "threads"}
+                      onClick={() => setView("threads")}
+                    >
+                      {gt`Threads`}{" "}
+                      {!(hidingTags && olderCount > 0) && (
+                        <span>{overview.conversations.length + olderCount}</span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={view === "worktrees"}
+                      onClick={() => setView("worktrees")}
+                    >
+                      {gt`Worktrees`} <span>{worktrees.length}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={view === "agent-setup"}
+                      onClick={() => openView("agent-setup")}
+                    >
+                      {gt`Agent Setup`}
+                    </button>
+                    {workflows && (
+                      <>
+                        <button
+                          type="button"
+                          aria-pressed={view === "production"}
+                          onClick={() => openView("production")}
+                        >
+                          {gt`Production`}
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={view === "releases"}
+                          onClick={() => openView("releases")}
+                        >
+                          {gt`Releases`}
+                        </button>
+                      </>
                     )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={view === "worktrees"}
-                    onClick={() => setView("worktrees")}
-                  >
-                    {gt`Worktrees`} <span>{worktrees.length}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={view === "agent-setup"}
-                    onClick={() => openView("agent-setup")}
-                  >
-                    {gt`Agent Setup`}
-                  </button>
-                  {workflows && (
+                  </div>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={<button type="button" />}
+                      onClick={() => conversations("history")}
+                    >
+                      <HistoryIcon aria-hidden />
+                      <span className="@min-[42rem]/project:@max-[54rem]/project:sr-only">
+                        {gt`Conversation history`}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipPopup>{gt`Conversation history`}</TooltipPopup>
+                  </Tooltip>
+                </div>
+                <div className="cq-project-columns" data-split={view === "overview" || undefined}>
+                  {section ? (
+                    member && online ? (
+                      <ProjectTools
+                        key={JSON.stringify([member.physicalProjectKey, member.id])}
+                        section={section}
+                        project={member}
+                        settingsKey={settingsKey}
+                        worktree={!!selected?.worktreePath}
+                        canRead={canRead}
+                        canReadFiles={canReadFiles}
+                      />
+                    ) : null
+                  ) : view === "threads" ? (
+                    <ConversationList
+                      key={projectKey}
+                      search={search}
+                      overview={overview}
+                      now={now}
+                      onOpen={open}
+                      locationOf={locationOf}
+                      olderSettled={olderSettled}
+                    />
+                  ) : view === "worktrees" ? (
+                    <section data-project-trees="">
+                      <h2>{gt`Worktrees in this project`}</h2>
+                      {worktrees.length ? (
+                        worktrees.map((choice) => {
+                          const thread = choice.threads[0];
+                          if (!thread) return null;
+                          return (
+                            <div key={choice.key}>
+                              <button type="button" onClick={() => choose(choice)}>
+                                <GitBranchIcon aria-hidden />
+                                <span>
+                                  {thread.branch ?? gt`Detached checkout`}
+                                  <small>
+                                    {host(choice.member)} · {choice.worktreePath}
+                                  </small>
+                                </span>
+                                <ChevronRightIcon aria-hidden />
+                              </button>
+                              <button type="button" onClick={() => open(thread)}>
+                                <MessagesSquareIcon aria-hidden />
+                                <span>{thread.title}</span>
+                                <ArrowUpRightIcon aria-hidden />
+                              </button>
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <p>
+                          {gt`No conversations use a separate worktree yet. Start a new conversation and choose New worktree to work in a separate folder.`}
+                        </p>
+                      )}
+                    </section>
+                  ) : (
                     <>
-                      <button
-                        type="button"
-                        aria-pressed={view === "production"}
-                        onClick={() => openView("production")}
-                      >
-                        {gt`Production`}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={view === "releases"}
-                        onClick={() => openView("releases")}
-                      >
-                        {gt`Releases`}
-                      </button>
+                      <div className="cq-project-work">
+                        {pending.count > 0 && (
+                          <NeedsYouLane
+                            items={pending.items}
+                            count={pending.count}
+                            locationOf={locationOf}
+                            onOpen={(item) => open(item.thread)}
+                            action={
+                              <button
+                                type="button"
+                                className="mh-lane-action"
+                                onClick={() => conversations("needs-you")}
+                              >
+                                {gt`View all`}
+                                <ArrowUpRightIcon aria-hidden />
+                              </button>
+                            }
+                          />
+                        )}
+                        {overview.working.length > 0 && (
+                          <WorkLane
+                            title={gt`Working now`}
+                            entries={overview.working}
+                            locationOf={locationOf}
+                            now={now}
+                            empty={gt`Nothing is running. Start a conversation to get going.`}
+                            onOpen={(entry) => open(entry.thread)}
+                            action={null}
+                          />
+                        )}
+                        {showActivity ? (
+                          <RecentChats
+                            key={projectKey}
+                            overview={overview}
+                            threads={recent}
+                            locationOf={locationOf}
+                            now={now}
+                            onOpen={open}
+                            onAll={() => setView("threads")}
+                            olderSettled={olderSettled}
+                          />
+                        ) : (
+                          <ConversationList
+                            key={projectKey}
+                            search={search}
+                            overview={overview}
+                            now={now}
+                            onOpen={open}
+                            locationOf={locationOf}
+                            olderSettled={olderSettled}
+                          />
+                        )}
+                        {waitingElsewhere > 0 && (
+                          <InboxRow
+                            count={waitingElsewhere}
+                            onOpen={() => conversations("needs-you")}
+                          />
+                        )}
+                      </div>
+                      <div className="cq-project-side">
+                        {selected &&
+                        online &&
+                        canRead &&
+                        canPreview &&
+                        supportsPreview &&
+                        latestRef ? (
+                          <ProjectSite
+                            threads={selected.threads}
+                            latestRef={latestRef}
+                            onOpen={navigateToThread}
+                            onNew={() => go("preview", latestRef)}
+                          />
+                        ) : (
+                          <section data-project-site="">
+                            <h2>{gt`Preview`}</h2>
+                            <p>
+                              {!member
+                                ? gt`Choose a machine and checkout to see its preview.`
+                                : !online
+                                  ? gt`Reconnect to see this machine’s preview.`
+                                  : !canPreview || !canRead
+                                    ? gt`Preview access is restricted.`
+                                    : !supportsPreview
+                                      ? gt`Preview is unavailable on this machine.`
+                                      : gt`Start a conversation in this checkout to open Preview.`}
+                            </p>
+                          </section>
+                        )}
+                        <div data-project-actions="">
+                          {latestRef && canReadFiles && (
+                            <button type="button" onClick={openFiles}>
+                              <FolderIcon aria-hidden />
+                              {gt`Files`}
+                            </button>
+                          )}
+                          {latestRef && (canReadTerminal || canOperateTerminal) && (
+                            <button type="button" onClick={() => go("terminal", latestRef)}>
+                              <SquareTerminalIcon aria-hidden />
+                              {gt`Terminal`}
+                            </button>
+                          )}
+                          {member && online && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void navigate({
+                                  to: "/pull-requests",
+                                  search: {
+                                    ...readPullRequestListPreferences(),
+                                    projectId: member.id,
+                                    environmentId: member.environmentId,
+                                  },
+                                })
+                              }
+                            >
+                              <PullRequestGlyph.pullRequest aria-hidden />
+                              {gt`Pull requests`}
+                            </button>
+                          )}
+                          <button type="button" onClick={connections}>
+                            <MonitorIcon aria-hidden />
+                            {gt`Connections`}
+                          </button>
+                        </div>
+                      </div>
                     </>
                   )}
                 </div>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={<button type="button" />}
-                    onClick={() => conversations("history")}
-                  >
-                    <HistoryIcon aria-hidden />
-                    <span className="@min-[42rem]/project:@max-[54rem]/project:sr-only">
-                      {gt`Conversation history`}
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipPopup>{gt`Conversation history`}</TooltipPopup>
-                </Tooltip>
               </div>
-              <div className="cq-project-columns" data-split={view === "overview" || undefined}>
-                {section ? (
-                  member && online ? (
-                    <ProjectTools
-                      key={JSON.stringify([member.physicalProjectKey, member.id])}
-                      section={section}
-                      project={member}
-                      settingsKey={settingsKey}
-                      worktree={!!selected?.worktreePath}
-                      canRead={canRead}
-                      canReadFiles={canReadFiles}
-                    />
-                  ) : null
-                ) : view === "threads" ? (
-                  <ConversationList
-                    key={projectKey}
-                    search={search}
-                    overview={overview}
-                    now={now}
-                    onOpen={open}
-                    locationOf={locationOf}
-                    olderSettled={olderSettled}
-                  />
-                ) : view === "worktrees" ? (
-                  <section data-project-trees="">
-                    <h2>{gt`Worktrees in this project`}</h2>
-                    {worktrees.length ? (
-                      worktrees.map((choice) => {
-                        const thread = choice.threads[0];
-                        if (!thread) return null;
-                        return (
-                          <div key={choice.key}>
-                            <button type="button" onClick={() => choose(choice)}>
-                              <GitBranchIcon aria-hidden />
-                              <span>
-                                {thread.branch ?? gt`Detached checkout`}
-                                <small>
-                                  {host(choice.member)} · {choice.worktreePath}
-                                </small>
-                              </span>
-                              <ChevronRightIcon aria-hidden />
-                            </button>
-                            <button type="button" onClick={() => open(thread)}>
-                              <MessagesSquareIcon aria-hidden />
-                              <span>{thread.title}</span>
-                              <ArrowUpRightIcon aria-hidden />
-                            </button>
-                          </div>
-                        );
-                      })
-                    ) : (
-                      <p>
-                        {gt`No conversations use a separate worktree yet. Start a new conversation and choose New worktree to work in a separate folder.`}
-                      </p>
-                    )}
-                  </section>
-                ) : (
-                  <>
-                    <div className="cq-project-work">
-                      {pending.count > 0 && (
-                        <NeedsYouLane
-                          items={pending.items}
-                          count={pending.count}
-                          locationOf={locationOf}
-                          onOpen={(item) => open(item.thread)}
-                          action={
-                            <button
-                              type="button"
-                              className="mh-lane-action"
-                              onClick={() => conversations("needs-you")}
-                            >
-                              {gt`View all`}
-                              <ArrowUpRightIcon aria-hidden />
-                            </button>
-                          }
-                        />
-                      )}
-                      {overview.working.length > 0 && (
-                        <WorkLane
-                          title={gt`Working now`}
-                          entries={overview.working}
-                          locationOf={locationOf}
-                          now={now}
-                          empty={gt`Nothing is running. Start a conversation to get going.`}
-                          onOpen={(entry) => open(entry.thread)}
-                          action={null}
-                        />
-                      )}
-                      {showActivity ? (
-                        <RecentChats
-                          key={projectKey}
-                          overview={overview}
-                          threads={recent}
-                          locationOf={locationOf}
-                          now={now}
-                          onOpen={open}
-                          onAll={() => setView("threads")}
-                          olderSettled={olderSettled}
-                        />
-                      ) : (
-                        <ConversationList
-                          key={projectKey}
-                          search={search}
-                          overview={overview}
-                          now={now}
-                          onOpen={open}
-                          locationOf={locationOf}
-                          olderSettled={olderSettled}
-                        />
-                      )}
-                      {waitingElsewhere > 0 && (
-                        <InboxRow
-                          count={waitingElsewhere}
-                          onOpen={() => conversations("needs-you")}
-                        />
-                      )}
-                    </div>
-                    <div className="cq-project-side">
-                      {selected &&
-                      online &&
-                      canRead &&
-                      canPreview &&
-                      supportsPreview &&
-                      latestRef ? (
-                        <ProjectSite
-                          threads={selected.threads}
-                          latestRef={latestRef}
-                          onOpen={navigateToThread}
-                          onNew={() => go("preview", latestRef)}
-                        />
-                      ) : (
-                        <section data-project-site="">
-                          <h2>{gt`Preview`}</h2>
-                          <p>
-                            {!member
-                              ? gt`Choose a machine and checkout to see its preview.`
-                              : !online
-                                ? gt`Reconnect to see this machine’s preview.`
-                                : !canPreview || !canRead
-                                  ? gt`Preview access is restricted.`
-                                  : !supportsPreview
-                                    ? gt`Preview is unavailable on this machine.`
-                                    : gt`Start a conversation in this checkout to open Preview.`}
-                          </p>
-                        </section>
-                      )}
-                      <div data-project-actions="">
-                        {latestRef && canReadFiles && (
-                          <button type="button" onClick={openFiles}>
-                            <FolderIcon aria-hidden />
-                            {gt`Files`}
-                          </button>
-                        )}
-                        {latestRef && (canReadTerminal || canOperateTerminal) && (
-                          <button type="button" onClick={() => go("terminal", latestRef)}>
-                            <SquareTerminalIcon aria-hidden />
-                            {gt`Terminal`}
-                          </button>
-                        )}
-                        {member && online && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void navigate({
-                                to: "/pull-requests",
-                                search: {
-                                  ...readPullRequestListPreferences(),
-                                  projectId: member.id,
-                                  environmentId: member.environmentId,
-                                },
-                              })
-                            }
-                          >
-                            <PullRequestGlyph.pullRequest aria-hidden />
-                            {gt`Pull requests`}
-                          </button>
-                        )}
-                        <button type="button" onClick={connections}>
-                          <MonitorIcon aria-hidden />
-                          {gt`Connections`}
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-        </main>
+            )}
+          </main>
+        )}
       </div>
     </SidebarInset>
   );
@@ -917,39 +990,85 @@ function ProjectUsage({
         <TooltipPopup side="bottom">{title}</TooltipPopup>
       </Tooltip>
       <MenuPopup align="end">
-        {members.map((member) => {
-          const server =
-            members.length > 1 ? member.environmentLabel || member.environmentId : null;
-          return (
-            <MenuGroup key={`${member.environmentId}:${member.id}`}>
-              {server && <MenuGroupLabel>{gt`Usage on ${{ server }}`}</MenuGroupLabel>}
-              <MenuItem
-                onClick={() =>
-                  openUsageDialog({
-                    environmentId: member.environmentId,
-                    scope: { kind: "project", projectId: member.id },
-                    title: server ? gt`${{ project }} on ${{ server }}` : project,
-                  })
-                }
-              >
-                <FolderIcon aria-hidden />
-                <span className="min-w-0 truncate">{project}</span>
-              </MenuItem>
-              <MenuItem
-                onClick={() =>
-                  openUsageDialog({
-                    environmentId: member.environmentId,
-                    scope: { kind: "unattributed" },
-                    title: gt`Helper requests not tied to a conversation or project`,
-                  })
-                }
-              >
-                <GaugeIcon aria-hidden />
-                {gt`Unattributed helper requests`}
-              </MenuItem>
-            </MenuGroup>
-          );
-        })}
+        <ProjectUsageItems project={project} members={members} />
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function ProjectUsageItems({
+  project,
+  members,
+}: {
+  project: string;
+  members: ReadonlyArray<SidebarProjectGroupMember>;
+}) {
+  const gt = useGT();
+  return (
+    <>
+      {members.map((member) => {
+        const server = members.length > 1 ? member.environmentLabel || member.environmentId : null;
+        return (
+          <MenuGroup key={`${member.environmentId}:${member.id}`}>
+            {server && <MenuGroupLabel>{gt`Usage on ${{ server }}`}</MenuGroupLabel>}
+            <MenuItem
+              onClick={() =>
+                openUsageDialog({
+                  environmentId: member.environmentId,
+                  scope: { kind: "project", projectId: member.id },
+                  title: server ? gt`${{ project }} on ${{ server }}` : project,
+                })
+              }
+            >
+              <FolderIcon aria-hidden />
+              <span className="min-w-0 truncate">{project}</span>
+            </MenuItem>
+            <MenuItem
+              onClick={() =>
+                openUsageDialog({
+                  environmentId: member.environmentId,
+                  scope: { kind: "unattributed" },
+                  title: gt`Helper requests not tied to a conversation or project`,
+                })
+              }
+            >
+              <GaugeIcon aria-hidden />
+              {gt`Unattributed helper requests`}
+            </MenuItem>
+          </MenuGroup>
+        );
+      })}
+    </>
+  );
+}
+
+/** The bar's other tools, for a page too narrow to show them beside the Room switch. */
+function ProjectMoreMenu({
+  project,
+  members,
+  onExplore,
+}: {
+  project: string;
+  members: ReadonlyArray<SidebarProjectGroupMember>;
+  onExplore: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Menu>
+      <MenuTrigger
+        render={<button type="button" data-studio-more="" aria-label={gt`More actions`} />}
+      >
+        <EllipsisVerticalIcon aria-hidden />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        <MenuItem onClick={onExplore}>
+          <LayoutGridIcon aria-hidden />
+          {gt`Explore workspace`}
+        </MenuItem>
+        <MenuGroup>
+          <MenuGroupLabel>{gt`Usage and timing`}</MenuGroupLabel>
+        </MenuGroup>
+        <ProjectUsageItems project={project} members={members} />
       </MenuPopup>
     </Menu>
   );

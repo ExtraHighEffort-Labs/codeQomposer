@@ -56,7 +56,7 @@ function Welcome({
       className="flex max-h-full min-w-0 flex-col items-center gap-3 overflow-y-auto scrollbar-gutter-both px-4 py-3 text-center"
     >
       <h3 className="flex max-w-full items-center gap-2 text-xl font-semibold text-balance">
-        <RoleAvatar role={role} current />
+        <RoleAvatar role={role} current size="lg" />
         <bdi className="min-w-0 wrap-anywhere">{role.name}</bdi>
       </h3>
       <div className="flex max-w-full flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm text-muted-foreground">

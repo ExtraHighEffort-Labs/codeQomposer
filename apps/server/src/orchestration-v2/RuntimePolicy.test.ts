@@ -435,6 +435,69 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     }),
   );
 
+  it.effect("lets only a bound, eligible read-only role reach the handoff tools", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const thread = makeThread({ now: yield* DateTime.now, worktreePath: "/work" });
+      const role = {
+        id: "critic",
+        projectId,
+        archived: false,
+        permissionMode: "read-only",
+      } as const;
+      const resolve = (input: Partial<Parameters<typeof policy.resolve>[0]>) =>
+        policy.resolve({ thread, modelSelection, role, ...input });
+      assert.deepEqual(yield* resolve({}), {
+        ...RuntimePolicy.DESIGN_ACCESS,
+        allowExternalConnectors: false,
+        roleHandoff: true,
+        cwd: "/work",
+      });
+      const lineage = { ...thread.lineage, parentThreadId: thread.id };
+      for (const [name, input] of Object.entries({
+        "no role": { role: null },
+        "an unbound permission": { role: { permissionMode: "read-only" } },
+        archived: { role: { ...role, archived: true } },
+        "another project": { role: { ...role, projectId: ProjectId.make("project:other") } },
+        "a writable role": { role: { ...role, permissionMode: "full-access" } },
+        "a Design turn": { design: { mode: "design" } },
+        "Plan mode": { thread: { ...thread, interactionMode: "plan" } },
+        "a Swarm reviewer": {
+          thread: { ...thread, lineage: { ...thread.lineage, swarmReview: true } },
+        },
+        "a delegated worker": {
+          thread: { ...thread, lineage: { ...lineage, relationshipToParent: "subagent" } },
+        },
+      } satisfies Record<string, Partial<Parameters<typeof policy.resolve>[0]>>)) {
+        assert.notProperty(yield* resolve(input), "roleHandoff", name);
+      }
+    }).pipe(
+      // Built apart from the suite's shared layer, which would keep its own settings.
+      Effect.provide(layerWithPolicy(undefined, { settings: { features: { roles: true } } }), {
+        local: true,
+      }),
+    ),
+  );
+
+  it.effect("keeps the handoff tools away while Agent Team is off", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const thread = makeThread({ now: yield* DateTime.now, worktreePath: "/work" });
+      const role = {
+        id: "critic",
+        projectId,
+        archived: false,
+        permissionMode: "read-only",
+      } as const;
+      assert.notProperty(yield* policy.resolve({ thread, modelSelection, role }), "roleHandoff");
+    }).pipe(
+      // Built apart from the suite's shared layer, which would keep its own settings.
+      Effect.provide(layerWithPolicy(undefined, { settings: { features: { roles: false } } }), {
+        local: true,
+      }),
+    ),
+  );
+
   it.effect("fails a Design turn on a provider that offers none", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;

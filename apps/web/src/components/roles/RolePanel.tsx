@@ -19,9 +19,10 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { RoleEarlierChats } from "./RoleEarlierChats";
 import { type RolesControl, useRoleEditor } from "./RoleEditor";
 import { RoleGuidanceStatus, RolePermissionSelect, WORKSPACE_LABELS } from "./RoleFields";
-import { RoleHandoffButton } from "./RoleHandoffs";
 import { RoleAvatar } from "./RoleIdentity";
 import { RoleMemorySection } from "./RoleMemorySection";
+import { RoleMessageButton } from "./RoleMessageDialog";
+import { RoleUnreadMessages } from "./RoleMessageReceipt";
 import { RoleModelPicker } from "./RoleModelPicker";
 import { TeamRoster } from "./TeamRoster";
 import { useProjectShells, useRoleChats } from "./useRoleChats";
@@ -198,7 +199,7 @@ function RoleDetail({
 
       {!role.archived && (
         <div className="flex flex-wrap items-center gap-2">
-          {!chatArchived && <RoleHandoffButton threadRef={threadRef} projectId={projectId} />}
+          {!chatArchived && <RoleMessageButton threadRef={threadRef} projectId={projectId} />}
           {canOperate && memoryPath && primaryThreadId && !earlier && (
             <Button
               size="compact"
@@ -213,6 +214,7 @@ function RoleDetail({
         </div>
       )}
 
+      <RoleUnreadMessages threadRef={threadRef} projectId={projectId} />
       <RoleEarlierChats role={role} roles={roles} threadRef={threadRef} onUse={chats.restore} />
 
       <section

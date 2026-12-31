@@ -99,7 +99,7 @@ export const specChange = Effect.fn("TicketHistory.specChange")(function* (
   to: number,
 ) {
   const next = { version: to, content: yield* specText(store, board, to) };
-  if (from < 1) return "Spec v1 is the first version.";
+  if (from < 1 || from === board.previousSpecVersion) return `Spec v${to} is the first version.`;
   const previous = { version: from, content: yield* specText(store, board, from) };
   return specDiff(previous, next) || `Spec v${from} and v${to} have the same text.`;
 });
@@ -313,12 +313,24 @@ export const readTicketView = Effect.fn("TicketHistory.read")(function* ({
     case "checks": {
       if (!ticket) return yield* refuse("Pass ticketId to read checks.");
       const texts = (yield* checks(ticket)).map(checkText);
-      return page(
-        input,
-        current,
-        texts.join("\n\n") ||
-          "No checks yet. Run them in the Lead checkout on the integrated commit, after the submission.",
-      );
+      if (texts.length) return page(input, current, texts.join("\n\n"));
+      const { integration } = ticket;
+      const lines = [
+        "No Lead checks yet. Run them on the integrated Lead commit after submission.",
+      ];
+      if (
+        integration?.checks?.length &&
+        ticket.submittedAt &&
+        Date.parse(integration.checkedAt) >= Date.parse(ticket.submittedAt)
+      ) {
+        lines.push(
+          `Worker checks on ${integration.headSha} (merge evidence only, no verification IDs):`,
+          ...integration.checks.map(
+            ({ command, passed }) => `${passed ? "passed" : "failed"} · ${command}`,
+          ),
+        );
+      }
+      return page(input, current, lines.join("\n"));
     }
     case "changes": {
       if (!ticket) return yield* refuse("Pass ticketId to read changes.");

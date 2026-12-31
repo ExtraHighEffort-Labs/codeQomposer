@@ -234,7 +234,7 @@ it.effect("restores the board and exclusive child ownership together after reope
       ticket: saved.tickets[0],
     });
     expect(yield* store.read(bind.childThreadId)).toBeNull();
-    expect(yield* store.start({ ...start, runId: RunId.make("later") })).toEqual(saved);
+    expect(yield* store.start(start)).toEqual(saved);
     yield* Effect.flip(store.start({ ...start, threadId: bind.childThreadId }));
     const other = { ...start, projectId: ProjectId.make("other") };
     yield* Effect.flip(store.start(other));
@@ -766,5 +766,369 @@ it.effect("requires human intervention after two failed fix rounds", () =>
       text: "Use the revised file",
     });
     expect(steered.tickets[0]?.status).toBe("working");
+  }).pipe(Effect.provide(database())),
+);
+
+it.effect(
+  "keeps one shared Swarm per project through concurrent starts, a restart and a move",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "cq-shared-" });
+      const filename = path.join(home, "state.sqlite");
+      const { projectId } = start;
+      const lead = ThreadId.make("lead-dev");
+      const product = ThreadId.make("product");
+      yield* Effect.gen(function* () {
+        const store = yield* TicketStore.TicketStore;
+        const attempts = yield* Effect.forEach(
+          [threadId, product],
+          (id) => store.start({ ...start, threadId: id, autoDispatch: false }).pipe(Effect.result),
+          { concurrency: 2 },
+        );
+        expect(attempts.filter(({ _tag }) => _tag === "Success")).toHaveLength(1);
+        const first = (yield* store.shared(projectId))!.threadId;
+        expect(yield* store.editable(projectId, lead)).toBeNull();
+        // A grant needs the shared board, and another project never sees it.
+        yield* store.specAccess(first, lead, true);
+        yield* store.specAccess(first, ThreadId.make("reviewer"), true);
+        expect((yield* store.editable(projectId, lead))?.threadId).toBe(first);
+        expect(yield* store.editable(ProjectId.make("other"), lead)).toBeNull();
+        const written = yield* store.apply(first, {
+          ...spec,
+          artifactId: "artifact",
+          artifactVersion: 1,
+        });
+        yield* Effect.flip(store.transfer(first, lead, written.revision - 1));
+        const moved = yield* store.transfer(first, lead, written.revision);
+        expect(moved).toMatchObject({
+          threadId: lead,
+          paused: true,
+          spec: { version: 1, content: "Import" },
+          specWriters: ["reviewer"],
+        });
+        expect(moved.spec?.artifactId).toBeUndefined();
+        expect(yield* store.read(first)).toBeNull();
+        yield* store.apply(lead, { type: "resume" });
+        const bound = yield* store.apply(lead, bind);
+        yield* Effect.flip(store.transfer(lead, first, bound.revision));
+        // A replay in the chat that gave its Swarm away starts nothing, even over a closed Lead.
+        yield* Effect.flip(store.start({ ...start, threadId: first, replaces: lead }));
+        expect(yield* store.read(first)).toBeNull();
+      }).pipe(Effect.provide(database(filename)), Effect.scoped);
+
+      const store = Context.get(yield* Layer.build(database(filename)), TicketStore.TicketStore);
+      expect((yield* store.shared(projectId))?.threadId).toBe(lead);
+      expect((yield* store.locate(bind.childThreadId))?.state.threadId).toBe(lead);
+      const again = { ...start, threadId: product, runId: RunId.make("again") };
+      yield* Effect.flip(store.start(again));
+      // The Lead's chat closed, so a new Swarm takes over and the old one is kept with its access off.
+      yield* store.start({ ...again, replaces: lead });
+      const listed = yield* Stream.runHead(store.boards(projectId));
+      expect(listed).toMatchObject({ value: { chosen: product, boards: [{}, {}] } });
+      expect(yield* store.editable(projectId, ThreadId.make("reviewer"))).toBeNull();
+      yield* Effect.flip(
+        store
+          .share(projectId, lead, lead)
+          .pipe(Effect.andThen(store.share(projectId, product, product))),
+      );
+      yield* Effect.flip(store.share(ProjectId.make("other"), lead, null));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "shows boards from before sharing without letting one, or a damaged choice, block chats",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* TicketStore.TicketStore;
+      yield* store.start(start);
+      const legacy = yield* store.apply(threadId, spec);
+      yield* sql`DELETE FROM cq_ticket_projects`;
+      expect(yield* store.shared(start.projectId)).toEqual(legacy);
+      expect(yield* store.activeShared(start.projectId)).toBeNull();
+      const next = ThreadId.make("next");
+      const lead = ThreadId.make("lead-dev");
+      yield* store.start({ ...start, threadId: next });
+      expect((yield* store.shared(start.projectId))?.threadId).toBe(next);
+      expect(yield* store.read(threadId)).toEqual(legacy);
+      yield* sql`UPDATE cq_ticket_threads SET board_json = 'invalid' WHERE thread_id = ${next}`;
+      const listed = yield* store.listBoards(start.projectId);
+      expect(listed).toEqual({ chosen: next, boards: [legacy] });
+      expect(TicketStore.pickShared(listed)).toEqual(legacy);
+      expect(TicketStore.pickShared(listed, new Map([[threadId, "closed"]]))).toBeNull();
+      expect(yield* store.activeShared(start.projectId)).toBeNull();
+      expect(yield* store.editable(start.projectId, lead)).toBeNull();
+      yield* Effect.flip(store.read(next));
+      yield* Effect.flip(store.start({ ...start, threadId: next }));
+      yield* store.start({ ...start, threadId: lead });
+      expect((yield* store.activeShared(start.projectId))?.threadId).toBe(lead);
+      // A closed choice stays shown until its chat is gone.
+      const boards = yield* store.listBoards(start.projectId);
+      const shown = (state: "closed" | "gone") =>
+        TicketStore.pickShared(
+          boards,
+          new Map([
+            [lead, state],
+            [threadId, "live"],
+          ]),
+        )?.threadId;
+      expect([shown("closed"), shown("gone")]).toEqual([lead, threadId]);
+    }).pipe(Effect.provide(database())),
+);
+
+it.effect("starts a fresh board for each new Swarm in a chat and keeps earlier work apart", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { apply, complete, store } = yield* openBoard([plan]);
+    const second = { ...start, runId: RunId.make("second"), autoDispatch: false };
+    // A Swarm message sent while the board is open continues it, even if its start is replayed later.
+    const during = { ...start, runId: RunId.make("during") };
+    expect((yield* store.start(during)).runId).toBe(start.runId);
+    yield* apply({ type: "reviewer", reviewer: {} });
+    yield* apply({ type: "reviewer", reviewer: null });
+    yield* store.specAccess(threadId, ThreadId.make("writer"), true);
+    yield* complete(ticketId);
+    const records = (yield* store.read(threadId))!.tickets;
+    yield* store.saveWalkthrough(walkthrough(ticketId), records);
+    const first = yield* apply({ type: "reviewer", reviewer: {} });
+    expect(yield* store.start(during)).toEqual(first);
+    expect(yield* store.start(start)).toEqual(first);
+
+    const fresh = yield* store.start(second);
+    expect(fresh).toMatchObject({
+      runId: second.runId,
+      previousSpecVersion: 1,
+      previousTicketNumber: 1,
+      paused: true,
+      spec: null,
+      tickets: [],
+      messages: [],
+      reviewer: {},
+      revision: first.revision + 1,
+    });
+    expect(fresh.walkthroughs).toBeUndefined();
+    expect(yield* store.editable(start.projectId, ThreadId.make("writer"))).toBeNull();
+    expect(yield* store.spec(threadId, 1)).toBe(spec.content);
+    expect(yield* store.messages(threadId)).toEqual([]);
+    expect(yield* store.start(second)).toEqual(fresh);
+    expect(yield* store.start(start)).toEqual(fresh);
+    const [kept] = yield* sql<{ replaced_json: string }>`
+      SELECT replaced_json FROM cq_ticket_runs WHERE replaced_json IS NOT NULL
+    `;
+    expect(JSON.parse(kept!.replaced_json)).toEqual(first);
+
+    yield* Effect.flip(store.apply(threadId, { ...spec, content: "Late" }, first.revision));
+    yield* Effect.flip(apply({ type: "spec", expectedVersion: 1, content: "Late" }));
+    const lost = { ...plan, dependsOn: [ticketId] };
+    const refused = yield* Effect.flip(apply({ ...spec, content: "Export", tickets: [lost] }));
+    expect(refused.message).toContain("start at T-2");
+    const written = yield* apply({ ...spec, content: "Export" });
+    expect(written).toMatchObject({
+      spec: { version: 2 },
+      tickets: [{ id: "T-2", specVersion: 2 }],
+    });
+    yield* apply({ type: "resume" });
+
+    const next = { ticketId: "T-2" };
+    yield* Effect.flip(apply({ type: "edit", ticketId, planVersion: 1, edit: { title: "Late" } }));
+    yield* Effect.flip(apply({ type: "cancel", ticketId, planVersion: 1 }));
+    yield* Effect.flip(apply({ type: "message", ticketId, from: "human", text: "Late" }));
+
+    // The former worker keeps its thread but has no part in the new board.
+    const former = ThreadId.make(`child-${ticketId}`);
+    expect((yield* store.locate(former))?.ticket).toBeUndefined();
+    expect(yield* store.read(former)).toBeNull();
+    yield* Effect.flip(store.start({ ...second, threadId: former }));
+    const old = { taskId: NodeId.make(`task-${ticketId}`), childThreadId: former };
+    yield* Effect.flip(apply({ ...bind, ...next, ...old, specVersion: 2 }));
+    const child = { taskId: NodeId.make("task-again"), childThreadId: ThreadId.make("again") };
+    yield* Effect.flip(apply({ ...bind, ...next, ...child }));
+    yield* apply({ ...bind, ...next, ...child, specVersion: 2 });
+    yield* Effect.flip(apply({ ...progress, ...next }));
+    yield* apply({ ...progress, ...next, specVersion: 2 });
+    yield* Effect.flip(apply({ ...submit, ...next }));
+    yield* apply({ ...submit, ...next, specVersion: 2, runId: RunId.make("export-run") });
+    yield* Effect.flip(apply({ ...verify, ...next }));
+    yield* Effect.flip(apply({ ...verify, ...next, specVersion: 2 }));
+    yield* Effect.flip(store.saveWalkthrough(walkthrough(ticketId), records));
+    const current = yield* store.read(threadId);
+    expect(current?.tickets[0]).toMatchObject({ ...child, status: "reviewing" });
+    expect(yield* store.messages(threadId)).toEqual(current?.messages);
+
+    yield* apply({ type: "reviewer", reviewer: null });
+    yield* apply({
+      ...verify,
+      ...next,
+      specVersion: 2,
+      verification: { ...verification, submittedRunId: RunId.make("export-run") },
+    });
+    const third = yield* store.start({ ...start, runId: RunId.make("third") });
+    expect(third).toMatchObject({
+      previousSpecVersion: 2,
+      previousTicketNumber: 2,
+      paused: false,
+      tickets: [],
+    });
+    expect(yield* apply(spec)).toMatchObject({ spec: { version: 3 }, tickets: [{ id: "T-3" }] });
+    const more = yield* apply({ type: "create", ticket: { ...plan, dependsOn: ["T-3"] } });
+    expect(more.tickets.map(({ id }) => id)).toEqual(["T-3", "T-4"]);
+    expect(yield* store.spec(threadId, 2)).toBe("Export");
+    // Work this chat led before stays with it, so the board cannot move and reuse its versions.
+    const latest = (yield* store.read(threadId))!;
+    yield* Effect.flip(store.transfer(threadId, ThreadId.make("other"), latest.revision));
+  }).pipe(Effect.provide(database())),
+);
+
+it.effect("pauses a board only before its spec, and only a person's resume lifts it", () =>
+  Effect.gen(function* () {
+    const store = yield* TicketStore.TicketStore;
+    const hold = { type: "hold", runId: start.runId } as const;
+    const open = yield* store.start(start);
+    yield* Effect.flip(store.apply(threadId, { ...hold, runId: RunId.make("previous") }));
+    expect(yield* store.read(threadId)).toEqual(open);
+    const held = yield* store.apply(threadId, hold);
+    expect(held).toMatchObject({
+      runId: start.runId,
+      autoDispatch: false,
+      paused: true,
+      spec: null,
+    });
+    expect(held.revision).toBe(open.revision + 1);
+    expect(yield* store.apply(threadId, hold)).toEqual(held);
+    expect(yield* store.start({ ...start, runId: RunId.make("again") })).toEqual(held);
+    yield* store.apply(threadId, spec);
+    yield* Effect.flip(store.apply(threadId, { type: "prepare", ticketId, specVersion: 1 }));
+    const resumed = yield* store.apply(threadId, { type: "resume" });
+    expect(yield* store.apply(threadId, hold)).toEqual(resumed);
+    expect((yield* store.activeShared(start.projectId))?.threadId).toBe(threadId);
+  }).pipe(Effect.provide(database())),
+);
+
+it.effect("pages only the current Swarm's messages after an earlier one filled its archive", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { apply, complete, store } = yield* openBoard([plan, plan]);
+    const say = (id: string, count: number) =>
+      Effect.forEach(Array.from({ length: count }), (_, i) =>
+        apply({ type: "message", ticketId: id, from: "lead", text: `Row ${i}` }),
+      );
+    yield* apply({
+      ...bind,
+      ticketId: "T-2",
+      taskId: NodeId.make("task-T-2"),
+      childThreadId: ThreadId.make("child-T-2"),
+      worktree: "/T-2",
+    });
+    yield* say("T-2", 205);
+    yield* complete("T-1");
+    yield* complete("T-2");
+    const archived = sql<{ sequence: number }>`
+      SELECT sequence FROM cq_ticket_history WHERE kind = 'message' ORDER BY sequence
+    `;
+    const before = yield* archived;
+    yield* store.start({ ...start, runId: RunId.make("second") });
+    expect(yield* archived).toEqual(before);
+    // The limit counts one Swarm's tasks, whatever number they start at.
+    yield* apply({ ...spec, tickets: Array.from({ length: TICKET_LIMIT }, () => plan) });
+    yield* Effect.flip(apply({ type: "create", ticket: plan }));
+    yield* apply({
+      ...bind,
+      ticketId: "T-3",
+      specVersion: 2,
+      taskId: NodeId.make("task-again"),
+      childThreadId: ThreadId.make("again"),
+    });
+    yield* say("T-3", 203);
+    const history = yield* store.messages(threadId);
+    expect(history.map(({ text }) => text)).toEqual(
+      Array.from({ length: 203 }, (_, i) => `Row ${i}`),
+    );
+    expect(new Set(history.map(({ id }) => id)).size).toBe(203);
+    expect(yield* archived).toHaveLength(before.length + 3);
+  }).pipe(Effect.provide(database())),
+);
+
+it.effect("keeps a finished board while another chat's Swarm is open", () =>
+  Effect.gen(function* () {
+    const { apply, store } = yield* openBoard([plan]);
+    const finished = yield* apply({ type: "cancel", ticketId });
+    const other = ThreadId.make("other");
+    const open = yield* store.start({ ...start, threadId: other });
+    const second = { ...start, runId: RunId.make("second") };
+    yield* Effect.flip(store.start(second));
+    // A replay of the finished Swarm's own start neither fails nor takes the project back.
+    expect(yield* store.start(start)).toEqual(finished);
+    expect((yield* store.activeShared(start.projectId))?.threadId).toBe(other);
+    expect(yield* store.read(threadId)).toEqual(finished);
+    const attempts = yield* Effect.forEach(
+      ["second", "third"],
+      (id) => store.start({ ...second, runId: RunId.make(id), replaces: other }),
+      { concurrency: "unbounded" },
+    );
+    expect(attempts[0]).toEqual(attempts[1]);
+    expect((yield* store.activeShared(start.projectId))?.threadId).toBe(threadId);
+    expect(yield* store.read(other)).toEqual(open);
+  }).pipe(Effect.provide(database())),
+);
+
+it.effect("replaces old and task-free boards without a stale run taking over later", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const store = yield* TicketStore.TicketStore;
+    const run = (id: string) => ({ ...start, runId: RunId.make(id) });
+    const note = { type: "spec", expectedVersion: 0, content: "Notes" } as const;
+    yield* store.start(start);
+    yield* store.apply(threadId, note);
+    // A board from before runs were recorded.
+    yield* sql`DELETE FROM cq_ticket_runs`;
+    const second = yield* store.start(run("second"));
+    expect(second.previousSpecVersion).toBe(1);
+    expect(second.previousTicketNumber).toBeUndefined();
+    expect(yield* store.start(start)).toEqual(second);
+    const finished = yield* store.apply(threadId, note);
+    expect(yield* store.start(start)).toEqual(finished);
+    yield* store.start(run("third"));
+    expect((yield* store.apply(threadId, spec)).tickets[0]?.id).toBe("T-1");
+    yield* store.apply(threadId, { type: "cancel", ticketId });
+
+    // Numbers have no practical end, so a long-lived chat never gets a board it can't write to.
+    yield* sql`
+      UPDATE cq_ticket_threads SET board_json = json_set(board_json, '$.previousTicketNumber', 9998)
+    `;
+    const fourth = yield* store.start(run("fourth"));
+    expect(fourth.previousTicketNumber).toBe(9999);
+    expect((yield* store.apply(threadId, spec)).tickets[0]?.id).toBe("T-10000");
+  }).pipe(Effect.provide(database())),
+);
+
+it.effect("keeps a Lead without a spec from working beside the Swarm that took its place", () =>
+  Effect.gen(function* () {
+    const { apply, store } = yield* openBoard([plan]);
+    yield* apply({ type: "cancel", ticketId });
+    const second = { ...start, runId: RunId.make("second") };
+    const waiting = yield* store.start(second);
+    const other = ThreadId.make("other");
+    const chosen = store.activeShared(start.projectId).pipe(Effect.map((board) => board?.threadId));
+    yield* store.start({ ...start, threadId: other, replaces: threadId });
+    yield* store.apply(other, spec);
+
+    // Neither an answer, a replayed run nor a new request brings the replaced board back.
+    const refused = yield* Effect.flip(apply(spec));
+    expect(refused.message).toContain("already has a Swarm in progress");
+    yield* Effect.flip(store.start(second));
+    const third = { ...start, runId: RunId.make("third") };
+    yield* Effect.flip(store.start(third));
+    expect(yield* store.read(threadId)).toEqual(waiting);
+    expect(yield* chosen).toBe(other);
+
+    // Once the other Swarm ends, the waiting board takes the project with its first spec.
+    yield* store.apply(other, { type: "cancel", ticketId });
+    const written = yield* apply(spec);
+    expect(written.spec?.version).toBe(2);
+    expect(yield* chosen).toBe(threadId);
+    expect(yield* store.start(third)).toEqual(written);
+    yield* Effect.flip(store.start({ ...third, threadId: other }));
   }).pipe(Effect.provide(database())),
 );

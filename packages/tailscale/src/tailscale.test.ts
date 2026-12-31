@@ -244,7 +244,13 @@ describe("tailscale", () => {
           Web: { "t3.tailnet.ts.net:10000": { Handlers: { "/": { Proxy: "4003" } } } },
         },
       },
+      Foreground: {
+        session: {
+          Web: { "box.tailnet.ts.net:10003": { Handlers: { "/": { Proxy: "4004" } } } },
+        },
+      },
     });
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 10003, target), [{ ours: false }]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 443, target), [
       { ours: true },
       { ours: false, loopback: { host: "::1", port: 4000 } },
@@ -332,7 +338,7 @@ describe("tailscale", () => {
   });
 
   it.effect(
-    "manageTailscaleServe preserves a live third-party route and takes over once that listener dies",
+    "manageTailscaleServe preserves a third-party route, even stopped, and takes over once removed",
     () =>
       Effect.gen(function* () {
         let otherLive = true;
@@ -378,6 +384,11 @@ describe("tailscale", () => {
         assert.isFalse(calls.some((args) => args.includes("--bg")));
 
         otherLive = false;
+        yield* TestClock.adjust(Duration.seconds(30));
+        assert.equal(currentRoot, "http://127.0.0.1:9000");
+        assert.isFalse(calls.some((args) => args.includes("--bg")));
+
+        currentRoot = null;
         yield* TestClock.adjust(Duration.seconds(30));
         assert.equal(currentRoot, "http://127.0.0.1:3773");
 

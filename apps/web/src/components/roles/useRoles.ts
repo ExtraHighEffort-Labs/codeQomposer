@@ -31,6 +31,7 @@ import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useCloseMobileSidebar } from "../ui/sidebar";
+import { deliverRoleMessage } from "./roleMessages";
 import { startRoleMove } from "./roleOperations";
 
 const options = { reportFailure: false };
@@ -135,6 +136,8 @@ export function useRoles({
       autoDispatch: true,
     });
   }
+  const decideHandoff = (input: DecideRoleHandoffInput) =>
+    execute(decide({ environmentId, input }));
   return {
     team,
     role,
@@ -147,8 +150,24 @@ export function useRoles({
     canMarkRead: enabled && operate && binding?.unread !== undefined,
     save: (input: SaveRoleInput) => execute(save({ environmentId, input })),
     archive: (input: ArchiveRoleInput) => execute(archive({ environmentId, input })),
-    propose: (input: ProposeRoleHandoffInput) => execute(propose({ environmentId, input })),
-    decide: (input: DecideRoleHandoffInput) => execute(decide({ environmentId, input })),
+    decide: decideHandoff,
+    /**
+     * Sends a person's message to a teammate without a second confirmation. Null when it failed,
+     * with the reason in `error`, or passed to `onError` when given. Sending the same input again
+     * resumes it and never sends twice. An edited message replaces its unsent version only when
+     * both carry the same `draftId`.
+     */
+    sendMessage: (
+      input: ProposeRoleHandoffInput,
+      { draftId, onError }: { draftId?: string; onError?: (message: string) => void } = {},
+    ) =>
+      deliverRoleMessage(environmentId, {
+        input,
+        draftId,
+        handoffs: team?.handoffs ?? [],
+        propose: (proposal) => execute(propose({ environmentId, input: proposal }), onError),
+        decide: (decision) => execute(decide({ environmentId, input: decision }), onError),
+      }),
     async resetChat(input: ResetRoleChatInput, onError: (message: string) => void) {
       const target = await execute(reset({ environmentId, input }), onError);
       if (target) prepare(target, findRole(input.roleId));

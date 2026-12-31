@@ -32,22 +32,27 @@ export function inInternalFolder(noteId: string, name: string) {
   return root === KNOWLEDGE_INTERNAL_ROOT_ID && folder?.toLowerCase() === name && rest.length > 0;
 }
 
-export function roleNotes(
-  slugs: readonly string[],
-  platform: NodeJS.Platform,
-  archived: readonly string[] = [],
-) {
-  const owned = new Set(slugs.map(knowledgeRoleNoteId));
-  const memories = new Map(slugs.map((slug) => [knowledgeRoleMemoryNoteId(slug), slug]));
+interface RoleOwner {
+  readonly id: string;
+  /** Null when the saved card is damaged. */
+  readonly name: string | null;
+  readonly archived: boolean;
+}
+
+export function roleNotes(roles: readonly RoleOwner[], platform: NodeJS.Platform) {
+  const owned = new Set(roles.map(({ id }) => knowledgeRoleNoteId(id)));
+  const memories = new Map(roles.map(({ id }) => [knowledgeRoleMemoryNoteId(id), id]));
+  const byId = new Map(roles.map((role) => [role.id, role]));
   const insensitive = platform === "win32" || platform === "darwin";
   const name = (id: string) =>
     insensitive && id.startsWith(KNOWLEDGE_INTERNAL_ROOT_ID + "/") ? id.toLowerCase() : id;
   return {
-    key: slugs.join("\0"),
+    key: JSON.stringify(roles.map(({ id, name }) => [id, name])),
     has: (id: string) => owned.has(name(id)),
     /** The role whose working memory this note is. */
     memoryOf: (id: string) => memories.get(name(id)),
-    isArchived: (slug: string) => archived.includes(slug),
+    nameOf: (id: string) => byId.get(id)?.name ?? undefined,
+    isArchived: (id: string) => byId.get(id)?.archived === true,
   };
 }
 export type RoleNotes = ReturnType<typeof roleNotes>;
@@ -96,6 +101,7 @@ export interface Target {
   readonly scopeKey: string;
   readonly roleGuidance?: true;
   readonly roleMemory?: string;
+  readonly roleName?: string;
 }
 
 export interface Mapping {
@@ -185,7 +191,7 @@ async function directory(path: string) {
   return String(stat.dev) + ":" + String(stat.ino);
 }
 
-function internalPath(stateDir: string, projectId: ProjectId) {
+export function internalPath(stateDir: string, projectId: ProjectId) {
   return NodePath.join(stateDir, "knowledge-vaults", hash(projectId));
 }
 

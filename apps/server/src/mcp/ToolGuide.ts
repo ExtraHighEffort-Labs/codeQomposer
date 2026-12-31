@@ -925,7 +925,12 @@ const makeWithOptions = Effect.fn("ToolGuide.make")(function* (options: ToolGuid
         input.tool === "knowledge_capture" &&
         scope.knowledgeWrite === "capture" &&
         canCaptureKnowledge(scope);
-      if (!report && !capture) {
+      // It changes nothing until a person approves it.
+      const propose =
+        input.tool === "role_propose_handoff" &&
+        scope.roles === "propose" &&
+        !scope.thread.subagent;
+      if (!report && !capture && !propose) {
         return { allowed: false, reason: "designing" };
       }
     }

@@ -1647,6 +1647,7 @@ export const FeatureSettings = Schema.Struct({
   swarm: FeatureVisible,
   knowledge: FeatureVisible,
   roles: FeatureVisible,
+  studioRoom: FeatureVisible,
   workflows: FeatureVisible,
   automations: FeatureVisible,
 });
@@ -1660,9 +1661,14 @@ export const FOCUSED_FEATURES: FeatureSettings = {
   swarm: false,
   knowledge: false,
   roles: false,
+  studioRoom: false,
   workflows: false,
   automations: false,
 };
+/** The choices in effect: Studio Room shows Agent Team's roles, so it waits for that feature. */
+export function visibleFeatures(features: FeatureSettings): FeatureSettings {
+  return features.studioRoom && !features.roles ? { ...features, studioRoom: false } : features;
+}
 
 export const ServerSettings = Schema.Struct({
   /** The server saves `FOCUSED_FEATURES` for a new profile; a missing key means all are visible. */
@@ -2505,6 +2511,7 @@ export const ServerSettingsPatch = Schema.Struct({
       swarm: Schema.optionalKey(Schema.Boolean),
       knowledge: Schema.optionalKey(Schema.Boolean),
       roles: Schema.optionalKey(Schema.Boolean),
+      studioRoom: Schema.optionalKey(Schema.Boolean),
       workflows: Schema.optionalKey(Schema.Boolean),
       automations: Schema.optionalKey(Schema.Boolean),
     }),

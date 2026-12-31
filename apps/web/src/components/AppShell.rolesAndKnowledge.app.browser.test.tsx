@@ -7,10 +7,12 @@ import {
   DEFAULT_KNOWLEDGE_PROJECT,
   DEFAULT_SERVER_SETTINGS,
   FOCUSED_FEATURES,
+  type FeatureSettings,
   type KnowledgeNote,
   type KnowledgeReadInput,
   type KnowledgeState,
   type KnowledgeSubscribeInput,
+  MessageId,
   ProjectId,
   RunId,
   ThreadId,
@@ -28,6 +30,7 @@ import {
   type RoleHandoff,
   type SaveRoleMemoryInput,
   type ServerSettingsPatch,
+  type StudioRoomState,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -117,7 +120,6 @@ function serveRoleTeams(handoffs: RoleTeam["handoffs"] = []) {
       Stream.make(northwind),
       Stream.unwrap(Deferred.await(changed).pipe(Effect.map(watchNorthwind))),
     );
-  const proposed = Deferred.makeUnsafe<RoleHandoff>();
   const subscription = answerRpc(
     WS_METHODS.roleSubscribe,
     ({ projectId, threadId }: RoleTeamInput) => {
@@ -125,17 +127,12 @@ function serveRoleTeams(handoffs: RoleTeam["handoffs"] = []) {
       const team = teams[0];
       const relevant = team.handoffs.filter((item) => item.threadId === threadId);
       const initial = Stream.make({ ...team, handoffs: relevant });
-      if (threadId !== home) return Stream.concat(initial, Stream.never);
-      const update = Deferred.await(proposed).pipe(
-        Effect.map((draft) => ({ ...team, handoffs: [draft, ...relevant] })),
-      );
-      return initial.pipe(Stream.concat(Stream.fromEffect(update)), Stream.concat(Stream.never));
+      return Stream.concat(initial, Stream.never);
     },
   );
   return {
     primary,
     earlier,
-    addDraft: (draft: RoleHandoff) => Deferred.doneUnsafe(proposed, Effect.succeed(draft)),
     /** Makes this Lead Dev's one chat, the way a reset or a restore does. */
     showLeadChat: (primaryThreadId: ThreadId, others: ReadonlyArray<ThreadId>) =>
       Effect.sync(() => {
@@ -159,6 +156,7 @@ function serveRoleTeams(handoffs: RoleTeam["handoffs"] = []) {
 function openRoleApp(
   others: ReadonlyArray<FakeThread> = [],
   scopes?: ReadonlyArray<AuthEnvironmentScope>,
+  features?: Partial<FeatureSettings>,
 ) {
   return openApp(
     1280,
@@ -167,7 +165,7 @@ function openRoleApp(
     undefined,
     undefined,
     others,
-    { features: { ...FOCUSED_FEATURES, roles: true } },
+    { features: { ...FOCUSED_FEATURES, roles: true, ...features } },
     true,
     scopes,
   );
@@ -449,52 +447,70 @@ it("archives a role's chat, undoes that and brings back an earlier chat", async 
   ]);
 });
 
-it.each(["split", "maximized", "mobile"])(
-  "reveals and focuses a new handoff from the %s Role panel",
-  async (layout) => {
-    using team = serveRoleTeams();
-    using _propose = answerRpc(WS_METHODS.rolePropose, (input: ProposeRoleHandoffInput) => {
-      const draft: RoleHandoff = {
-        ...input,
-        id: "new-draft",
-        sourceRoleId: "lead",
-        origin: "human",
-        status: "pending",
-        targetThreadId: null,
-        createdAt: "2026-12-28T10:00:00.000Z",
-        read: false,
-      };
-      team.addDraft(draft);
-      return Effect.succeed(draft);
-    });
-    await using _app = await openRoleApp();
-    if (layout === "mobile") {
-      await page.viewport(390, 844);
-      await expect.element(page.getByRole("button", { name: "Toggle main sidebar" })).toBeVisible();
-    }
-    await page.getByRole("button", { name: /^Role: Project Lead\./ }).click();
-    const role = page.getByRole("region", { name: "Role", exact: true });
-    await expect.element(role).toBeVisible();
-    if (layout === "maximized") {
-      await page.getByRole("button", { name: "Maximize panel", exact: true }).click();
-      await expect.element(page.getByRole("button", { name: "Return to chat" })).toBeVisible();
-    }
-    await role.getByRole("button", { name: "Hand off", exact: true }).click();
-    const form = page.getByRole("dialog", { name: "Hand off from @Project Lead" });
-    await form.getByRole("textbox", { name: "Summary" }).fill("Check the migration.");
-    form.getByRole("button", { name: "Add draft to chat" }).element().focus();
-    await userEvent.keyboard("{Enter}");
-    const card = page.getByRole("article", { name: "Hand off to @Reviewer?" });
-    await expect.element(card).toBeVisible();
-    await expect.element(card).toHaveFocus();
-    if (layout === "mobile") {
-      await expect
-        .element(page.getByRole("dialog", { name: "Workspace panel" }))
-        .not.toBeInTheDocument();
-      await expect.element(card).toHaveFocus();
-    } else await expect.element(role).toBeVisible();
-  },
-);
+it("sends a teammate message in one step, and resumes it after a lost answer", async () => {
+  const lead = homeRole("lead", "Project Lead", { primaryThreadId: ThreadId.make("home") });
+  using _team = serveHomeTeam({ roles: [lead, homeRole("reviewer", "Reviewer")] });
+  const proposals: ProposeRoleHandoffInput[] = [];
+  using _propose = answerRpc(WS_METHODS.rolePropose, (input: ProposeRoleHandoffInput) => {
+    proposals.push(input);
+    return Effect.succeed(
+      sentHandoff("draft", { ...input, status: "pending", targetThreadId: null }),
+    );
+  });
+  const decisions: DecideRoleHandoffInput[] = [];
+  using _decide = answerRpc(WS_METHODS.roleDecide, (input: DecideRoleHandoffInput) => {
+    decisions.push(input);
+    return decisions.length === 1
+      ? Effect.fail(new RoleError({ message: "The answer was lost." }))
+      : Effect.succeed(sentHandoff("draft"));
+  });
+  await using _app = await openRoleApp();
+  await page.getByRole("button", { name: "Hand off", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Message a teammate" });
+  await form.getByRole("textbox", { name: "Message" }).fill("Check the migration.");
+  const send = form.getByRole("button", { name: "Send", exact: true });
+  await send.click();
+  await expect.element(form.getByRole("alert")).toHaveTextContent("The answer was lost.");
+  await send.click();
+  await expect.element(form).not.toBeInTheDocument();
+  await expect.element(page.getByText("Sent to @Reviewer")).toBeVisible();
+  expect(proposals).toHaveLength(1);
+  expect(decisions.map(({ handoffId, decision }) => [handoffId, decision])).toEqual([
+    ["draft", "approve"],
+    ["draft", "approve"],
+  ]);
+});
+
+it("says a message was not sent when its form closed first, and sends it from there", async () => {
+  const lead = homeRole("lead", "Project Lead", { primaryThreadId: ThreadId.make("home") });
+  using _team = serveHomeTeam({ roles: [lead, homeRole("reviewer", "Reviewer")] });
+  const answer = Deferred.makeUnsafe<RoleHandoff, RoleError>();
+  const proposals: ProposeRoleHandoffInput[] = [];
+  using _propose = answerRpc(WS_METHODS.rolePropose, (input: ProposeRoleHandoffInput) => {
+    proposals.push(input);
+    return proposals.length === 1
+      ? Deferred.await(answer)
+      : Effect.succeed(sentHandoff("draft", { ...input, status: "pending", targetThreadId: null }));
+  });
+  using _decide = answerRpc(WS_METHODS.roleDecide, () => Effect.succeed(sentHandoff("draft")));
+  await using _app = await openRoleApp();
+  await page.getByRole("button", { name: "Hand off", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Message a teammate" });
+  await form.getByRole("textbox", { name: "Message" }).fill("Check the migration.");
+  await form.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => proposals.length).toBe(1);
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.element(form).not.toBeInTheDocument();
+  Deferred.doneUnsafe(answer, Effect.fail(new RoleError({ message: "The host is offline." })));
+
+  await expect.element(page.getByText("Message to @Reviewer was not sent")).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.element(page.getByText("Sent to @Reviewer")).toBeVisible();
+  expect(proposals.map(({ summary }) => summary)).toEqual([
+    "Check the migration.",
+    "Check the migration.",
+  ]);
+});
 
 function homeRole(id: string, name: string, patch: Partial<ProjectRole> = {}): ProjectRole {
   return {
@@ -593,13 +609,14 @@ it("asks for a new recipient when the chosen teammate is archived", async () => 
     proposals.push(input);
     return Effect.succeed(sentHandoff("draft", { ...input, status: "pending" }));
   });
+  using _decide = answerRpc(WS_METHODS.roleDecide, () => Effect.succeed(sentHandoff("draft")));
   await using _app = await openRoleApp();
   await page.getByRole("button", { name: "Hand off", exact: true }).click();
-  const form = page.getByRole("dialog", { name: "Hand off from @Project Lead" });
+  const form = page.getByRole("dialog", { name: "Message a teammate" });
   const recipient = form.getByRole("combobox", { name: "Send to" });
-  const summary = form.getByRole("textbox", { name: "Summary" });
+  const summary = form.getByRole("textbox", { name: "Message" });
   await recipient.click();
-  await page.getByRole("option", { name: "@Reviewer" }).click();
+  await page.getByRole("option", { name: /^@Reviewer/ }).click();
   await summary.fill("Only for the reviewer.");
 
   team.update(() => ({ roles: [lead, { ...reviewer, archived: true }, writer] }));
@@ -608,74 +625,95 @@ it("asks for a new recipient when the chosen teammate is archived", async () => 
   await expect.element(recipient).toHaveTextContent("Choose a role");
   await expect.element(summary).toHaveValue("Only for the reviewer.");
   await expect.element(summary).toHaveFocus();
-  await form.getByRole("button", { name: "Add draft to chat" }).click();
+  await form.getByRole("button", { name: "Send", exact: true }).click();
   await expect.element(recipient).toHaveFocus();
 
-  await form.getByRole("button", { name: "Use the handoff to @Reviewer again" }).click();
+  await form.getByText("Reuse an earlier message").click();
+  await form.getByRole("button", { name: "Use the message to @Reviewer again" }).click();
   await expect.element(summary).toHaveValue("Check the migration.");
   await expect.element(notice).toBeVisible();
   await expect.element(recipient).toHaveFocus();
   expect(proposals).toEqual([]);
 
   await recipient.click();
-  await page.getByRole("option", { name: "@Writer" }).click();
-  await form.getByRole("button", { name: "Add draft to chat" }).click();
+  await page.getByRole("option", { name: /^@Writer/ }).click();
+  await form.getByRole("button", { name: "Send", exact: true }).click();
   await vi.waitFor(() =>
     expect(proposals).toEqual([expect.objectContaining({ targetRoleId: "writer" })]),
   );
 });
 
-it("offers a retry when a handoff can't be marked as read, and still marks new ones", async () => {
-  const home = ThreadId.make("home");
-  const arrived = (id: string, summary: string) =>
-    sentHandoff(id, {
-      summary,
-      threadId: ThreadId.make("receipts"),
-      sourceRoleId: "reviewer",
-      targetRoleId: "lead",
-      targetThreadId: home,
-    });
-  const first = arrived("first", "Look at the cart.");
+it("shows a teammate's message once in the chat, and retries marking it as read", async () => {
+  const name = "review-chat";
+  const threadId = ThreadId.make(name);
+  const summary = "Look at the cart.";
+  const note = { id: "cq-internal/swarm/a/spec-v1.md", title: "Spec v1 · Shop · Cart" };
+  const thread = threadWithHistory(name, 1);
+  const arrived = userItem(
+    threadId,
+    RunId.make(`${name}-run-0`),
+    "message:role-handoff:first:1",
+    2,
+    `Handoff from @Project Lead\n\n${summary}`,
+  );
+  const chat: FakeThread = {
+    ...thread,
+    items: [
+      ...thread.items,
+      {
+        ...arrived,
+        context: {
+          version: 1,
+          records: [],
+          roleHandoff: {
+            handoffId: "first",
+            sourceRoleId: "lead",
+            sourceName: "Project Lead",
+            sourceThreadId: ThreadId.make("home"),
+            summary,
+            notes: [note],
+          },
+        },
+      },
+    ],
+  };
   using team = serveHomeTeam({
     roles: [
-      homeRole("lead", "Project Lead", { primaryThreadId: home, unread: 1 }),
-      homeRole("reviewer", "Reviewer", { primaryThreadId: ThreadId.make("receipts") }),
+      homeRole("lead", "Project Lead", { primaryThreadId: ThreadId.make("home") }),
+      homeRole("reviewer", "Reviewer", { primaryThreadId: threadId, unread: 1 }),
     ],
-    bindings: [{ threadId: home, roleId: "lead", unread: 1 }],
-    handoffs: [first],
+    bindings: [
+      { threadId: ThreadId.make("home"), roleId: "lead", unread: 0 },
+      { threadId, roleId: "reviewer", unread: 1 },
+    ],
+    handoffs: [sentHandoff("first", { summary, targetThreadId: threadId, noteIds: [note.id] })],
   });
   const reads: string[] = [];
-  let down = true;
   using _read = answerRpc(WS_METHODS.roleRead, ({ handoffIds }: ReadRoleHandoffsInput) => {
     reads.push(...handoffIds);
-    if (down) return Effect.fail(new RoleError({ message: "Offline" }));
+    if (reads.length === 1) return Effect.fail(new RoleError({ message: "Offline" }));
     return Effect.sync(() =>
       team.update(({ handoffs }) => ({
-        handoffs: handoffs.map((item) =>
-          handoffIds.includes(item.id) ? { ...item, read: true } : item,
-        ),
+        handoffs: handoffs.map((item) => ({ ...item, read: true })),
       })),
     );
   });
-  await using _app = await openRoleApp();
-  const cards = page.getByRole("article", { name: "Handoff from @Reviewer" });
-  const card = cards.filter({ hasText: first.summary });
-  const retry = card.getByRole("button", { name: "Try again" });
+  await using app = await openRoleApp([chat]);
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId },
+  });
+  const retry = page.getByRole("button", { name: "Try again" });
   await expect.element(retry).toBeVisible();
-  expect(reads).toEqual(["first"]);
-
-  down = false;
-  team.update(({ handoffs }) => ({ handoffs: [arrived("second", "Check totals."), ...handoffs] }));
-  const next = cards.filter({ hasText: "Check totals." });
-  await expect.element(next.getByRole("button", { name: "Hide handoff" })).toBeVisible();
-  await expect.element(retry).toBeVisible();
-  expect(reads).toEqual(["first", "second"]);
+  expect(page.getByText(summary).elements()).toHaveLength(1);
+  await expect.element(page.getByText("[[Spec v1]]")).toBeVisible();
+  await expect
+    .element(page.getByRole("region", { name: "Messages to teammates" }))
+    .not.toBeInTheDocument();
 
   await retry.click();
-  await expect.element(card.getByRole("button", { name: "Hide handoff" })).toBeVisible();
   await expect.element(retry).not.toBeInTheDocument();
-  await expect.element(card).toHaveFocus();
-  expect(reads).toEqual(["first", "second", "first"]);
+  expect(reads).toEqual(["first", "first"]);
 });
 
 it("opens a role's current chat from a sent handoff, and fits a long name on a phone", async () => {
@@ -691,7 +729,7 @@ it("opens a role's current chat from a sent handoff, and fits a long name on a p
       { threadId: current, roleId: "reviewer", unread: 0 },
       { threadId: old, roleId: "reviewer", unread: 0, archived: true },
     ],
-    handoffs: [sentHandoff("copy", { status: "pending", targetThreadId: null })],
+    handoffs: [sentHandoff("copy", { origin: "agent", status: "pending", targetThreadId: null })],
   });
   using _decide = answerRpc(WS_METHODS.roleDecide, () =>
     Effect.succeed(sentHandoff("copy", { targetThreadId: old })),
@@ -700,7 +738,7 @@ it("opens a role's current chat from a sent handoff, and fits a long name on a p
   await using app = await openRoleApp();
   await page.viewport(390, 844);
   await page.getByRole("button", { name: "Approve & send" }).click();
-  const card = page.getByRole("article", { name: `Handoff to @${name}` });
+  const card = page.getByRole("article", { name: `Sent to @${name}` });
   const open = card.getByRole("button", { name: `Open @${name}`, exact: true });
   await expect.element(open).toBeEnabled();
   const [outer, inner] = [card, open].map((item) => item.element().getBoundingClientRect());
@@ -814,7 +852,7 @@ it("offers no memory refresh in an archived chat and no Knowledge link without b
   await expect.element(panel.getByRole("button", { name: "Hand off", exact: true })).toBeVisible();
 });
 
-it("keeps an agent handoff pending until a person approves the edited summary", async () => {
+it("keeps an agent handoff pending until a person approves its edits and new recipient", async () => {
   const threadId = ThreadId.make("home");
   const projectId = PROJECT_ID;
   const proposal: RoleHandoff = {
@@ -830,7 +868,15 @@ it("keeps an agent handoff pending until a person approves the edited summary", 
     createdAt: "2026-12-28T10:00:00.000Z",
     read: false,
   };
-  using _team = serveRoleTeams([proposal]);
+  using _team = serveHomeTeam({
+    roles: [
+      homeRole("lead", "Project Lead", { primaryThreadId: threadId }),
+      homeRole("reviewer", "Reviewer"),
+      homeRole("designer", "UI Designer", { workspaceMode: "design" }),
+    ],
+    handoffs: [proposal],
+    handoffRedirect: true,
+  });
   const approvals: DecideRoleHandoffInput[] = [];
   using _approval = answerRpc(WS_METHODS.roleDecide, (input: DecideRoleHandoffInput) => {
     approvals.push(input);
@@ -838,17 +884,22 @@ it("keeps an agent handoff pending until a person approves the edited summary", 
       ...proposal,
       status: "sent" as const,
       summary: input.summary ?? proposal.summary,
+      targetRoleId: input.targetRoleId ?? proposal.targetRoleId,
       targetThreadId: ThreadId.make("receipts"),
     });
   });
   await using _app = await openRoleApp();
-  await page.getByRole("button", { name: "Edit summary" }).click();
-  const summary = page.getByRole("textbox", { name: "Handoff summary" });
+  const card = page.getByRole("article", { name: "Message to @Reviewer" });
+  await card.getByRole("button", { name: proposal.summary }).click();
+  await card.getByRole("button", { name: "Edit message" }).click();
+  const summary = card.getByRole("textbox", { name: "Message" });
   await expect.element(summary).toHaveFocus();
   await summary.fill("Check only the migration.");
+  await page.getByRole("combobox", { name: "Send to" }).click();
+  await page.getByRole("option", { name: /^@UI Designer/ }).click();
   expect(approvals).toEqual([]);
   await page.getByRole("button", { name: "Approve & send" }).click();
-  await expect.element(page.getByRole("button", { name: "Open @Reviewer" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Open @UI Designer" })).toBeVisible();
   expect(approvals).toEqual([
     {
       threadId,
@@ -857,6 +908,8 @@ it("keeps an agent handoff pending until a person approves the edited summary", 
       decision: "approve",
       expectedSummary: proposal.summary,
       summary: "Check only the migration.",
+      expectedTargetRoleId: "reviewer",
+      targetRoleId: "designer",
     },
   ]);
 });
@@ -948,8 +1001,11 @@ it("approves an edited handoff with one tap on a phone", async () => {
   await page.viewport(390, 844);
   const tabs = page.getByRole("navigation", { name: "Workspace", exact: true });
   await expect.element(tabs).toBeVisible();
-  await press(page.getByRole("button", { name: "Edit summary" }), "touchEnd");
-  const summary = page.getByRole("textbox", { name: "Handoff summary" });
+  await press(page.getByRole("button", { name: proposal.summary }), "touchEnd");
+  await press(page.getByRole("button", { name: "Edit message" }), "touchEnd");
+  const summary = page
+    .getByRole("article", { name: "Message to @Reviewer" })
+    .getByRole("textbox", { name: "Message" });
   await expect.element(summary).toHaveFocus();
   await expect.element(tabs).not.toBeInTheDocument();
   await summary.fill("Check only the migration.");
@@ -1189,4 +1245,163 @@ it("leaves replies as written and asks for no notes while Knowledge is hidden", 
   expect(vault.reply(0)?.querySelector("[data-note-link]")).toBeNull();
   expect(page.getByRole("button", { name: /^Sources/ }).elements()).toHaveLength(0);
   expect(vault.asked).toEqual([]);
+});
+
+/** The open project's Studio Room, where `update` pushes a change the way the host does. */
+function serveStudioRoom(initial: Omit<StudioRoomState, "projectId">) {
+  let room: StudioRoomState = { projectId: PROJECT_ID, ...initial };
+  let changed = Deferred.makeUnsafe<void>();
+  const watch = (): Stream.Stream<StudioRoomState> =>
+    Stream.concat(
+      Stream.make(room),
+      Stream.unwrap(Deferred.await(changed).pipe(Effect.map(watch))),
+    );
+  const subscription = answerRpc(WS_METHODS.studioSubscribe, watch);
+  return {
+    update(next: Omit<StudioRoomState, "projectId">) {
+      room = { projectId: PROJECT_ID, ...next };
+      const previous = changed;
+      changed = Deferred.makeUnsafe();
+      Deferred.doneUnsafe(previous, Effect.void);
+    },
+    [Symbol.dispose]: () => subscription[Symbol.dispose](),
+  };
+}
+
+it("keeps keyboard focus beside a dismissed Studio suggestion", async () => {
+  const suggestion = (id: string) =>
+    sentHandoff(id, {
+      targetRoleId: id,
+      origin: "agent",
+      status: "pending",
+      targetThreadId: null,
+      summary: `Ask the ${id}.`,
+    });
+  const [inline, first, moved, last] = ["reviewer", "writer", "tester", "designer"].map(suggestion);
+  const post: StudioRoomState["posts"][number] = {
+    id: "post",
+    threadId: ThreadId.make("home"),
+    messageId: MessageId.make("post"),
+    roleId: "lead",
+    roleName: "Project Lead",
+    text: "Plan the release.",
+    createdAt: "2026-12-28T10:00:00.000Z",
+    status: "completed",
+    reply: "Planned.",
+  };
+  using team = serveHomeTeam({
+    roles: [
+      homeRole("lead", "Project Lead", { primaryThreadId: ThreadId.make("home") }),
+      homeRole("reviewer", "Reviewer"),
+      homeRole("writer", "Writer"),
+      homeRole("tester", "Tester"),
+      homeRole("designer", "Designer"),
+    ],
+    handoffs: [inline!, first!, moved!, last!],
+  });
+  using room = serveStudioRoom({
+    posts: [{ ...post, suggestions: [inline!] }],
+    pendingHandoffs: [first!, moved!, last!],
+  });
+  // One per suggestion, so an answer released before its request arrives still reaches it.
+  const answers = new Map(
+    [inline!, first!, moved!, last!].map(({ id }) => [id, Deferred.makeUnsafe<void>()]),
+  );
+  const decisions: string[] = [];
+  using _decide = answerRpc(WS_METHODS.roleDecide, ({ handoffId }: DecideRoleHandoffInput) => {
+    decisions.push(handoffId);
+    return Deferred.await(answers.get(handoffId)!).pipe(
+      Effect.as({ ...suggestion(handoffId), status: "dismissed" as const }),
+    );
+  });
+  /** The host drops a decided suggestion from the room and records it for the team. */
+  const drop = (pending: ReadonlyArray<RoleHandoff>) => {
+    team.update(({ handoffs }) => ({
+      handoffs: handoffs.map((item) =>
+        item.id === inline!.id || pending.some(({ id }) => id === item.id)
+          ? item
+          : { ...item, status: "dismissed" },
+      ),
+    }));
+    room.update({ posts: [post], pendingHandoffs: [...pending] });
+  };
+  await using app = await openRoleApp([], undefined, { studioRoom: true });
+  await app.router.navigate({
+    to: "/projects/$projectKey",
+    params: { projectKey: `${ENVIRONMENT_ID}:/workspace/render` },
+  });
+  const card = (name: string) => page.getByRole("article", { name: `Message to @${name}` });
+  const composer = page.getByRole("textbox", { name: "Message the team" });
+  async function dismiss(name: string) {
+    const button = card(name).getByRole("button", { name: "Dismiss" });
+    await expect.element(button).toBeEnabled();
+    (button.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+  }
+  const release = ({ id }: RoleHandoff) => Deferred.doneUnsafe(answers.get(id)!, Effect.void);
+
+  // A suggestion under a reply hands focus to that reply.
+  await dismiss("Reviewer");
+  release(inline!);
+  await expect.element(card("Reviewer").getByText(/Dismissed/)).toBeVisible();
+  room.update({ posts: [post], pendingHandoffs: [first!, moved!, last!] });
+  await expect.element(card("Reviewer")).not.toBeInTheDocument();
+  await expect
+    .element(
+      page.getByRole("group", { name: "Messages" }).getByRole("button", { name: "Open chat" }),
+    )
+    .toHaveFocus();
+
+  // One of several earlier drafts hands focus to the next, even when the room answers first.
+  await dismiss("Writer");
+  drop([moved!, last!]);
+  await expect.element(card("Writer")).not.toBeInTheDocument();
+  await expect.element(card("Tester").getByRole("button", { name: "Open chat" })).toHaveFocus();
+  release(first!);
+
+  // Someone who has moved on stays where they are.
+  await dismiss("Tester");
+  await composer.click();
+  release(moved!);
+  drop([last!]);
+  await expect.element(card("Tester")).not.toBeInTheDocument();
+  await expect.element(composer).toHaveFocus();
+
+  // The last earlier draft takes its whole list away, so focus goes to the composer below it.
+  await dismiss("Designer");
+  release(last!);
+  await expect.element(card("Designer").getByText(/Dismissed/)).toBeVisible();
+  drop([]);
+  await expect.element(card("Designer")).not.toBeInTheDocument();
+  await expect.element(composer).toHaveFocus();
+  expect(decisions).toEqual([inline!.id, first!.id, moved!.id, last!.id]);
+});
+
+it("clears the unread badge when a queued handoff is removed before it runs", async () => {
+  const threadId = ThreadId.make("review-chat");
+  const reviewer = homeRole("reviewer", "Reviewer", { primaryThreadId: threadId, unread: 1 });
+  const lead = homeRole("lead", "Project Lead", { primaryThreadId: ThreadId.make("home") });
+  using team = serveHomeTeam({
+    roles: [lead, reviewer],
+    bindings: [{ threadId, roleId: "reviewer", unread: 1 }],
+    handoffs: [sentHandoff("queued", { targetThreadId: threadId })],
+  });
+  await using app = await openRoleApp([threadWithHistory("review-chat", 1)]);
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId },
+  });
+  const badge = page.getByText("1 unread handoff", { exact: true });
+  const notice = page.getByText("1 unread message from a teammate");
+  await expect.element(badge).toBeInTheDocument();
+  await page.getByRole("button", { name: /^Role: Reviewer\./ }).click();
+  await expect.element(notice).toBeVisible();
+
+  team.update(({ handoffs }) => ({
+    roles: [lead, { ...reviewer, unread: 0 }],
+    bindings: [{ threadId, roleId: "reviewer", unread: 0 }],
+    handoffs: handoffs.map((item) => ({ ...item, read: true })),
+  }));
+  await expect.element(badge).not.toBeInTheDocument();
+  await expect.element(notice).not.toBeInTheDocument();
 });

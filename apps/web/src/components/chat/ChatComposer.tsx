@@ -438,7 +438,8 @@ import { useComposerImageGroups } from "./useComposerImageGroups";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 import { KnowledgeComposer, KnowledgeNoteButton, useComposerKnowledge } from "./KnowledgeComposer";
 import { ComposerRunUpdates, TicketDispatchOption } from "./ComposerRunOptions";
-import { useTicketLead } from "./useTicketsMode";
+import { useSwarmStart, useTicketLead } from "./useTicketsMode";
+import { choosesSwarm } from "@t3tools/client-runtime/state/tickets";
 import { DesignStudioContext } from "../design/designStudio";
 import { useComposerContextImport } from "./useComposerContextImport";
 import {
@@ -545,6 +546,7 @@ export interface ChatComposerHandle {
     knowledge: ReturnType<typeof useComposerKnowledge>["knowledge"];
     ticketMode?: ComposerTickets | undefined;
     canPromoteSwarm?: boolean;
+    swarmAfter?: ComposerTickets["after"];
     answeringPendingUserInput: boolean;
     prompt: string;
     images: ComposerImageAttachment[];
@@ -1706,6 +1708,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const ticketLead = useTicketLead(routeKind === "server" ? routeThreadRef : null);
+  const swarm = useSwarmStart(routeThreadRef, activeProjectId, ticketLead);
   const features = useFeatures(environmentId);
   const offerTickets =
     (features.swarm || ticketLead || composerDraft.tickets !== undefined) &&
@@ -1731,11 +1734,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerDraft.tickets.projectId === activeProjectId
       ? composerDraft.tickets
       : undefined;
-  const startTickets = ticketLead ? undefined : ticketMode;
+  const startTickets = choosesSwarm(swarm, ticketMode) ? ticketMode : undefined;
   const canPromoteSwarm =
     offerTickets &&
-    !ticketLead &&
-    !composerDraft.tickets &&
+    swarm !== null &&
+    !startTickets &&
+    (swarm.after !== undefined || !composerDraft.tickets) &&
     studio.mode === "code" &&
     !studio.locked;
   const canSteer = threadCanSteer && !startTickets;
@@ -1749,7 +1753,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerDraftTarget,
         autoDispatch === undefined
           ? undefined
-          : { environmentId, projectId: activeProjectId, autoDispatch },
+          : { environmentId, projectId: activeProjectId, autoDispatch, ...swarm },
       );
   };
   const knowledge = useComposerKnowledge({
@@ -3724,7 +3728,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         tickets={
           offerTickets
             ? {
-                selected: !!ticketMode,
+                selected: swarm?.after ? !!startTickets : !!ticketMode,
                 select: (active) => setTickets(active ? true : undefined),
               }
             : undefined
@@ -5133,6 +5137,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         knowledge: knowledge.knowledge,
         ticketMode: startTickets,
         canPromoteSwarm,
+        swarmAfter: swarm?.after,
         answeringPendingUserInput: activePendingProgress !== null,
         shownPendingApprovalIds: pendingApprovals
           .map((approval) => approval.requestId)
@@ -5226,6 +5231,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerEnvironmentContexts,
       knowledge.knowledge,
       startTickets,
+      swarm?.after,
       canPromoteSwarm,
       focusComposer,
       environmentId,

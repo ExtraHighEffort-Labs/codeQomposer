@@ -3,6 +3,8 @@ import {
   type ProposeRoleHandoffInput,
   type RoleRef,
   type RoleTeamInput,
+  type StudioRoomInput,
+  visibleFeatures,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -37,15 +39,27 @@ export function makeRoleRpc(
     }
   });
 
+  const checkStudio = Effect.fn("RoleRpc.checkStudio")(function* ({ projectId }: StudioRoomInput) {
+    const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+    if (!visibleFeatures(current.features).studioRoom) return yield* unavailable();
+    yield* check({ projectId });
+  });
+
   const command =
-    <A extends RoleTeamInput, B>(execute: (input: A) => Effect.Effect<B, RoleError>) =>
+    <A extends RoleTeamInput, B>(
+      execute: (input: A) => Effect.Effect<B, RoleError>,
+      allow: (input: A) => Effect.Effect<void, RoleError> = check,
+    ) =>
     (input: A) =>
-      check(input).pipe(Effect.andThen(() => execute(input)));
+      allow(input).pipe(Effect.andThen(() => execute(input)));
   const watch =
-    <A extends RoleTeamInput, B>(changes: (input: A) => Stream.Stream<B, RoleError>) =>
+    <A extends RoleTeamInput, B>(
+      changes: (input: A) => Stream.Stream<B, RoleError>,
+      allow: (input: A) => Effect.Effect<void, RoleError> = check,
+    ) =>
     (input: A) =>
       Stream.unwrap(
-        check(input).pipe(Effect.map(() => changes(input).pipe(Stream.tap(() => check(input))))),
+        allow(input).pipe(Effect.map(() => changes(input).pipe(Stream.tap(() => allow(input))))),
       );
   return {
     changes: watch(store.changes),
@@ -61,5 +75,7 @@ export function makeRoleRpc(
     memoryChanges: watch((input: RoleRef) => memory.changes(input)),
     saveMemory: command(memory.save),
     refreshMemory: command(service.refreshMemory),
+    studioChanges: watch(service.studioChanges, checkStudio),
+    studioSend: command(service.studioSend, checkStudio),
   };
 }

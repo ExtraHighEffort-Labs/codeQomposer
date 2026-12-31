@@ -13,7 +13,7 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { Caller } from "../mcp/threadAccess.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isLocalTicketTarget } from "../workflows/ticketState.ts";
+import { isLocalTicketTarget, reviewFindings } from "../workflows/ticketState.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
 import { admitTickets } from "./TicketAdmission.ts";
 import { dispatchPrompt, reworkPrompt } from "./TicketContext.ts";
@@ -45,24 +45,58 @@ function launchIdentity(context: Caller, board: TicketState, ticket: TicketRecor
 }
 
 /** Names one change to one task. Every later change moves its spec, plan or latest message. */
-function changeRequest(context: Caller, board: TicketState, ticket: TicketRecord) {
+function changeRequest(board: TicketState, ticket: TicketRecord, attempt: number) {
   const latest = board.messages.findLast((message) => message.ticketId === ticket.id);
-  const clientRequestId = [
-    "ticket:change",
-    ticket.id,
-    board.spec?.version ?? 0,
-    ticket.planVersion ?? 1,
-    latest?.id ?? "start",
-  ].join(":");
+  // A routed rejection keeps its own name, whatever is said about the task before it is recorded.
+  const reviewTaskId = ticket.rework?.reviewTaskId;
+  const clientRequestId = (
+    reviewTaskId
+      ? ["ticket:rejection", ticket.id, reviewTaskId]
+      : [
+          "ticket:change",
+          ticket.id,
+          board.spec?.version ?? 0,
+          ticket.planVersion ?? 1,
+          latest?.id ?? "start",
+        ]
+  )
+    .concat(attempt ? [`retry-${attempt}`] : [])
+    .join(":");
   return {
     clientRequestId,
     commandId: OrchestratorMcpService.stableCommandId({
-      scope: boardScope(context, board),
+      scope: { requestNamespace: board.threadId },
       operation: "thread-send",
       requestKey: clientRequestId,
     }),
   };
 }
+
+/**
+ * The change's accepted send, or the ID its next send must use. A refused send keeps its receipt,
+ * so only then does a new ID follow. Counted IDs let a crash find the accepted one again.
+ */
+export const nextChange = Effect.fn("TicketDispatch.nextChange")(function* (
+  threads: Pick<Caller["threads"], "receiptStatus">,
+  board: TicketState,
+  ticket: TicketRecord,
+) {
+  for (let attempt = 0; ; attempt++) {
+    const request = changeRequest(board, ticket, attempt);
+    const status = yield* threads.receiptStatus(request.commandId).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not read worker delivery receipt", { cause }),
+      ),
+      Effect.mapError(
+        () =>
+          new TicketError({
+            message: "Could not confirm whether the worker received the change. Retry.",
+          }),
+      ),
+    );
+    if (status !== "rejected") return { ...request, delivered: status === "accepted" };
+  }
+});
 
 export function ownsChild(
   board: TicketState,
@@ -196,13 +230,16 @@ export const makeDispatch = Effect.gen(function* () {
     ticket: TicketRecord,
     child: OrchestrationV2ThreadShell,
   ) {
-    const { clientRequestId, commandId } = changeRequest(context, board, ticket);
+    const { clientRequestId, delivered } = yield* nextChange(context.threads, board, ticket);
     // A retry can word the same change differently, and a replay with other text is refused.
-    if (yield* context.threads.hasAcceptedReceipt(commandId)) return;
+    if (delivered) return;
+    const { rework } = ticket;
     const message = yield* reworkPrompt({
       store,
       board,
-      ticket,
+      ticket: rework?.reviewTaskId
+        ? { ...ticket, rework: { ...rework, reason: reviewFindings(rework.reason) } }
+        : ticket,
       designing: child.design?.mode === "design",
       ...(ticket.dispatchedSpecVersion !== undefined && {
         fromVersion: ticket.dispatchedSpecVersion,
@@ -396,8 +433,7 @@ export const makeDispatch = Effect.gen(function* () {
     let state = board;
     for (const ticket of board.tickets) {
       if (ticket.rework?.sent !== false || ticket.status === "blocked") continue;
-      const { commandId } = changeRequest(context, board, ticket);
-      if (!(yield* context.threads.hasAcceptedReceipt(commandId))) continue;
+      if (!(yield* nextChange(context.threads, board, ticket)).delivered) continue;
       const unchanged = state;
       state = yield* store
         .apply(

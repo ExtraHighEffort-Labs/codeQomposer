@@ -29,6 +29,33 @@ describe("knowledgeLinks", () => {
     const scoped = noteIndex(specs, ThreadId.make("two"));
     expect(resolveNoteLink(scoped, "Spec v2")).toBe(specs[1]!.id);
     expect(resolveNoteLink(scoped, "swarm/one/spec-v2")).toBe(specs[0]!.id);
+    const designs = ["ui", "lead"].map((name, at) => ({
+      id: "cq-internal/designs/" + name + "/design-" + at + ".md",
+      title: "Design D2 · " + name,
+      design: {
+        threadId: ThreadId.make(name),
+        snapshotId: "00000000-0000-4000-8000-00000000000" + at,
+        number: 2,
+        approved: false,
+      },
+    }));
+    const [ui, lead] = designs as [(typeof designs)[0], (typeof designs)[0]];
+    const inLead = (notes: typeof designs, own?: { id: string; number: number; name: string }[]) =>
+      noteIndex(notes, ThreadId.make("lead"), own);
+    const own = { id: lead.design.snapshotId, number: 2, name: "lead" };
+    const copy = { id: ui.design.snapshotId, number: 3, name: "ui" };
+    const other = { ...lead, title: "Design D3 · other", design: { ...lead.design, number: 3 } };
+    // A number alone names a design only when the chat's own numbers leave one it can mean.
+    expect(resolveNoteLink(inLead([lead], [own]), "Design D2")).toBe(lead.id);
+    expect(resolveNoteLink(inLead([ui], [copy]), "Design D3")).toBe(ui.id);
+    expect(resolveNoteLink(inLead([ui], [copy]), "Design D3 · ui")).toBe(ui.id);
+    expect(resolveNoteLink(inLead([ui, other], [copy]), "Design D3")).toBeUndefined();
+    expect(resolveNoteLink(inLead([other], [copy]), "Design D3")).toBeUndefined();
+    expect(resolveNoteLink(inLead(designs, [own]), "Design D2")).toBeUndefined();
+    expect(resolveNoteLink(inLead([ui]), "Design D2")).toBeUndefined();
+    expect(resolveNoteLink(inLead(designs), "Design D2 · ui")).toBe(ui.id);
+    expect(resolveNoteLink(inLead(designs), "design-0")).toBe(ui.id);
+    expect(resolveNoteLink(inLead([{ ...ui, title: "Design D2" }]), "Design D2")).toBeUndefined();
     for (const target of ["Rules", "../Setup", "/Setup", "Unknown"]) {
       expect(resolveNoteLink(index, target)).toBeUndefined();
     }

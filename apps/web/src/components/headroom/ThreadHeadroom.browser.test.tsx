@@ -54,7 +54,7 @@ const entry: HeadroomEntry = {
   reason: "2 of 2 heavy jobs are running.",
 };
 // The line is one run of text, so its title has no element of its own.
-const WAITING = `Waiting for resources ${entry.reason}`;
+const WAITING = `Waiting for resources · ${entry.reason}`;
 
 const withHeadroom = (config: ServerConfig): ServerConfig => ({ ...config, headroom: true });
 
@@ -195,4 +195,40 @@ it("hides Run now without permission and stops watching once nothing can wait", 
   await screen.rerender(waits(connection.registry, false));
   await expect.element(screen.getByText(WAITING)).not.toBeInTheDocument();
   await vi.waitFor(() => expect(server.watched).toEqual([]));
+});
+
+it("folds several waits into one strip and runs them all in turn", async () => {
+  using _environment = installFakeEnvironment([]);
+  const requests: Array<string> = [];
+  using _runNow = answerRpc(WS_METHODS.headroomRunNow, ({ id }: { readonly id: string }) =>
+    Effect.suspend(() => {
+      requests.push(id);
+      return id === "heavy:2"
+        ? Effect.fail(new HeadroomError({ message: "Needs more free memory" }))
+        : Effect.void;
+    }),
+  );
+  using connection = connectedRegistry();
+  const entries = ["heavy:1", "heavy:2", "heavy:3"].map((id) => ({ ...entry, id }));
+  await using screen = await render(
+    <RegistryContext.Provider value={connection.registry}>
+      <ToastProvider>
+        <ThreadHeadroom threadRef={threadRef} entries={entries} />
+      </ToastProvider>
+    </RegistryContext.Provider>,
+  );
+
+  const strip = screen.getByRole("button", { name: `3 waiting for resources · ${entry.reason}` });
+  await expect.element(strip).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByRole("listitem")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Run all" }));
+  await expect.element(page.getByText("1 of 3 could not run now").first()).toBeVisible();
+  expect(requests).toEqual(["heavy:1", "heavy:2", "heavy:3"]);
+
+  await userEvent.click(strip);
+  await expect
+    .element(screen.getByRole("button", { name: "3 waiting for resources" }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => screen.getByRole("listitem").elements().length).toBe(3);
+  await expect.element(screen.getByRole("button", { name: "Run now" }).first()).toBeVisible();
 });

@@ -1,5 +1,8 @@
 import {
+  type CommandId,
   isDelegatedAppThread,
+  isListedThreadLineage,
+  MessageId,
   type OrchestrationV2ThreadShell,
   type TicketAction,
   type TicketEdit,
@@ -8,13 +11,16 @@ import {
   type TicketReadResult,
   type TicketRecord,
   type TicketState,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { makeSpecMirror } from "../knowledge/KnowledgeSpecMirror.ts";
 import * as ThreadWorkService from "../mcp/ThreadWorkService.ts";
+import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import { type Caller, isLiveCallerShell } from "../mcp/threadAccess.ts";
+import { isLiveLead } from "../mcp/ticketAccess.ts";
 import { isActiveRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -29,7 +35,7 @@ import {
   recoveryIssue,
 } from "./TicketDispatch.ts";
 import { listTicketChecks, verifyTicketEvidence } from "./TicketEvidence.ts";
-import { readTicketView } from "./TicketHistory.ts";
+import { readTicketView, reconcileMessage } from "./TicketHistory.ts";
 import { checkSubmission, leadCheckout, ticketFiles } from "./TicketIntegration.ts";
 import { makeMessaging, updateResume } from "./TicketMessaging.ts";
 import { makeReviewer } from "./TicketReviewer.ts";
@@ -71,7 +77,12 @@ const isWorkerAction = (action: TicketAction): action is WorkerAction =>
   action.type === "ticket_message_lead" ||
   action.type === "ticket_submit_for_review";
 
-/** The Lead whose board a thread credential belongs to. */
+const editsSpec = ({ scope }: Caller) =>
+  scope.capabilities.has("ticket-spec") &&
+  !scope.capabilities.has("tickets") &&
+  !scope.thread?.subagent;
+
+/** The Lead whose own board a thread credential belongs to. */
 function leadOf({ caller, scope }: Caller) {
   if (
     !caller ||
@@ -83,8 +94,8 @@ function leadOf({ caller, scope }: Caller) {
   return scope.thread.subagent ? caller.lineage.parentThreadId : caller.id;
 }
 
-const checkChild = Effect.fn("Tickets.checkChild")(function* (
-  context: Caller,
+export const checkChild = Effect.fn("Tickets.checkChild")(function* (
+  context: Pick<Caller, "threads">,
   board: TicketState,
   ticket: TicketRecord,
   child: OrchestrationV2ThreadShell,
@@ -343,10 +354,15 @@ const make = Effect.gen(function* () {
     return state;
   });
 
-  const open = Effect.fn("Tickets.open")(function* (context: Caller) {
+  const boardLead = Effect.fn("Tickets.boardLead")(function* (context: Caller) {
+    const own = leadOf(context);
+    if (!own || !context.caller || !editsSpec(context)) return own;
+    return (yield* store.editable(context.caller.projectId, own))?.threadId ?? null;
+  });
+
+  const open = Effect.fn("Tickets.open")(function* (context: Caller, leadId: ThreadId) {
     const { caller, scope } = context;
-    const leadId = leadOf(context);
-    if (!leadId || !caller || !scope.thread) return yield* denied();
+    if (!leadOf(context) || !caller || !scope.thread) return yield* denied();
     const shell = yield* context.threads.getThreadShell(caller.id).pipe(Effect.mapError(denied));
     if (
       !shell ||
@@ -364,15 +380,111 @@ const make = Effect.gen(function* () {
     if (scope.thread.subagent) {
       const ticket = board.tickets.find((t) => t.id === shell.lineage.ticket?.ticketId);
       if (!ticket || !scope.capabilities.has("ticket-child")) return yield* denied();
-      return { board, shell, runId: shell.activeRunId, ticket };
+      return { board, shell, runId: shell.activeRunId, ticket, lead: undefined };
+    }
+    if (editsSpec(context)) {
+      // Read again under the Lead's lock, because a person can end this access or share another board.
+      const editable = yield* store.editable(board.projectId, shell.id);
+      if (
+        editable?.threadId !== leadId ||
+        isDelegatedAppThread(shell) ||
+        !isListedThreadLineage(shell.lineage)
+      )
+        return yield* denied();
+      const lead = yield* context.threads.getThreadShell(leadId).pipe(Effect.mapError(denied));
+      if (!isLiveLead(board, lead)) {
+        return yield* new TicketError({
+          message: "The chat leading this Swarm is closed. Ask the user to reopen it.",
+        });
+      }
+      return { board, shell, runId: shell.activeRunId, ticket: undefined, lead };
     }
     if (isDelegatedAppThread(shell) || !scope.capabilities.has("tickets")) return yield* denied();
-    return { board, shell, runId: shell.activeRunId, ticket: undefined };
+    return { board, shell, runId: shell.activeRunId, ticket: undefined, lead: undefined };
   });
 
-  const handle = Effect.fn("Tickets.handle")(function* (context: Caller, action: TicketAction) {
-    const { shell, runId, ...opened } = yield* open(context);
-    const leadId = opened.board.threadId;
+  /** Saves a spec from a chat that does not lead. The Lead publishes it and does everything else. */
+  const editSpec = Effect.fn("Tickets.editSpec")(function* (
+    context: Caller,
+    board: TicketState,
+    lead: OrchestrationV2ThreadShell,
+    action: TicketAction,
+  ) {
+    if (action.type !== "spec_write" && action.type !== "spec_update") return yield* denied();
+    const { content } = action;
+    const expectedVersion = action.type === "spec_write" ? 0 : action.expectedVersion;
+    const before =
+      action.type === "spec_write" ? (board.previousSpecVersion ?? 0) : expectedVersion;
+    // The same edit again only finishes a message to the Lead that was lost.
+    const saved = board.spec?.version === before + 1 && board.spec.content === content;
+    const updated = saved
+      ? board
+      : yield* store.apply(
+          board.threadId,
+          {
+            type: "spec",
+            content,
+            expectedVersion,
+            ...(action.type === "spec_write" && { tickets: action.tickets }),
+          },
+          board.revision,
+        );
+    const { spec, reconciliation, paused } = updated;
+    if (!spec || (updated.revision === board.revision && !saved)) return updated;
+    yield* updateResume(context.threads, updated, lead.activeRunId !== null);
+    const next = paused
+      ? "Dispatch stays paused until the user resumes."
+      : "Check it, then call ticket_dispatch.";
+    // Fixed wording. The editing chat's own words reach the Lead only as spec text.
+    const text = reconciliation
+      ? `Another chat the user lets edit this spec changed it.\n${paused ? `${next}\n` : ""}${yield* reconcileMessage(store, updated)}`
+      : `Another chat the user lets edit this spec saved Spec v${spec.version}. ${next}`;
+    let commandId: CommandId;
+    for (let attempt = 1; ; attempt++) {
+      commandId = OrchestratorMcpService.stableCommandId({
+        scope: context.scope,
+        operation: "ticket-spec",
+        requestKey: `${updated.runId}:${spec.version}:${attempt}`,
+      });
+      const status = yield* context.threads
+        .receiptStatus(commandId)
+        .pipe(Effect.mapError(unavailable));
+      if (status === null) break;
+      // A refused send replays its refusal, so only an accepted one means the Lead was told.
+      if (status === "accepted") return updated;
+    }
+    yield* context.threads
+      .sendToThread({
+        commandId,
+        messageId: MessageId.make(`message:${commandId}`),
+        projectId: updated.projectId,
+        threadId: updated.threadId,
+        ...(context.caller && { senderThreadId: context.caller.id }),
+        createdBy: "agent",
+        creationSource: "mcp",
+        attachments: [],
+        text,
+        mode: "auto",
+      })
+      .pipe(
+        Effect.tapError((error) => Effect.logWarning("Swarm spec notice failed", error._tag)),
+        Effect.mapError(
+          () =>
+            new TicketError({
+              message: "Saved, but the Lead could not be told. Repeat this exact call once.",
+            }),
+        ),
+      );
+    return updated;
+  }, Effect.uninterruptible);
+
+  const handle = Effect.fn("Tickets.handle")(function* (
+    context: Caller,
+    leadId: ThreadId,
+    action: TicketAction,
+  ) {
+    const { shell, runId, ...opened } = yield* open(context, leadId);
+    if (opened.lead) return yield* editSpec(context, opened.board, opened.lead, action);
     if (isWorkerAction(action)) {
       if (!opened.ticket) return yield* denied();
       const ticketId = opened.ticket.id;
@@ -636,20 +748,22 @@ const make = Effect.gen(function* () {
     context: Caller,
     action: TicketAction,
   ) {
-    const leadId = leadOf(context);
+    const leadId = yield* boardLead(context);
     if (!leadId) return yield* denied();
-    return yield* store.withLeadLock(leadId, handle(context, action));
+    return yield* store.withLeadLock(leadId, handle(context, leadId, action));
   });
 
   const read = Effect.fn("TicketOrchestrationService.read")(function* (
     context: Caller,
     input: TicketReadInput,
   ) {
-    const { board, shell, ticket: own } = yield* open(context);
+    const leadId = yield* boardLead(context);
+    if (!leadId) return yield* denied();
+    const { board, shell, ticket: own, lead: sharedLead } = yield* open(context, leadId);
     if (own?.childThreadId && own.childThreadId !== shell.id) return yield* denied();
     const lead = own
       ? yield* context.threads.getThreadShell(board.threadId).pipe(Effect.mapError(denied))
-      : shell;
+      : (sharedLead ?? shell);
     if (!lead) return yield* denied();
     const { threads } = context;
     return yield* readTicketView({

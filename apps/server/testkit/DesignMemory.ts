@@ -150,11 +150,14 @@ export const layer = (
       return snapshot;
     }),
     edit: missing,
+    copySnapshot: missing,
+    ensureKnowledgeNote: () => Effect.succeed(null),
     setSnapshotPictures: missing,
     setReference: missing,
     saveToRepo: missing,
     isSavedCopy: () => Effect.succeed(false),
     remove: missing,
+    refreshProject: () => Effect.void,
     sweep: missing(),
   };
 
@@ -164,6 +167,7 @@ export const layer = (
       DesignPictures.DesignPictures.of({
         edit: store.edit,
         snapshot: store.saveSnapshot,
+        copySnapshot: store.copySnapshot,
         captureSnapshot: () => fail("capture", "No browser here."),
         captureFrame: () => fail("capture", "No browser here."),
       }),

@@ -1,4 +1,4 @@
-import type { CommandId, ThreadId } from "@t3tools/contracts";
+import type { CommandId, RoleHandoffAttribution, ThreadId } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -7,7 +7,13 @@ import * as Semaphore from "effect/Semaphore";
 
 /** Validate a project-scoped destination under its thread lock, after checking for a replay. */
 export const MessageTargetCheck = Context.Reference<
-  { readonly commandId: CommandId; readonly valid: Effect.Effect<boolean> } | undefined
+  | {
+      readonly commandId: CommandId;
+      readonly valid: Effect.Effect<boolean>;
+      /** Saved on the message. Travels here because a client can write anything in a command. */
+      readonly roleHandoff?: RoleHandoffAttribution;
+    }
+  | undefined
 >("t3/orchestration-v2/MessageTargetCheck", { defaultValue: () => undefined });
 
 export class ThreadCommandExecutor extends Context.Service<

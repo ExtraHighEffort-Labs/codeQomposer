@@ -2141,6 +2141,38 @@ function isDesignMcpServer(
   );
 }
 
+const isRoleHandoffMcpServer = (
+  server: CodexSchema.V2McpServerStatus,
+  origin: string | undefined,
+): boolean =>
+  origin !== undefined &&
+  server.name === CODEX_T3_MCP_SERVER &&
+  server.pluginId == null &&
+  (server.httpOrigin === undefined || server.httpOrigin === origin) &&
+  McpProviderSession.onlyRoleHandoffTools(Object.values(server.tools));
+
+/** Only Design's lock holds a read-only role, so its handoff tools need that load too. */
+const offersRoleHandoff = (
+  policy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined,
+  design: CodexDesignLoad | undefined,
+) =>
+  design !== undefined && policy?.allowExternalConnectors === false && policy.roleHandoff === true;
+
+type CodexT3Access = "none" | "role" | "all";
+
+/** Which of T3's tools a load's config gives the thread. */
+function codexT3Access(config: Readonly<Record<string, Schema.Json>>): CodexT3Access {
+  const nested = config.mcp_servers;
+  const server =
+    config[`mcp_servers.${CODEX_T3_MCP_SERVER}`] ??
+    (Predicate.isObject(nested) ? Reflect.get(nested, CODEX_T3_MCP_SERVER) : undefined);
+  if (!Predicate.isObject(server) || Reflect.get(server, "url") === undefined) return "none";
+  const headers: unknown = Reflect.get(server, "http_headers");
+  return Predicate.isObject(headers) && McpProviderSession.MCP_ROLE_TOOLS_HEADER in headers
+    ? "role"
+    : "all";
+}
+
 export function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
@@ -2161,7 +2193,8 @@ export function codexThreadRuntimeParams(input: {
 } {
   const { threadId } = input;
   const restricted = input.runtimePolicy?.allowExternalConnectors === false;
-  const mcpSession = restricted ? undefined : input.mcpSession;
+  const roleHandoff = offersRoleHandoff(input.runtimePolicy, input.design);
+  const mcpSession = restricted && !roleHandoff ? undefined : input.mcpSession;
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -2175,20 +2208,31 @@ export function codexThreadRuntimeParams(input: {
   const t3McpServers: Record<string, Schema.Json> =
     t3Server === undefined
       ? {}
-      : {
-          [CODEX_T3_MCP_SERVER]: { ...t3Server, disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS },
-          // Code Mode runs a blocking wait or delegate wait as a nested call, and the model
-          // keeps polling it. A second, direct-only registration makes it a plain tool call.
-          [CODEX_T3_DIRECT_MCP_SERVER]: {
-            ...t3Server,
-            http_headers: {
-              ...t3Server.http_headers,
-              [McpProviderSession.MCP_DIRECT_TOOLS_HEADER]: "1",
+      : roleHandoff
+        ? {
+            [CODEX_T3_MCP_SERVER]: {
+              ...t3Server,
+              http_headers: {
+                ...t3Server.http_headers,
+                [McpProviderSession.MCP_ROLE_TOOLS_HEADER]: "1",
+              },
+              enabled_tools: [...McpProviderSession.ROLE_HANDOFF_TOOLS],
             },
-            enabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
-            omit_tools_from: ["code_mode", "deferred"],
-          },
-        };
+          }
+        : {
+            [CODEX_T3_MCP_SERVER]: { ...t3Server, disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS },
+            // Code Mode runs a blocking wait or delegate wait as a nested call, and the model
+            // keeps polling it. A second, direct-only registration makes it a plain tool call.
+            [CODEX_T3_DIRECT_MCP_SERVER]: {
+              ...t3Server,
+              http_headers: {
+                ...t3Server.http_headers,
+                [McpProviderSession.MCP_DIRECT_TOOLS_HEADER]: "1",
+              },
+              enabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
+              omit_tools_from: ["code_mode", "deferred"],
+            },
+          };
   const noUserServers = restricted || input.design !== undefined;
   const mcpServerConfig: Record<string, Schema.Json> =
     t3Server === undefined || input.design !== undefined
@@ -3142,6 +3186,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             environmentKey: string;
             design: CodexDesignState;
             designGatewayKey: string | undefined;
+            t3Access: CodexT3Access;
           }
         >();
         /** Threads whose last turn here was a Design one, so what they left running can't write. */
@@ -3155,6 +3200,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           hasT3Mcp: boolean,
           environmentKey: string,
           design: CodexDesignState = "off",
+          t3Access: CodexT3Access = "none",
         ) => {
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
@@ -3165,6 +3211,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             environmentKey: previous?.environmentKey ?? environmentKey,
             design: previous?.design ?? design,
             designGatewayKey: previous ? previous.designGatewayKey : names.designGateway?.key,
+            t3Access: previous?.t3Access ?? t3Access,
           });
         };
         /** What the person allowed for the session, by request kind, or by the exact permissions. */
@@ -9381,6 +9428,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
                   codexLoadEnvironmentKey(params.config),
                   codexDesignState(response, design),
+                  codexT3Access(params.config),
                 );
               }),
             ),
@@ -9539,7 +9587,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ) {
               return yield* designNotLocked(CODEX_BACKGROUND_BLOCKS_DESIGN);
             }
-            const mcpSession = restricted ? undefined : yield* mcpSessions.read(turnInput.threadId);
+            const roleHandoff = offersRoleHandoff(turnInput.runtimePolicy, design);
+            const mcpSession =
+              restricted && !roleHandoff ? undefined : yield* mcpSessions.read(turnInput.threadId);
+            const t3Access: CodexT3Access =
+              mcpSession === undefined ? "none" : roleHandoff ? "role" : "all";
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const config =
               design?.config ??
@@ -9582,6 +9634,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ? pinned !== undefined && pinned.design !== "off"
                 : pinned?.design !== "on" ||
                   pinned.designGatewayKey !== mcpServerNames?.designGateway?.key ||
+                  pinned.t3Access !== t3Access ||
                   outdated ||
                   mcpServerNames?.all.some((name) => !pinned.servers.has(name)) === true;
             if (config !== undefined && mcpServerNames !== undefined && changesMode) {
@@ -9639,6 +9692,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (design !== undefined && loadedConfig.get(threadId)?.design !== "on") {
               return yield* designNotLocked(CODEX_DESIGN_UNCONFIRMED);
             }
+            const origin = mcpSession && new URL(mcpSession.endpoint).origin;
             if (restricted) {
               // A live native thread may predate its resume overrides. Check that exact
               // thread, including server resources, before giving the provider the prompt.
@@ -9646,11 +9700,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // server that can still run or still offers tools breaks the restriction.
               yield* requireNoOtherConnectors(
                 threadId,
-                () => false,
+                (server) => roleHandoff && isRoleHandoffMcpServer(server, origin),
                 (reason) => new PlannedConnectorPolicyError({ reason }),
               );
             } else if (design !== undefined) {
-              const origin = mcpSession && new URL(mcpSession.endpoint).origin;
               yield* requireNoOtherConnectors(
                 threadId,
                 (server) => isDesignMcpServer(server, origin, mcpServerNames?.designGateway),
@@ -9667,7 +9720,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
-              hasT3Mcp: mcpSession !== undefined,
+              // The instructions this adds are for T3's other tools.
+              hasT3Mcp: t3Access === "all",
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
@@ -10400,6 +10454,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           threadInput.runtimePolicy.allowExternalConnectors !== false,
                         ProviderAdapter.runtimePolicyEnvironmentKey(threadInput.runtimePolicy),
                         design === undefined ? "off" : "on",
+                        codexT3Access(params.config),
                       );
                     }),
                   ),

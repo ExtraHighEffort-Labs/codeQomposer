@@ -359,8 +359,9 @@ function PairingLinkRow({
           ) : shareablePairingUrl === null ? (
             <p className="mh-set-item-note">
               <T>
-                Copy the code and enter it on the other device, with an address that reaches this
-                machine.
+                This is a code, not a link. On another computer, open Settings → Connections →
+                Connect a machine. On a phone, open Settings → Environments → Add environment. Enter
+                the code with an address that reaches this machine.
               </T>
             </p>
           ) : null}
@@ -799,6 +800,8 @@ export function RevokeOtherClientsAction({
 
 type AuthorizedClientsHeaderActionProps = {
   pairingOnly?: boolean;
+  /** There is no address to put in a link, so what gets made is a bare code. */
+  codeOnly?: boolean;
   environmentId: EnvironmentId;
   onPairingLinkCreated: (result: AuthPairingCredentialResult) => void;
   delegatableScopes: ReadonlyArray<AuthEnvironmentScope>;
@@ -816,6 +819,7 @@ export function UseInAnotherAppAction({ environmentId }: { environmentId: Enviro
 
 export function AuthorizedClientsHeaderAction({
   pairingOnly,
+  codeOnly = false,
   environmentId,
   onPairingLinkCreated,
   delegatableScopes,
@@ -927,9 +931,16 @@ export function AuthorizedClientsHeaderAction({
               <T>Create link</T>
             </DialogTitle>
             <DialogDescription>
-              <T>
-                A pairing link lets one device or app connect to this environment. It works once.
-              </T>
+              {codeOnly ? (
+                <T>
+                  There is no address to put in a link, so this makes a one-time code. The other
+                  device also needs an address that reaches this machine.
+                </T>
+              ) : (
+                <T>
+                  A pairing link lets one device or app connect to this environment. It works once.
+                </T>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>

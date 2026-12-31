@@ -15,7 +15,8 @@ import { OrchestratorMcpTarget } from "./orchestratorMcp.ts";
 export const TICKET_FIX_LIMIT = 2;
 /** Tasks on one board, cancelled ones included, so one ticket_reconcile can always list them all. */
 export const TICKET_LIMIT = 200;
-export const TicketId = Schema.String.check(Schema.isPattern(/^T-[1-9][0-9]{0,3}$/));
+/** Numbers continue across a chat's Swarms, so they can pass TICKET_LIMIT. */
+export const TicketId = Schema.String.check(Schema.isPattern(/^T-[1-9][0-9]{0,8}$/));
 export type TicketId = typeof TicketId.Type;
 const shortText = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 const message = TrimmedNonEmptyString.check(Schema.isMaxLength(8000));
@@ -113,7 +114,7 @@ export const TicketVerification = Schema.Struct({
   review: Schema.optionalKey(TicketReview),
 });
 export type TicketVerification = typeof TicketVerification.Type;
-/** A dry-run merge of the submitted commit into the Lead checkout. Nothing is written there. */
+/** A dry-run merge of the submitted commit into the Lead checkout. The check itself writes nothing. */
 export const TicketIntegration = Schema.Struct({
   checkedAt: IsoDateTime,
   headSha: Schema.String,
@@ -122,6 +123,12 @@ export const TicketIntegration = Schema.Struct({
   outsideScope: Schema.Array(Schema.String),
   overlaps: Schema.Array(Schema.Struct({ ticketId: TicketId, files: Schema.Array(Schema.String) })),
   omitted: Schema.optionalKey(NonNegativeInt),
+  /** The worker's tests, lint and type checks the server saw finish on `headSha`, failures first. */
+  checks: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ command: Schema.String, passed: Schema.Boolean })),
+  ),
+  /** A Lead commit that holds `headSha`, once a person merged it or found it there. */
+  mergedSha: Schema.optionalKey(Schema.String),
 });
 export type TicketIntegration = typeof TicketIntegration.Type;
 /**
@@ -133,6 +140,8 @@ export const TicketRework = Schema.Struct({
   reason: Schema.String,
   review: Schema.Boolean,
   sent: Schema.Boolean,
+  /** The rejected review behind this change, so a repeated completion is not routed twice. */
+  reviewTaskId: Schema.optionalKey(NodeId),
 });
 export type TicketRework = typeof TicketRework.Type;
 export const TicketRecord = Schema.Struct({
@@ -205,8 +214,14 @@ export type TicketWalkthroughEntry = typeof TicketWalkthroughEntry.Type;
 export const TicketState = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
+  /** The run that started this Swarm. A later Swarm in the same chat has another one. */
   runId: RunId,
+  /** Keeps counting when a new Swarm replaces a finished one in the same chat. */
   revision: NonNegativeInt,
+  /** The chat's last spec version before this Swarm. Its first spec is one higher. */
+  previousSpecVersion: Schema.optionalKey(PositiveInt),
+  /** The chat's last task number before this Swarm. Its first task is one higher. */
+  previousTicketNumber: Schema.optionalKey(PositiveInt),
   autoDispatch: Schema.Boolean,
   paused: Schema.Boolean,
   spec: Schema.NullOr(TicketSpec),
@@ -219,6 +234,8 @@ export const TicketState = Schema.Struct({
   reviewer: Schema.optionalKey(TicketReviewer),
   /** One for the whole Swarm and one per task for the tasks opened most recently. */
   walkthroughs: Schema.optionalKey(Schema.Array(TicketWalkthroughEntry)),
+  /** Other chats a person let edit the spec while this is the project's shared board. */
+  specWriters: Schema.optionalKey(Schema.Array(ThreadId)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -327,11 +344,60 @@ export const TicketTaskCancelInput = Schema.Struct({
   planVersion: PositiveInt,
 });
 export type TicketTaskCancelInput = typeof TicketTaskCancelInput.Type;
+/** Both commits are the ones on screen. A different one on disk stops the merge. */
+export const TicketIntegrateInput = Schema.Struct({
+  threadId,
+  ticketId,
+  expectedVersion,
+  headSha: Schema.String,
+  leadSha: Schema.String,
+});
+export type TicketIntegrateInput = typeof TicketIntegrateInput.Type;
 export const TicketReviewerInput = Schema.Struct({
   threadId,
   reviewer: Schema.NullOr(TicketReviewer),
 });
 export type TicketReviewerInput = typeof TicketReviewerInput.Type;
+export const TicketBoardsInput = Schema.Struct({ projectId: ProjectId });
+export type TicketBoardsInput = typeof TicketBoardsInput.Type;
+export const TicketBoardSummary = Schema.Struct({
+  /** The Lead's chat, which identifies the board. */
+  threadId: ThreadId,
+  title: Schema.String,
+  /** False while the Lead's chat is archived or gone. The board itself is kept. */
+  available: Schema.Boolean,
+  open: Schema.Boolean,
+  specVersion: Schema.NullOr(PositiveInt),
+  createdAt: IsoDateTime,
+});
+export type TicketBoardSummary = typeof TicketBoardSummary.Type;
+/** Every Swarm in a project, newest first. `current` is the one its chats and roles share. */
+export const TicketBoards = Schema.Struct({
+  projectId: ProjectId,
+  current: Schema.NullOr(ThreadId),
+  boards: Schema.Array(TicketBoardSummary),
+});
+export type TicketBoards = typeof TicketBoards.Type;
+/** `expectedCurrent` is the shared board on screen, so two people cannot replace it blindly. */
+export const TicketShareInput = Schema.Struct({
+  projectId: ProjectId,
+  threadId,
+  expectedCurrent: Schema.NullOr(ThreadId),
+});
+export type TicketShareInput = typeof TicketShareInput.Type;
+export const TicketSpecAccessInput = Schema.Struct({
+  threadId,
+  writerThreadId: ThreadId,
+  allowed: Schema.Boolean,
+});
+export type TicketSpecAccessInput = typeof TicketSpecAccessInput.Type;
+/** Gives the board another Lead before any worker has started. */
+export const TicketTransferInput = Schema.Struct({
+  threadId,
+  toThreadId: ThreadId,
+  expectedRevision: NonNegativeInt,
+});
+export type TicketTransferInput = typeof TicketTransferInput.Type;
 export const TicketDiffInput = Schema.Struct({ threadId, ticketId });
 export type TicketDiffInput = typeof TicketDiffInput.Type;
 export const TicketDiff = Schema.Struct({
@@ -468,6 +534,21 @@ export function isTicketSettled(
     ticket.status === "verified" &&
     (ticket.unaffectedAtSpecVersion === version ||
       (ticket.verifiedSpecVersion ?? ticket.specVersion) === version)
+  );
+}
+
+/** Whether the Lead still has work on this board. */
+export function isSwarmOpen({
+  spec,
+  tickets,
+  reconciliation,
+}: Pick<TicketState, "spec" | "tickets" | "reconciliation">) {
+  return (
+    !spec ||
+    reconciliation !== undefined ||
+    tickets.some(
+      (ticket) => ticket.status !== "cancelled" && !isTicketSettled(spec.version, ticket),
+    )
   );
 }
 

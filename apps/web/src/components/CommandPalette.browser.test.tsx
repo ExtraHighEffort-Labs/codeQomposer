@@ -86,7 +86,7 @@ vi.mock("../state/entities", async (original) => ({
       [
         EnvironmentId.make("local"),
         {
-          environment: { capabilities: { agentRoles: true } },
+          environment: { capabilities: { agentRoles: true, studioRoom: true } },
           settings: { projectSettingsOverrides: {} },
         },
       ],
@@ -193,6 +193,7 @@ describe("CommandPalette open intents", () => {
       ["headroom", "Swarm"],
       ["notes", "Knowledge"],
       ["handoffs", "Agent Team"],
+      ["group chat", "Studio Room"],
       ["releases", "Workflows"],
       ["production", "Workflows"],
       ["schedules", "Automations"],

@@ -122,7 +122,7 @@ export function TicketSpecView(props: BoardProps & { readonly spec: TicketSpec }
         <Button
           size="compact"
           variant="ghost-muted"
-          onClick={() => openTickets(threadRef, "tickets")}
+          onClick={() => openTickets(props.viewerRef ?? threadRef, "tickets")}
         >
           {gt`Tasks (${liveTickets(board.tickets).length})`}
         </Button>
@@ -204,7 +204,7 @@ export function TicketSpecView(props: BoardProps & { readonly spec: TicketSpec }
           <KnowledgeMarkdown
             content={spec.content}
             notes={state?.notes ?? []}
-            onOpen={(id) => openKnowledge(threadRef, id)}
+            onOpen={(id) => openKnowledge(props.viewerRef ?? threadRef, id)}
           />
         </Suspense>
       )}

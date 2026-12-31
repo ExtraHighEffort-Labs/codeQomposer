@@ -508,7 +508,11 @@ it.effect("gives a role its own memory and hides it from every other role, chat 
     const theirs = yield* folder(other);
     for (const id of [projectId, other])
       for (const slug of ["reviewer", "qa-lead"])
-        yield* store.save({ projectId: id, role: draft(slug), expectedRevision: null });
+        yield* store.save({
+          projectId: id,
+          role: { ...draft(slug), name: slug === "reviewer" ? "UI Reviewer" : "QA Lead" },
+          expectedRevision: null,
+        });
     const saved =
       "Mine: quince.\r\n<!-- cq:auto-memory -->\r\n- Quince ships Friday.\r\n<!-- /cq:auto-memory -->\r\n";
     yield* fs.writeFileString(mine("reviewer"), saved);
@@ -531,11 +535,30 @@ it.effect("gives a role its own memory and hides it from every other role, chat 
     const pinned = own.pins.map(({ note }) => note.id);
     expect(pinned).toEqual([pin, "cq-internal/roles/reviewer.md", reviewerId]);
     expect(own.pins[2]?.snippet).toBe("Mine: quince.\n- Quince ships Friday.");
-    expect(own.pins[2]?.note).toMatchObject({ title: "Reviewer memory", roleMemory: "reviewer" });
+    expect(own.pins[2]?.note).toMatchObject({
+      title: "UI Reviewer memory",
+      roleMemory: "reviewer",
+    });
     expect(own.pins[2]?.revision).toBe(
       (yield* index.read({ projectId, noteId: reviewerId })).revision,
     );
     expect(own.matches.map(({ note }) => note.id)).toEqual([analystId]);
+    const titles = Effect.gen(function* () {
+      const { notes } = yield* index.state({ projectId });
+      const { note } = yield* index.read({ projectId, noteId: reviewerId });
+      const { pins } = yield* lookup({ roleId: "reviewer" });
+      return [notes.find(({ id }) => id === reviewerId), note, pins[2]?.note].map(
+        (found) => found?.title,
+      );
+    });
+    expect(yield* titles).toEqual(Array(3).fill("UI Reviewer memory"));
+    // The memory file is unchanged, so only the new card name can refresh its title.
+    yield* store.save({
+      projectId,
+      role: { ...draft("reviewer"), name: "eBay QA" },
+      expectedRevision: 1,
+    });
+    expect(yield* titles).toEqual(Array(3).fill("eBay QA memory"));
     const elsewhere = yield* lookup({ projectId: other, roleId: "reviewer" });
     expect(elsewhere.pins.at(-1)?.snippet).toBe("Another project's quince.");
 

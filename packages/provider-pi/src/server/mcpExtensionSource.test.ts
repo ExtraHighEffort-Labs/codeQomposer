@@ -618,7 +618,7 @@ describe("Pi tool discovery permissions", () => {
       const bridge = await loadMcpBridge({
         modern: true,
         runtimeMode,
-        ticketTools: ["ticket_message_lead"],
+        ticketTools: ["ticket_message_lead", "role_propose_handoff"],
         knowledge: true,
       });
       const hook = bridge.handlers.get("tool_call") as unknown as (
@@ -641,10 +641,12 @@ describe("Pi tool discovery permissions", () => {
         assert.isTrue(await blocked(toolName), toolName);
       assert.isFalse(await blocked("mcp__t3-code__orchestrator_capabilities"));
       assert.isFalse(await blocked("mcp__t3-code__ticket_message_lead"));
-      assert.equal(await blocked("mcp__t3-code__knowledge_capture"), runtimeMode !== "read-only");
+      for (const tool of ["knowledge_capture", "role_propose_handoff"])
+        assert.equal(await blocked(`mcp__t3-code__${tool}`), runtimeMode !== "read-only", tool);
       bridge.setBridgeSourcePath("/user/extensions/replacement.ts");
       assert.isTrue(await blocked("mcp__t3-code__knowledge_capture"));
       assert.isTrue(await blocked("mcp__t3-code__ticket_message_lead"));
+      assert.isTrue(await blocked("mcp__t3-code__role_propose_handoff"));
     },
   );
 

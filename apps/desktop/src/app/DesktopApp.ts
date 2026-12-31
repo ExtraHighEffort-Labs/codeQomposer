@@ -47,10 +47,13 @@ import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import { msg } from "gt-i18n";
 import { m } from "../i18n/messages.ts";
 
 const DEFAULT_DESKTOP_BACKEND_PORT = 3773;
+// T3 Code keeps 3773, so both apps can run side by side.
+const CODEQOMPOSER_DESKTOP_BACKEND_PORT = 3873;
 const MAX_TCP_PORT = 65_535;
 
 const LinuxDesktopSessionConfig = Config.all({
@@ -97,8 +100,11 @@ export const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(
   host: string,
 ) {
   const net = yield* NetService.NetService;
+  // Windows allows a wildcard bind while another process holds the port on loopback.
+  const claimsLoopback = host === "" || isWildcardHost(host);
   for (let port = startPort; port <= MAX_TCP_PORT; port++) {
-    if (yield* net.canListenOnHost(port, host)) return port;
+    if (!(yield* net.canListenOnHost(port, host))) continue;
+    if (!claimsLoopback || (yield* net.isPortAvailableOnLoopback(port))) return port;
   }
   return yield* new DesktopBackendPortUnavailableError({
     startPort,
@@ -247,7 +253,11 @@ const startLocalBackend = Effect.gen(function* () {
   }
   const configured = environment.configuredBackendPort;
   const serverExposureState = yield* serverExposure.configureFromSettings({
-    port: Option.getOrElse(configured, () => DEFAULT_DESKTOP_BACKEND_PORT),
+    port: Option.getOrElse(configured, () =>
+      environment.isCodeQomposerBuild
+        ? CODEQOMPOSER_DESKTOP_BACKEND_PORT
+        : DEFAULT_DESKTOP_BACKEND_PORT,
+    ),
     ...(Option.isNone(configured) ? { selectAvailablePort: resolveDesktopBackendPort } : {}),
   });
   const backendConfig = yield* serverExposure.backendConfig;

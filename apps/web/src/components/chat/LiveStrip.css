@@ -49,7 +49,7 @@
 [data-live-fold] > :is([data-live-dock-body="queue"], [data-live-dock-log]) {
   flex: 0 1 auto;
 }
-[data-live-fold] > :is([data-ticket-dock], [data-agent-runs="dock"], [data-live-wait]) {
+[data-live-fold] > :is([data-ticket-dock], [data-agent-runs="dock"], [data-live-waits]) {
   border: 0;
   border-block-end: 1px solid var(--border);
   border-radius: 0;
@@ -74,16 +74,75 @@
   font-size: 0.86rem;
   overflow-wrap: anywhere;
 }
-[data-live-wait] > svg {
+:is([data-live-wait], [data-live-waits-toggle]) > svg {
   flex: none;
   color: var(--warning-foreground);
 }
-[data-live-wait] > span {
+:is([data-live-wait], [data-live-waits-toggle]) > span {
   flex: 1;
   min-inline-size: 0;
 }
-[data-live-wait] > span > span {
+:is([data-live-wait], [data-live-waits-toggle]) > span > span {
   color: var(--dock-muted);
+}
+[data-live-waits-toggle] {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-inline-size: 0;
+  min-block-size: max(24px, 1.72rem);
+  border-radius: 0.43rem;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+[data-live-waits-toggle] > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-live-waits-toggle] > svg:last-child {
+  color: var(--dock-muted);
+}
+[data-live-waits-toggle][aria-expanded="true"] > svg:last-child {
+  rotate: 180deg;
+}
+[data-live-waits-toggle]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+[data-live-waits] > ul {
+  max-block-size: 9rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+[data-live-waits] > ul > li {
+  border-block-start: 1px solid var(--border);
+}
+/* Beside a wait the log keeps whole rows instead of shrinking to part of one. An opened row can
+   grow past them, never below. */
+[data-live-fold]:has(> [data-live-waits]) > [data-live-dock-log] {
+  --log-row: round(2.14rem, 1px);
+  --log-rows: 3;
+  --log-block-size: calc(var(--log-rows) * (var(--log-row) + 1px) + 0.29rem);
+  flex: none;
+  max-block-size: var(--log-block-size);
+  padding-block-start: 0;
+}
+[data-live-fold]:has(> [data-live-waits]) > [data-live-dock-log]:has([data-live-action][open]) {
+  flex: 0 1 auto;
+  min-block-size: var(--log-block-size);
+  max-block-size: 16rem;
+}
+@media (max-height: 34rem) {
+  [data-live-fold]:has(> [data-live-waits]) > [data-live-dock-log] {
+    --log-rows: 1;
+  }
+  [data-live-waits] > ul {
+    max-block-size: 5rem;
+  }
 }
 
 [data-live-dock-head] {
@@ -261,6 +320,10 @@
 }
 
 @media (pointer: coarse) {
+  [data-live-fold]:has(> [data-live-waits]) > [data-live-dock-log] {
+    --log-row: 44px;
+  }
+  [data-live-waits-toggle],
   [data-live-strip-toggle],
   [data-live-need] {
     min-block-size: 44px;

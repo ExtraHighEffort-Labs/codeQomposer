@@ -3,11 +3,13 @@ import * as Schema from "effect/Schema";
 import {
   IsoDateTime,
   NonNegativeInt,
+  PositiveInt,
   ProjectId,
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { DesignSnapshotId } from "./design.ts";
 import type { ServerSettings } from "./settings.ts";
 
 const rootIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -72,6 +74,11 @@ export const knowledgeRoleNoteId = (roleId: string) =>
 /** A role ID has no dot, so this never collides with another role's instructions. */
 export const knowledgeRoleMemoryNoteId = (roleId: string) =>
   `${KNOWLEDGE_INTERNAL_ROOT_ID}/roles/${roleId}.memory.md`;
+/** Copies of saved designs, which only the server writes. Other notes under `designs/` stay ordinary. */
+export const isKnowledgeDesignNoteId = (id: string) =>
+  /^cq-internal\/designs\/[0-9a-f]{12}\/design-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.md$/i.test(
+    id,
+  );
 export const DEFAULT_KNOWLEDGE_PROJECT: KnowledgeProject = {
   mappings: [],
   pins: [],
@@ -145,6 +152,16 @@ export const KnowledgeNote = Schema.Struct({
   /** Present only on Spec snapshots that the server wrote to the internal vault. */
   swarmThreadId: Schema.optionalKey(ThreadId),
   swarmSpecVersion: Schema.optionalKey(NonNegativeInt),
+  /** Present only on saved designs that the server wrote to the internal vault. */
+  design: Schema.optionalKey(
+    Schema.Struct({
+      threadId: ThreadId,
+      snapshotId: DesignSnapshotId,
+      /** D2 is 2. */
+      number: PositiveInt,
+      approved: Schema.Boolean,
+    }),
+  ),
 });
 export type KnowledgeNote = typeof KnowledgeNote.Type;
 export const KnowledgeMatch = Schema.Struct({
@@ -212,6 +229,7 @@ const KnowledgeLinkTarget = Schema.Struct({
   title: KnowledgeNote.fields.title,
   swarmThreadId: KnowledgeNote.fields.swarmThreadId,
   swarmSpecVersion: KnowledgeNote.fields.swarmSpecVersion,
+  design: KnowledgeNote.fields.design,
 });
 export const KnowledgeState = Schema.Struct({
   connected: Schema.Boolean,

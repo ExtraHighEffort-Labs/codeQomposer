@@ -977,6 +977,14 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     });
     assert.isTrue(lead.allowedTools?.includes("mcp__t3-code__knowledge_capture"));
     assert.isFalse(lead.allowedTools?.includes("mcp__t3-code__knowledge_propose_edit"));
+    for (const subagent of [false, true]) {
+      const role = ClaudeAdapter.claudeMcpQueryOverrides({
+        mcpSession: { ...mcpSession, subagent, capabilities: new Set(["design", "orchestration"]) },
+        readOnlySandbox: true,
+      });
+      assert.equal(role.allowedTools?.includes("mcp__t3-code__role_propose_handoff"), !subagent);
+      assert.isFalse(role.allowedTools?.includes("mcp__t3-code__delegate_task"));
+    }
     const child = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession: {
         ...mcpSession,

@@ -32,6 +32,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
+import { DesignTimelineContext } from "../design/designStudio";
 import { openRole } from "../roles/openRole";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -126,9 +127,10 @@ export function KnowledgeRepliesProvider({
   const state = latest?.connected ? latest : null;
 
   const notes = state && pages?.hasLinks ? knowledgeLinkNotes(state).filter(isCitableNote) : null;
+  const designs = use(DesignTimelineContext)?.snapshots;
   const turnReceipts = latest?.turnReceipts;
   const links =
-    threadRef && notes ? { threadRef, index: noteIndex(notes, threadRef.threadId) } : null;
+    threadRef && notes ? { threadRef, index: noteIndex(notes, threadRef.threadId, designs) } : null;
   const receipts =
     threadRef && projectId && pages && turnReceipts
       ? {

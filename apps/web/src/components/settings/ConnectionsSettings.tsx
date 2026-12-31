@@ -35,6 +35,7 @@ import {
   type AuthPairingCredentialResult,
   type AdvertisedEndpoint,
   type DesktopServerExposureState,
+  type DesktopTailscaleServeProblem,
   type DesktopWslState,
   EnvironmentId,
   resolveEnvironmentMachineKind,
@@ -56,6 +57,8 @@ import {
   parsePort,
   resolveLocalVersionStatusLabel,
   resolveTailscaleServeBaseUrl,
+  sharingSetupState,
+  tailscaleServeProblemText,
 } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -914,6 +917,9 @@ function EnvironmentAccess({
     String(DEFAULT_TAILSCALE_SERVE_PORT),
   );
   const [tailscalePortProblemShown, setTailscalePortProblemShown] = useState(false);
+  const [tailscaleProblem, setTailscaleProblem] = useState<DesktopTailscaleServeProblem | null>(
+    null,
+  );
   const tailscalePortId = useId();
   const [pendingDesktopServerExposureMode, setPendingDesktopServerExposureMode] = useState<
     DesktopServerExposureState["mode"] | null
@@ -1000,6 +1006,12 @@ function EnvironmentAccess({
         directEndpoints: accessEnvironment?.serverConfig?.directEndpoints,
       });
   const tailscaleServePort = parsePort(tailscaleServePortInput);
+  const tailscalePortTaken =
+    tailscaleProblem !== null &&
+    tailscaleProblem.reason !== "unreadable" &&
+    tailscaleServePort === tailscaleProblem.port;
+  const setupTailscaleProblem =
+    tailscalePortTaken || tailscaleProblem?.reason === "unreadable" ? tailscaleProblem : null;
   const pendingTailscaleServeBaseUrl = resolveTailscaleServeBaseUrl(
     pendingTailscaleServeEndpoint,
     tailscaleServePort ?? DEFAULT_TAILSCALE_SERVE_PORT,
@@ -1056,14 +1068,16 @@ function EnvironmentAccess({
       return;
     }
     setIsUpdatingTailscaleServe(true);
+    setTailscaleProblem(null);
     setDesktopServerExposureMutationError(null);
     const settled = await settlePromise(async () => {
-      await desktopBridge.setTailscaleServeEnabled({
+      const state = await desktopBridge.setTailscaleServeEnabled({
         enabled: true,
         port: tailscaleServePort,
       });
       refreshDesktopNetworkAccessState();
-      setPendingTailscaleServeEndpoint(null);
+      if (state.tailscaleServeProblem) setTailscaleProblem(state.tailscaleServeProblem);
+      else setPendingTailscaleServeEndpoint(null);
     });
     if (settled._tag === "Failure") {
       const error = Cause.squash(settled.cause);
@@ -1088,6 +1102,8 @@ function EnvironmentAccess({
       String(desktopServerExposureState?.tailscaleServePort ?? DEFAULT_TAILSCALE_SERVE_PORT),
     );
     setTailscalePortProblemShown(false);
+    const saved = desktopServerExposureState?.tailscaleServeProblem;
+    setTailscaleProblem(saved && saved.reason !== "unreadable" ? saved : null);
     setPendingTailscaleServeEndpoint(endpoint);
   };
 
@@ -1533,6 +1549,40 @@ function EnvironmentAccess({
   };
 
   const tailscaleEnabled = desktopServerExposureState?.tailscaleServeEnabled === true;
+  const savedTailscaleProblem = desktopServerExposureState?.tailscaleServeProblem;
+  // A slow or failed route check says nothing once the address itself answers.
+  const shownTailscaleProblem =
+    savedTailscaleProblem?.reason === "unreadable" && tailscaleHttpsEndpoint?.status === "available"
+      ? undefined
+      : savedTailscaleProblem;
+  const sharingSetup =
+    canManageLocalBackend && remoteClientsDenial === undefined
+      ? sharingSetupState(desktopServerExposureState, visibleDesktopAdvertisedEndpoints)
+      : "ready";
+  const renderSharingSetupNotice = () =>
+    sharingSetup === "ready" ? null : (
+      <div className="mh-set-notice">
+        <p>
+          {sharingSetup === "off"
+            ? gt`Network access and Tailscale HTTPS are off, so Create link gives only a code. Turn on Network access to get a link devices on your network can open. codeQomposer then looks for Tailscale, and you can set up Tailscale HTTPS too.`
+            : sharingSetup === "tailscale-unavailable"
+              ? gt`Tailscale HTTPS is on, but its address is not answering, so Create link gives only a code. Check Tailscale HTTPS in Sharing and access, or turn on Network access to get a link for devices on your network.`
+              : gt`Network access is on, but this machine has no network address to put in a link, so Create link gives only a code. Connect it to a network, then come back here.`}
+        </p>
+        {sharingSetup === "no-address" ? null : (
+          <div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={isUpdatingDesktopServerExposure}
+              onClick={() => setPendingDesktopServerExposureMode("network-accessible")}
+            >
+              <T>Turn on network access</T>
+            </Button>
+          </div>
+        )}
+      </div>
+    );
   const renderTailscaleRow = () => (
     <SettingsRow
       {...searchableSetting("tailscale-https")}
@@ -1544,6 +1594,25 @@ function EnvironmentAccess({
             : tailscaleHttpsEndpoint
               ? gt`Give this machine an HTTPS address that your Tailscale devices can open.`
               : missingTailscaleEndpointDescription(desktopServerExposureState, m)
+      }
+      status={
+        shownTailscaleProblem ? (
+          <>
+            <span className="mh-set-machine-word" data-tone="bad">
+              {tailscaleServeProblemText(shownTailscaleProblem, m)}
+            </span>
+            {tailscaleHttpsEndpoint && shownTailscaleProblem.reason !== "unreadable" ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={isUpdatingTailscaleServe}
+                onClick={() => handleStartTailscaleServeSetup(tailscaleHttpsEndpoint)}
+              >
+                <T>Choose another port</T>
+              </Button>
+            ) : null}
+          </>
+        ) : null
       }
       control={
         <Switch
@@ -1711,6 +1780,7 @@ function EnvironmentAccess({
     ) : canWriteAccess ? (
       <AuthorizedClientsHeaderAction
         pairingOnly={pairingOnly}
+        codeOnly={sharingSetup !== "ready"}
         environmentId={accessEnvironmentId}
         delegatableScopes={currentSessionScopes ?? []}
         onPairingLinkCreated={handlePairingLinkCreated}
@@ -1759,6 +1829,7 @@ function EnvironmentAccess({
             </T>
           </p>
         )}
+        {renderSharingSetupNotice()}
         <SettingsRow
           title={gt`One-time pairing link`}
           description={
@@ -1928,6 +1999,7 @@ function EnvironmentAccess({
           }
           headerAction={createLinkAction}
         >
+          {renderSharingSetupNotice()}
           {canReadAccess ? (
             <>
               {authAccessChanges.error !== null ? (
@@ -2259,15 +2331,28 @@ function EnvironmentAccess({
                     }
                   }}
                   onBlur={() => setTailscalePortProblemShown(tailscaleServePort === null)}
-                  aria-invalid={tailscalePortProblemShown || undefined}
+                  aria-invalid={tailscalePortProblemShown || tailscalePortTaken || undefined}
                   aria-describedby={
-                    tailscalePortProblemShown ? `${tailscalePortId}-problem` : undefined
+                    tailscalePortProblemShown || setupTailscaleProblem
+                      ? `${tailscalePortId}-problem`
+                      : undefined
                   }
                   disabled={isUpdatingTailscaleServe}
                 />
                 {tailscalePortProblemShown ? (
                   <p id={`${tailscalePortId}-problem`} className="mh-set-machine-problem">
                     <T>Enter a port from 1 to 65535.</T>
+                  </p>
+                ) : setupTailscaleProblem ? (
+                  <p
+                    id={`${tailscalePortId}-problem`}
+                    role="alert"
+                    className="mh-set-machine-problem"
+                  >
+                    {tailscaleServeProblemText(setupTailscaleProblem, m)}{" "}
+                    {setupTailscaleProblem.reason === "unreadable"
+                      ? gt`Nothing was changed. Try again.`
+                      : gt`Choose a different port, such as ${{ suggestion: setupTailscaleProblem.port === 8443 ? "10000" : "8443" }}.`}
                   </p>
                 ) : null}
               </div>

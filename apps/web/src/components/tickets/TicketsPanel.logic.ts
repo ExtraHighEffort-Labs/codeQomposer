@@ -16,7 +16,10 @@ import {
 import { createStore } from "zustand/vanilla";
 
 export interface TicketTarget {
+  /** The Lead's chat, which every board command names. */
   readonly threadRef: ScopedThreadRef;
+  /** The chat whose panel shows a board that another chat leads. */
+  readonly viewerRef?: ScopedThreadRef | undefined;
   readonly projectId: ProjectId;
   readonly draft?: boolean;
 }
@@ -205,6 +208,43 @@ export function cancelBlockers(tickets: readonly LinkedTicket[], ticket: LinkedT
   return liveTickets(tickets)
     .filter((other) => other.dependsOn.includes(ticket.id))
     .map((other) => other.id);
+}
+
+/**
+ * Where a submitted worktree stands with the Lead's branch, or null when there is nothing to merge.
+ * The server checks all of it again.
+ */
+export function mergeState(
+  board: SpecBoard,
+  ticket: Pick<TicketRecord, "status" | "isolation" | "integration" | "submittedAt">,
+) {
+  const { integration, submittedAt } = ticket;
+  if (
+    !board.spec ||
+    board.reconciliation ||
+    ticket.status !== "reviewing" ||
+    ticket.isolation !== "worktree"
+  ) {
+    return null;
+  }
+  if (!integration || Date.parse(integration.checkedAt) < Date.parse(submittedAt ?? "")) {
+    return { type: "manual" } as const;
+  }
+  const { headSha, leadSha, mergedSha, conflicts, outsideScope, overlaps, checks } = integration;
+  if (mergedSha) return { type: "merged", commit: mergedSha } as const;
+  if (conflicts.length || outsideScope.length || overlaps.length) {
+    return { type: "manual" } as const;
+  }
+  const failed = checks?.find(({ passed }) => !passed);
+  if (failed) return { type: "failed", command: failed.command } as const;
+  if (!checks?.length) return { type: "unchecked" } as const;
+  return {
+    type: "ready",
+    expectedVersion: board.spec.version,
+    headSha,
+    leadSha,
+    checks: checks.map(({ command }) => command),
+  } as const;
 }
 
 /** The tasks whose submitted or verified work an edit sends back to their agents. */

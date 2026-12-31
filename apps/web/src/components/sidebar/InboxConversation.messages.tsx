@@ -345,11 +345,16 @@ function UserMessage({ item, place }: { item: RowOf<"you">["item"]; place: Place
       ? scopeThreadRef(environmentId, item.senderThreadId)
       : null,
   );
-  const { text } = resolveUserMessageContext({ text: said.text, context: item.context });
+  const { text } = resolveUserMessageContext({
+    text: said.roleHandoff?.summary ?? said.text,
+    context: item.context,
+  });
   const words = replaceComposerContextReferences(text, (reference) => reference.label);
   const author =
     said.guestName !== undefined ? (
       gt`${{ name: said.guestName }} (guest)`
+    ) : said.roleHandoff ? (
+      gt`From @${{ role: said.roleHandoff.sourceName }}`
     ) : said.attribution === "automation" ? (
       gt`Automation`
     ) : said.attribution === "t3code" ? (

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import type { TicketState } from "@t3tools/contracts";
+import type { TicketBoards, TicketState } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { ChevronRightIcon, FileDiffIcon, FileTextIcon, OrbitIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -24,6 +24,7 @@ import {
   liveTickets,
   readyForReview,
 } from "./TicketsPanel.logic";
+import { SwarmPicker, TicketSharing } from "./TicketSharing";
 import { ResumeTickets, TicketSpecView, useSpecDraft } from "./TicketSpecView";
 import { MessageAuthor } from "./TicketSummary";
 import { TicketWalkthrough, TicketWalkthroughButton } from "./TicketWalkthrough";
@@ -32,7 +33,7 @@ import {
   walkthroughsAtom,
   walkthroughBoardKey,
 } from "@t3tools/client-runtime/state/ticket-walkthrough";
-import { useTickets } from "./useTickets";
+import { useVisibleTickets } from "./useTickets";
 
 function boardKey({ threadRef, board }: BoardProps) {
   return walkthroughBoardKey(threadRef, board.runId);
@@ -139,6 +140,8 @@ function TicketReview(props: BoardProps) {
   const draft = useSpecDraft(props);
   const features = useFeatures(threadRef.environmentId);
   if (draft || board.paused || !board.spec || !readyForReview(board)) return null;
+  // Review, approval and saved notes act on the Lead's own checkout and chat.
+  const leads = !props.viewerRef;
   return (
     <section className="grid grid-cols-1 gap-2 rounded-lg border border-success/30 bg-success/5 px-3 py-2">
       <h3 className="text-xs font-semibold text-success-foreground">{gt`All tasks verified against Spec v${{ version: board.spec.version }}`}</h3>
@@ -149,9 +152,9 @@ function TicketReview(props: BoardProps) {
             {gt`Review changes`}
           </Button>
         )}
-        <ApproveButton showReason onReview={review ?? null} />
+        {leads && <ApproveButton showReason onReview={review ?? null} />}
         <TicketWalkthroughButton threadRef={threadRef} projectId={projectId} board={board} />
-        {features.knowledge && (
+        {leads && features.knowledge && (
           <SaveToKnowledge
             threadRef={threadRef}
             projectId={projectId}
@@ -164,9 +167,9 @@ function TicketReview(props: BoardProps) {
   );
 }
 
-function TicketBoard(props: BoardProps) {
+function TicketBoard({ swarms, ...props }: BoardProps & { readonly swarms: TicketBoards | null }) {
   const gt = useGT();
-  const { board, threadRef } = props;
+  const { board, threadRef, viewerRef } = props;
   const current = useSelection((selection) =>
     selection.key === boardKey(props) ? selection : null,
   );
@@ -223,7 +226,11 @@ function TicketBoard(props: BoardProps) {
         >
           {gt`${{ verified: verifiedCount(board) }}/${{ total: live.length }} verified`}
         </span>
-        <Button size="compact" variant="outline" onClick={() => openTickets(threadRef, "spec")}>
+        <Button
+          size="compact"
+          variant="outline"
+          onClick={() => openTickets(viewerRef ?? threadRef, "spec")}
+        >
           <FileTextIcon aria-hidden="true" />
           {gt`Spec v${{ version: board.spec?.version }}`}
         </Button>
@@ -241,6 +248,7 @@ function TicketBoard(props: BoardProps) {
       )}
       <TicketReview {...props} />
       <TicketReviewerSetting {...props} />
+      {swarms && <TicketSharing target={props} board={board} swarms={swarms} />}
       {board.tickets.length ? (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,26rem),1fr))] items-start gap-2">
           {[...live, ...cancelled].map((ticket) => (
@@ -266,10 +274,10 @@ function TicketBoard(props: BoardProps) {
 
 export function TicketsPanel({
   view,
-  ...target
+  ...viewer
 }: TicketTarget & { readonly view: "tickets" | "spec" }) {
   const gt = useGT();
-  const { allowed, query, board } = useTickets(target);
+  const { allowed, query, board, target, swarms, loading } = useVisibleTickets(viewer);
   return (
     <section
       className="@container h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain text-sm wrap-anywhere"
@@ -282,7 +290,10 @@ export function TicketsPanel({
             : "grid grid-cols-1 gap-3 p-3 @lg:p-4"
         }
       >
-        {target.draft ? (
+        {swarms && (
+          <SwarmPicker viewer={viewer} shown={target.threadRef.threadId} swarms={swarms} />
+        )}
+        {viewer.draft ? (
           <p>{gt`Choose Swarm or ask “swarm this” in Code to start a spec.`}</p>
         ) : !allowed ? (
           <p>{gt`Thread access is required to view the Swarm.`}</p>
@@ -291,16 +302,24 @@ export function TicketsPanel({
             <p role="alert">{query.error}</p>
             <Button size="compact" variant="outline" onClick={query.refresh}>{gt`Retry`}</Button>
           </div>
-        ) : !query.isSuccess ? (
+        ) : loading || !query.isSuccess ? (
           <p role="status">{gt`Loading tasks…`}</p>
         ) : !board ? (
           <p>{gt`Choose Swarm or ask “swarm this” in Code to start a spec.`}</p>
         ) : !board.spec ? (
-          <p role="status">{gt`Waiting for the lead to write the spec…`}</p>
+          <>
+            <p role="status">{gt`Waiting for the lead to write the spec…`}</p>
+            {swarms && <TicketSharing target={target} board={board} swarms={swarms} />}
+          </>
         ) : view === "spec" ? (
           <TicketSpecView {...target} board={board} spec={board.spec} />
         ) : (
-          <TicketBoard key={boardKey({ ...target, board })} {...target} board={board} />
+          <TicketBoard
+            key={boardKey({ ...target, board })}
+            {...target}
+            board={board}
+            swarms={swarms}
+          />
         )}
       </div>
     </section>

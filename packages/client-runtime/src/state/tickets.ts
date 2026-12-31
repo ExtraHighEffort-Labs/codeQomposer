@@ -1,5 +1,11 @@
-import { WS_METHODS } from "@t3tools/contracts";
-import { requestsDispatchHold } from "@t3tools/shared/swarmDispatch";
+import {
+  isSwarmOpen,
+  type RunId,
+  type ThreadId,
+  type TicketBoards,
+  type TicketState,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -10,28 +16,50 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 
-// Only a direct request at the start of a message can enroll a lead and spend provider quota.
-export function swarmRequest(prompt: string) {
-  const text = prompt.trim();
-  const request =
-    /^(?:(?:can|could|would) you\s+)?(?:please,?\s+)?(?:swarm this|split this(?: (?:task|work))? (?:across|among|between) (?:(?:[1-9]\d*|two|three|four|five|six|seven|eight|nine|ten) )?sub[- ]?agents)\b/i.exec(
-      text,
-    );
-  if (!request) return undefined;
-  const rest = text.slice(request[0].length);
-  const standalone = /^[ \t]*(?:,?\s*please)?[!?.]?$/i.test(rest);
-  const withBrief =
-    /^(?:[ \t]*(?:[:—–-]|\r?\n|[.!]\s+)|,?\s+and\s+(?!that\b)|[ ,]+(?:pause|wait|hold)\b)/i.test(
-      rest,
-    );
-  if (!standalone && !withBrief) return undefined;
-  if (
-    /\b(?:do it yourself|never mind|nevermind|don['’]t swarm|do not swarm|just explain)\b/i.test(
-      rest,
-    )
-  )
-    return undefined;
-  return { autoDispatch: !requestsDispatchHold(rest) };
+export interface SwarmStart {
+  /** The finished Swarm this one follows in the same chat. Absent for the chat's first. */
+  readonly after?: RunId;
+}
+
+/** The Swarm a message from this chat can start, or null while it leads one that is unfinished. */
+export function swarmStart(chat: {
+  readonly leads: boolean;
+  readonly sequential: boolean;
+  /** Null while loading, which never counts as finished. */
+  readonly board: Pick<TicketState, "runId" | "spec" | "tickets" | "reconciliation"> | null;
+}): SwarmStart | null {
+  if (!chat.leads) return {};
+  if (!chat.sequential || !chat.board || isSwarmOpen(chat.board)) return null;
+  return { after: chat.board.runId };
+}
+
+/** A choice outlives its send, so it starts only the Swarm it was made for. */
+export function choosesSwarm(start: SwarmStart | null, choice: SwarmStart | undefined) {
+  return start !== null && choice !== undefined && choice.after === start.after;
+}
+
+/**
+ * Which Swarm a chat's panel shows: the one a person picked, the chat's own open one, then the
+ * shared one. A finished shared Swarm gives way to a newer one that is still open.
+ */
+export function visibleSwarm(
+  { current, boards }: Pick<TicketBoards, "current" | "boards">,
+  viewer: ThreadId,
+  picked?: ThreadId | null,
+) {
+  const readable = boards.filter((board) => board.available);
+  const own = readable.find((board) => board.threadId === viewer);
+  const shared = readable.find((board) => board.threadId === current);
+  return (
+    readable.find((board) => board.threadId === picked) ??
+    (own?.open ? own : undefined) ??
+    (shared?.open ? shared : undefined) ??
+    readable.find((board) => board.open && board.specVersion !== null) ??
+    shared ??
+    own ??
+    readable[0] ??
+    null
+  );
 }
 
 export function createTicketAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>) {
@@ -49,6 +77,11 @@ export function createTicketAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentReg
 
   return {
     state,
+    boards: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:tickets:boards",
+      tag: WS_METHODS.ticketBoards,
+      idleTtlMs: 0,
+    }),
     diff: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:tickets:diff",
       tag: WS_METHODS.ticketDiff,
@@ -87,9 +120,33 @@ export function createTicketAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentReg
       scheduler,
       concurrency,
     }),
+    integrate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:tickets:integrate",
+      tag: WS_METHODS.ticketIntegrate,
+      scheduler,
+      concurrency,
+    }),
     walkthrough: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:tickets:walkthrough",
       tag: WS_METHODS.ticketWalkthrough,
+    }),
+    share: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:tickets:share",
+      tag: WS_METHODS.ticketShare,
+      scheduler,
+      concurrency,
+    }),
+    specAccess: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:tickets:spec-access",
+      tag: WS_METHODS.ticketSpecAccess,
+      scheduler,
+      concurrency,
+    }),
+    transfer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:tickets:transfer",
+      tag: WS_METHODS.ticketTransfer,
+      scheduler,
+      concurrency,
     }),
     reviewer: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:tickets:reviewer",

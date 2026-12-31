@@ -34,6 +34,7 @@ const ALL_MCP_CAPABILITIES = [
   "design",
   "knowledge",
   "tickets",
+  "ticket-spec",
   "ticket-child",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
@@ -311,8 +312,18 @@ export const hiddenWithoutTicketChild = (): boolean => {
   return scope?.thread?.subagent === true && scope.capabilities.has("ticket-child");
 };
 
+/** The Lead, or a chat a person let edit the shared spec. */
+export const hiddenWithoutTicketSpec = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    hiddenWithoutTickets() ||
+    (scope?.thread !== undefined && !scope.thread.subagent && scope.capabilities.has("ticket-spec"))
+  );
+};
+
 export const hiddenWithoutTicketAccess = (): boolean =>
-  hiddenWithoutTickets() || hiddenWithoutTicketChild();
+  hiddenWithoutTicketSpec() || hiddenWithoutTicketChild();
 
 export const isDesignTicketChild = (scope: McpInvocationScope) =>
   scope.thread?.subagent === true &&

@@ -1,4 +1,13 @@
-import { EnvironmentId, ProjectId, type RoleHandoff, ThreadId } from "@t3tools/contracts";
+import {
+  type DecideRoleHandoffInput,
+  EnvironmentId,
+  type KnowledgeNote,
+  ProjectId,
+  type ProjectRole,
+  type ProposeRoleHandoffInput,
+  type RoleHandoff,
+  ThreadId,
+} from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
 import {
@@ -9,14 +18,24 @@ import {
   needsAttention,
   roleActivity,
   roleThreadIndex,
+  studioRoleActivity,
 } from "./roleCards.ts";
 import {
+  designBuilders,
   EMPTY_HANDOFF_DRAFT,
   handoffProposal,
   handoffRecipient,
   inactiveHandoffRole,
+  completeReference,
+  type HeldRoleMessage,
+  openReference,
+  referenceNotes,
+  sendRoleMessage,
   unreadHandoffs,
   visibleHandoffs,
+  changeReferences,
+  linkReference,
+  noteReferenceLabel,
 } from "./roleHandoffs.ts";
 
 const projectId = ProjectId.make("project");
@@ -69,6 +88,13 @@ it("keeps a role on its one chat and surfaces earlier chats that still need some
     { roleId: "lead-dev", threadId: lead, unread: 3 },
   ];
   const shells = [current, quiet, asking, handed];
+  const room = chat("room", { updatedAt: "2026-12-29", hasPendingApprovals: true });
+  const roomBinding = {
+    roleId: role.id,
+    threadId: room.id,
+    pendingHandoffs: 1,
+    studio: true,
+  } as const;
 
   expect(roleActivity(role, bindings, shells)).toEqual({
     status: "idle",
@@ -83,6 +109,7 @@ it("keeps a role on its one chat and surfaces earlier chats that still need some
     "quiet",
     "Stored",
   ]);
+  expect(earlierRoleChats(role, [...bindings, roomBinding], [...shells, room])).toEqual(earlier);
   expect(earlier.filter(needsAttention)).toMatchObject([
     { title: "asking", pendingHandoffs: 0 },
     { title: "handed", unread: 1 },
@@ -116,15 +143,68 @@ it("keeps a role on its one chat and surfaces earlier chats that still need some
   );
   expect(roleActivity(role, bindings, []).threadId).toBe(reviewer);
   expect(roleActivity(older, bindings, [])).toMatchObject({ threadId: null, resumeOnHost: true });
+  expect(roleActivity(older, [roomBinding], [])).toMatchObject({ resumeOnHost: false });
   const gone = { ...current, archivedAt: "2026-12-29" };
   expect(roleActivity(role, bindings, [gone]).threadId).toBeNull();
   const moved = { ...current, projectId: ProjectId.make("other") };
   expect(roleActivity(role, bindings, [moved]).threadId).toBeNull();
-  const lookup = roleThreadIndex([
-    { environmentId, team: { projectId, roles: [role], bindings, handoffs: [] } },
-  ]);
+  const withRoom = { ...team, bindings: [...bindings, roomBinding] };
+  const lookup = roleThreadIndex([{ environmentId, team: withRoom, studioRoom: true }]);
+  expect(lookup(room)).toBe(role);
+  // With Studio Room off its threads are ordinary chats, and still never the role's own.
+  const roomOff = roleThreadIndex([{ environmentId, team: withRoom, studioRoom: false }]);
+  expect(roomOff(room)).toBeUndefined();
+  expect(roomOff(quiet)).toBe(role);
+  expect(lookup(chat("role-free"))).toBeUndefined();
   expect(lookup(quiet)).toBe(role);
   expect(lookup(moved)).toBeUndefined();
+});
+
+it("reports what needs someone in a role's Studio Room threads", () => {
+  const role = { id: "reviewer", projectId };
+  const shell = (id: string, patch: { archivedAt?: string; projectId?: ProjectId } = {}) => ({
+    projectId,
+    id: ThreadId.make(id),
+    title: id,
+    updatedAt: "2026-12-28",
+    archivedAt: null,
+    deletedAt: null,
+    runtime: null,
+    hasPendingApprovals: true,
+    hasPendingUserInput: false,
+    ...patch,
+  });
+  const room = (id: string, pendingHandoffs = 0) => ({
+    roleId: role.id,
+    threadId: ThreadId.make(id),
+    studio: true as const,
+    ...(pendingHandoffs ? { pendingHandoffs } : {}),
+  });
+  const asking = shell("asking");
+  const drafted = room("drafted", 1);
+
+  expect(studioRoleActivity(role, [drafted, room("asking")], [asking])).toEqual({
+    threadId: asking.id,
+    status: "needs-you",
+    pendingHandoffs: 0,
+  });
+  // A room thread outside the loaded shells can still hold a draft.
+  expect(studioRoleActivity(role, [room("quiet"), drafted], [])).toEqual({
+    threadId: drafted.threadId,
+    status: "idle",
+    pendingHandoffs: 1,
+  });
+  const quiet = [
+    [{ roleId: role.id, threadId: asking.id }, asking],
+    [{ ...room("asking"), roleId: "lead-dev" }, asking],
+    [{ ...room("asking", 1), archived: true }, asking],
+    [room("asking"), shell("asking", { archivedAt: "2026-12-29" })],
+    [room("asking"), shell("asking", { projectId: ProjectId.make("other") })],
+    [room("asking"), { ...asking, hasPendingApprovals: false }],
+  ] as const;
+  for (const [binding, thread] of quiet) {
+    expect(studioRoleActivity(role, [binding], [thread])).toBeNull();
+  }
 });
 
 function handoff(id: string, patch: Partial<RoleHandoff> = {}): RoleHandoff {
@@ -144,7 +224,7 @@ function handoff(id: string, patch: Partial<RoleHandoff> = {}): RoleHandoff {
   };
 }
 
-it("asks only the source chat to approve, and shows only the target chat what arrived", () => {
+it("asks only the source chat to approve, and leaves what arrived to the timeline", () => {
   const handoffs = [
     handoff("pending"),
     handoff("sent", { status: "sent", targetThreadId: reviewer }),
@@ -160,16 +240,11 @@ it("asks only the source chat to approve, and shows only the target chat what ar
 
   expect(ids(lead)).toEqual(["pending"]);
   expect(ids(lead, ["sent", "dismissed"])).toEqual(["pending", "sent"]);
-  expect(ids(reviewer)).toEqual(["sent"]);
+  expect(ids(reviewer)).toEqual([]);
   expect(unreadHandoffs(handoffs, lead)).toEqual([]);
   expect(unreadHandoffs(handoffs, reviewer).map(({ id }) => id)).toEqual(["sent"]);
-  const seen = handoff("seen", { status: "sent", targetThreadId: reviewer, read: true });
-  const older = handoff("older", {
-    status: "sent",
-    targetThreadId: reviewer,
-    createdAt: "2026-12-27T10:00:00.000Z",
-  });
-  expect(visibleHandoffs([older], reviewer, new Map([[seen.id, seen]]))).toEqual([seen, older]);
+  const older = handoff("older", { status: "sent", targetThreadId: reviewer });
+  expect(visibleHandoffs([], lead, new Map([[older.id, older]]))).toEqual([older]);
 });
 
 it("picks a recipient only for a draft that never had one", () => {
@@ -219,4 +294,217 @@ it("drafts only what the server accepts and leaves empty links out", () => {
   expect(handoffProposal({ ...draft, commitSha: "main" }, source)).toBeNull();
   expect(handoffProposal({ ...draft, summary: " " }, source)).toBeNull();
   expect(handoffProposal({ ...draft, targetRoleId: null }, source)).toBeNull();
+});
+
+it("sends a design back to whoever asked for it, else the Lead Dev, and only to roles that can build", () => {
+  const card = (id: string, patch: Partial<ProjectRole> = {}) => ({
+    id,
+    archived: false,
+    permissionMode: "auto" as ProjectRole["permissionMode"],
+    workspaceMode: "code" as ProjectRole["workspaceMode"],
+    ...patch,
+  });
+  const designer = card("ui-designer", { workspaceMode: "design" });
+  const roles = [
+    designer,
+    card("reviewer", { permissionMode: "read-only" }),
+    card("brand", { workspaceMode: "design" }),
+    card("retired", { archived: true }),
+    card("api"),
+    card("swarm", { workspaceMode: "swarm" }),
+    card("lead-dev"),
+  ];
+  const asked = (sourceRoleId: string, hour: string, patch: Partial<RoleHandoff> = {}) =>
+    handoff(sourceRoleId + hour, {
+      sourceRoleId,
+      status: "sent",
+      targetThreadId: reviewer,
+      createdAt: `2026-12-28T${hour}:00:00.000Z`,
+      ...patch,
+    });
+  const pick = (handoffs: RoleHandoff[], source: (typeof roles)[number] | null = designer) =>
+    designBuilders(source, { roles, handoffs }, reviewer).map(({ id }) => id);
+
+  expect(pick([])).toEqual(["lead-dev", "api", "swarm"]);
+  // A newer sender that can't write does not hide the one that can, nor does an unsent draft.
+  expect(
+    pick([
+      asked("api", "08"),
+      asked("swarm", "09"),
+      asked("reviewer", "10"),
+      asked("api", "11", { status: "pending", targetThreadId: null }),
+    ]),
+  ).toEqual(["swarm", "api", "lead-dev"]);
+  expect(pick([], null)).toEqual([]);
+  expect(pick([], roles.at(-1))).toEqual([]);
+});
+
+/** A host that can lose its answers after saving. */
+function messageHost() {
+  const saved: RoleHandoff[] = [];
+  const decisions: DecideRoleHandoffInput[] = [];
+  let held: readonly HeldRoleMessage[] = [];
+  let lost = false;
+  let refused = false;
+  const send = (
+    input: ProposeRoleHandoffInput,
+    listed: readonly RoleHandoff[] = saved,
+    draftId?: string,
+  ) =>
+    sendRoleMessage({
+      input,
+      draftId,
+      held,
+      handoffs: listed,
+      hold: (messages) => (held = messages),
+      propose: async (proposal) => {
+        const created = handoff(`h${saved.length + 1}`, { ...proposal, origin: "human" });
+        saved.push(created);
+        return created;
+      },
+      decide: async (decision) => {
+        decisions.push(decision);
+        const index = saved.findIndex(({ id }) => id === decision.handoffId);
+        const current = saved[index]!;
+        if (refused && decision.decision === "approve") return null;
+        if (current.status === "pending") {
+          saved[index] = {
+            ...current,
+            status: decision.decision === "approve" ? "sent" : "dismissed",
+          };
+        }
+        return lost ? null : saved[index]!;
+      },
+    });
+  return {
+    saved,
+    decisions,
+    send,
+    lose: (value: boolean) => (lost = value),
+    refuse: (value: boolean) => (refused = value),
+  };
+}
+
+it("never sends a teammate message twice after a lost answer", async () => {
+  const input = { projectId, threadId: lead, targetRoleId: "reviewer", summary: "Ready" };
+  const status = (host: ReturnType<typeof messageHost>) =>
+    host.saved.map(({ summary, status }) => [summary, status]);
+
+  // The answer was lost, and the team update has not arrived either.
+  const host = messageHost();
+  host.lose(true);
+  expect(await host.send(input)).toBeNull();
+  host.lose(false);
+  expect(await host.send({ ...input }, [handoff("h1", { ...input })])).toMatchObject({
+    id: "h1",
+    status: "sent",
+  });
+  expect(status(host)).toEqual([["Ready", "sent"]]);
+  expect(host.decisions[0]).toMatchObject({
+    decision: "approve",
+    expectedSummary: "Ready",
+    expectedTargetRoleId: "reviewer",
+  });
+
+  // Saying the same thing again later is a new message.
+  await host.send(input);
+  expect(status(host)).toEqual([
+    ["Ready", "sent"],
+    ["Ready", "sent"],
+  ]);
+});
+
+it("replaces an unsent message only with a new version of the same draft", async () => {
+  const input = { projectId, threadId: lead, targetRoleId: "reviewer", summary: "Ready" };
+  const host = messageHost();
+  const state = () =>
+    host.saved.map(({ summary, targetRoleId, status }) => [summary, targetRoleId, status]);
+  host.refuse(true);
+  expect(await host.send(input, undefined, "form")).toBeNull();
+  host.refuse(false);
+
+  // A design sent from the same chat leaves the message waiting, and it can still be resumed.
+  await host.send({ ...input, summary: "Implement D2" });
+  expect(state()).toEqual([
+    ["Ready", "reviewer", "pending"],
+    ["Implement D2", "reviewer", "sent"],
+  ]);
+  await host.send({ ...input, summary: "Ready now" }, undefined, "form");
+  expect(state()).toEqual([
+    ["Ready", "reviewer", "dismissed"],
+    ["Implement D2", "reviewer", "sent"],
+    ["Ready now", "reviewer", "sent"],
+  ]);
+});
+
+it.each(["pending", "sent"] as const)(
+  "sends to the chosen teammate after the card changed the %s message",
+  async (status) => {
+    const input = { projectId, threadId: lead, targetRoleId: "reviewer", summary: "Ready" };
+    const host = messageHost();
+    host.refuse(true);
+    await host.send(input, undefined, "form");
+    host.refuse(false);
+    host.saved[0] = { ...host.saved[0]!, targetRoleId: "ui-designer", summary: "Edited", status };
+
+    expect(await host.send(input, undefined, "form")).toMatchObject({
+      id: "h2",
+      targetRoleId: "reviewer",
+      summary: "Ready",
+      status: "sent",
+    });
+    expect(host.saved[0]?.status).toBe(status === "pending" ? "dismissed" : "sent");
+  },
+);
+
+it("tells apart specs with the same short name and keeps the message in step with its notes", () => {
+  const spec = (chat: string) => ({
+    id: `cq-internal/swarm/${chat}/spec-v1.md`,
+    title: `Spec v1 · Shop · ${chat}`,
+  });
+  const [inbox, billing] = [spec("Inbox"), spec("Billing")];
+  const linked = linkReference("Build [[Spec v1]] and [[bil", { start: 22, end: 27 }, billing, [
+    inbox,
+  ]);
+  const text = "Build [[Spec v1 · Inbox]] and [[Spec v1 · Billing]] ";
+  expect(linked).toEqual({ text, caret: text.length });
+  expect(changeReferences(text, [inbox, billing], [billing])).toBe("Build and [[Spec v1]] ");
+  expect(changeReferences("See [[Spec v1]].", [inbox], [])).toBe("See.");
+
+  // Until its title loads, a design never shows the ID in its file name.
+  const design = { id: "cq-internal/designs/a/design-7f3f0a52-1111.md", title: "" };
+  expect(noteReferenceLabel(design)).toBe("Design");
+});
+
+it("offers specs and designs first and never role files, and completes the open reference", () => {
+  const note = (id: string, modifiedAt: number, patch: Partial<KnowledgeNote> = {}) => ({
+    id: `cq-internal/${id}.md`,
+    title: id,
+    summary: "",
+    links: [],
+    modifiedAt,
+    pinned: false,
+    ...patch,
+  });
+  const offered = referenceNotes([
+    note("shipping", 9),
+    note("roles/reviewer", 8),
+    note("lead-memory", 7, { roleMemory: "lead" }),
+    note("swarm/a/spec-v1", 1),
+    note("designs/b/design-d2", 2),
+  ]);
+  expect(offered.map(({ title }) => title)).toEqual([
+    "designs/b/design-d2",
+    "swarm/a/spec-v1",
+    "shipping",
+  ]);
+
+  const text = "Build [[des today";
+  const open = openReference(text, 11);
+  expect(open).toEqual({ start: 6, end: 11, query: "des" });
+  expect(completeReference(text, open!, "Design D2")).toEqual({
+    text: "Build [[Design D2]] today",
+    caret: 19,
+  });
+  expect(openReference("See [[Spec v1]] ", 16)).toBeNull();
 });

@@ -284,6 +284,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly expectedDriver?: ProviderDriverKind;
     readonly ticketLead?: boolean;
+    readonly ticketEditor?: boolean;
     readonly initialTurnAllowsPromptSuggestions?: boolean;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
@@ -1019,6 +1020,7 @@ export const layerWithOptions = (
                 true,
               );
               if (role === "tickets" && !subagent) capabilities.add("tickets");
+              if (role === "ticket-spec" && !subagent) capabilities.add("ticket-spec");
               if (
                 subagent &&
                 (role === "ticket-child" || (role === "design-child" && designTools))
@@ -1049,6 +1051,7 @@ export const layerWithOptions = (
                 resolved.capabilities.has("device") === deviceToolsAvailable &&
                 resolved.capabilities.has("knowledge") === knowledge &&
                 resolved.capabilities.has("tickets") === capabilities.has("tickets") &&
+                resolved.capabilities.has("ticket-spec") === capabilities.has("ticket-spec") &&
                 resolved.capabilities.has("ticket-child") === capabilities.has("ticket-child") &&
                 // A failed capability read cannot tell that the live credential is wrong.
                 (Option.isNone(backgroundWait) ||
@@ -3979,10 +3982,15 @@ export const layerWithOptions = (
               }
               // Providers cache the tool list at launch. Reattach only the promoted thread so
               // prepareMcpSession can reauthorize it and rotate the credential before resume.
+              const ticketTools = input.ticketLead
+                ? "tickets"
+                : input.ticketEditor
+                  ? "ticket-spec"
+                  : undefined;
               if (
-                input.ticketLead &&
+                ticketTools &&
                 existing?.attachedThreadIds.has(input.threadId) &&
-                !(yield* mcpSessions.read(input.threadId))?.capabilities?.has("tickets")
+                !(yield* mcpSessions.read(input.threadId))?.capabilities?.has(ticketTools)
               ) {
                 yield* dropIdleConnection(existing, input.threadId);
                 existing = (yield* Ref.get(sessions)).get(key);

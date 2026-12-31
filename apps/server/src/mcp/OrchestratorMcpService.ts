@@ -928,7 +928,7 @@ function stablePart(value: string): string {
 }
 
 export function stableCommandId(input: {
-  readonly scope: McpInvocationScope;
+  readonly scope: Pick<McpInvocationScope, "requestNamespace">;
   readonly requestKey: string;
   readonly operation: string;
   readonly index?: number;

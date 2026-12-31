@@ -1,5 +1,17 @@
 # codeQomposer release highlights
 
+## 0.2.1
+
+- Turn on **Studio Room** in **Settings → Features** to chat with your project team. Type **@** to address one role. Choose **Focus** to hide the sidebar. For a one-on-one chat, select a teammate’s desk and choose **Open chat**. Use **Back to room** to return to the group.
+- Give each role an avatar and send teammates messages with links to notes, designs, tasks or commits. Agents can suggest who should design, build or review a change. Even a read-only reviewer can propose a fix. You decide whether to edit, approve or dismiss each handoff.
+- Follow one shared Swarm board from any chat in the project. Choose who can edit the plan. Once every task is verified or cancelled, start another Swarm in the same chat without losing earlier specs or commits.
+- Choose **Merge into lead** to bring a worker’s checked changes from a separate Git worktree into the lead’s branch. The lead verifies the merged result. Reviewers can send findings directly back to the worker when it’s safe to do so.
+- Find saved design versions under **Knowledge → Designs** when built-in notes are enabled. From a Design role’s chat, choose **Implement in repo** to send a teammate an exact copy to build from, even if you keep editing the original.
+- The **Adaptive** preset adjusts heavy work to the memory available on your machine. Tasks waiting for headroom share one row you can expand.
+- The Windows desktop app tries port `3873` first so it can run alongside T3 Code. Check the port in any saved local network address. Pairing now explains how to make the host reachable from another device.
+
+**Before upgrading**, back up your codeQomposer data. This update changes the local database for Studio Room and handoff recovery. In-app rollback to 0.2.0 is unavailable.
+
 ## 0.2.0
 
 - Open a role in Team to continue its conversation. Approved handoffs arrive in that same chat. Use **Archive & reset chat** for a fresh start, or choose an earlier chat to pick up where you left off.

@@ -86,7 +86,10 @@ function TeamActions({ environmentId, projectId }: Target) {
                   />
                 }
               >
-                <RoleAvatar role={role} />
+                {/* Pulled in so the picture sits as far from the side as from the top and bottom. */}
+                <span className="-ms-1 flex sm:-ms-1.5">
+                  <RoleAvatar role={role} size="sm" />
+                </span>
                 <span dir="auto" className="max-w-40 truncate">
                   {role.name}
                 </span>

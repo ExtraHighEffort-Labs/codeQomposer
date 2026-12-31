@@ -19,6 +19,17 @@ import type * as Effect from "effect/Effect";
 export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
 /** Sent on Codex's direct-only MCP registration to list only its direct tools. */
 export const MCP_DIRECT_TOOLS_HEADER = "t3-direct-tools";
+/**
+ * Sent by a session that runs a read-only role without connectors. Its process keeps only
+ * `ROLE_HANDOFF_TOOLS`, also after the role is changed, archived or taken off the thread.
+ */
+export const MCP_ROLE_TOOLS_HEADER = "t3-role-tools";
+export const ROLE_HANDOFF_TOOLS = ["role_list", "role_propose_handoff"] as const;
+
+/** Whether a server's reported tools stay within `ROLE_HANDOFF_TOOLS`. */
+export const onlyRoleHandoffTools = (tools: ReadonlyArray<{ readonly name: string }>) =>
+  tools.every(({ name }) => ROLE_HANDOFF_TOOLS.some((tool) => tool === name));
+
 export const TICKET_CHILD_TOOLS = [
   "ticket_progress",
   "ticket_message_lead",

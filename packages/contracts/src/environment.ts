@@ -136,6 +136,11 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   featureSettings: Schema.optionalKey(Schema.Boolean),
   /** Serves the `role*` methods; hide Agent Team where it is absent. */
   agentRoles: Schema.optionalKey(Schema.Boolean),
+  /** Keeps the `studioRoom` feature choice and serves the room; hide it where absent. */
+  studioRoom: Schema.optionalKey(Schema.Boolean),
+  /** Serves `ticket.boards` and its controls; each chat sees only its own Swarm where absent. */
+  sharedSwarms: Schema.optionalKey(Schema.Boolean),
+  sequentialSwarms: Schema.optionalKey(Schema.Boolean),
   /** Honors the deleteOldToolCalls setting. */
   deleteOldToolCalls: Schema.optionalKey(Schema.Boolean),
   databaseStorage: Schema.optionalKey(Schema.Boolean),
@@ -159,6 +164,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   previewVersionKeep: Schema.optionalKey(Schema.Boolean),
   /** Serves the `design.*` methods and `thread.design.set`; hide Design Mode where it is absent. */
   designMode: Schema.optionalKey(Schema.Boolean),
+  /** Honors `designSnapshotId` on a role handoff; older servers would send it without the design. */
+  designRoleHandoff: Schema.optionalKey(Schema.Boolean),
   worktreesDirectory: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),

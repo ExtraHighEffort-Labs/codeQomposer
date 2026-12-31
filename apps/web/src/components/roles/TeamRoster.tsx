@@ -5,6 +5,8 @@ import {
   roleActivity,
   type RoleActivity,
   splitRoles,
+  studioRoleActivity,
+  type StudioRoleActivity,
 } from "@t3tools/client-runtime/state/role-cards";
 import type { EnvironmentId, ProjectId, ProjectRole, ThreadId } from "@t3tools/contracts";
 import { part, plural, useGT } from "gt-react";
@@ -78,10 +80,14 @@ function ProjectRoster({
   const archive = useRoleArchive(roles);
   const chats = useRoleChats(environmentId, roles);
   const shells = useProjectShells(environmentId, projectId);
+  const { studioRoom } = useFeatures(environmentId);
   const { team } = roles;
   const bindings = team?.bindings ?? [];
-  // An open earlier chat has no row of its own, so its role stands for it.
-  const openRoleId = bindings.find((binding) => binding.threadId === threadId)?.roleId;
+  // An open earlier chat has no row of its own, so its role stands for it. A Studio Room thread
+  // does have one in Chats while the room is off.
+  const openRoleId = bindings.find(
+    (binding) => binding.threadId === threadId && (studioRoom || !binding.studio),
+  )?.roleId;
   const { active, archived } = splitRoles(team);
   return (
     <section aria-label={place ? gt`Team, ${{ project: place }}` : gt`Team`} className="min-w-0">
@@ -115,6 +121,7 @@ function ProjectRoster({
               roles={roles}
               activity={roleActivity(role, bindings, shells)}
               earlier={earlierRoleChats(role, bindings, shells).filter(needsAttention)}
+              room={studioRoom ? studioRoleActivity(role, bindings, shells) : null}
               current={openRoleId === role.id}
               place={place}
               onRestoreChat={(chat) => void chats.restore(role, chat, role.primaryThreadId)}
@@ -194,7 +201,13 @@ function ProjectRoster({
   );
 }
 
-function RoleStatus({ role, activity }: { role: ProjectRole; activity: RoleActivity }) {
+function RoleStatus({
+  role,
+  status,
+}: {
+  readonly role: ProjectRole;
+  readonly status: RoleActivity["status"];
+}) {
   const gt = useGT();
   const { unread } = role;
   if (unread > 0) {
@@ -217,9 +230,9 @@ function RoleStatus({ role, activity }: { role: ProjectRole; activity: RoleActiv
     );
   }
   const label =
-    activity.status === "working"
+    status === "working"
       ? gt({ context: "an agent is running" })`Working`
-      : activity.status === "needs-you"
+      : status === "needs-you"
         ? gt({ context: "an agent waits for the user" })`Needs you`
         : null;
   return (
@@ -227,11 +240,7 @@ function RoleStatus({ role, activity }: { role: ProjectRole; activity: RoleActiv
       <span
         className={cn(
           "size-1.5 rounded-full transition-colors",
-          activity.status === "working"
-            ? "bg-run"
-            : activity.status === "needs-you"
-              ? "bg-you"
-              : "bg-border",
+          status === "working" ? "bg-run" : status === "needs-you" ? "bg-you" : "bg-border",
         )}
       />
       {label && <span className="sr-only">{label}</span>}
@@ -245,6 +254,7 @@ function RoleCard({
   roles,
   activity,
   earlier: waiting,
+  room,
   current,
   place,
   onRestoreChat,
@@ -258,6 +268,8 @@ function RoleCard({
   readonly activity: RoleActivity;
   /** Earlier chats that still have something going on. */
   readonly earlier: ReadonlyArray<EarlierRoleChat>;
+  /** The role's Studio Room thread, while it has something going on. */
+  readonly room: StudioRoleActivity | null;
   readonly current: boolean;
   readonly place: string | undefined;
   readonly onRestoreChat: (threadId: ThreadId) => void;
@@ -273,8 +285,24 @@ function RoleCard({
   // An archived chat opens only once it is the role's chat again.
   const canRestoreChat = canOperate && role.memoryPath !== undefined;
   const earlier = waiting.filter((chat) => !chat.archived || canRestoreChat);
-  const actions = canOperate || canManage || earlier.length > 0;
-  const hint = earlier.some((chat) => chat.status === "needs-you")
+  const actions = canOperate || canManage || earlier.length > 0 || room !== null;
+  const roomWaits = room !== null && (room.status === "needs-you" || room.pendingHandoffs > 0);
+  const statuses = [activity.status, room?.status];
+  const status =
+    roomWaits || activity.status === "needs-you"
+      ? "needs-you"
+      : statuses.includes("working")
+        ? "working"
+        : "idle";
+  const roomHint =
+    room?.status === "needs-you"
+      ? gt`Needs you in Studio Room`
+      : room && room.pendingHandoffs > 0
+        ? gt`Handoff waiting in Studio Room`
+        : room
+          ? gt`Working in Studio Room`
+          : null;
+  const earlierHint = earlier.some((chat) => chat.status === "needs-you")
     ? gt`Earlier chat needs you`
     : earlier.some((chat) => chat.pendingHandoffs > 0)
       ? gt`Handoff waiting in an earlier chat`
@@ -283,6 +311,7 @@ function RoleCard({
         : earlier.length > 0
           ? gt`Earlier chat is working`
           : null;
+  const hint = roomWaits ? roomHint : (earlierHint ?? roomHint);
 
   function openChat() {
     if (busy) return;
@@ -324,7 +353,7 @@ function RoleCard({
             <bdi>{model}</bdi>
           </span>
         </span>
-        {role.unread > 0 && <RoleStatus role={role} activity={activity} />}
+        {role.unread > 0 && <RoleStatus role={role} status={status} />}
       </button>
       {role.unread === 0 && (
         <span
@@ -334,7 +363,7 @@ function RoleCard({
               "not-any-pointer-coarse:absolute not-any-pointer-coarse:end-1.5 not-any-pointer-coarse:group-focus-within/role:opacity-0 not-any-pointer-coarse:group-hover/role:opacity-0 not-any-pointer-coarse:group-has-data-popup-open/role:opacity-0",
           )}
         >
-          <RoleStatus role={role} activity={activity} />
+          <RoleStatus role={role} status={status} />
         </span>
       )}
       {actions && (
@@ -360,6 +389,12 @@ function RoleCard({
                 <MenuItem disabled={busy} onClick={openChat}>
                   <MessageSquareIcon aria-hidden="true" />
                   {continuing ? gt`Continue chat` : gt`Start chat`}
+                </MenuItem>
+              )}
+              {room && (
+                <MenuItem onClick={() => void roles.jump(room.threadId)}>
+                  <MessageSquareIcon aria-hidden="true" />
+                  {gt`Open Studio Room chat`}
                 </MenuItem>
               )}
               {canOperate && role.memoryPath && role.primaryThreadId && (
@@ -399,7 +434,7 @@ function RoleCard({
               )}
               {canManage && (
                 <>
-                  {(threadId || canOperate || earlier.length > 0) && <MenuSeparator />}
+                  {(threadId || canOperate || earlier.length > 0 || room) && <MenuSeparator />}
                   <MenuItem onClick={onEdit}>
                     <PencilIcon aria-hidden="true" />
                     {gt`Edit role`}

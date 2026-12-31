@@ -10,6 +10,7 @@ import { isSwarmNote } from "@t3tools/client-runtime/state/swarm-knowledge";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
+  isKnowledgeDesignNoteId,
   KNOWLEDGE_INTERNAL_ROOT_ID,
   KNOWLEDGE_MAX_NOTE_BYTES,
 } from "@t3tools/contracts";
@@ -28,6 +29,7 @@ import {
   BrainIcon,
   FileTextIcon,
   OrbitIcon,
+  PaletteIcon,
   PaperclipIcon,
   PencilIcon,
   PinIcon,
@@ -47,6 +49,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { attachKnowledgeNote } from "../chat/KnowledgeComposer";
 import { KnowledgeProjectSettings } from "../settings/KnowledgeSettings";
+import { openDesignVersion } from "../preview/openDesign";
 import { useRoles } from "../roles/useRoles";
 import { openTickets } from "../tickets/openTickets";
 import { Badge } from "../ui/badge";
@@ -202,6 +205,10 @@ function ProjectKnowledge(target: KnowledgeTarget) {
     </section>
   );
 }
+
+const isDesignNote = ({ id }: KnowledgeNote) => isKnowledgeDesignNoteId(id);
+/** Copies the server keeps of something made elsewhere in the app. */
+const isCopy = (note: KnowledgeNote) => isSwarmNote(note) || isDesignNote(note);
 
 function RoleNoteBadge({
   note,
@@ -365,12 +372,14 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
       if (!notes.some((item) => item.id === note.id)) notes.push(note);
     }
   }
-  const projectNotes = notes.filter((note) => !isSwarmNote(note));
+  const projectNotes = notes.filter((note) => !isCopy(note));
   const swarmDocs = notes
     .filter(isSwarmNote)
     .toSorted((left, right) => right.modifiedAt - left.modifiedAt);
-  const current =
-    selected ?? (state.notes.find((note) => !isSwarmNote(note)) ?? state.notes[0])?.id;
+  const designs = notes
+    .filter(isDesignNote)
+    .toSorted((left, right) => right.modifiedAt - left.modifiedAt);
+  const current = selected ?? (state.notes.find((note) => !isCopy(note)) ?? state.notes[0])?.id;
   const document = useEnvironmentQuery(
     current && !editor
       ? knowledgeEnvironment.read({ environmentId, input: { projectId, noteId: current } })
@@ -410,8 +419,16 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(swarm) });
   }
 
+  function openDesign({ threadId, snapshotId }: NonNullable<KnowledgeNote["design"]>) {
+    const chat = scopeThreadRef(environmentId, threadId);
+    openDesignVersion(chat, snapshotId);
+    if (threadId === threadRef.threadId) return;
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(chat) });
+  }
+
   const active = document.isSuccess && document.data?.note.id === current ? document.data : null;
   const swarmThreadId = active?.note.swarmThreadId;
+  const design = active?.note.design;
   const retired = (note: KnowledgeNote) => archivedMemoryRole(team, note) !== undefined;
   const editable =
     active !== null &&
@@ -492,10 +509,26 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
                 label={gt`Project notes`}
                 detail={(note) => notePath(note.id)}
               />
-            ) : term && swarmDocs.length ? null : (
+            ) : term && (swarmDocs.length || designs.length) ? null : (
               <p className="py-2 text-xs text-muted-foreground">
                 {term ? gt`No matching notes.` : gt`No Markdown notes in the mapped folders yet.`}
               </p>
+            )}
+            {designs.length > 0 && (
+              <details
+                className="space-y-2"
+                open={!!term || designs.some((note) => note.id === current)}
+              >
+                <summary className="cursor-pointer rounded-md px-1 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-ring">
+                  {gt`Designs (${{ count: designs.length }})`}
+                </summary>
+                <NoteList
+                  {...list}
+                  notes={designs}
+                  label={gt`Designs`}
+                  detail={(note) => (note.design?.approved ? gt`Approved` : gt`Saved version`)}
+                />
+              </details>
             )}
             {swarmDocs.length > 0 && (
               <details
@@ -548,13 +581,19 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
                   {active.note.title}
                 </h3>
                 <RoleNoteBadge note={active.note} roleNames={roleNames} />
-                {(isSwarmNote(active.note) || active.note.roleGuidance || retired(active.note)) && (
+                {(isCopy(active.note) || active.note.roleGuidance || retired(active.note)) && (
                   <span className="text-xs text-muted-foreground">{gt`Read-only`}</span>
                 )}
                 {swarmThreadId && (
                   <Button size="xs" variant="outline" onClick={() => openSwarm(swarmThreadId)}>
                     <OrbitIcon aria-hidden="true" />
                     {gt`Open in Swarm`}
+                  </Button>
+                )}
+                {design && (
+                  <Button size="xs" variant="outline" onClick={() => openDesign(design)}>
+                    <PaletteIcon aria-hidden="true" />
+                    {gt`Open design`}
                   </Button>
                 )}
                 {active.note.roleMemory !== undefined && (

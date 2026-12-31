@@ -80,6 +80,9 @@ async function openApp(
         previewVersionKeep: true,
         featureSettings: true,
         agentRoles,
+        ...((settings as { features?: { studioRoom?: boolean } }).features?.studioRoom && {
+          studioRoom: true,
+        }),
       },
       settings: { defaultThreadEnvMode: "local", ...settings },
       extraProjects: [{ id: NORTHWIND_ID, title: "Northwind" }],

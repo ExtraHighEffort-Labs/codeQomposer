@@ -43,13 +43,18 @@ export const reconcileForkMigration = Effect.fn("reconcileForkMigration")(functi
   );
 });
 
+const REPLACED_HANDOFF_TRIGGERS = [
+  "cq_role_handoffs_source_detached",
+  "cq_role_handoffs_source_removed",
+];
+
 const missingForkSchema = Effect.fn("missingForkSchema")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(projection_projects)`;
   if (columns.length === 0) return { illustration: false, roles: false, lifecycle: false };
   const lifecycle = [
-    "cq_role_handoffs_source_detached",
-    "cq_role_handoffs_source_removed",
+    "cq_role_handoffs_source_detached_settled",
+    "cq_role_handoffs_source_removed_settled",
     "cq_role_memory_seen",
     "cq_role_memory_seen_role_removed",
     "cq_roles_create_request_idx",
@@ -61,15 +66,23 @@ const missingForkSchema = Effect.fn("missingForkSchema")(function* () {
   ];
   const objects = yield* sql<{ name: string }>`
     SELECT name FROM sqlite_master
-    WHERE ${sql.in("name", ["cq_roles", "orchestration_v2_projection_threads", ...lifecycle])}
+    WHERE ${sql.in("name", [
+      "cq_roles",
+      "orchestration_v2_projection_threads",
+      ...lifecycle,
+      ...REPLACED_HANDOFF_TRIGGERS,
+    ])}
   `;
   const names = new Set(objects.map(({ name }) => name));
+  const bindings = yield* sql<{ name: string }>`PRAGMA table_info(cq_role_threads)`;
   return {
     illustration: !columns.some((column) => column.name === "illustration_json"),
     roles: !names.has("cq_roles"),
     lifecycle:
       names.has("orchestration_v2_projection_threads") &&
-      lifecycle.some((name) => !names.has(name)),
+      (lifecycle.some((name) => !names.has(name)) ||
+        REPLACED_HANDOFF_TRIGGERS.some((name) => names.has(name)) ||
+        !bindings.some(({ name }) => name === "studio")),
   };
 });
 
@@ -138,6 +151,10 @@ const upgradeRoles = Effect.fn("upgradeRoles")(function* () {
       if (!columns.some(({ name }) => name === "create_request_id")) {
         yield* sql`ALTER TABLE cq_roles ADD COLUMN create_request_id TEXT`;
       }
+      const bindings = yield* sql<{ name: string }>`PRAGMA table_info(cq_role_threads)`;
+      if (!bindings.some(({ name }) => name === "studio")) {
+        yield* sql`ALTER TABLE cq_role_threads ADD COLUMN studio INTEGER NOT NULL DEFAULT 0`;
+      }
       yield* sql`
         CREATE UNIQUE INDEX IF NOT EXISTS cq_roles_create_request_idx
         ON cq_roles(project_id, create_request_id) WHERE create_request_id IS NOT NULL
@@ -180,6 +197,25 @@ const upgradeRoles = Effect.fn("upgradeRoles")(function* () {
         WHERE primary_thread_id IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM cq_role_threads b WHERE b.thread_id = cq_roles.primary_thread_id
             AND b.project_id = cq_roles.project_id AND b.role_id = cq_roles.role_id
+        )
+      `;
+      // An accepted command proves the message went out, even if saving that decision failed.
+      const deliveredTo = sql`(
+        SELECT receipt.aggregate_id FROM orchestration_command_receipts receipt
+        WHERE receipt.command_id >= 'role-handoff:' || cq_role_handoffs.id || ':'
+          AND receipt.command_id < 'role-handoff:' || cq_role_handoffs.id || ';'
+          AND receipt.status = 'accepted' AND receipt.aggregate_kind = 'thread'
+        LIMIT 1
+      )`;
+      // Earlier builds dismissed delivered handoffs when their chat moved or was deleted.
+      yield* sql`
+        UPDATE cq_role_handoffs SET status = 'sent', target_thread_id = ${deliveredTo}
+        WHERE ${deliveredTo} IS NOT NULL AND (
+          status = 'dismissed' OR (status = 'pending' AND NOT EXISTS (
+            SELECT 1 FROM cq_role_threads b WHERE b.thread_id = cq_role_handoffs.thread_id
+              AND b.project_id = cq_role_handoffs.project_id
+              AND b.role_id = cq_role_handoffs.source_role_id
+          ))
         )
       `;
       // Earlier builds left these behind when their chat moved or was deleted. No screen reaches them.
@@ -235,22 +271,28 @@ const upgradeRoles = Effect.fn("upgradeRoles")(function* () {
         CREATE TRIGGER IF NOT EXISTS cq_roles_thread_removed
         AFTER DELETE ON orchestration_v2_projection_threads ${detach}
       `;
+      for (const name of REPLACED_HANDOFF_TRIGGERS) {
+        yield* sql`DROP TRIGGER IF EXISTS ${sql(name)}`;
+      }
       // Separate from the triggers above, whose saved bodies IF NOT EXISTS would keep on upgrade.
-      const dismissWaiting = sql`
+      const settleWaiting = sql`
         BEGIN
+          UPDATE cq_role_handoffs SET status = 'sent', target_thread_id = ${deliveredTo}
+          WHERE thread_id = OLD.thread_id AND project_id = OLD.project_id AND status = 'pending'
+            AND ${deliveredTo} IS NOT NULL;
           UPDATE cq_role_handoffs SET status = 'dismissed'
           WHERE thread_id = OLD.thread_id AND project_id = OLD.project_id AND status = 'pending';
         END
       `;
       yield* sql`
-        CREATE TRIGGER IF NOT EXISTS cq_role_handoffs_source_detached
+        CREATE TRIGGER IF NOT EXISTS cq_role_handoffs_source_detached_settled
         AFTER UPDATE OF project_id, deleted_at ON orchestration_v2_projection_threads
         WHEN NEW.project_id <> OLD.project_id OR NEW.deleted_at IS NOT NULL
-        ${dismissWaiting}
+        ${settleWaiting}
       `;
       yield* sql`
-        CREATE TRIGGER IF NOT EXISTS cq_role_handoffs_source_removed
-        AFTER DELETE ON orchestration_v2_projection_threads ${dismissWaiting}
+        CREATE TRIGGER IF NOT EXISTS cq_role_handoffs_source_removed_settled
+        AFTER DELETE ON orchestration_v2_projection_threads ${settleWaiting}
       `;
     }),
   );

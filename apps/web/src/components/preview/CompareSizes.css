@@ -256,7 +256,7 @@
 }
 /* A narrow still's notice may lean half a gap past it, never over the next device. */
 [data-cs="frame"] > [data-cswipe="root"][data-compact] > [data-cswipe="note"] {
-  width: max(100%, min(15rem, 100% + var(--cs-gap)));
+  width: max(100% - 0.858rem, min(15rem, 100% + var(--cs-gap)));
 }
 [data-cs="frame"] > :is([data-cs="wait"], [data-cs="problem"]) {
   position: absolute;

@@ -6,7 +6,7 @@ import { runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { openRole } from "./openRole";
-import { RoleHandoffButton } from "./RoleHandoffs";
+import { RoleMessageButton } from "./RoleMessageDialog";
 import { RoleAvatar } from "./RoleIdentity";
 import { useRoles } from "./useRoles";
 import "./role-handoffs.css";
@@ -70,7 +70,7 @@ export function RoleHeaderActions({ threadRef, role }: RoleHeaderProps) {
   if (chatArchived) return null;
   return (
     <div data-role-actions="" className="ms-auto flex shrink-0 items-center">
-      <RoleHandoffButton threadRef={threadRef} projectId={role.projectId} inHeader />
+      <RoleMessageButton threadRef={threadRef} projectId={role.projectId} inHeader />
     </div>
   );
 }

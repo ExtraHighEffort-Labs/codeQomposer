@@ -143,7 +143,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
-import { Badge } from "../ui/badge";
+import { RoleAvatar } from "../roles/RoleIdentity";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
@@ -316,7 +316,7 @@ export function SidebarProviderStack(props: {
   );
 }
 
-type ThreadRoleIdentity = Pick<ProjectRole, "name" | "shortLabel">;
+type ThreadRoleIdentity = Pick<ProjectRole, "name" | "slug" | "shortLabel" | "avatar">;
 
 function threadRowHeading(
   thread: SidebarThreadSummary,
@@ -340,11 +340,7 @@ function threadRowHeading(
   return {
     title: placeholder ? label : title,
     label,
-    badge: (
-      <Badge variant="secondary" aria-hidden="true" dir="auto">
-        {role.shortLabel}
-      </Badge>
-    ),
+    badge: <RoleAvatar role={role} size="xs" />,
   };
 }
 

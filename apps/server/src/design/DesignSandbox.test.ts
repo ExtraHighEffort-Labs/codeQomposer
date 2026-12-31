@@ -4,7 +4,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { type DesignEditAction, type DesignFileName, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  type DesignEditAction,
+  type DesignFileName,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -311,6 +317,94 @@ describe("DesignSandbox", () => {
         for (const id of ids) expect(yield* reasonOf(remove(id))).toBe("conflict");
         yield* sandbox.setReference({ threadId, snapshotId: ids[3]! });
         expect((yield* remove(ids[0]!)).snapshots.map(({ number }) => number)).toEqual([2, 3, 4]);
+      }),
+    ),
+  );
+
+  it.effect("gives another chat the exact saved design, which outlives the original", () =>
+    scenario(
+      Effect.gen(function* () {
+        const sandbox = yield* DesignSandbox;
+        const fs = yield* FileSystem.FileSystem;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const builder = ThreadId.make("thread-builder");
+        const stranger = ThreadId.make("thread-stranger");
+        yield* DesignStore.putThread(builder);
+        yield* DesignStore.putThread(stranger, { projectId: ProjectId.make("project-other") });
+        const save = (id: ThreadId, expectedRevision: number) =>
+          sandbox.saveSnapshot({
+            threadId: id,
+            expectedRevision,
+            appearance: "dark",
+            createdBy: "agent",
+            runId: RunId.make("run-design"),
+          });
+        yield* sandbox.write({ threadId, file: "index.html", content: PAGE });
+        yield* sandbox.write({
+          threadId,
+          file: "tokens.css",
+          expectedRevision: 1,
+          content: ":root { --ink: #123; }",
+        });
+        const approved = yield* save(threadId, 2);
+        // The bytes on disk are what was approved, even where reading them would add ids.
+        const root = `${stateDir}/design-sandboxes`;
+        const [folder] = yield* fs.readDirectory(root);
+        const raw = "<!doctype html>\n<p>Approved</p>";
+        yield* fs.writeFileString(`${root}/${folder}/snapshots/${approved.id}/index.html`, raw);
+        yield* sandbox.write({
+          threadId,
+          file: "index.html",
+          expectedRevision: 2,
+          content: '<p data-od-id="p-1">A later draft</p>',
+        });
+
+        // The receiving chat already has a D1 of its own.
+        yield* sandbox.write({ threadId: builder, file: "index.html", content: PAGE });
+        yield* save(builder, 1);
+        const input = {
+          sourceThreadId: threadId,
+          targetThreadId: builder,
+          snapshotId: approved.id,
+        };
+        const copy = yield* sandbox.copySnapshot(input);
+        expect(copy).toEqual({
+          ...approved,
+          number: 2,
+          runId: null,
+          source: { threadId, number: 1, name: approved.name },
+        });
+        expect(yield* sandbox.copySnapshot(input)).toEqual(copy);
+        // Sent again, it takes the original's new name, until the receiving chat picks its own.
+        const rename = (id: ThreadId, name: string) =>
+          Effect.gen(function* () {
+            const { revision } = yield* sandbox.state(id);
+            yield* sandbox.edit({
+              threadId: id,
+              expectedRevision: revision,
+              action: { _tag: "rename-snapshot", snapshotId: approved.id, name },
+            });
+          });
+        yield* rename(threadId, "Inbox");
+        expect(yield* sandbox.copySnapshot(input)).toMatchObject({ name: "Inbox", number: 2 });
+        yield* rename(builder, "Mine");
+        yield* rename(threadId, "Inbox, final");
+        expect(yield* sandbox.copySnapshot(input)).toMatchObject({ name: "Mine", number: 2 });
+        const other = (yield* fs.readDirectory(root)).find((name) => name !== folder);
+        expect(
+          yield* fs.readFileString(`${root}/${other}/snapshots/${approved.id}/index.html`),
+        ).toBe(raw);
+        expect(yield* reasonOf(sandbox.copySnapshot({ ...input, targetThreadId: stranger }))).toBe(
+          "unsupported",
+        );
+
+        yield* editNow({ _tag: "delete-snapshot", snapshotId: approved.id });
+        const again = { ...input, targetThreadId: ThreadId.make("thread-late") };
+        yield* DesignStore.putThread(again.targetThreadId);
+        expect(yield* reasonOf(sandbox.copySnapshot(again))).toBe("not-found");
+        yield* sandbox.setReference({ threadId: builder, snapshotId: approved.id });
+        const tokens = { threadId: builder, file: "tokens.css", snapshotId: approved.id } as const;
+        expect((yield* sandbox.read(tokens)).content).toContain("--ink: #123");
       }),
     ),
   );

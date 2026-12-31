@@ -59,7 +59,7 @@ Free T3 Connect accounts can link up to **3 host machines** (phones and browsers
 
 ## Pair over a LAN or private network
 
-- **Desktop host**: Enable **Settings → Connections → Sharing and access → Network access** (restarts desktop), then choose **Create link** and share an address the other device can reach.
+- **Desktop host**: Enable **Settings → Connections → Sharing and access → Network access** (restarts desktop), then choose **Create link** and share an address the other device can reach. With Network access and Tailscale HTTPS both off, you get only a code. Enter it with an address that reaches this machine, under **Settings → Connections → Connect a machine** on a computer or **Settings → Environments → Add environment** on a phone. The Windows app after 0.2.0 normally uses port 3873 instead of 3773, so update any LAN address you saved, such as `http://192.168.1.20:3773`. Tailscale HTTPS addresses stay the same.
 - **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL. The **App link** (`codeqomposer://pair`) opens codeQomposer desktop. The **Compatibility link** (`t3code://pair`) is for T3 Code and other apps that support it, so it may not open on every phone. On a phone, scan the QR code or open the pairing URL.
 - **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
@@ -74,7 +74,7 @@ Routes codeQomposer finds for a machine you added through T3 Connect still sign 
 
 Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) enabled (on Linux, grant [operator permission](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)).
 
-- **Desktop**: Enable **Settings → Connections → Sharing and access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
+- **Desktop**: Enable **Settings → Connections → Sharing and access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled. codeQomposer never replaces a route it cannot confirm is its own. If the HTTPS port is in use, or still points to a stopped server, choose a different port, such as 8443. After an update, this can be codeQomposer's own old route. If you are sure nothing else needs it, remove it with `tailscale serve --https=443 --set-path=/ off` and turn Tailscale HTTPS on again.
 - **CLI**: Run `t3 serve --tailscale-serve` or `t3 pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
 
 ### Balance new threads across machines

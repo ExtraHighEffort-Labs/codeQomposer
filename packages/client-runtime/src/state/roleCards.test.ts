@@ -8,6 +8,7 @@ import {
   isCitableNote,
   patchRole,
   readableRoleMemory,
+  roleAvatar,
   roleDraftProblems,
   roleEditState,
   roleMemoryAfterSave,
@@ -55,6 +56,20 @@ it("renames a role from an older host without touching its cadence or its badge"
   expect(roleEditState(plain, plain, plain).change({ name: "Lead Dev" }).draft.shortLabel).toBe(
     "LD",
   );
+});
+
+it("keeps the chosen avatar and gives a preset saved before avatars its own", () => {
+  const saved = roleDraft(decodeRole(reviewer));
+  expect(roleAvatar(saved)).toBe("owl");
+  expect(roleAvatar({ ...saved, slug: "auditor" })).toBeNull();
+  const chosen = patchRole(saved, { avatar: "fox" });
+  expect(sameRoleDraft(saved, chosen)).toBe(false);
+  expect(roleAvatar(patchRole(chosen, { name: "Auditor" }))).toBe("fox");
+  expect(roleAvatar(patchRole(chosen, { avatar: "initials" }))).toBeNull();
+  // A newer client's picture shows as initials here, and an edit sends it back.
+  const newer = roleDraft(decodeRole({ ...reviewer, avatar: "sea-otter" }));
+  expect(roleAvatar(newer)).toBeNull();
+  expect(encodeCard(patchRole(newer, { name: "Auditor" })).avatar).toBe("sea-otter");
 });
 
 it("asks about a role that changed underneath an edit, unless the change is that same edit", () => {

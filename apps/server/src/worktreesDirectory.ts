@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -18,6 +19,9 @@ export function resolveWorktreesDirectory(
   if (setting === "") return defaultDir;
   const expanded = expandHomePath(setting, home);
   if (!path.isAbsolute(expanded)) return null;
+  // Windows calls `/home/me` absolute and would place it on whichever drive the server started from.
+  if (path.sep === "\\" && !isWindowsAbsolutePath(expanded) && !isNetworkPath(expanded))
+    return null;
   const resolved = path.resolve(expanded);
   return isFilesystemRoot(resolved, path) ? null : resolved;
 }

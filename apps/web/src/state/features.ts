@@ -1,12 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  ALL_FEATURES,
-  type EnvironmentId,
-  FEATURE_KEYS,
-  type FeatureKey,
-  type FeatureSettings,
-  isManagedSettingPath,
-} from "@t3tools/contracts";
+import { allowedFeaturePatch } from "@t3tools/client-runtime/state/server";
+import { ALL_FEATURES, type EnvironmentId, type FeatureSettings } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -63,7 +57,7 @@ export interface FeatureSettingsControl {
   readonly canEdit: boolean;
   /** Whether a save is waiting for the environment's answer. */
   readonly pending: boolean;
-  /** Changes only the features given. Ones the policy locks are left out. */
+  /** Changes the features given and any they need. Ones the policy locks are left out. */
   readonly save: (patch: Partial<FeatureSettings>) => void;
 }
 
@@ -89,13 +83,8 @@ export function useFeatureSettings(environmentId?: EnvironmentId): FeatureSettin
     }
     // The server refuses a whole patch that moves one locked key.
     const policy = appAtomRegistry.get(serverEnvironment.configValueAtom(target))?.managedPolicy;
-    const changes: Partial<Record<FeatureKey, boolean>> = {};
-    for (const key of FEATURE_KEYS) {
-      const visible = patch[key];
-      if (visible !== undefined && !isManagedSettingPath(policy, `features.${key}`)) {
-        changes[key] = visible;
-      }
-    }
+    const current = appAtomRegistry.get(serverEnvironment.featuresAtom(target));
+    const changes = allowedFeaturePatch(policy, current, patch);
     if (Object.keys(changes).length === 0) return;
 
     const savesInFlight = savesInFlightAtom(target);

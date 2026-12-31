@@ -1249,7 +1249,12 @@ it.effect("checks every Agent Team, Knowledge and Tickets grant before reaching 
       [WS_METHODS.ticketSteer, controls],
       [WS_METHODS.ticketTaskEdit, controls],
       [WS_METHODS.ticketTaskCancel, controls],
+      [WS_METHODS.ticketIntegrate, [AuthSourceControlWriteScope, ...controls]],
       [WS_METHODS.ticketReviewer, controls],
+      [WS_METHODS.ticketBoards, [AuthOrchestrationReadScope]],
+      [WS_METHODS.ticketShare, controls],
+      [WS_METHODS.ticketSpecAccess, controls],
+      [WS_METHODS.ticketTransfer, controls],
       [WS_METHODS.roleSubscribe, reads],
       [WS_METHODS.roleSave, [AuthSettingsWriteScope, ...writes]],
       [WS_METHODS.roleArchive, [AuthSettingsWriteScope, ...writes]],
@@ -1263,6 +1268,8 @@ it.effect("checks every Agent Team, Knowledge and Tickets grant before reaching 
       [WS_METHODS.roleMemorySubscribe, reads],
       [WS_METHODS.roleMemorySave, writes],
       [WS_METHODS.roleMemoryRefresh, [...controls, AuthFilesystemReadScope]],
+      [WS_METHODS.studioSubscribe, reads],
+      [WS_METHODS.studioSend, [...controls, AuthFilesystemReadScope]],
       [WS_METHODS.knowledgeSubscribe, reads],
       [WS_METHODS.knowledgeBrowse, [AuthSettingsWriteScope, AuthFilesystemReadScope]],
       [WS_METHODS.knowledgeImport, [AuthSettingsWriteScope, ...writes]],
@@ -1294,7 +1301,12 @@ it.effect("checks every Agent Team, Knowledge and Tickets grant before reaching 
       [WS_METHODS.ticketSteer]: () => Effect.fail(board),
       [WS_METHODS.ticketTaskEdit]: () => Effect.fail(board),
       [WS_METHODS.ticketTaskCancel]: () => Effect.fail(board),
+      [WS_METHODS.ticketIntegrate]: () => Effect.fail(board),
       [WS_METHODS.ticketReviewer]: () => Effect.fail(board),
+      [WS_METHODS.ticketBoards]: () => Stream.fail(board),
+      [WS_METHODS.ticketShare]: () => Effect.fail(board),
+      [WS_METHODS.ticketSpecAccess]: () => Effect.fail(board),
+      [WS_METHODS.ticketTransfer]: () => Effect.fail(board),
       [WS_METHODS.roleSubscribe]: () => Stream.fail(team),
       [WS_METHODS.roleSave]: () => Effect.fail(team),
       [WS_METHODS.roleArchive]: () => Effect.fail(team),
@@ -1308,6 +1320,8 @@ it.effect("checks every Agent Team, Knowledge and Tickets grant before reaching 
       [WS_METHODS.roleMemorySubscribe]: () => Stream.fail(team),
       [WS_METHODS.roleMemorySave]: () => Effect.fail(team),
       [WS_METHODS.roleMemoryRefresh]: () => Effect.fail(team),
+      [WS_METHODS.studioSubscribe]: () => Stream.fail(team),
+      [WS_METHODS.studioSend]: () => Effect.fail(team),
       [WS_METHODS.knowledgeSubscribe]: () => Stream.fail(reached),
       [WS_METHODS.knowledgeBrowse]: () => Effect.fail(reached),
       [WS_METHODS.knowledgeImport]: () => Effect.fail(reached),
@@ -1347,7 +1361,15 @@ it.effect("checks every Agent Team, Knowledge and Tickets grant before reaching 
       summary: "Review the changes",
       ticketId: "T-1",
       message: "Check the tests",
+      requestId: "11111111-2222-4333-8444-555555555555",
+      text: "Check the tests",
       expectedVersion: 1,
+      headSha: "head",
+      leadSha: "lead",
+      expectedCurrent: null,
+      writerThreadId: ThreadId.make("writer"),
+      allowed: true,
+      toThreadId: ThreadId.make("next"),
       planVersion: 1,
       edit: {},
       reviewer: null,
@@ -1379,11 +1401,15 @@ it.effect("checks every Agent Team, Knowledge and Tickets grant before reaching 
                     ? Stream.runDrain(client[method](input))
                     : method === WS_METHODS.ticketSubscribe
                       ? Stream.runDrain(client[method](input))
-                      : client[method](input);
+                      : method === WS_METHODS.ticketBoards
+                        ? Stream.runDrain(client[method](input))
+                        : method === WS_METHODS.studioSubscribe
+                          ? Stream.runDrain(client[method](input))
+                          : client[method](input);
         expect(yield* call.pipe(Effect.asVoid, Effect.flip)).toMatchObject(
           missing === undefined
             ? {
-                _tag: method.startsWith("role.")
+                _tag: /^(?:role|studio)\./.test(method)
                   ? "RoleError"
                   : method.startsWith("ticket.")
                     ? "TicketError"

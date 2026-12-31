@@ -278,6 +278,7 @@ it.effect.each(["127.0.0.1", "0.0.0.0"])(
                 probes.push([port, address]);
                 return port === 3774;
               }),
+            isPortAvailableOnLoopback: () => Effect.succeed(true),
           }),
         ),
       );
@@ -288,6 +289,23 @@ it.effect.each(["127.0.0.1", "0.0.0.0"])(
       ]);
     }),
 );
+
+it.effect.each(["0.0.0.0", "::", "[::]", ""])(
+  "skips a port another app holds on loopback when binding every interface: '%s'",
+  (host) =>
+    Effect.gen(function* () {
+      const selected = yield* DesktopApp.resolveDesktopBackendPort(3873, host).pipe(
+        Effect.provide(
+          Layer.mock(NetService.NetService, {
+            canListenOnHost: () => Effect.succeed(true),
+            isPortAvailableOnLoopback: (port) => Effect.succeed(port > 3874),
+          }),
+        ),
+      );
+      assert.equal(selected, 3875);
+    }),
+);
+
 it.effect.each([false])(
   "stops backends together before flushing history and cancels Linux registration, stop defect=%s",
   (stopDefect) =>

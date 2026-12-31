@@ -1,6 +1,7 @@
 import {
   CommandId,
   type MessageId,
+  type NodeId,
   type OrchestrationV2ThreadProjection,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -14,9 +15,13 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
+import { ProjectStoreV2 } from "./ProjectStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 import { forkParked } from "../serverActivation.ts";
+import { routeRejections } from "../tickets/TicketReviewer.ts";
+import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
+import { TicketStore } from "../workflows/TicketStore.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
 
@@ -63,6 +68,34 @@ export const layer = Layer.effectDiscard(
     const retryAttempts = new Map<string, number>();
     const delayedRetryKeys = new Set<string>();
     const continuations = yield* KeyedLock.makeRunner<ThreadId>();
+    const tickets = yield* Effect.serviceOption(TicketStore);
+    const git = yield* GitVcsDriver;
+    const projects = yield* ProjectStoreV2;
+
+    /** Whether a rejected Swarm review went to its worker, so the Lead's wake no longer carries it. */
+    const settleRejections = Effect.fn("ProviderContinuationService.settleRejections")(function* (
+      threadId: ThreadId,
+      taskIds: readonly NodeId[],
+    ) {
+      if (Option.isNone(tickets)) return false;
+      const routed = yield* routeRejections(
+        { threads, store: tickets.value, git, projects },
+        threadId,
+        taskIds,
+      );
+      for (const taskId of routed) {
+        yield* threads.dispatch({
+          type: "delegated_task.completion-delivery.dispose",
+          commandId: yield* ids.allocate.command({
+            fixtureName: "delegated-completion",
+            commandName: "dispose-routed-review",
+          }),
+          parentThreadId: threadId,
+          taskId,
+        });
+      }
+      return routed.length > 0;
+    });
 
     const nextRetryDelay = (key: string) => {
       const attempt = retryAttempts.get(key) ?? 0;
@@ -160,7 +193,16 @@ export const layer = Layer.effectDiscard(
         if (request.delegatedCompletion !== undefined) {
           const completion = request.delegatedCompletion;
           const retryKey = delegatedCompletionRetryKey(request, completion);
-          const delivery = currentDelegatedCompletionDelivery(projection, completion);
+          let delivery = currentDelegatedCompletionDelivery(projection, completion);
+          if (
+            delivery !== undefined &&
+            (yield* settleRejections(request.threadId, delivery.taskIds))
+          ) {
+            delivery = currentDelegatedCompletionDelivery(
+              yield* readContinuation(request),
+              completion,
+            );
+          }
           if (delivery === undefined) {
             retryAttempts.delete(retryKey);
             return;
@@ -279,6 +321,40 @@ export const layer = Layer.effectDiscard(
         );
       },
     );
+
+    // A review that joins a wake already queued behind a busy Lead makes no request of its own.
+    if (Option.isSome(tickets)) {
+      yield* threads.streamReactorEvents("lifecycle").pipe(
+        Stream.runForEach((event) => {
+          if (
+            event.type !== "subagent.updated" ||
+            event.payload.origin !== "app_owned" ||
+            event.payload.status !== "completed" ||
+            event.payload.completionDelivery?.state !== "claimed"
+          )
+            return Effect.void;
+          const { threadId, id } = event.payload;
+          return continuations.run(
+            threadId,
+            settleRejections(threadId, [id]).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.provider-continuation.review-routing-failed", {
+                  threadId,
+                  cause,
+                }),
+              ),
+              Effect.asVoid,
+            ),
+          );
+        }),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.provider-continuation.review-events-failed", {
+            cause,
+          }),
+        ),
+        forkParked,
+      );
+    }
 
     yield* requests.take.pipe(
       Effect.flatMap(({ request, release }) =>

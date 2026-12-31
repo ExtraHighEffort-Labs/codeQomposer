@@ -10,6 +10,7 @@ import {
   PREVIEW_FEEDBACK_HINT_MAX_ELEMENTS,
   PREVIEW_FEEDBACK_HINT_STYLE_KEYS,
   PREVIEW_VERSION_SIZES,
+  type PreviewVersion,
   type PreviewVersionVariantTarget,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -32,6 +33,11 @@ export class DesignPictures extends Context.Service<
     readonly edit: (input: DesignEditInput) => Effect.Effect<DesignState, DesignError>;
     /** Saves the design, then draws it. A failed drawing leaves `previewVersionId` null. */
     readonly snapshot: (input: DesignSnapshotRequest) => Effect.Effect<DesignSnapshot, DesignError>;
+    /**
+     * `DesignSandbox.copySnapshot` with the pictures Compare needs. Pictures that can't be copied
+     * leave `previewVersionId` null, and Compare offers to draw them.
+     */
+    readonly copySnapshot: DesignSandbox["Service"]["copySnapshot"];
     /** Draws a saved snapshot that has no pictures; otherwise returns it as is. */
     readonly captureSnapshot: (
       input: DesignCaptureSnapshotInput,
@@ -96,6 +102,8 @@ const elementsOf = (hints: unknown): DesignFrame["elements"] => {
       : [];
   });
 };
+
+type PictureSize = Pick<PreviewVersion, "id" | "width" | "height" | "scrollX" | "scrollY">;
 
 const captureError = (cause: { readonly message: string }) =>
   new DesignError({
@@ -209,6 +217,52 @@ export const make = Effect.fn("DesignPictures.make")(function* (
     );
   });
 
+  const copyPictures = Effect.fn("DesignPictures.copyPictures")(function* (
+    sourceThreadId: ThreadId,
+    threadId: ThreadId,
+    copy: DesignSnapshot,
+  ) {
+    const listed = yield* versions.list({ threadId: sourceThreadId, includeDesign: true });
+    const version = listed.versions.find(({ source }) => source?.snapshotId === copy.id);
+    if (version === undefined) return copy;
+    const frameOf = ({ id, width, height, scrollX, scrollY }: PictureSize) =>
+      versions
+        .read({ threadId: sourceThreadId, id })
+        .pipe(Effect.map(({ src }) => ({ src, width, height, scrollX, scrollY })));
+    const saved = yield* versions.saveDesign({
+      threadId,
+      runId: null,
+      snapshotId: copy.id,
+      number: copy.number,
+      frame: yield* frameOf(version),
+      captures: yield* Effect.forEach(version.captures ?? [], (capture) =>
+        frameOf(capture).pipe(
+          Effect.map((frame) => ({
+            target: { device: capture.device, region: capture.region },
+            frame,
+          })),
+        ),
+      ),
+    });
+    return yield* sandbox.setSnapshotPictures({
+      threadId,
+      snapshotId: copy.id,
+      previewVersionId: saved.id,
+    });
+  });
+
+  const copySnapshot: DesignPictures["Service"]["copySnapshot"] = Effect.fn(
+    "DesignPictures.copySnapshot",
+  )(function* (input) {
+    const copy = yield* sandbox.copySnapshot(input);
+    if (copy.previewVersionId !== null) return copy;
+    return yield* copyPictures(input.sourceThreadId, input.targetThreadId, copy).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("A copied design has no pictures yet.", { cause }).pipe(Effect.as(copy)),
+      ),
+    );
+  });
+
   const captureSnapshot = Effect.fn("DesignPictures.captureSnapshot")(function* (
     input: DesignCaptureSnapshotInput,
   ) {
@@ -237,7 +291,7 @@ export const make = Effect.fn("DesignPictures.make")(function* (
     return { frame: drawn!.frame, elements: elementsOf(drawn!.hints) };
   });
 
-  return DesignPictures.of({ edit, snapshot, captureSnapshot, captureFrame });
+  return DesignPictures.of({ edit, snapshot, copySnapshot, captureSnapshot, captureFrame });
 });
 
 export const layer = Layer.effect(

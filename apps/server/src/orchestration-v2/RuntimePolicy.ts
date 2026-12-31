@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { canProposeHandoff } from "../mcp/roleAccess.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -105,7 +106,11 @@ export interface RuntimePolicyV2Shape {
     /** The run's own; the thread's choice can have changed since. */
     readonly design?: RunDesign | undefined;
     /** The project role this thread works as. It can only tighten the thread's own access. */
-    readonly role?: Pick<ProjectRole, "permissionMode"> | null | undefined;
+    readonly role?:
+      | (Pick<ProjectRole, "permissionMode"> &
+          Partial<Pick<ProjectRole, "id" | "projectId" | "archived">>)
+      | null
+      | undefined;
   }) => Effect.Effect<ProviderAdapter.ProviderAdapterRuntimePolicy, RuntimePolicyV2Error>;
 }
 
@@ -259,10 +264,22 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           ));
         if (restricted) {
+          const { role, thread } = input;
+          const roleHandoff =
+            !reviewing &&
+            role?.id !== undefined &&
+            role.projectId === thread.projectId &&
+            role.archived === false &&
+            canProposeHandoff({ archived: role.archived }, thread) &&
+            (yield* serverSettings.getSettings.pipe(
+              Effect.map(({ features }) => features.roles),
+              Effect.orElseSucceed(() => false),
+            ));
           return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             ...DESIGN_ACCESS,
             cwd,
             allowExternalConnectors: false,
+            ...(roleHandoff ? { roleHandoff } : {}),
             ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           });
         }

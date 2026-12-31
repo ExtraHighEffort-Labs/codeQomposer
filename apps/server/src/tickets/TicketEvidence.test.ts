@@ -2,8 +2,9 @@ import { assert, it } from "@effect/vitest";
 import { type OrchestrationV2TurnItem, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { makeTicketCommandCapture } from "./TicketCommandCapture.ts";
-import { isDocumentationOnly, ticketChecks } from "./TicketEvidence.ts";
+import { ticketCheckCommand } from "./TicketCheckCommand.ts";
+import { makeTicketCommandCapture, ticketChecks } from "./TicketCommandCapture.ts";
+import { isDocumentationOnly } from "./TicketEvidence.ts";
 
 it.effect("only offers real Lead commands observed on the same clean commit since submission", () =>
   Effect.gen(function* () {
@@ -171,3 +172,93 @@ it.effect("only offers real Lead commands observed on the same clean commit sinc
     assert.isFalse(isDocumentationOnly([]));
   }),
 );
+
+it.each([
+  ["vp test run src/a.test.ts", "vp test run src/a.test.ts"],
+  ['/bin/zsh -lc "vp test -t \\"a | b\\""', 'vp test -t "a | b"'],
+  [
+    '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command "pnpm run typecheck"',
+    "pnpm run typecheck",
+  ],
+  ['cmd.exe /d /s /c "npm test"', "npm test"],
+  ["cd C:/wt/apps/web && CI=1 npx vitest run && pnpm lint", undefined],
+  ["pnpm --filter web test:unit 2>&1", undefined],
+  ["cargo test", undefined],
+  ["python -m pytest -q", undefined],
+  [".\\node_modules\\.bin\\eslint.cmd src", undefined],
+  [
+    `"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command '& $env:T3_HEAVY_RUN -- npm.cmd test'`,
+    "npm.cmd test",
+  ],
+  [
+    `"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command '& $env:T3_HEAVY_RUN -- npm.cmd run typecheck'`,
+    "npm.cmd run typecheck",
+  ],
+  ["& $env:T3_HEAVY_RUN -- npm.cmd test", "npm.cmd test"],
+  ['"$T3_HEAVY_RUN" -- npx vitest run "src/a b.test.ts"', 'npx vitest run "src/a b.test.ts"'],
+  [`/bin/bash -lc '"$T3_HEAVY_RUN" -- npm test'`, "npm test"],
+  ['/bin/zsh -lc "\\"\\$T3_HEAVY_RUN\\" -- npm test"', "npm test"],
+])("accepts %s as a check", (input, script = input) => {
+  assert.equal(ticketCheckCommand("C:\\wt", input), script);
+});
+
+it.each([
+  '/bin/zsh -lc "git show --stat"',
+  '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "git status --short"',
+  "cd C:/wt && git status",
+  "git.exe status",
+  "ls",
+  "echo done",
+  "echo vp test",
+  "rg missing src",
+  "vp test | tail -5",
+  "vp test; echo done",
+  "vp test || true",
+  "vp test\necho done",
+  "vp test --help",
+  "vitest --passWithNoTests",
+  "git checkout main && vp test && git checkout worker",
+  "cd ../lead && vp test",
+  "cd C:/lead && vp test",
+  "pnpm --dir=C:/lead test",
+  "pnpm run lint:fix",
+  "bash -c 'vp test' ignored",
+  "$(echo true) test",
+  "& $env:T3_HEAVY_RUN -- git status",
+  "& $env:T3_HEAVY_RUN -- ls",
+  "& $env:T3_HEAVY_RUN -- npm.cmd test --help",
+  "& $env:T3_HEAVY_RUN -- cd src",
+  "& $env:T3_HEAVY_RUN",
+  "& $env:T3_HEAVY_RUN npm.cmd test",
+  "& $env:OTHER_RUN -- npm.cmd test",
+  "& $env:T3_HEAVY_RUN_OLD -- npm.cmd test",
+  "& $(echo x) -- npm.cmd test",
+  "& C:/wt/fake.cmd -- npm.cmd test",
+  "$T3_HEAVY_RUN -- npm test",
+  "'$T3_HEAVY_RUN' -- npm test",
+  '"$T3_HEAVY_RUN/../fake" -- npm test',
+  'T3_HEAVY_RUN=true "$T3_HEAVY_RUN" -- npm test',
+  '"$T3_HEAVY_RUN" -- CI=1 npm test',
+  '"$T3_HEAVY_RUN" -- "$T3_HEAVY_RUN" -- npm test',
+  '"$T3_HEAVY_RUN" -- npm test $ARGS',
+  '"$T3_HEAVY_RUN" -- npm test $(cat args)',
+  '"$T3_HEAVY_RUN" -- bash -c "npm test; true"',
+  '"$T3_HEAVY_RUN" -- npm test; echo done',
+  '"$T3_HEAVY_RUN" -- npm test || true',
+  '"$T3_HEAVY_RUN" -- npm test && npm run lint',
+  '"$T3_HEAVY_RUN" -- npm test | tail -5',
+  '"$T3_HEAVY_RUN" -- npm test &',
+  '"$T3_HEAVY_RUN" -- npm test\necho done',
+  '"$T3_HEAVY_RUN" --\nnpm test',
+  'cd src && "$T3_HEAVY_RUN" -- npm test',
+  '"$T3_HEAVY_RUN" -- npm --prefix ../lead test',
+  '"$T3_HEAVY_RUN" -- npx vitest run C:/lead/a.test.ts',
+  "& $env:T3_HEAVY_RUN -- npm.cmd test 'x&exit 0'",
+  "& $env:T3_HEAVY_RUN -- npm.cmd test 'x\nexit 0'",
+  '& $env:T3_HEAVY_RUN -- npm.cmd test "x\u201d; exit 0 #\u201c"',
+  "bash -c '& $env:T3_HEAVY_RUN -- npm test'",
+  `pwsh -Command '"$T3_HEAVY_RUN" -- npm test'`,
+  'cmd /c "& $env:T3_HEAVY_RUN -- npm test"',
+])("does not count %s as a check", (input) => {
+  assert.isNull(ticketCheckCommand("C:\\wt", input));
+});

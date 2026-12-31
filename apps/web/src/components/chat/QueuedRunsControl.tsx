@@ -183,13 +183,16 @@ export function QueuedRunsControl({
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledged = new Set((projection?.messages ?? []).map((message) => message.id));
   const items = [
-    ...displayed.map((entry) => ({
-      key: entry.run.id,
-      entry,
-      body: queuedMessageBody(entry.text),
-      preview: queuedMessagePreview(entry.text),
-      attachments: entry.attachments,
-    })),
+    ...displayed.map((entry) => {
+      const text = entry.context?.roleHandoff?.summary ?? entry.text;
+      return {
+        key: entry.run.id,
+        entry,
+        body: queuedMessageBody(text),
+        preview: queuedMessagePreview(text),
+        attachments: entry.attachments,
+      };
+    }),
     ...props.optimisticMessages
       .filter((message) => message.inputIntent === "queued_turn" && !acknowledged.has(message.id))
       .map((message) => ({
@@ -283,7 +286,10 @@ export function QueuedRunsControl({
     }
   };
   const canEdit = (entry: QueuedThreadRun) =>
-    !locked && entry.context?.guest === undefined && props.editBlockedReason === null;
+    !locked &&
+    entry.context?.guest === undefined &&
+    entry.context?.roleHandoff === undefined &&
+    props.editBlockedReason === null;
   const edit = (entry: QueuedThreadRun) => {
     if (!canEdit(entry) || !mayAct()) return;
     setOpen(true);

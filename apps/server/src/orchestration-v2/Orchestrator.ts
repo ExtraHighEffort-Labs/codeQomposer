@@ -227,7 +227,7 @@ import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
   releasedGuestAttachmentIds,
-  withoutGuestAttribution,
+  withoutServerAttribution,
   decideGuestShareCommand,
   type GuestShareCommand,
 } from "./GuestShareDecider.ts";
@@ -9260,6 +9260,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
+    // A Swarm belongs to the run that asked for it, and one run can start only one.
+    const needsOwnRun = command.context?.tickets !== undefined;
     // A provider that can stop a turn but not restart it with new input runs a
     // restart as the next turn: first in the queue, with the running turn stopped.
     if (dispatchMode.type === "restart_active" && !isNativeMaintenanceCommand(command)) {
@@ -9278,7 +9280,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turns !== undefined &&
         turns.supportsInterrupt &&
         turns.supportsQueuedMessages &&
-        !turns.supportsSteeringByInterruptRestart &&
+        (needsOwnRun || !turns.supportsSteeringByInterruptRestart) &&
         (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
         !(yield* stopReachedRun(command, command.threadId, target.id))
       ) {
@@ -9290,6 +9292,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         };
         dispatchMode = { type: "queue_after_active" };
       }
+    }
+    if (
+      needsOwnRun &&
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
+    ) {
+      dispatchMode = { type: "queue_after_active" };
     }
     // Deliver background results under the thread lock. Never interrupt or restart a turn for one.
     const noticeKind = command.notification?.source.kind;
@@ -14220,6 +14228,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         "Design and Code messages need their own turn, so this one stays queued.",
       );
     }
+    // Joining the current run would drop the Swarm this message asks for.
+    if (queuedMessage.context?.tickets !== undefined) {
+      return yield* dispatchError(
+        command,
+        "A Swarm request needs its own turn, so this one stays queued.",
+      );
+    }
     if (
       (target?.status === "preparing" ||
         target?.status === "starting" ||
@@ -14546,6 +14561,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         "A guest's message cannot be edited. Cancel it instead.",
       );
     }
+    if (queuedMessage.context?.roleHandoff !== undefined) {
+      return yield* dispatchError(
+        command,
+        "A teammate's message cannot be edited. Cancel it instead.",
+      );
+    }
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
     yield* ensureGoalCommandSupported(
       command,
@@ -14608,7 +14629,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
       providerInstanceId: queuedRun.providerInstanceId,
       occurredAt: now,
-      payload: withoutGuestAttribution({
+      payload: withoutServerAttribution({
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
         text: command.text,
         ...editedAttachments,
@@ -14624,7 +14645,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
-        payload: withoutGuestAttribution({
+        payload: withoutServerAttribution({
           ...queuedTurnItem,
           text: command.text,
           ...editedAttachments,
@@ -18536,7 +18557,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const initialMessage = threadCreateInitialMessage(command);
         if (initialMessage !== undefined) {
           cancelUnsettledEffects = yield* dispatchMessage(
-            withoutGuestAttribution(initialMessage),
+            withoutServerAttribution(initialMessage),
             events,
             effects,
           );
@@ -18873,9 +18894,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.guestMessageId === undefined
             ? undefined
             : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
+        const target = yield* ThreadCommandExecutor.MessageTargetCheck;
+        const roleHandoff =
+          target?.commandId === command.commandId ? target.roleHandoff : undefined;
+        const unattributed = withoutServerAttribution(command);
         const dispatched =
           guestSend === undefined
-            ? withoutGuestAttribution(command)
+            ? roleHandoff === undefined
+              ? unattributed
+              : {
+                  ...unattributed,
+                  context: {
+                    ...(unattributed.context ?? { version: 1 as const, records: [] }),
+                    roleHandoff,
+                  },
+                }
             : {
                 ...command,
                 text: guestSend.text,
@@ -19735,12 +19768,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
     const dispatch = dispatchCommandWithReceipt(...args);
-    if (command.type !== "thread.stop" && command.type !== "thread.workspace.move") return dispatch;
+    if (
+      command.type !== "thread.stop" &&
+      command.type !== "thread.workspace.move" &&
+      command.type !== "thread.project.adopt-folder"
+    )
+      return dispatch;
     return dispatch.pipe(
       Effect.tap((result) => {
         if (result.replayed) return Effect.void;
-        if (command.type === "thread.workspace.move") {
-          return worktreeSetupTracker.clearWorkspaceFailure(command.threadId);
+        if (
+          command.type === "thread.workspace.move" ||
+          command.type === "thread.project.adopt-folder"
+        ) {
+          const clear =
+            command.type === "thread.workspace.move"
+              ? worktreeSetupTracker.clearWorkspaceFailure(command.threadId)
+              : Effect.void;
+          if (
+            command.type === "thread.workspace.move" &&
+            command.projectId === command.expectedProjectId
+          )
+            return clear;
+          // The move committed. If its design copy fails, the periodic sweep retries it.
+          return clear.pipe(
+            Effect.andThen(
+              designSandbox
+                .refreshProject(command.threadId)
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Could not relocate design notes", { cause }),
+                  ),
+                ),
+            ),
+          );
         }
         rewindStarts.delete(command.threadId);
         return worktreeSetupTracker.stopWorkspaceRetries(command.threadId);

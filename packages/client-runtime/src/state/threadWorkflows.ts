@@ -40,7 +40,7 @@ export interface QueuedThreadRun {
   readonly context?: Message["context"];
   /** After Stop the server still moves a queued command first, but rejects a steer. */
   readonly stopBlocksPromotion: boolean;
-  /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
+  /** A fresh session, requested result or Swarm needs its own turn: it may skip compaction, not steer. */
   readonly startsOwnTurn: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
@@ -265,12 +265,19 @@ export function deriveThreadQueueWorkflowState(
     const message = messagesById.get(run.userMessageId);
     return {
       run,
-      // A queued guest message shows the guest's words; the agent still gets the attributed text.
-      text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
+      // Keep the agent's delivery instructions out of the queue preview.
+      text:
+        message?.context?.guest?.text ??
+        message?.context?.roleHandoff?.summary ??
+        message?.text ??
+        resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
-      startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
+      startsOwnTurn:
+        run.freshContext === true ||
+        run.outputSchema !== undefined ||
+        message?.context?.tickets !== undefined,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };

@@ -154,33 +154,63 @@ const childElements = (element: HtmlElement) =>
 const ownText = (element: HtmlElement) =>
   element.childNodes.filter(defaultTreeAdapter.isTextNode).filter((node) => /\S/.test(node.value));
 
-export const designSnapshotName = Effect.fn("designHtml.snapshotName")(function* (html: string) {
+function readableText(element: HtmlElement) {
+  const pending: HtmlNode[] = [element];
+  let text = "";
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    if (defaultTreeAdapter.isTextNode(node)) text += node.value;
+    else if (defaultTreeAdapter.isElementNode(node)) {
+      if (node.tagName === "br") text += " ";
+      if (
+        node.tagName !== "style" &&
+        node.tagName !== "script" &&
+        node.namespaceURI === HTML_NAMESPACE
+      ) {
+        pending.push(...node.childNodes.toReversed());
+      }
+    }
+  }
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/** The page's distinct headings, in order. */
+export const designOutline = Effect.fn("designHtml.outline")(function* (html: string) {
+  const headings = new Set<string>();
+  for (const element of elementsOf(yield* parseHtml(html))) {
+    if (element.namespaceURI !== HTML_NAMESPACE || !/^h[1-3]$/.test(element.tagName)) continue;
+    const text = graphemePrefix(readableText(element), 80).trimEnd();
+    if (text) headings.add(text);
+    if (headings.size === 12) break;
+  }
+  return [...headings];
+});
+
+const pageName = Effect.fnUntraced(function* (html: string) {
   const document = yield* parseHtml(html);
   const elements = [...elementsOf(document)].filter((node) => node.namespaceURI === HTML_NAMESPACE);
   for (const tag of ["h1", "title", "h2", "p"]) {
     const candidate = elements.find((element) => element.tagName === tag);
     if (!candidate) continue;
-    const pending: HtmlNode[] = [candidate];
-    let text = "";
-    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-      if (defaultTreeAdapter.isTextNode(node)) text += node.value;
-      else if (defaultTreeAdapter.isElementNode(node)) {
-        if (node.tagName === "br") text += " ";
-        if (
-          node.tagName !== "style" &&
-          node.tagName !== "script" &&
-          node.namespaceURI === HTML_NAMESPACE
-        ) {
-          pending.push(...node.childNodes.toReversed());
-        }
-      }
-    }
-    const name = text.replace(/\s+/g, " ").trim();
+    const name = readableText(candidate);
     if (name && !/^(?:page title|untitled|document)$/i.test(name)) {
-      return name.length <= 60 ? name : graphemePrefix(name, 59).trimEnd() + "…";
+      const short = name.length <= 60 ? name : graphemePrefix(name, 59).trimEnd() + "…";
+      return { name: short, fromBodyText: tag === "p" };
     }
   }
-  return "Untitled design";
+  return { name: "Untitled design", fromBodyText: false };
+});
+
+export const designSnapshotName = Effect.fn("designHtml.snapshotName")(function* (html: string) {
+  return (yield* pageName(html)).name;
+});
+
+/** Whether a version's name is only the page's first paragraph, which can hold sample or real data. */
+export const isBodyTextName = Effect.fn("designHtml.isBodyTextName")(function* (
+  html: string,
+  name: string | undefined,
+) {
+  const page = yield* pageName(html);
+  return page.fromBodyText && page.name === name;
 });
 
 const isStamped = (element: HtmlElement) => {

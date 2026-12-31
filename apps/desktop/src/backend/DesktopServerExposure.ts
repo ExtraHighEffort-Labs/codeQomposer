@@ -3,14 +3,20 @@ import {
   type CreateAdvertisedEndpointInput,
 } from "@t3tools/shared/advertisedEndpoint";
 import { isBenchmarkingAddressHost } from "@t3tools/shared/hostClassification";
+import * as NetService from "@t3tools/shared/Net";
 import {
   DesktopServerExposureModeSchema,
   type AdvertisedEndpoint,
   type AdvertisedEndpointProvider,
   type DesktopServerExposureMode,
   type DesktopServerExposureState,
+  type DesktopTailscaleServeProblem,
 } from "@t3tools/contracts";
-import { isTailscaleIpv4Address, readTailscaleStatus } from "@t3tools/tailscale";
+import {
+  isTailscaleIpv4Address,
+  readTailscaleServeRootHolder,
+  readTailscaleStatus,
+} from "@t3tools/tailscale";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -30,6 +36,8 @@ import * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 
 const TAILSCALE_STATUS_CACHE_TTL = Duration.seconds(60);
+// Settings waits for this read, so it gets less time than setting Serve up does.
+const TAILSCALE_SERVE_STATE_TIMEOUT = Duration.millis(3_500);
 
 const DESKTOP_LOOPBACK_HOST = "127.0.0.1";
 const DESKTOP_LAN_BIND_HOST = "0.0.0.0";
@@ -462,6 +470,7 @@ export const make = Effect.gen(function* () {
   const networkInterfaces = yield* DesktopNetworkInterfaces.DesktopNetworkInterfaces;
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
+  const net = yield* NetService.NetService;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const stateRef = yield* Ref.make(initialRuntimeState());
   // Serialize read-persist-write changes so stale runtime state cannot overwrite another update.
@@ -500,10 +509,34 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const getState = readNetworkInterfaces.pipe(
-    Effect.flatMap(readCurrentState),
-    Effect.map(toContractState),
-  );
+  const readServeProblem = (state: RuntimeState, port: number, timeout?: Duration.Duration) =>
+    readTailscaleServeRootHolder(
+      port,
+      { host: DESKTOP_LOOPBACK_HOST, port: state.port },
+      timeout,
+    ).pipe(
+      Effect.map((holder): DesktopTailscaleServeProblem | undefined =>
+        holder === "other"
+          ? { reason: "in-use", port }
+          : holder === "dead"
+            ? { reason: "stopped-route", port }
+            : undefined,
+      ),
+      Effect.orElseSucceed((): DesktopTailscaleServeProblem => ({ reason: "unreadable", port })),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+      Effect.provideService(NetService.NetService, net),
+    );
+
+  const getState = Effect.gen(function* () {
+    const state = yield* readCurrentState(yield* readNetworkInterfaces);
+    const problem = state.tailscaleServeEnabled
+      ? yield* readServeProblem(state, state.tailscaleServePort, TAILSCALE_SERVE_STATE_TIMEOUT)
+      : undefined;
+    return {
+      ...toContractState(state),
+      ...(problem ? { tailscaleServeProblem: problem } : {}),
+    };
+  }).pipe(Effect.withSpan("desktop.serverExposure.getState"));
   const backendConfig = Ref.get(stateRef).pipe(Effect.map(toBackendConfig));
 
   const configureFromSettings = Effect.fn("desktop.serverExposure.configureFromSettings")(
@@ -577,6 +610,17 @@ export const make = Effect.gen(function* () {
         enabled: input.enabled,
         ...(input.port === undefined ? {} : { port: input.port }),
       });
+      if (input.enabled && remoteAllowed) {
+        const current = yield* Ref.get(stateRef);
+        const servePort = input.port ?? (yield* desktopSettings.get).tailscaleServePort;
+        const problem = yield* readServeProblem(current, servePort);
+        if (problem) {
+          return {
+            state: { ...toContractState(current), tailscaleServeProblem: problem },
+            requiresRelaunch: false,
+          };
+        }
+      }
       const result = yield* desktopSettings
         .setTailscaleServe({
           enabled: input.enabled,

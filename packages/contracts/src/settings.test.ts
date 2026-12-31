@@ -19,6 +19,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   FEATURE_KEYS,
   FOCUSED_FEATURES,
+  visibleFeatures,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
   requiredScopesForServerSettingsPatch,
@@ -75,6 +76,14 @@ describe("feature settings", () => {
     });
     expect(decodeServerSettings({ features: FOCUSED_FEATURES }).features).toEqual(FOCUSED_FEATURES);
     expect(FEATURE_KEYS.toSorted()).toEqual(Object.keys(FOCUSED_FEATURES).toSorted());
+  });
+
+  it("hides Studio Room while Agent Team is off and restores it with Agent Team", () => {
+    const hidden = { ...ALL_FEATURES, roles: false };
+    expect(visibleFeatures(hidden)).toEqual({ ...hidden, studioRoom: false });
+    expect(visibleFeatures({ ...hidden, roles: true })).toEqual(ALL_FEATURES);
+    const patch = { features: { studioRoom: true } };
+    expect(decodeServerSettingsPatch(patch)).toEqual(patch);
   });
 
   it("patches only the features sent, and only with permission to change settings", () => {

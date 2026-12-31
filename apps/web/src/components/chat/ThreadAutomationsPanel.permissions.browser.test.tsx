@@ -15,6 +15,7 @@ vi.mock(import("~/state/features"), async (importOriginal) => ({
     swarm: true,
     knowledge: true,
     roles: false,
+    studioRoom: false,
     workflows: true,
     automations: state.automations,
   }),
