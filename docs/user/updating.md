@@ -5,13 +5,12 @@
 - **App updates**: the app finds and downloads new releases, and installs one when you say so.
 - **Installed by hand**: the app does not update itself. You download and run each new installer.
 
-Earlier betas and portable ZIPs require a manual update. To move to 0.1.0, quit the old
-app and [run the installer once](./install.md#upgrade-from-an-earlier-build).
-After that, Windows x64 installations can receive signed updates. Portable ZIPs stay manual.
+**Upgrading to 0.2.1?** Quit codeQomposer and [back up both data folders](./install.md#upgrade-from-an-earlier-build)
+before installing. The database changes in this version prevent in-app rollback to 0.2.0.
+After a backup, reopen 0.2.0 to check for the signed offer.
 
-The app, installer and release notes use the same version. For example, 0.1.0 is tagged
-`v0.1.0` and is followed by 0.1.1, then later by 0.2.0. There is one update track.
-In-app rollback only accepts compatible installers from 0.1.0 onward.
+For a beta from before 0.1.0, [migrate your old profile](./install.md#upgrade-from-an-earlier-build)
+with a manual installation. Portable ZIPs always need a manual update.
 
 ## Update from the app
 
@@ -50,7 +49,7 @@ Either way, your projects and conversations stay in place.
 
 ## Go back to the previous build
 
-Use **Settings → About → Roll back**, or run the previous build's installer.
+Use **Settings → About → Roll back** to check compatibility. Keep the current build if rollback is blocked.
 [Roll back](./install.md#roll-back-to-the-previous-build) explains the checks. An update from the app
 keeps the new installer on this PC, about 200 MB, so the build you came from is available only if its own installer
 was already kept. If it was not, the app tells you before it restarts.

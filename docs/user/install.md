@@ -10,22 +10,23 @@ T3 Code that runs coding agents on your computer.
   codeQomposer first and set up an agent afterwards. See [Providers](#providers).
 - Git, and a repository to work in, for branches, worktrees and diffs.
 
+**Upgrading?** [Back up your profile](#upgrade-from-an-earlier-build) before running Setup or restarting to update.
+
 ## Download and verify
 
-1. Open [Releases](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases) and choose the
-   version you want.
+1. Open the [0.2.1 Windows beta](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases/tag/v0.2.1).
 2. Download its `codeQomposer-Setup-…-x64.exe` and `SHA256SUMS.txt` into the **same folder**. Keep
-   the original filenames. For example, to download 0.1.0 with the GitHub CLI, run
+   the original filenames. For example, to download 0.2.1 with the GitHub CLI, run
 
    ```powershell
-   gh release download v0.1.0 -R ExtraHighEffort-Labs/codeQomposer -p codeQomposer-Setup-0.1.0-x64.exe -p SHA256SUMS.txt
+   gh release download v0.2.1 -R ExtraHighEffort-Labs/codeQomposer -p codeQomposer-Setup-0.2.1-x64.exe -p SHA256SUMS.txt
    ```
 
 3. Compare the installer's SHA-256 with its line in `SHA256SUMS.txt`. Substitute the filename of
    your download in the following example.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.1.0-x64.exe
+   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.2.1-x64.exe
    Get-Content .\SHA256SUMS.txt
    ```
 
@@ -52,8 +53,18 @@ automatically. To open or clone a repository, use **Settings → About → All s
 
 ## Upgrade from an earlier build
 
-Finish active work and quit the earlier beta before installing 0.1.0 by hand.
-Back up the old profile and allow space for a second copy. On the first launch with
+**Before updating to 0.2.1**, finish active work and quit codeQomposer. Back up
+both `%USERPROFILE%\.codeqomposer` and `%APPDATA%\codeqomposer` together. Use your
+actual folders if you changed the defaults. Studio Room and handoff recovery change
+the local database. You cannot roll back to 0.2.0 in the app.
+
+If you have 0.2.0 with **App updates** enabled, reopen the app after your backup
+and [update from Settings](./updating.md#update-from-the-app). For a manual
+installation, [verify Setup](#download-and-verify) and run it with the app closed.
+
+**Before 0.1.0**, the default folders were `%USERPROFILE%\.myharness-preview` and
+`%APPDATA%\myharness-preview`. Back up both and install manually. Allow space for a
+second copy. On the first launch with
 default paths, Windows builds copy the previous home and browser profile into the
 [new folders](#where-codeqomposer-keeps-your-data). The original files stay in place.
 Open a saved conversation and check your connections. Keep project and worktree folders
@@ -73,7 +84,10 @@ or open **Settings → About → Review update** to review a downloaded installe
 
 ## Roll back to the previous build
 
-Open **Settings → About → Roll back** to review a previous installer saved on this PC.
+**0.2.1 cannot roll back to 0.2.0 in the app.** Keep the pre-upgrade backup. Avoid opening
+a migrated profile in an older build.
+
+For compatible releases, open **Settings → About → Roll back** to review a previous installer saved on this PC.
 The app checks the installer again and requires matching database migrations.
 Installers from before 0.1.0 cannot be used for in-app rollback.
 If the review is blocked, keep the current build. **Restart and roll back** changes the app
