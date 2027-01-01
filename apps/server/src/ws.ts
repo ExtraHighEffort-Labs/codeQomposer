@@ -2490,6 +2490,7 @@ export const layerServerConfigWsRpc = (options: {
           threadResumeCompletionMarker: true,
           threadSnapshotPagination: true,
           headroom: true,
+          headroomControls: true,
           threadFind: true,
           threadFindProgressive: true,
           threadFindServerSkills: true,
@@ -5258,6 +5259,7 @@ const layerWsRpc = (
           [WS_METHODS.roleMemoryRefresh]: (input) => roles.refreshMemory(input),
           [WS_METHODS.studioSubscribe]: (input) => roles.studioChanges(input),
           [WS_METHODS.studioSend]: (input) => roles.studioSend(input),
+          [WS_METHODS.studioStop]: (input) => roles.studioStop(input),
           [WS_METHODS.ticketSubscribe]: (input) => tickets.changes(input),
           [WS_METHODS.ticketDiff]: (input) => tickets.diff(input),
           [WS_METHODS.ticketWalkthrough]: (input) => tickets.walkthrough(input),
@@ -5272,6 +5274,7 @@ const layerWsRpc = (
           [WS_METHODS.ticketShare]: (input) => tickets.share(input),
           [WS_METHODS.ticketSpecAccess]: (input) => tickets.specAccess(input),
           [WS_METHODS.ticketTransfer]: (input) => tickets.transfer(input),
+          [WS_METHODS.ticketClose]: (input) => tickets.close(input),
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),
           [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),

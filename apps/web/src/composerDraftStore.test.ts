@@ -1182,6 +1182,16 @@ describe("composerDraftStore project draft thread mapping", () => {
     }
   });
 
+  it("starts a draft in Auto and keeps the mode an existing draft holds", () => {
+    const store = useComposerDraftStore.getState();
+    const mode = () => useComposerDraftStore.getState().getDraftSession(draftId)?.runtimeMode;
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    expect(mode()).toBe("auto");
+    store.setDraftThreadContext(draftId, { runtimeMode: "full-access" });
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    expect(mode()).toBe("full-access");
+  });
+
   it("clears an environment's question attachment drafts", () => {
     const store = useComposerDraftStore.getState();
     const localQuestionDraftId = questionAttachmentDraftId(

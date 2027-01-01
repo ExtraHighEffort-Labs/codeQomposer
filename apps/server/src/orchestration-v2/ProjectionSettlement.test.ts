@@ -327,20 +327,12 @@ it.effect(
           [candidate.latestRunQuiet, candidate.latestRunQuiet],
         );
         const settings = {
-          pullRequest: null,
           nowMs: DateTime.toEpochMillis(now),
           autoSettleAfterDays: 7,
-          autoSettleOnMerge: false,
         };
         assert.deepEqual(
           resolveAutoSettlementAt({ ...settings, thread: candidate }),
-          resolveAutoSettlementAt({
-            ...settings,
-            thread: {
-              ...expected,
-              latestResumingMessageAt: candidate.latestResumingMessageAt,
-            },
-          }),
+          resolveAutoSettlementAt({ ...settings, thread: expected }),
         );
       }
       assert.equal(

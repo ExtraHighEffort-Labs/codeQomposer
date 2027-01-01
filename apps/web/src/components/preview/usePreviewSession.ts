@@ -110,7 +110,7 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
   });
 }
 
-const previewSessionSyncAtom = createPreviewSessionSyncAtom(previewEnvironment);
+export const previewSessionSyncAtom = createPreviewSessionSyncAtom(previewEnvironment);
 
 export function usePreviewSession(threadRef: ScopedThreadRef): void {
   useAtomValue(previewSessionSyncAtom(scopedThreadKey(threadRef)));

@@ -104,7 +104,6 @@ const SETTING_ROWS: ReadonlyArray<SettingRow> = [
   ["working-shelf", "sidebarWorkingShelfEnabled"],
   ["auto-settle-inactive-threads", "sidebarAutoSettleAfterDays"],
   ["keep-threads-with-pull-requests", "sidebarAutoSettleKeepPullRequests"],
-  ["auto-settle-merged-threads", "sidebarAutoSettleOnMerge"],
   ["auto-resume-limited-threads", "autoResumeLimitedThreads"],
   ["auto-resume-quota-guard", "autoResumeQuotaPercent"],
   ["snooze-limited-threads", "snoozeLimitedThreads"],

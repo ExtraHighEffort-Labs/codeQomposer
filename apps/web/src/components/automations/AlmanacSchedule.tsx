@@ -14,6 +14,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
+  DEFAULT_RUNTIME_MODE,
   type EnvironmentId,
   type ProjectId,
   type ProviderInstanceId,
@@ -743,7 +744,7 @@ export function AlmanacSchedule(props: AlmanacEditorProps) {
       existingWorktreePath: "",
       modelKey: "",
       baseModelSelection: null,
-      runtimeMode: "full-access",
+      runtimeMode: DEFAULT_RUNTIME_MODE,
       interactionMode: "default",
     });
     onDraft(nextSchedule);

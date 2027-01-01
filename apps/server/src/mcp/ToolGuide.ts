@@ -35,7 +35,7 @@ import { type McpSchema, Tool } from "effect/ai";
 import * as ServerConfig from "../config.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { readDesignTurn } from "./designTurn.ts";
+import { isDesigning } from "./designTurn.ts";
 import * as GuideProviders from "./GuideProviders.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import {
@@ -44,7 +44,7 @@ import {
   McpInvocationContext,
 } from "./McpInvocationContext.ts";
 import { TicketsToolkit } from "./toolkits/tickets/tools.ts";
-import { TICKET_CHILD_TOOLS } from "@t3tools/provider-core/server/mcpSession";
+import { TEAM_READ_TOOL, TICKET_CHILD_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
 import { DesignToolkit } from "./toolkits/design/tools.ts";
 import { DeviceScreenshotToolkit, DeviceStandardToolkit } from "./toolkits/device/tools.ts";
@@ -901,20 +901,13 @@ const makeWithOptions = Effect.fn("ToolGuide.make")(function* (options: ToolGuid
     );
   });
 
-  /** The running turn keeps its access when the user moves the pill; an unreadable one is refused. */
-  const isDesigning = (threadId: ThreadId) =>
-    readDesignTurn(threads, threadId).pipe(
-      Effect.map(({ pill, run }) => (run === null ? pill : run.design?.mode) === "design"),
-      Effect.orElseSucceed(() => true),
-    );
-
   const authorizeCall = Effect.fn("ToolGuide.authorizeCall")(function* (input: {
     readonly threadId: ThreadId;
     readonly tool: string;
     readonly readOnly: boolean;
   }): Effect.fn.Return<ToolGuideCallDecision> {
     if (McpToolExposure.isExposureTool(input.tool)) return { allowed: true };
-    if (!input.readOnly && (yield* isDesigning(input.threadId))) {
+    if (!input.readOnly && (yield* isDesigning(threads, input.threadId))) {
       const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
       if (scope?.thread?.threadId !== input.threadId) {
         return { allowed: false, reason: "designing" };
@@ -925,12 +918,18 @@ const makeWithOptions = Effect.fn("ToolGuide.make")(function* (options: ToolGuid
         input.tool === "knowledge_capture" &&
         scope.knowledgeWrite === "capture" &&
         canCaptureKnowledge(scope);
-      // It changes nothing until a person approves it.
+      // It only messages a teammate, and waits for a person unless Auto-collaborate is on.
       const propose =
         input.tool === "role_propose_handoff" &&
         scope.roles === "propose" &&
         !scope.thread.subagent;
-      if (!report && !capture && !propose) {
+      // Not marked read-only because a read can acknowledge a task. A limited one never does.
+      const teamRead =
+        input.tool === TEAM_READ_TOOL &&
+        scope.teamReadsOnly === true &&
+        scope.roles !== undefined &&
+        !scope.thread.subagent;
+      if (!report && !capture && !propose && !teamRead) {
         return { allowed: false, reason: "designing" };
       }
     }

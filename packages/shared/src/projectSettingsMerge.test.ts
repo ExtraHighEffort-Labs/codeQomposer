@@ -563,6 +563,30 @@ describe("an entry from an older client, sent without a base", () => {
       {},
     ],
     ["stores the first entry of a project", undefined, { workflow }, { workflow }],
+    [
+      "cannot turn automatic handoffs on over an explicit off",
+      { autoApproveRoleHandoffs: false },
+      { autoApproveRoleHandoffs: true },
+      { autoApproveRoleHandoffs: false },
+    ],
+    [
+      "keeps automatic handoffs off when the entry does not mention them",
+      { autoApproveRoleHandoffs: false },
+      { defaultAutoPull: true },
+      { defaultAutoPull: true, autoApproveRoleHandoffs: false },
+    ],
+    [
+      "keeps automatic handoffs off when the entry is removed",
+      { defaultAutoPull: true, autoApproveRoleHandoffs: false },
+      null,
+      { autoApproveRoleHandoffs: false },
+    ],
+    [
+      "turns automatic handoffs off",
+      { autoApproveRoleHandoffs: true },
+      { autoApproveRoleHandoffs: false },
+      { autoApproveRoleHandoffs: false },
+    ],
   ])("%s", (_name, stored, edited, expected) => {
     expect(merge(stored, edited)).toStrictEqual(expected);
   });

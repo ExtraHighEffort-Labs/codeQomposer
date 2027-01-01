@@ -65,11 +65,14 @@ export function TicketModelPicker({
   target,
   disabled,
   unavailableMessage,
+  reset,
   onPick,
 }: Pick<TicketTarget, "threadRef" | "projectId"> & {
   readonly target: ModelTarget | null;
   readonly disabled: boolean;
   readonly unavailableMessage?: string;
+  /** Names the button that undoes a choice. Null hides it where `target` is already the default. */
+  readonly reset?: string | null;
   readonly onPick: (target: ModelTarget | null) => void;
 }) {
   const gt = useGT();
@@ -126,7 +129,7 @@ export function TicketModelPicker({
           }
         />
       )}
-      {target && (
+      {target && reset !== null && (
         <Button
           size="compact"
           variant="ghost-muted"
@@ -136,7 +139,7 @@ export function TicketModelPicker({
             onPick(null);
           }}
         >
-          {gt`Use the Lead's model`}
+          {reset ?? gt`Use the Lead's model`}
         </Button>
       )}
       {unavailableMessage && !ready && (

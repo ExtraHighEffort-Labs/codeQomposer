@@ -48,6 +48,9 @@ const REPLACED_HANDOFF_TRIGGERS = [
   "cq_role_handoffs_source_removed",
 ];
 
+/** What an automatic handoff needs to survive a retry or restart. */
+const HANDOFF_COLUMNS = ["source_run_id", "source_request_json", "auto_state", "progress"];
+
 const missingForkSchema = Effect.fn("missingForkSchema")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(projection_projects)`;
@@ -59,6 +62,7 @@ const missingForkSchema = Effect.fn("missingForkSchema")(function* () {
     "cq_role_memory_seen_role_removed",
     "cq_roles_create_request_idx",
     "cq_roles_deleted_project_insert",
+    "cq_roles_primary_on_timeline",
     "cq_roles_project_deleted",
     "cq_roles_project_removed",
     "cq_roles_thread_detached",
@@ -75,6 +79,7 @@ const missingForkSchema = Effect.fn("missingForkSchema")(function* () {
   `;
   const names = new Set(objects.map(({ name }) => name));
   const bindings = yield* sql<{ name: string }>`PRAGMA table_info(cq_role_threads)`;
+  const handoffs = yield* sql<{ name: string }>`PRAGMA table_info(cq_role_handoffs)`;
   return {
     illustration: !columns.some((column) => column.name === "illustration_json"),
     roles: !names.has("cq_roles"),
@@ -82,13 +87,63 @@ const missingForkSchema = Effect.fn("missingForkSchema")(function* () {
       names.has("orchestration_v2_projection_threads") &&
       (lifecycle.some((name) => !names.has(name)) ||
         REPLACED_HANDOFF_TRIGGERS.some((name) => names.has(name)) ||
-        !bindings.some(({ name }) => name === "studio")),
+        !bindings.some(({ name }) => name === "studio") ||
+        !bindings.some(({ name }) => name === "stopped_at") ||
+        HANDOFF_COLUMNS.some((column) => !handoffs.some(({ name }) => name === column))),
   };
 });
 
 export const forkSchemaPending = Effect.fn("forkSchemaPending")(function* () {
   const missing = yield* missingForkSchema();
   return missing.illustration || missing.roles || missing.lifecycle;
+});
+
+/**
+ * 0.2.1 gave a role a second chat for Studio Room. The one it used becomes the role's only chat, so
+ * a private chat is shared only where there is no other. The trigger's existence marks this as done.
+ */
+const giveRolesOneChat = Effect.fn("giveRolesOneChat")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const done = yield* sql`
+    SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'cq_roles_primary_on_timeline'
+  `;
+  if (done.length > 0) return;
+  // Teammates see what a chat holds once it is its role's chat. What it held before stays private.
+  yield* sql`
+    CREATE TRIGGER cq_roles_primary_on_timeline
+    AFTER UPDATE OF primary_thread_id ON cq_roles WHEN NEW.primary_thread_id IS NOT NULL
+    BEGIN
+      UPDATE cq_role_threads SET studio = 1, shared_from = CASE
+        WHEN EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages
+          WHERE thread_id = NEW.primary_thread_id
+        ) OR EXISTS (
+          SELECT 1 FROM cq_role_handoffs WHERE thread_id = NEW.primary_thread_id
+        ) THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      END
+      WHERE thread_id = NEW.primary_thread_id AND studio = 0;
+    END
+  `;
+  const openChat = sql`
+    SELECT binding.thread_id FROM cq_role_threads binding
+    JOIN orchestration_v2_projection_threads thread ON thread.thread_id = binding.thread_id
+    WHERE binding.project_id = cq_roles.project_id AND binding.role_id = cq_roles.role_id
+      AND thread.archived_at IS NULL
+      AND json_extract(thread.payload_json, '$.handoff.state') IS NOT 'departed'
+  `;
+  const lastMessage = sql`(
+    SELECT MAX(message.created_at) FROM orchestration_v2_projection_messages message
+    WHERE message.thread_id = binding.thread_id
+  )`;
+  yield* sql`
+    UPDATE cq_roles SET primary_thread_id = COALESCE(
+      (${openChat} AND binding.studio = 1 AND ${lastMessage} IS NOT NULL
+        ORDER BY ${lastMessage} DESC LIMIT 1),
+      (${openChat} AND binding.thread_id = cq_roles.primary_thread_id),
+      (${openChat} AND binding.studio = 1 ORDER BY thread.updated_at DESC LIMIT 1),
+      primary_thread_id
+    )
+  `;
 });
 
 const createRoleTables = Effect.fn("createRoleTables")(function* () {
@@ -155,6 +210,17 @@ const upgradeRoles = Effect.fn("upgradeRoles")(function* () {
       if (!bindings.some(({ name }) => name === "studio")) {
         yield* sql`ALTER TABLE cq_role_threads ADD COLUMN studio INTEGER NOT NULL DEFAULT 0`;
       }
+      if (!bindings.some(({ name }) => name === "shared_from")) {
+        yield* sql`ALTER TABLE cq_role_threads ADD COLUMN shared_from TEXT`;
+      }
+      if (!bindings.some(({ name }) => name === "stopped_at")) {
+        yield* sql`ALTER TABLE cq_role_threads ADD COLUMN stopped_at INTEGER`;
+      }
+      const handoffs = yield* sql<{ name: string }>`PRAGMA table_info(cq_role_handoffs)`;
+      for (const column of HANDOFF_COLUMNS) {
+        if (handoffs.some(({ name }) => name === column)) continue;
+        yield* sql`ALTER TABLE cq_role_handoffs ADD COLUMN ${sql(column)}`;
+      }
       yield* sql`
         CREATE UNIQUE INDEX IF NOT EXISTS cq_roles_create_request_idx
         ON cq_roles(project_id, create_request_id) WHERE create_request_id IS NOT NULL
@@ -199,6 +265,7 @@ const upgradeRoles = Effect.fn("upgradeRoles")(function* () {
             AND b.project_id = cq_roles.project_id AND b.role_id = cq_roles.role_id
         )
       `;
+      yield* giveRolesOneChat();
       // An accepted command proves the message went out, even if saving that decision failed.
       const deliveredTo = sql`(
         SELECT receipt.aggregate_id FROM orchestration_command_receipts receipt

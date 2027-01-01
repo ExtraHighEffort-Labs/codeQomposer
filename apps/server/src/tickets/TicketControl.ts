@@ -7,6 +7,7 @@ import {
   type ThreadId,
   type TicketBoards,
   type TicketBoardsInput,
+  type TicketCloseInput,
   type TicketDiffInput,
   type TicketEditInput,
   TicketError,
@@ -38,7 +39,8 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { RoleStore } from "../roles/RoleStore.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { pickShared, type ProjectBoards, TicketStore } from "../workflows/TicketStore.ts";
-import { walkthroughTickets } from "../workflows/ticketState.ts";
+import { swarmClosed, walkthroughTickets } from "../workflows/ticketState.ts";
+import { dropLeadMessages, stopSwarmAgents } from "./TicketClose.ts";
 import {
   assertNotLaunched,
   childBusy,
@@ -50,10 +52,12 @@ import {
 import { makeTicketDiff } from "./TicketDiff.ts";
 import { reconcileMessage } from "./TicketHistory.ts";
 import { checkSubmission, integrateWorktree } from "./TicketIntegration.ts";
+import { clearLeftoverSwarm } from "./TicketLeftover.ts";
 import { updateResume } from "./TicketMessaging.ts";
 import { checkChild } from "./TicketOrchestrationService.ts";
 import { repliesIncludedOnSteer } from "./TicketPrompt.ts";
 import { finishedReview } from "./TicketReviewer.ts";
+import { requireReviewer } from "./TicketReviewerRole.ts";
 import { makeTicketWalkthrough } from "./TicketWalkthrough.ts";
 
 const unavailable = () =>
@@ -114,10 +118,29 @@ export const makeTicketControl = Effect.gen(function* () {
     return board;
   });
 
+  /** The board of a change, which a closed Swarm no longer takes. */
+  const changeable = Effect.fn("TicketControl.changeable")(function* (threadId: ThreadId) {
+    const board = yield* current(threadId);
+    if (board.closedAt !== undefined) return yield* swarmClosed();
+    return board;
+  });
+
+  const clearLeftover = (threadId: ThreadId) =>
+    clearLeftoverSwarm(
+      store,
+      threadId,
+      threads.getThreadRecords(threadId, ["runs"]).pipe(
+        Effect.map(({ runs }) => runs),
+        Effect.mapError(unavailable),
+      ),
+    );
+
   // Restart recovery can settle a child without a ticket mutation or a connected client.
   const reconcile = Effect.fn("TicketControl.reconcile")(function* (threadId: ThreadId) {
+    // The composer offers a new Swarm only once the chat's board is gone or finished.
+    yield* clearLeftover(threadId);
     let board = yield* store.read(threadId);
-    if (!board?.spec) return;
+    if (!board?.spec || board.closedAt !== undefined) return;
     const { lead } = yield* scope(threadId, board);
     for (const ticket of board.tickets) {
       if (!ticket.childThreadId || ticket.status === "blocked" || ticket.status === "verified") {
@@ -269,7 +292,7 @@ export const makeTicketControl = Effect.gen(function* () {
 
   const edit = Effect.fn("TicketControl.edit")(function* (input: TicketEditInput) {
     const { threadId, expectedVersion, content } = input;
-    const board = yield* current(threadId);
+    const board = yield* changeable(threadId);
     const repeated = board.spec?.version === expectedVersion + 1 && board.spec.content === content;
     const saved = repeated
       ? board
@@ -286,7 +309,7 @@ export const makeTicketControl = Effect.gen(function* () {
   // The change stays on the board as undelivered until the Lead's dispatch sends it to the child.
   const taskEdit = Effect.fn("TicketControl.taskEdit")(function* (input: TicketTaskEditInput) {
     const { threadId, ticketId, planVersion, edit } = input;
-    const board = yield* current(threadId);
+    const board = yield* changeable(threadId);
     yield* assertNotLaunched(threads, board, ticketId);
     const saved = yield* store.apply(
       threadId,
@@ -309,7 +332,7 @@ export const makeTicketControl = Effect.gen(function* () {
     ticketId,
     planVersion,
   }: TicketTaskCancelInput) {
-    const board = yield* current(threadId);
+    const board = yield* changeable(threadId);
     yield* assertNotLaunched(threads, board, ticketId);
     const saved = yield* store.apply(
       threadId,
@@ -370,7 +393,7 @@ export const makeTicketControl = Effect.gen(function* () {
     headSha,
     leadSha,
   }: TicketIntegrateInput) {
-    const board = yield* current(threadId);
+    const board = yield* changeable(threadId);
     // A role that shares the board can edit its spec, but only its Lead owns this checkout.
     if (board.threadId !== threadId) return yield* unavailable();
     const { spec } = board;
@@ -464,7 +487,12 @@ export const makeTicketControl = Effect.gen(function* () {
   }, Effect.uninterruptible);
 
   const reviewer = Effect.fn("TicketControl.reviewer")(function* (input: TicketReviewerInput) {
-    const board = yield* current(input.threadId);
+    // A person can decide before the spec, while the Lead is still planning.
+    const board = yield* store.read(input.threadId);
+    if (!board) return yield* unavailable();
+    yield* scope(input.threadId, board);
+    const roleId = input.reviewer?.roleId;
+    if (roleId) yield* requireReviewer(roles, board.projectId, roleId);
     return yield* store.apply(
       input.threadId,
       { type: "reviewer", reviewer: input.reviewer },
@@ -484,8 +512,12 @@ export const makeTicketControl = Effect.gen(function* () {
     listed: ProjectBoards,
   ) {
     yield* liveProject(projectId);
+    const leftover = yield* Effect.filter(
+      listed.boards.filter((board) => isSwarmOpen(board) && !board.spec),
+      ({ threadId }) => clearLeftover(threadId).pipe(Effect.map((cleared) => cleared !== null)),
+    );
     const summaries = (yield* Effect.forEach(
-      listed.boards,
+      listed.boards.filter((board) => !leftover.includes(board)),
       (board) =>
         threads.getThreadShell(board.threadId).pipe(
           Effect.mapError(unavailable),
@@ -594,6 +626,7 @@ export const makeTicketControl = Effect.gen(function* () {
   }: TicketSpecAccessInput) {
     const board = yield* readBoard(threadId);
     if (allowed) {
+      if (board.closedAt !== undefined) return yield* swarmClosed();
       yield* teammate(board, writerThreadId);
       const listed = yield* store.listBoards(board.projectId);
       const { current } = yield* summarize(board.projectId, listed);
@@ -611,6 +644,7 @@ export const makeTicketControl = Effect.gen(function* () {
     expectedRevision,
   }: TicketTransferInput) {
     const board = yield* readBoard(threadId);
+    if (board.closedAt !== undefined) return yield* swarmClosed();
     yield* teammate(board, toThreadId);
     // A worker can exist just before the board records it, and it would lose its Lead.
     for (const { id } of board.tickets) yield* assertNotLaunched(threads, board, id);
@@ -637,11 +671,30 @@ export const makeTicketControl = Effect.gen(function* () {
     return moved;
   }, Effect.uninterruptible);
 
+  /**
+   * Agents stop before the board closes, so a failed stop leaves an open Swarm to close again.
+   * Late tool calls wait for the Lead's lock and then find the board closed.
+   */
+  const close = Effect.fn("TicketControl.close")(function* ({ threadId, runId }: TicketCloseInput) {
+    const board = yield* readBoard(threadId);
+    if (board.runId !== runId) {
+      return yield* new TicketError({
+        message: "This chat has started another Swarm since. Check it, then close it if you want.",
+      });
+    }
+    if (board.closedAt !== undefined) return board;
+    const request = yield* random.uuidV4().pipe(Effect.orDie);
+    const agents = yield* stopSwarmAgents(threads, board, `ticket-close:${request}`);
+    const closed = yield* store.apply(threadId, { type: "close", runId });
+    yield* dropLeadMessages(threads, threadId, agents, `ticket-close:${request}`);
+    return closed;
+  }, Effect.uninterruptible);
+
   const resume = Effect.fn("TicketControl.resume")(function* ({
     threadId,
     expectedVersion,
   }: TicketResumeInput) {
-    const board = yield* current(threadId);
+    const board = yield* changeable(threadId);
     if (board.spec?.version !== expectedVersion) {
       return yield* new TicketError({ message: "Review the latest spec before resuming." });
     }
@@ -704,7 +757,7 @@ export const makeTicketControl = Effect.gen(function* () {
     ticketId,
     message,
   }: TicketSteerInput) {
-    const board = yield* current(threadId);
+    const board = yield* changeable(threadId);
     const { shell } = yield* child(board, ticketId);
     if (
       shell.handoffBlocked &&
@@ -815,6 +868,7 @@ export const makeTicketControl = Effect.gen(function* () {
     specAccess: (input: TicketSpecAccessInput) =>
       store.withLeadLock(input.threadId, specAccess(input)),
     transfer: (input: TicketTransferInput) => store.withLeadLock(input.threadId, transfer(input)),
+    close: (input: TicketCloseInput) => store.withLeadLock(input.threadId, close(input)),
     resume: (input: TicketResumeInput) => store.withLeadLock(input.threadId, resume(input)),
     steer: (input: TicketSteerInput) => store.withLeadLock(input.threadId, steer(input)),
     diff,

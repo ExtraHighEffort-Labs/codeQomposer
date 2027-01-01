@@ -55,6 +55,7 @@ import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
 import { takeOpenTarget, useComposerMenuProps } from "./composerEventScope";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
+import type { GetProviderNotice } from "../roles/roleProtection.logic";
 import { commandLabel } from "../settings/KeybindingsSettings.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -153,6 +154,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   /** Shows a + under the provider rail; the picker closes before this runs. */
   onAddProvider?: () => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
+  /** Says what this use needs from an agent. A blocked one also needs `getModelDisabledReason`. */
+  getProviderNotice?: GetProviderNotice;
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** Shown after the model name inside the same trigger, such as the effort level. */
   triggerSuffix?: ReactNode;
@@ -447,6 +450,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           ? gt`Model picker is disabled`
           : (props.getModelDisabledReason?.(instanceId, model) ?? null)
       }
+      {...(props.getProviderNotice ? { getProviderNotice: props.getProviderNotice } : {})}
       onInstanceModelChange={overrides.onInstanceModelChange ?? handleInstanceModelChange}
       {...(overrides.split ? { split: overrides.split } : {})}
       {...(docked

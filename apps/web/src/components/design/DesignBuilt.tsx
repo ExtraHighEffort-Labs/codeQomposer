@@ -3,6 +3,7 @@ import { useGT } from "gt-react";
 import { PenToolIcon } from "lucide-react";
 import { use } from "react";
 
+import { ChatCompletionActions } from "../completion/CompletionProvider";
 import { ApproveButton, useApproveSummary, useCanApprove } from "../GitApprove";
 import { Button } from "../ui/button";
 import { DesignPreviewAction } from "./DesignPreviewAction";
@@ -13,10 +14,13 @@ function NextSteps({
   snapshot,
   onBack,
   onReview = null,
+  completed = false,
 }: {
   readonly snapshot: DesignSnapshot;
   readonly onBack: (() => void) | null;
   readonly onReview?: (() => void) | null;
+  /** This build is the chat's newest finished work, so a teammate can check it too. */
+  readonly completed?: boolean;
 }) {
   const gt = useGT();
   return (
@@ -28,13 +32,19 @@ function NextSteps({
           {gt`Back to Design`}
         </Button>
       ) : null}
-      <ApproveButton showReason onReview={onReview} />
+      {completed ? <ChatCompletionActions /> : <ApproveButton showReason onReview={onReview} />}
     </>
   );
 }
 
 /** Under the turn that built a design, once it finished. */
-export function DesignBuiltCard({ snapshot }: { readonly snapshot: DesignSnapshot }) {
+export function DesignBuiltCard({
+  snapshot,
+  completed,
+}: {
+  readonly snapshot: DesignSnapshot;
+  readonly completed: boolean;
+}) {
   const gt = useGT();
   const timeline = use(DesignTimelineContext);
   const canApprove = useCanApprove();
@@ -55,7 +65,12 @@ export function DesignBuiltCard({ snapshot }: { readonly snapshot: DesignSnapsho
         </strong>{" "}
         {next ? <span className="text-muted-foreground">{next}</span> : null}
       </p>
-      <NextSteps snapshot={snapshot} onBack={backToDesign} onReview={review} />
+      <NextSteps
+        snapshot={snapshot}
+        onBack={backToDesign}
+        onReview={review}
+        completed={completed}
+      />
     </div>
   );
 }

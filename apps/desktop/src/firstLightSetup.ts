@@ -138,6 +138,7 @@ async function reviewSetup() {
       installedBytes,
       sha256: pkg.sha256,
       verified: pkg.verified,
+      checksumsPresent: pkg.checksumsPresent,
       startMenu: true,
       desktop: false,
     };

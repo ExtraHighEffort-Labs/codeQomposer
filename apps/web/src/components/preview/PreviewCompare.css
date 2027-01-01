@@ -22,6 +22,13 @@ dialog[data-preview-compare]::backdrop {
   background: #0a1012;
 }
 
+dialog[data-preview-compare][data-beside] {
+  position: absolute;
+  z-index: 10;
+  block-size: 100%;
+  padding: 0;
+}
+
 [data-compare-message] {
   display: flex;
   flex-wrap: wrap;

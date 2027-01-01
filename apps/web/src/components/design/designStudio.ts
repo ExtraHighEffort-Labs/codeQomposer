@@ -84,6 +84,8 @@ export interface DesignChat {
   readonly returnToChat: () => void;
   /** Why a design can't be built right now; null when it can. */
   readonly buildBlock: string | null;
+  /** Why this chat can't build it from here, where only a teammate can be sent it. */
+  readonly buildHereBlock?: string | undefined;
   readonly implement: (
     source: DesignSnapshot | (() => Promise<DesignSnapshot | null>),
   ) => Promise<void>;

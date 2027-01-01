@@ -105,6 +105,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
@@ -175,10 +176,13 @@ import {
   assertTargetWithinLimits,
   isLiveCallerShell,
   launchCommandId,
+  makeRoleLimit,
   readableDelegatedTaskId,
+  teamReadDenied,
   threadNotFound,
   validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
+import * as TeamReads from "./teamReads.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -334,6 +338,8 @@ function agentStopReason(reason: string | undefined): string {
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+const PRIVATE_SCHEDULED_TASK_TITLE = "Private task of another role";
 
 function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): OrchestratorMcpScheduledTask {
   return {
@@ -1564,6 +1570,8 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const teamReads = yield* TeamReads.make;
+  const limitToRole = yield* makeRoleLimit;
   // Optional, so tests that drive these tools without the orchestration runtime can skip it.
   const agents = yield* Effect.serviceOption(AgentAdmission.AgentAdmission);
   const whileBlocked: AgentAdmission.AgentAdmission["Service"]["whileBlocked"] = (threadId, wait) =>
@@ -1634,11 +1642,18 @@ const make = Effect.gen(function* () {
         ),
       );
 
+  const withinRole = <Records extends Pick<OrchestrationV2ThreadProjection, "thread">>(
+    records: Records,
+  ) =>
+    limitToRole(threadManagement, records.thread).pipe(
+      Effect.map((runtimeMode) => ({ ...records, thread: { ...records.thread, runtimeMode } })),
+    );
+
   // Runs on every MCP call, and long threads hold thousands of records; callers need only active runs.
   const loadCallerRecords = <K extends "runs">(threadId: ThreadId, fields: ReadonlyArray<K>) =>
     loadThreadRecords(threadId, fields, {
       runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
-    });
+    }).pipe(Effect.flatMap(withinRole));
 
   // A dispatcher thread holds thousands of tasks, each with its full prompt; read only the ones named.
   const loadTasks = (threadId: ThreadId, taskIds: ReadonlyArray<NodeId>) =>
@@ -2645,9 +2660,10 @@ const make = Effect.gen(function* () {
   });
 
   const scheduledTaskRunModes = Effect.fn("OrchestratorMcpService.scheduledTaskRunModes")(
-    function* (task: ScheduledTask) {
+    function* (scope: McpInvocationScope, task: ScheduledTask) {
       const modes = [{ runtimeMode: task.runtimeMode, interactionMode: task.interactionMode }];
-      if (task.threadId === null) return modes;
+      // The caller's own thread runs at the caller's limits, whatever mode it stores.
+      if (task.threadId === null || task.threadId === scope.thread?.threadId) return modes;
       const bound = yield* threadManagement
         .getThreadShell(task.threadId)
         .pipe(Effect.mapError(threadManagementFailure));
@@ -2685,7 +2701,7 @@ const make = Effect.gen(function* () {
         caller.parent === undefined
           ? scope.client?.access !== "read-only"
           : Exit.isSuccess(yield* Effect.exit(assertLiveCaller(scope, caller.parent)));
-      const modes = yield* scheduledTaskRunModes(task).pipe(Effect.option);
+      const modes = yield* scheduledTaskRunModes(scope, task).pipe(Effect.option);
       return scheduledTaskSummary(
         task,
         live &&
@@ -2698,13 +2714,15 @@ const make = Effect.gen(function* () {
   const requireScheduledTaskWithinLimits = Effect.fn(
     "OrchestratorMcpService.requireScheduledTaskWithinLimits",
   )(function* (
+    scope: McpInvocationScope,
     task: ScheduledTask,
     limits: {
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: ProviderInteractionMode;
     },
   ) {
-    for (const modes of yield* scheduledTaskRunModes(task)) {
+    yield* teamReads.refuseScheduledTask(scope, threadManagement, task);
+    for (const modes of yield* scheduledTaskRunModes(scope, task)) {
       yield* resolveRuntimeMode(limits.runtimeMode, modes.runtimeMode);
       yield* resolveInteractionMode(limits.interactionMode, modes.interactionMode);
     }
@@ -2713,9 +2731,10 @@ const make = Effect.gen(function* () {
   /**
    * A scheduled task the caller may change: one whose runs execute at modes no
    * broader than the caller's own, so editing its prompt cannot run work above
-   * the caller's limits.
+   * the caller's limits, and never in another role's thread.
    */
   const loadScheduledTask = Effect.fn("OrchestratorMcpService.loadScheduledTask")(function* (
+    scope: McpInvocationScope,
     scheduledTaskId: ScheduledTask["id"],
     limits: {
       readonly runtimeMode: RuntimeMode;
@@ -2733,7 +2752,7 @@ const make = Effect.gen(function* () {
     if (task === undefined) {
       return yield* failure("task_not_found", `Scheduled task ${scheduledTaskId} was not found.`);
     }
-    yield* requireScheduledTaskWithinLimits(task, limits);
+    yield* requireScheduledTaskWithinLimits(scope, task, limits);
     return task;
   });
 
@@ -2804,7 +2823,8 @@ const make = Effect.gen(function* () {
             ),
           );
         const replayed = tasks.find((candidate) => candidate.id === replayedId);
-        if (replayed !== undefined) yield* requireScheduledTaskWithinLimits(replayed, limits);
+        if (replayed !== undefined)
+          yield* requireScheduledTaskWithinLimits(scope, replayed, limits);
       }
       const { task } = yield* scheduledTasks
         .upsert(upsertInput)
@@ -2826,26 +2846,31 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not list scheduled tasks: ${error.message}`),
             ),
           );
+        const listed = tasks.filter(
+          (task) =>
+            (projectId === undefined || task.projectId === projectId) &&
+            (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
+        );
         return {
-          tasks: tasks
-            .filter(
-              (task) =>
-                (projectId === undefined || task.projectId === projectId) &&
-                (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
-            )
-            .map((task) => {
+          tasks: yield* Effect.forEach(
+            listed,
+            Effect.fnUntraced(function* (task) {
               const summary = scheduledTaskSummary(task, false);
-              if (input.scheduledTaskId !== undefined) return summary;
               const { prompt: _prompt, ...row } = summary;
-              return row;
+              // A title is often the prompt's first line, so it goes with the prompt.
+              if (!(yield* teamReads.showsScheduledTask(scope, threadManagement, task))) {
+                return { ...row, title: PRIVATE_SCHEDULED_TASK_TITLE };
+              }
+              return input.scheduledTaskId === undefined ? row : summary;
             }),
+          ),
         };
       },
     ),
     updateScheduledTask: Effect.fn("OrchestratorMcpService.updateScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(scope, input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
           input.bindToCurrentThread === true &&
@@ -2924,7 +2949,7 @@ const make = Effect.gen(function* () {
     deleteScheduledTask: Effect.fn("OrchestratorMcpService.deleteScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(scope, input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* scheduledTasks
           .delete({ id: existing.id })
@@ -3619,7 +3644,9 @@ const make = Effect.gen(function* () {
         return yield* remoteDelegation.cancel(scope, remoteTask, input);
       }
       const key = yield* requestKey(input.clientRequestId);
-      const parentProjection = yield* loadThreadRecords(scope.thread.threadId, []);
+      const parentProjection = yield* loadThreadRecords(scope.thread.threadId, []).pipe(
+        Effect.flatMap(withinRole),
+      );
       // Cancelling stops the child and every task under it, each a write to a
       // thread its user may have raised above the parent's modes since it was
       // delegated. All of them are checked before anything is stopped.
@@ -3945,7 +3972,10 @@ const make = Effect.gen(function* () {
                 initialMessage !== undefined &&
                 !created.storedEvents.some(({ event }) => event.type === "run.created")
               ) {
-                const currentParent = (yield* loadThreadRecords(scope.thread.threadId, [])).thread;
+                const { thread: currentParent } = yield* loadThreadRecords(
+                  scope.thread.threadId,
+                  [],
+                ).pipe(Effect.flatMap(withinRole));
                 const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
                 yield* threadManagement
                   .dispatch({
@@ -4190,7 +4220,8 @@ const make = Effect.gen(function* () {
         input.threadId,
         requestedRunLimit,
       );
-      const view = input.view ?? "messages";
+      const teammate = yield* teamReads.access(scope, threadManagement, shell);
+      const view = teammate === null ? (input.view ?? "messages") : "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
@@ -4222,11 +4253,38 @@ const make = Effect.gen(function* () {
         { concurrency: 1 },
       );
       const messagesByThreadId = new Map(sourceMessages);
+      const sharedRuns =
+        teammate === null
+          ? null
+          : yield* TeamReads.sharedRuns(threadManagement, teammate, [
+              ...new Set([
+                ...timeline.items.flatMap(({ item }) => item.runId ?? []),
+                ...target.runs.map((run) => run.id),
+              ]),
+            ]);
+      const rows =
+        teammate === null || sharedRuns === null
+          ? timeline.items
+          : timeline.items.flatMap((row) => {
+              const { item } = row;
+              const message =
+                item.type === "user_message"
+                  ? messagesByThreadId
+                      .get(row.sourceThreadId)
+                      ?.find((candidate) => candidate.id === item.messageId)
+                  : undefined;
+              return (
+                TeamReads.teammateRow(row, message, { binding: teammate, runs: sharedRuns }) ?? []
+              );
+            });
+      if (input.itemId !== undefined && rows.length === 0 && timeline.items.length > 0) {
+        return yield* teamReadDenied();
+      }
       const firstPage =
         input.afterPosition === undefined &&
         input.itemId === undefined &&
         (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
-      const thread = threadDetail(
+      const detail = threadDetail(
         scope,
         target,
         runCount,
@@ -4235,11 +4293,16 @@ const make = Effect.gen(function* () {
         yield* Clock.currentTimeMillis,
         firstPage,
       );
+      const thread =
+        teammate === null
+          ? detail
+          : Struct.omit(detail, ["pendingQuestionRequestIds", "pendingBackgroundTasks"]);
       const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
       const recentRuns =
         effectiveRunLimit === 0
           ? []
           : target.runs
+              .filter((run) => sharedRuns?.has(run.id) ?? true)
               .toSorted((left, right) => right.ordinal - left.ordinal)
               .slice(0, effectiveRunLimit)
               .map((run) => threadRun(target, run));
@@ -4250,9 +4313,9 @@ const make = Effect.gen(function* () {
           nextPosition: null,
           hasMore: false,
           ...(timeline.hasEarlier ? { earlierPosition: 0 } : {}),
-          note: THREAD_READ_TRUNCATED_NOTE,
+          note: `${TeamReads.TEAM_ACTIVITY_NOTE} ${THREAD_READ_TRUNCATED_NOTE}`,
         },
-        timeline.items.map((row) => ({
+        rows.map((row) => ({
           row,
           maxChars,
           messagesByThreadId,
@@ -4260,12 +4323,12 @@ const make = Effect.gen(function* () {
         })),
         newestFirst,
       );
-      const page = timeline.items.slice(start, start + items.length);
+      const page = rows.slice(start, start + items.length);
       const returnedRunIds = new Set(
         page.filter((row) => row.sourceThreadId === target.thread.id).map((row) => row.item.runId),
       );
       const tasks =
-        parent === undefined
+        parent === undefined || teammate !== null
           ? []
           : directAppOwnedChildTasks(
               {
@@ -4311,17 +4374,28 @@ const make = Effect.gen(function* () {
           }
         }
       }
+      // Rows held back from a teammate still move the cursors, or paging would stop at them.
+      const trimmed = items.length < rows.length;
+      const firstRow = trimmed && newestFirst ? items[0] : timeline.items[0];
+      const lastRow = trimmed && !newestFirst ? items.at(-1) : timeline.items.at(-1);
+      const onlyPrivate =
+        teammate?.sharedFrom !== undefined &&
+        !timeline.items.some(({ item }) => item.runId !== null && sharedRuns?.has(item.runId));
       const earlierPosition =
-        timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
+        (timeline.hasEarlier || start > 0) && !onlyPrivate ? (firstRow?.position ?? null) : null;
+      const notes = [
+        ...(teammate !== null && input.view === "activity" ? [TeamReads.TEAM_ACTIVITY_NOTE] : []),
+        ...(items.some((item) => item.textTruncated) ? [THREAD_READ_TRUNCATED_NOTE] : []),
+      ];
       if (!readPastEnd) observe?.(view === "messages" ? "agentMessages" : "agentActivity", page);
       return {
         thread,
         recentRuns,
         items,
-        nextPosition: items.at(-1)?.position ?? null,
-        hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
+        nextPosition: lastRow?.position ?? null,
+        hasMore: timeline.hasMore || (!newestFirst && trimmed),
         ...(earlierPosition === null ? {} : { earlierPosition }),
-        ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
+        ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
@@ -4452,11 +4526,20 @@ const make = Effect.gen(function* () {
         !childRequests.some(
           (request) => request.status === "pending" && request.responseCapability.type === "live",
         );
+      // Read after the wait: a chat can become shared, or stop being, while it runs.
+      const view = yield* teamReads.contentView(scope, threadManagement, target.thread);
+      const showsOutput =
+        view === "all" ||
+        (view !== "status" &&
+          result.run !== null &&
+          (yield* TeamReads.sharedRuns(threadManagement, view, [result.run.id])).has(
+            result.run.id,
+          ));
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
         status,
-        ...(result.pendingQuestionRequestIds === undefined
+        ...(result.pendingQuestionRequestIds === undefined || view !== "all"
           ? {}
           : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
         timedOut: result.timedOut,
@@ -4466,7 +4549,9 @@ const make = Effect.gen(function* () {
           : {
               resultRun: { runId: result.resultRun.id, status: runOutcome(result.resultRun) },
             }),
-        ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
+        ...(result.run?.output === undefined || !showsOutput
+          ? {}
+          : { output: result.run.output.value }),
       } satisfies OrchestratorMcpThreadWaitResult;
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {
@@ -4493,16 +4578,24 @@ const make = Effect.gen(function* () {
             ),
           );
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+        // `writesThreads` lets a role's chat that stores more than its card act on itself. The tasks
+        // it delegated stay under the caller's limits.
+        const { runtimeMode, interactionMode } =
+          (target.thread.id === parent?.thread.id ? yield* DispatchModeLimit : undefined) ?? limits;
         const stopped = yield* Effect.gen(function* () {
-          const stopped = yield* threadManagement.dispatch({
-            type: "thread.stop",
-            commandId,
-            threadId: input.threadId,
-            // Descendants are stopped below, under the same mode limit, not by the orchestrator.
-            stopDelegatedTasks: false,
-            reason,
-            ...(stoppedBy === undefined ? {} : { stoppedBy }),
-          });
+          const stopped = yield* threadManagement
+            .dispatch({
+              type: "thread.stop",
+              commandId,
+              threadId: input.threadId,
+              // Descendants are stopped below, not by the orchestrator.
+              stopDelegatedTasks: false,
+              reason,
+              ...(stoppedBy === undefined ? {} : { stoppedBy }),
+            })
+            .pipe(
+              Effect.provideService(DispatchModeLimit, { runtimeMode, interactionMode, refused }),
+            );
           // A retry with the same clientRequestId repeats only the stops that failed.
           yield* threadManagement.stopDelegatedTasks({
             threadId: input.threadId,

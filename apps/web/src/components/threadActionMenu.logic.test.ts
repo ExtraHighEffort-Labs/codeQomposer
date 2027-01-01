@@ -63,7 +63,8 @@ describe("buildThreadActionMenuItems", () => {
             "archive",
             "delete",
           ];
-      expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(expected);
+      const listed = items.flatMap((item) => (item.id === "more" && item.children) || [item]);
+      expect(listed.filter((item) => item.disabled).map((item) => item.id)).toEqual(expected);
       expect(
         items.find((item) => item.id === "snooze")?.children?.every((child) => child.disabled) ??
           true,

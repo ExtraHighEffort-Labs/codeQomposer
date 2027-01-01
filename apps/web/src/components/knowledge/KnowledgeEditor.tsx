@@ -23,6 +23,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { knowledgeSaveToastId } from "./KnowledgeSaveNotices";
 import { type KnowledgeTarget, useKnowledgePanel } from "./useKnowledgePanel";
 
 interface EditorProps extends KnowledgeTarget {
@@ -116,6 +117,7 @@ export function KnowledgeEditor({
       return;
     }
     toastManager.add({
+      id: knowledgeSaveToastId(environmentId, projectId, result.value.noteId),
       type: "success",
       title: result.value.status === "pending" ? gt`Note ready for review` : gt`Saved to Knowledge`,
     });

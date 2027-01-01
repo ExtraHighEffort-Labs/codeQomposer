@@ -1165,11 +1165,6 @@ export function ThreadsSettingsPanel() {
           title={gt`Settling`}
           description={gt`A settled conversation moves out of the way. Any new activity brings it back.`}
         >
-          <ScopedSwitchRow
-            id="auto-settle-merged-threads"
-            field="sidebarAutoSettleOnMerge"
-            description={gt`Settles a conversation once its pull request merges and the agent is done. A message after that makes it active again. Closing the pull request settles it either way.`}
-          />
           <SettingsRow
             serverScoped
             settingKeys={["sidebarAutoSettleAfterDays"]}
@@ -1228,7 +1223,7 @@ export function ThreadsSettingsPanel() {
                   serverScoped
                   settingKeys={["sidebarAutoSettleKeepPullRequests"]}
                   title={setting("keep-threads-with-pull-requests").title}
-                  description={gt`Being quiet does not settle them. Merging or closing the pull request still does.`}
+                  description={gt`Being quiet does not settle them. You can still settle them yourself.`}
                   control={
                     <ScopedSwitch
                       settingKeys={["sidebarAutoSettleKeepPullRequests"]}

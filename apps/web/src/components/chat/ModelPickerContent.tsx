@@ -78,6 +78,7 @@ import {
 } from "../../providerInstances";
 import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
 import { hasRuntimeModelCatalog } from "../../providerModels";
+import type { GetProviderNotice } from "../roles/roleProtection.logic";
 
 type ModelPickerItem = {
   slug: string;
@@ -198,6 +199,8 @@ const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
 const ROW_UNITS = 8;
 const ROW_SEPARATOR_UNITS = 0.5;
 const LIST_CHROME_UNITS = 15.5;
+/** Room for a two-line provider notice, so it never squeezes a short list. */
+const PROVIDER_NOTICE_UNITS = 14;
 
 function ModelListSeparator() {
   return <div className="h-0.5" />;
@@ -224,12 +227,15 @@ function modelJumpLabelsByKey(
 }
 
 function ModelPickerProviderNotices({
+  providerNotice,
   setupEntries,
   updateRequiredNotices,
   emptyLabel,
   onRequestClose,
   onOpenProviderSetup,
 }: {
+  /** What the open provider can hold for the role or chat being set up. */
+  providerNotice: string | null;
   setupEntries: ReadonlyArray<ProviderInstanceEntry>;
   emptyLabel: string;
   updateRequiredNotices: ReadonlyArray<{
@@ -272,6 +278,11 @@ function ModelPickerProviderNotices({
       ) : (
         <ComboboxEmpty className="empty:h-0">{emptyLabel}</ComboboxEmpty>
       )}
+      {providerNotice ? (
+        <p className="shrink-0 border-t border-border/70 px-3 py-2 text-xs leading-snug text-muted-foreground">
+          {providerNotice}
+        </p>
+      ) : null}
       {updateRequiredNotices.map(({ instanceId, notice, canUpdateInSettings }) => (
         <p
           key={instanceId}
@@ -388,6 +399,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onRequestClose?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
+  /** Says what this use needs from an agent. A blocked one also needs `getModelDisabledReason`. */
+  getProviderNotice?: GetProviderNotice;
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
@@ -422,6 +435,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     modelOptionsByInstance,
     instanceEntries,
     getModelDisabledReason,
+    getProviderNotice,
     onInstanceModelChange,
     onToggleModel,
     onRequestClose,
@@ -904,6 +918,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         )
       : [];
 
+  const selectedProviderNotice =
+    selectedEntry && !isSearching && isProviderInstancePickerReady(selectedEntry)
+      ? (getProviderNotice?.(selectedEntry.instanceId) ?? null)
+      : null;
+  const hasProviderNotice = sidebarInstanceEntries.some(
+    (entry) => getProviderNotice?.(entry.instanceId) != null,
+  );
+
   const updateRequiredNotices = instanceEntries.flatMap((entry) => {
     const shown = isSearching
       ? matchesLockedProvider(entry)
@@ -1291,7 +1313,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
             providerBadgeText={badgeTextByInstanceId.get(model.instanceId)}
             showNewBadge={model.badge === "new"}
-            unavailable={model.isUnavailable === true}
+            unavailable={
+              model.isUnavailable === true ||
+              getProviderNotice?.(model.instanceId)?.blocked === true
+            }
             jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
             disabledReason={disabledReason}
             onToggleFavorite={props.favoriteDraft?.toggle ?? toggleFavorite}
@@ -1312,6 +1337,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const providerNotices = (
     <ModelPickerProviderNotices
+      providerNotice={selectedProviderNotice?.message ?? null}
       setupEntries={providerSetupEntries}
       updateRequiredNotices={updateRequiredNotices}
       emptyLabel={
@@ -1333,6 +1359,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       instanceEntries={sidebarInstanceEntries}
       badgeTextByInstanceId={badgeTextByInstanceId}
       showFavorites
+      {...(getProviderNotice ? { getProviderNotice } : {})}
       {...(split ? { accounts } : {})}
       {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
       {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
@@ -1397,7 +1424,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               : isSearching
                 ? { height: searchHeight }
                 : {
-                    minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
+                    minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS + (hasProviderNotice ? PROVIDER_NOTICE_UNITS : 0)} + 1px), calc(var(--spacing) * 86.5))`,
                   }
         }
         data-model-picker-content="true"

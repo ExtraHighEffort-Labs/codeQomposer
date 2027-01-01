@@ -1,106 +1,362 @@
+/* `--unit` is one unit of the drawing. The room sets `--studio-banner`, the height of the whole
+   picture, and this frame may show less of it: the picture stands on the bottom edge, so a lower
+   frame loses wall and never a desk. Lengths come from 100cqw, 100cqh and `--unit`, which the
+   interface-scale transform leaves alone. Registered, so the unit is resolved here and a wider,
+   scrolling picture does not change it. */
+@property --unit {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 1px;
+}
+
+/* Paint for the small things and for Nori, the same by day and night like the role pictures. */
 [data-studio-scene] {
+  --art-light: #ffffff;
+  --art-ink: #2b211d;
+  --art-pencil: #5d5547;
+  --art-cream: #fbf0dd;
+  --art-cream-low: #e8d6b4;
+  --art-cloud: #fffaf0;
+  --art-star: #fff4cf;
+  --art-gloom: #0c1f17;
+  --art-glow: #ffdf9b;
+  --art-glow-edge: #ffcf7d;
+  --art-brick: #b8483a;
+  --art-clay: #c2694c;
+  --art-amber: #d9953a;
+  --art-honey: #e0a94f;
+  --art-teal: #2f7d74;
+  --art-sea: #3f6480;
+  --art-blush: #dd9c8c;
+  --art-coffee: #6d4630;
+  --art-cat: #d9813f;
+  --art-cat-high: #e0904d;
+  --art-cat-belly: #eba566;
+  --art-cat-tail: #c86f30;
+  --art-cat-stripe: #a8531f;
+  --art-screen-good: #7fd6a3;
+  --art-screen-bad: #f0897c;
+  --art-screen-ask: #ffcf6b;
+  --art-screen-rest: #7f9a90;
+  --art-code-mint: #8fd6b8;
+  --art-code-coral: #e79a86;
+  --art-code-sky: #9cc4e4;
+}
+
+[data-studio-scene] {
+  --unit: calc(var(--studio-banner, 11.25rem) / 200);
+  --room-wall: #2f604c;
+  --room-wall-high: #3a6f59;
+  --room-wall-low: #234a3a;
+  --room-panel: #2a5644;
+  --room-panel-high: #437a62;
+  --room-oak: #c08a55;
+  --room-oak-high: #dcae77;
+  --room-oak-low: #8f5f38;
+  --room-oak-deep: #6b4527;
+  --room-floor-0: #cb9761;
+  --room-floor-1: #c28c56;
+  --room-floor-2: #d3a26c;
+  --room-floor-line: #a2703f;
+  --room-shade: rgb(24 16 8 / 0.24);
+  --room-rug: #b4533c;
+  --room-rug-low: #7d3427;
+  --room-rug-cream: #ecc88c;
+  --room-rug-teal: #2f6a5f;
+  --room-cord: #20382e;
+  --room-bulb: #ffe9ab;
+  --room-halo: 0.2;
+  --room-glow: 0.34;
+  --room-pool: 0.3;
+  --room-lamp: 0.3;
+  --room-shade-lit: #e6b457;
+  --room-sky: #a5d0da;
+  --room-horizon: #f6ebcb;
+  --room-orb: #fff3cd;
+  --room-stars: 0;
+  --room-clouds: 0.85;
+  --room-far: #a0c3ba;
+  --room-snow: #f2f4ea;
+  --room-mid: #7aa78d;
+  --room-mist: #c6dccb;
+  --room-near: #4f8463;
+  --room-pine: #2d5f47;
+  --room-leaf: #4f8c4b;
+  --room-leaf-high: #78b05f;
+  --room-leaf-low: #34683a;
+  --room-pot: #cd6e4c;
+  --room-pot-low: #a45238;
+  --room-paper: #fbf1da;
+  --room-note: #f5dc98;
+  --room-mint: #d8ead6;
+  --room-mustard: #e0a94f;
+  --room-blue: #466f8b;
+  --room-rose: #cd8c7a;
+  --room-walnut: #6f4429;
+  --room-iron: #37443f;
+  --room-brass: #c79a45;
+  --room-steel: #b7b39d;
+  --room-steel-high: #d6d2bd;
+  --room-steel-low: #8f8b76;
+  --room-cork: #d3a26a;
+  --room-cork-low: #b2794a;
+  --room-print-sky: #f3d9ae;
+  --room-sofa: #2f7560;
+  --room-sofa-high: #42907a;
+  --room-sofa-low: #1f5142;
+  --room-screen: #1f322d;
+  --room-screen-off: #35473f;
+  --room-spark: #ffc65c;
   display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+  align-items: flex-end;
+  overflow: auto hidden;
+  overscroll-behavior-inline: contain;
   inline-size: 100%;
   block-size: 100%;
   min-inline-size: 0;
-  container: studio-scene / inline-size;
+  background: var(--room-wall);
+  scrollbar-width: thin;
 }
 
-/* With no height from the parent, the frame falls back to its minimum. */
-[data-studio-frame] {
-  display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  flex: 1 1 auto;
-  place-items: center;
-  min-block-size: var(--studio-min-block-size, min(calc(100cqw * 740 / 824), 20rem));
-  container: studio-frame / size;
+.dark [data-studio-scene] {
+  --room-wall: #1c3a30;
+  --room-wall-high: #244a3d;
+  --room-wall-low: #132921;
+  --room-panel: #183329;
+  --room-panel-high: #2b5445;
+  --room-oak: #8a5f3a;
+  --room-oak-high: #a97c50;
+  --room-oak-low: #5f3e25;
+  --room-oak-deep: #432b19;
+  --room-floor-0: #8a623e;
+  --room-floor-1: #805937;
+  --room-floor-2: #946b45;
+  --room-floor-line: #654426;
+  --room-shade: rgb(8 8 6 / 0.36);
+  --room-rug: #843d2e;
+  --room-rug-low: #55251d;
+  --room-rug-cream: #b9945f;
+  --room-rug-teal: #234e47;
+  --room-cord: #0f1f19;
+  --room-bulb: #ffe08d;
+  --room-halo: 0.34;
+  --room-glow: 0.62;
+  --room-pool: 0.44;
+  --room-lamp: 0.75;
+  --room-shade-lit: #ffd586;
+  --room-sky: #17243f;
+  --room-horizon: #4b5a7c;
+  --room-orb: #f6ecc8;
+  --room-stars: 1;
+  --room-clouds: 0;
+  --room-far: #37486a;
+  --room-snow: #8c9bb8;
+  --room-mid: #28405a;
+  --room-mist: #3d5370;
+  --room-near: #1d3a43;
+  --room-pine: #122a2e;
+  --room-leaf: #38693a;
+  --room-leaf-high: #558548;
+  --room-leaf-low: #234a2b;
+  --room-pot: #9a5139;
+  --room-pot-low: #763b29;
+  --room-paper: #cfc2a4;
+  --room-note: #c2a765;
+  --room-mint: #a3b7a2;
+  --room-mustard: #b98840;
+  --room-blue: #365870;
+  --room-rose: #9c6a5d;
+  --room-walnut: #50311e;
+  --room-iron: #222c29;
+  --room-brass: #a47e39;
+  --room-steel: #7d7b6c;
+  --room-steel-high: #98958a;
+  --room-steel-low: #5b594d;
+  --room-cork: #9a7449;
+  --room-cork-low: #7d5835;
+  --room-print-sky: #b99e77;
+  --room-sofa: #225648;
+  --room-sofa-high: #306e5d;
+  --room-sofa-low: #163a30;
+  --room-screen: #14241f;
+  --room-screen-off: #26352f;
 }
 
-/* Lengths derived from 100cqw and 100cqh keep the interface-scale transform off the art's geometry. */
+/* Each desk has at least 156 units, so with more roles than fit the room scrolls sideways. */
 [data-studio-stage] {
   position: relative;
   isolation: isolate;
-  inline-size: min(100cqw, calc(100cqh * 824 / 740), 58rem);
-  aspect-ratio: 824 / 740;
-  container: studio-stage / size;
+  display: grid;
+  flex: 1 0 auto;
+  grid-template: 100% / repeat(var(--desks), minmax(0, 1fr)) minmax(0, 0.9fr);
+  align-items: end;
+  inline-size: max(100%, calc(var(--unit) * 156 * (var(--desks) + 0.9)));
+  block-size: calc(var(--unit) * 200);
+  color: var(--foreground);
+  container: studio-stage / inline-size;
 }
 
-[data-studio-art] {
+[data-studio-storey] {
   position: absolute;
   inset: 0;
-  background: url("./studio-room-day.png") center / 100% 100% no-repeat;
+  overflow: hidden;
 }
 
-.dark [data-studio-art] {
-  background-image: url("./studio-room-night.png");
+[data-studio-storey="lower"] {
+  display: none;
 }
 
-[data-studio-anchor] {
+[data-studio-storey] > svg {
   position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: 0;
-  block-size: 0;
+  inset-block-end: 0;
+  left: 50%;
+  inline-size: calc(var(--unit) * 2000);
+  max-inline-size: none;
+  block-size: calc(var(--unit) * 200);
+  margin-inline-start: calc(var(--unit) * -1000);
 }
 
-/* No transform or z-index here: a stacking context would let one object's hit area cover a label. */
-[data-studio-pin] {
+[data-studio-decor] {
   position: relative;
+  grid-row: 1;
+  justify-self: center;
+  pointer-events: none;
+}
+
+[data-studio-decor] > svg {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  max-inline-size: none;
+  overflow: visible;
+}
+
+[data-studio-decor="window"] {
+  grid-column: 1 / span 2;
+  inline-size: calc(var(--unit) * 210);
+  margin-block-end: calc(var(--unit) * 90);
+}
+
+[data-studio-decor="shelf"] {
+  grid-column: 2 / span 2;
+  inline-size: calc(var(--unit) * 100);
+  margin-block-end: calc(var(--unit) * 72);
+}
+
+[data-studio-decor="board"] {
+  grid-column: 3 / span 2;
+  inline-size: calc(var(--unit) * 118);
+  margin-block-end: calc(var(--unit) * 56);
+}
+
+[data-studio-decor="clock"] {
+  grid-column: var(--desks) / span 2;
+  inline-size: calc(var(--unit) * 70);
+  margin-block-end: calc(var(--unit) * 88);
+}
+
+[data-studio-decor="plant"] {
+  grid-column: 1;
+  justify-self: start;
+  inline-size: calc(var(--unit) * 64);
+  margin-block-end: calc(var(--unit) * 48);
+  margin-inline-start: calc(var(--unit) * -12);
+}
+
+/* The button covers the animal and the desk. The drawing and a long name reach past it. */
+[data-studio-pin] {
+  --plate-trim: 2.9rem;
+  position: relative;
+  z-index: 1;
+  grid-row: 1;
   display: flex;
-  flex: none;
-  max-inline-size: calc(100cqw * var(--pin-max));
-  block-size: min(1.75rem, calc(100cqh * 0.11));
-  border-radius: 999px;
-  color: var(--foreground);
+  align-items: flex-end;
+  justify-content: center;
+  justify-self: center;
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.2;
-  cursor: pointer;
   outline: none;
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Clicking the drawn bot, board, shelf or cat presses its pin. */
-[data-studio-pin]::after {
+button[data-studio-pin] {
+  cursor: pointer;
+}
+
+[data-studio-pin]:is([data-studio-pin="desk"], [data-studio-pin="empty"]) {
+  --plate: calc(100cqw / (var(--desks) + 0.9) - 0.5rem);
+  grid-column: var(--column);
+  inline-size: calc(var(--unit) * 128);
+  block-size: calc(var(--unit) * 136);
+}
+
+/* Things on the wall have no stacking context, so their hit area stays under the desks before them
+   while their name stays above. */
+[data-studio-pin]:is([data-studio-pin="shelf"], [data-studio-pin="board"]) {
+  --plate: max(7rem, 100cqw / (var(--desks) + 0.9) - var(--unit) * 46);
+  --plate-trim: 2.45rem;
+  --detail-from: 10.5rem;
+  z-index: auto;
+  inline-size: 0;
+  margin-block-end: calc(var(--unit) * 112);
+}
+
+[data-studio-pin="shelf"] {
+  grid-column: 2 / span 2;
+}
+
+[data-studio-pin][data-studio-pin="board"] {
+  --detail-from: 7.5rem;
+  grid-column: 3 / span 2;
+}
+
+/* The number on the wall is also in the card behind it. Where the whole label does not fit between
+   two animals, these lengths turn negative and take the number and its gap away. */
+[data-studio-pin]:is([data-studio-pin="shelf"], [data-studio-pin="board"]) [data-studio-detail] {
+  max-inline-size: calc((var(--plate) - var(--detail-from)) * 999);
+  margin-inline-start: clamp(-0.35rem, (var(--plate) - var(--detail-from)) * 999, 0px);
+}
+
+[data-studio-pin]:is([data-studio-pin="shelf"], [data-studio-pin="board"])::after {
   position: absolute;
-  z-index: 1;
-  inset-block-start: calc(50% + 100cqw * (var(--hit-y) - var(--hit-h) / 2));
-  left: calc(50% + 100cqw * (var(--hit-x) - var(--hit-w) / 2));
-  inline-size: calc(100cqw * var(--hit-w));
-  block-size: calc(100cqw * var(--hit-h));
-  border-radius: 1rem;
+  z-index: 0;
+  inset-block-end: calc(var(--unit) * -36);
+  left: calc(var(--unit) * -55);
+  inline-size: calc(var(--unit) * 110);
+  block-size: calc(var(--unit) * 100);
   content: "";
 }
 
-[data-studio-pin="prop"]::after {
-  z-index: 0;
+[data-studio-pin="lounge"] {
+  --plate: calc(100cqw * 0.9 / (var(--desks) + 0.9) - 0.5rem);
+  grid-column: calc(var(--desks) + 1);
+  inline-size: calc(var(--unit) * 132);
+  block-size: calc(var(--unit) * 120);
 }
 
 [data-studio-label] {
   position: relative;
-  z-index: 3;
+  z-index: 2;
   display: flex;
+  flex: none;
   align-items: center;
   gap: 0.35rem;
+  min-block-size: 1.375rem;
   min-inline-size: 0;
-  padding-inline: 0.6rem;
-  border: 1px solid color-mix(in srgb, var(--foreground) 16%, transparent);
-  border-radius: inherit;
-  background: color-mix(in srgb, var(--card) 96%, transparent);
-  box-shadow: 0 3px 10px rgb(0 0 0 / 0.16);
+  max-inline-size: var(--plate);
+  margin-block-end: calc(var(--unit) * 5);
+  padding-inline: 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.26);
+  color: var(--foreground);
   white-space: nowrap;
   transition:
     border-color 140ms var(--ease-out),
     background-color 140ms var(--ease-out),
     color 140ms var(--ease-out);
-}
-
-[data-studio-pin="prop"] [data-studio-label] {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--foreground) 32%, transparent);
 }
 
 [data-studio-label] > svg {
@@ -109,17 +365,17 @@
   block-size: 0.8rem;
 }
 
+/* Capped, not shrunk: a detail that does not fit would cost the name its last letters. */
 [data-studio-name] {
   overflow: hidden;
-  min-inline-size: 0;
+  flex: none;
+  max-inline-size: calc(var(--plate) - var(--plate-trim));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* The detail gives way long before the name does. */
 [data-studio-detail] {
   overflow: hidden;
-  flex-shrink: 1000;
   min-inline-size: 0;
   font-weight: 500;
   text-overflow: ellipsis;
@@ -132,14 +388,12 @@
 
 @media (hover: hover) {
   [data-studio-pin]:hover [data-studio-label] {
-    border-style: solid;
     border-color: var(--primary);
   }
 }
 
 [data-studio-pin][aria-pressed="true"] [data-studio-label] {
-  border-style: solid;
-  border-color: var(--primary);
+  border-color: var(--primary-foreground);
   background: var(--primary);
   color: var(--primary-foreground);
 }
@@ -147,6 +401,7 @@
 [data-studio-pin]:focus-visible [data-studio-label] {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--card);
 }
 
 [data-studio-status] {
@@ -201,8 +456,400 @@
   box-shadow: none;
 }
 
-@container studio-stage (width < 32.5rem) {
+/* A desk is 150 × 136 units. Its moving parts are elements of their own over the drawing, so they
+   move on the compositor and nothing around them repaints. */
+[data-studio-station] {
+  --station-desk: var(--room-oak);
+  --station-desk-high: var(--room-oak-high);
+  --station-desk-low: var(--room-oak-low);
+  --station-desk-deep: var(--room-oak-deep);
+  --station-chair: #6c7f4d;
+  --station-chair-low: #4c5c36;
+  --station-screen-edge: #2b3834;
+  --station-screen-rim: #51645d;
+  --station-keys: #2f3b37;
+  position: absolute;
+  inset-block-end: 0;
+  left: 50%;
+  inline-size: calc(var(--unit) * 150);
+  block-size: calc(var(--unit) * 136);
+  margin-inline-start: calc(var(--unit) * -75);
+  pointer-events: none;
+}
+
+[data-studio-station="walnut"] {
+  --station-desk: #8c5838;
+  --station-desk-high: #b07a52;
+  --station-desk-low: #613a23;
+  --station-desk-deep: #482917;
+  --station-chair: #b65f45;
+  --station-chair-low: #86402e;
+  --station-screen-edge: #cbc6b4;
+  --station-screen-rim: #ebe7d8;
+  --station-keys: #d8d2bf;
+}
+
+[data-studio-station="honey"] {
+  --station-desk: #d6a14f;
+  --station-desk-high: #efc67d;
+  --station-desk-low: #a87430;
+  --station-desk-deep: #7c5320;
+  --station-chair: #4a6f86;
+  --station-chair-low: #324f62;
+  --station-screen-edge: #2f5d52;
+  --station-screen-rim: #4f8576;
+}
+
+[data-studio-station="cream"] {
+  --station-desk: #dccfb1;
+  --station-desk-high: #f5ebd3;
+  --station-desk-low: #aa9b7b;
+  --station-desk-deep: #807357;
+  --station-chair: #c9953f;
+  --station-chair-low: #966b28;
+  --station-screen-edge: #dedbd0;
+  --station-screen-rim: #faf8f0;
+  --station-keys: #f3efe2;
+}
+
+.dark [data-studio-station="walnut"] {
+  --station-desk: #623d27;
+  --station-desk-high: #82583b;
+  --station-desk-low: #42281a;
+  --station-desk-deep: #2f1b10;
+  --station-chair: #83432f;
+  --station-chair-low: #5b2d20;
+  --station-screen-edge: #8b887c;
+  --station-screen-rim: #aaa79c;
+  --station-keys: #938f82;
+}
+
+.dark [data-studio-station="honey"] {
+  --station-desk: #986f35;
+  --station-desk-high: #b98c4f;
+  --station-desk-low: #6f4d20;
+  --station-desk-deep: #4f3616;
+  --station-chair: #34505f;
+  --station-chair-low: #223842;
+  --station-screen-edge: #21443c;
+  --station-screen-rim: #38635a;
+}
+
+.dark [data-studio-station="cream"] {
+  --station-desk: #978c74;
+  --station-desk-high: #b5aa90;
+  --station-desk-low: #6d6450;
+  --station-desk-deep: #4e4737;
+  --station-chair: #8d682d;
+  --station-chair-low: #644819;
+  --station-screen-edge: #96948b;
+  --station-screen-rim: #b3b1a8;
+  --station-keys: #a5a294;
+}
+
+[data-studio-station] > svg {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+
+[data-studio-head] {
+  position: absolute;
+  left: calc(var(--unit) * 41);
+  inset-block-start: calc(var(--unit) * 1);
+  inline-size: calc(var(--unit) * 52);
+  block-size: calc(var(--unit) * 52);
+  transform-origin: 50% 92%;
+}
+
+[data-studio-head="whole"] {
+  left: calc(var(--unit) * 33);
+  inset-block-start: calc(var(--unit) * 13);
+  inline-size: calc(var(--unit) * 68);
+  block-size: calc(var(--unit) * 68);
+}
+
+[data-studio-head] > svg {
+  display: block;
+  overflow: visible;
+}
+
+[data-studio-initials] {
+  display: grid;
+  place-items: center;
+  inline-size: 88%;
+  block-size: 88%;
+  margin-block-start: 8%;
+  margin-inline-start: 6%;
+  border: calc(var(--unit) * 2) solid var(--room-paper);
+  border-radius: 34%;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: calc(var(--unit) * 46 / (var(--letters) + 0.4));
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+[data-studio-paw] {
+  position: absolute;
+  inset-block-start: calc(var(--unit) * 70);
+  inline-size: calc(var(--unit) * 13);
+  block-size: calc(var(--unit) * 10);
+  border-radius: 50% 50% 42% 42%;
+  box-shadow: inset 0 calc(var(--unit) * -2) 0 rgb(20 12 8 / 0.2);
+}
+
+[data-studio-paw="left"] {
+  left: calc(var(--unit) * 46);
+}
+
+[data-studio-paw="right"] {
+  left: calc(var(--unit) * 77);
+}
+
+/* The free paw is up, so the desk asks for you even when nothing moves. */
+[data-studio-paw="raised"] {
+  left: calc(var(--unit) * 25);
+  inset-block-start: calc(var(--unit) * 32);
+  border-radius: 50%;
+}
+
+[data-studio-halo] {
+  position: absolute;
+  left: calc(var(--unit) * 14);
+  inset-block-start: calc(var(--unit) * -22);
+  inline-size: calc(var(--unit) * 106);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgb(255 205 104 / 0.95),
+    rgb(255 184 66 / 0.5) 55%,
+    transparent
+  );
+  opacity: 0.72;
+}
+
+[data-studio-lounge] {
+  position: absolute;
+  inset-block-end: calc(var(--unit) * 14);
+  left: 50%;
+  inline-size: calc(var(--unit) * 140);
+  block-size: calc(var(--unit) * 178);
+  margin-inline-start: calc(var(--unit) * -70);
+  pointer-events: none;
+}
+
+[data-studio-lounge] > svg {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+
+[data-studio-nori] {
+  position: absolute;
+  left: calc(var(--unit) * 34);
+  inset-block-start: calc(var(--unit) * 80);
+  inline-size: calc(var(--unit) * 64);
+}
+
+[data-studio-tail] {
+  position: absolute;
+  left: calc(var(--unit) * 83);
+  inset-block-start: calc(var(--unit) * 84);
+  inline-size: calc(var(--unit) * 30);
+  transform-origin: 17% 80%;
+}
+
+[data-studio-lounge] > span > svg {
+  display: block;
+  inline-size: 100%;
+  overflow: visible;
+}
+
+[data-studio-hearts] {
+  position: absolute;
+  left: calc(var(--unit) * 40);
+  inset-block-start: calc(var(--unit) * 68);
+  color: #f0646a;
+}
+
+[data-studio-lounge] > [data-studio-hearts] > svg {
+  position: absolute;
+  inline-size: calc(var(--unit) * 14);
+  block-size: calc(var(--unit) * 14);
+  fill: currentColor;
+  opacity: 0;
+}
+
+[data-studio-lounge] > [data-studio-hearts] > svg:nth-child(2) {
+  left: calc(var(--unit) * 16);
+  inline-size: calc(var(--unit) * 10);
+  color: var(--room-spark);
+  animation-delay: 160ms;
+}
+
+[data-studio-lounge] > [data-studio-hearts] > svg:nth-child(3) {
+  left: calc(var(--unit) * 30);
+  inline-size: calc(var(--unit) * 12);
+  animation-delay: 420ms;
+}
+
+[data-studio-pulse] {
+  position: absolute;
+  inset: calc(var(--unit) * -4);
+  border: 2px solid var(--room-spark);
+  border-radius: 1rem;
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-studio-pin]:is([data-studio-pin="shelf"], [data-studio-pin="board"]) [data-studio-pulse] {
+  z-index: 2;
+  inset: calc(var(--unit) * -64) calc(var(--unit) * -58) calc(var(--unit) * -36);
+}
+
+[data-studio-flight] {
+  --from-x: var(--wide-from-x);
+  --from-y: var(--wide-from-y);
+  --to-x: var(--wide-to-x);
+  --to-y: var(--wide-to-y);
+  position: absolute;
+  z-index: 3;
+  inset-block-start: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+[data-studio-flyer] {
+  position: absolute;
+  opacity: 0;
+}
+
+[data-studio-flyer] > span {
+  display: grid;
+  place-items: center;
+  inline-size: calc(var(--unit) * 7);
+  block-size: calc(var(--unit) * 7);
+  margin: calc(var(--unit) * -3.5);
+  border-radius: 50%;
+  background: var(--room-spark);
+}
+
+[data-studio-flyer="note"] > span {
+  inline-size: calc(var(--unit) * 26);
+  block-size: calc(var(--unit) * 20);
+  margin: calc(var(--unit) * -10) calc(var(--unit) * -13);
+  border-radius: calc(var(--unit) * 4);
+  background: #fff6df;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.3);
+  color: #8a5a1c;
+}
+
+[data-studio-flyer] svg {
+  inline-size: 74%;
+  block-size: 80%;
+}
+
+/* Below this a wide room would hide names, so it stands in two storeys and shows every desk. */
+@container studio-pane (width < 46rem) {
+  [data-studio-stage] {
+    grid-template-columns: repeat(var(--stacked-desks), minmax(0, 1fr)) minmax(0, 0.9fr);
+    grid-template-rows: calc(var(--unit) * 142) calc(var(--unit) * 142);
+    inline-size: max(100%, calc(var(--unit) * 140 * var(--stacked-width)));
+    block-size: calc(var(--unit) * 284);
+  }
+
+  [data-studio-storey] {
+    inset-block-end: 50%;
+  }
+
+  [data-studio-storey="lower"] {
+    display: block;
+    inset-block: 50% 0;
+  }
+
+  [data-studio-decor="clock"],
+  [data-studio-decor="plant"] {
+    display: none;
+  }
+
+  /* The storey above ends 52 units over the sill. */
+  [data-studio-decor="window"] {
+    display: flex;
+    grid-area: 2 / 1 / auto / span 2;
+    align-items: flex-end;
+    overflow: hidden;
+    block-size: calc(var(--unit) * 52);
+  }
+
+  [data-studio-decor="window"] > svg {
+    flex: none;
+  }
+
+  [data-studio-tall] {
+    display: none;
+  }
+
+  [data-studio-decor="shelf"] {
+    grid-area: 1 / 1 / auto / span 2;
+  }
+
+  [data-studio-decor="board"] {
+    grid-area: 1 / calc(var(--stacked-desks) + 1);
+    margin-block-end: calc(var(--unit) * 12);
+  }
+
+  [data-studio-pin]:is([data-studio-pin="desk"], [data-studio-pin="empty"]) {
+    --plate: calc(100cqw / var(--stacked-width) - 0.25rem);
+    grid-area: var(--stacked-row) / var(--stacked-column);
+  }
+
+  [data-studio-pin]:is([data-studio-pin="shelf"], [data-studio-pin="board"]) {
+    --plate: max(6.25rem, 100cqw / var(--stacked-width) - var(--unit) * 48);
+    --plate-trim: 2.1rem;
+  }
+
+  [data-studio-pin="shelf"] {
+    grid-area: 1 / 1 / auto / span 2;
+  }
+
+  [data-studio-pin][data-studio-pin="board"] {
+    grid-area: 1 / calc(var(--stacked-desks) + 1);
+    margin-block-end: calc(var(--unit) * 58);
+  }
+
+  [data-studio-pin="lounge"] {
+    --plate: calc(100cqw * 0.9 / var(--stacked-width) - 0.25rem);
+    grid-area: 2 / calc(var(--stacked-desks) + 1);
+  }
+
+  /* The sofa takes the free place beside the last desk, and the board hangs between two desks. */
+  [data-studio-stage][data-sofa="shared"] {
+    grid-template-columns: repeat(var(--stacked-desks), minmax(0, 1fr));
+  }
+
+  [data-sofa="shared"] > [data-studio-pin="lounge"] {
+    grid-area: 2 / var(--stacked-desks);
+  }
+
+  [data-sofa="shared"] > [data-studio-decor="board"] {
+    grid-area: 1 / 2 / auto / span 2;
+    margin-block-end: calc(var(--unit) * 56);
+  }
+
+  [data-sofa="shared"] > [data-studio-pin][data-studio-pin="board"] {
+    grid-area: 1 / 2 / auto / span 2;
+    margin-block-end: calc(var(--unit) * 112);
+  }
+
   [data-studio-pin] {
+    --plate-trim: 2.1rem;
     font-size: 0.6875rem;
   }
 
@@ -211,84 +858,21 @@
     padding-inline: 0.4rem;
   }
 
-  [data-studio-pin="desk"] [data-studio-detail] {
+  [data-studio-pin]:not([data-studio-pin="lounge"], [data-studio-pin="board"])
+    [data-studio-detail] {
     display: none;
+  }
+
+  [data-studio-flight] {
+    --from-x: var(--stacked-from-x);
+    --from-y: var(--stacked-from-y);
+    --to-x: var(--stacked-to-x);
+    --to-y: var(--stacked-to-y);
   }
 }
 
-[data-studio-standing] {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.375rem;
-  overflow-y: auto;
-  max-block-size: 6rem;
-  /* Room for focus rings inside the scrolling row. */
-  padding: 4px;
-}
-
-[data-studio-standing] > li {
-  position: relative;
-  display: flex;
-  min-inline-size: 0;
-  max-inline-size: min(100%, 16rem);
-}
-
-[data-studio-standing] [data-slot="button"] {
-  min-inline-size: 0;
-}
-
-[data-studio-arc] {
-  position: absolute;
-  z-index: 2;
-  inset: 0;
-  inline-size: 100%;
-  block-size: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-
-[data-studio-arc] path {
-  fill: none;
-  stroke: #e8a43b;
-  stroke-width: 5;
-  stroke-linecap: round;
-  stroke-dasharray: 100 200;
-  stroke-dashoffset: 100;
-  opacity: 0;
-}
-
-[data-studio-pulse] {
-  position: absolute;
-  z-index: 2;
-  inset: 0;
-  border: 2px solid #e8a43b;
-  border-radius: 999px;
-  opacity: 0;
-  pointer-events: none;
-}
-
-[data-studio-heart] {
-  position: absolute;
-  z-index: 4;
-  left: calc(50% + 100cqw * var(--hit-x));
-  inset-block-start: calc(50% + 100cqw * var(--hit-y));
-  inline-size: 1.25rem;
-  block-size: 1.25rem;
-  margin: -0.625rem;
-  color: #e0565b;
-  opacity: 0;
-  pointer-events: none;
-}
-
-[data-studio-heart] svg {
-  inline-size: 100%;
-  block-size: 100%;
-  fill: currentColor;
-}
-
-/* Every animation runs once and its element leaves the page, so a resting room never repaints. */
+/* Only a working desk, a desk that waits for you, Nori being petted and an arriving message ever
+   have an animation, so a resting room draws no frames. Every one moves transform or opacity. */
 @media (prefers-reduced-motion: no-preference) {
   [data-studio-motion="on"] [data-studio-label] {
     transition:
@@ -298,21 +882,85 @@
       color 140ms var(--ease-out);
   }
 
-  [data-studio-motion="on"] [data-studio-arc] path {
-    animation: studio-arc 900ms var(--ease-out) both;
+  [data-studio-motion="on"] [data-status="working"] [data-studio-head] {
+    animation: studio-typing-bob 1.5s ease-in-out infinite;
+  }
+
+  [data-studio-motion="on"] [data-status="working"] [data-studio-paw] {
+    animation: studio-paw-tap 480ms ease-in-out infinite;
+  }
+
+  [data-studio-motion="on"] [data-status="working"] [data-studio-paw="right"] {
+    animation-delay: -240ms;
+  }
+
+  [data-studio-motion="on"] [data-studio-code] {
+    animation: studio-code-pulse 1.8s ease-in-out infinite;
+  }
+
+  [data-studio-motion="on"] [data-studio-code="second"] {
+    animation-delay: -900ms;
+  }
+
+  [data-studio-motion="on"] [data-status="needs-you"] [data-studio-head] {
+    animation: studio-perk 2.4s ease-in-out infinite;
+  }
+
+  [data-studio-motion="on"] [data-studio-halo] {
+    animation: studio-halo 2.4s ease-in-out infinite;
+  }
+
+  [data-studio-motion="on"] [data-petted] [data-studio-tail] {
+    animation: studio-tail-wag 440ms ease-in-out 3;
+  }
+
+  [data-studio-motion="on"] [data-studio-hearts] > svg {
+    animation-name: studio-heart;
+    animation-duration: 1100ms;
+    animation-timing-function: var(--ease-out);
+    animation-fill-mode: both;
+  }
+
+  [data-studio-motion="on"] [data-studio-flyer] {
+    animation: studio-flight 900ms cubic-bezier(0.45, 0.05, 0.4, 1) both;
+  }
+
+  [data-studio-motion="on"] [data-studio-flyer] > span {
+    animation: studio-lift 900ms cubic-bezier(0.45, 0.05, 0.4, 1) both;
+  }
+
+  [data-studio-motion="on"] [data-studio-flyer]:nth-child(2),
+  [data-studio-motion="on"] [data-studio-flyer]:nth-child(2) > span {
+    animation-delay: 60ms;
+  }
+
+  [data-studio-motion="on"] [data-studio-flyer]:nth-child(3),
+  [data-studio-motion="on"] [data-studio-flyer]:nth-child(3) > span {
+    animation-delay: 110ms;
+  }
+
+  [data-studio-motion="on"] [data-studio-flyer]:nth-child(4),
+  [data-studio-motion="on"] [data-studio-flyer]:nth-child(4) > span {
+    animation-delay: 160ms;
+  }
+
+  [data-studio-motion="on"] [data-studio-flyer]:nth-child(5),
+  [data-studio-motion="on"] [data-studio-flyer]:nth-child(5) > span {
+    animation-delay: 210ms;
+  }
+
+  [data-studio-motion="on"] [data-studio-flyer]:nth-child(6),
+  [data-studio-motion="on"] [data-studio-flyer]:nth-child(6) > span {
+    animation-delay: 260ms;
   }
 
   [data-studio-motion="on"] [data-studio-pulse] {
-    animation: studio-pulse 700ms ease-out 320ms both;
+    animation: studio-pulse 700ms ease-out 820ms both;
   }
 
-  /* Growing past the row would flash its scrollbar. */
-  [data-studio-motion="on"] [data-studio-standing] [data-studio-pulse] {
-    animation-name: studio-pulse-in-place;
-  }
-
-  [data-studio-motion="on"] [data-studio-heart] {
-    animation: studio-heart 1000ms var(--ease-out) both;
+  /* An unreachable machine leaves its last statuses on screen, and they should not look alive. */
+  [inert] [data-studio-motion="on"][data-studio-scene] [data-studio-stage] :is(span, svg) {
+    animation-play-state: paused;
   }
 
   @media (hover: hover) {
@@ -322,54 +970,109 @@
   }
 }
 
-@keyframes studio-arc {
-  0% {
-    stroke-dashoffset: 100;
-    opacity: 0.95;
-  }
-  65% {
-    stroke-dashoffset: 0;
-    opacity: 1;
-  }
-  100% {
-    stroke-dashoffset: -100;
-    opacity: 0;
+@keyframes studio-typing-bob {
+  50% {
+    transform: translateY(-4%) rotate(-1.6deg);
   }
 }
 
-@keyframes studio-pulse {
-  0% {
-    opacity: 0;
-    scale: 1;
-  }
-  10% {
-    opacity: 0.85;
-  }
-  100% {
-    opacity: 0;
-    scale: 1.25 1.9;
+@keyframes studio-paw-tap {
+  50% {
+    transform: translateY(-28%);
   }
 }
 
-@keyframes studio-pulse-in-place {
+@keyframes studio-code-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes studio-perk {
+  0%,
+  56%,
+  100% {
+    transform: none;
+  }
+  14% {
+    transform: translateY(-9%) rotate(4deg);
+  }
   30% {
+    transform: translateY(-7%) rotate(-4deg);
+  }
+  44% {
+    transform: translateY(-2%) rotate(1deg);
+  }
+}
+
+@keyframes studio-halo {
+  50% {
     opacity: 1;
+    transform: scale(1.09);
+  }
+}
+
+@keyframes studio-tail-wag {
+  30% {
+    transform: rotate(-16deg);
+  }
+  70% {
+    transform: rotate(13deg);
   }
 }
 
 @keyframes studio-heart {
   0% {
     opacity: 0;
-    scale: 0.5;
-    translate: 0 0;
+    transform: translateY(20%) scale(0.5);
   }
   25% {
     opacity: 1;
-    scale: 1.1;
+    transform: translateY(-20%) scale(1.1);
   }
   100% {
     opacity: 0;
-    scale: 1;
-    translate: 0 -2.5rem;
+    transform: translateY(-190%) scale(0.95);
+  }
+}
+
+@keyframes studio-flight {
+  0% {
+    opacity: 0;
+    transform: translate(calc(100cqw * var(--from-x)), calc(var(--unit) * var(--from-y)));
+  }
+  12%,
+  84% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(100cqw * var(--to-x)), calc(var(--unit) * var(--to-y)));
+  }
+}
+
+@keyframes studio-lift {
+  0%,
+  100% {
+    transform: none;
+    animation-timing-function: ease-out;
+  }
+  50% {
+    transform: translateY(calc(var(--unit) * var(--lift) * -1));
+    animation-timing-function: ease-in;
+  }
+}
+
+@keyframes studio-pulse {
+  0% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  20% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06);
   }
 }

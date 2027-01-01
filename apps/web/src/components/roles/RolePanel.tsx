@@ -1,4 +1,5 @@
 import { patchRole, roleActivity, type RolePatch } from "@t3tools/client-runtime/state/role-cards";
+import { isRoleProviderBlocked } from "@t3tools/client-runtime/state/roles";
 import type { ProjectId, ProjectRole, ScopedThreadRef } from "@t3tools/contracts";
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
@@ -14,6 +15,7 @@ import { useFeatures } from "~/state/features";
 import { textDirection } from "~/textDirection";
 import { openKnowledge } from "../knowledge/openKnowledge";
 import { useBuiltInNotes } from "../knowledge/useKnowledgePanel";
+import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { RoleEarlierChats } from "./RoleEarlierChats";
@@ -26,6 +28,7 @@ import { RoleUnreadMessages } from "./RoleMessageReceipt";
 import { RoleModelPicker } from "./RoleModelPicker";
 import { TeamRoster } from "./TeamRoster";
 import { useProjectShells, useRoleChats } from "./useRoleChats";
+import { useRoleModel } from "./useRoleModel";
 import { useRoles } from "./useRoles";
 
 interface RolePanelProps {
@@ -105,6 +108,7 @@ function RoleDetail({
   const editor = useRoleEditor({ environmentId, projectId, roles });
   const { busy, canManage, canOperate, chatArchived } = roles;
   const chats = useRoleChats(environmentId, roles);
+  const { entry } = useRoleModel(environmentId, projectId, role.modelSelection);
   const { allowedMcpServers, memoryPath, primaryThreadId } = role;
   const { status } = roleActivity(
     role,
@@ -113,6 +117,7 @@ function RoleDetail({
   );
   // A 0.1.1 host can leave the current chat unnamed.
   const earlier = primaryThreadId ? primaryThreadId !== threadId : memoryPath !== undefined;
+  const sharedFrom = roles.team?.bindings.find((b) => b.threadId === threadId)?.sharedFrom;
   const locked = busy || !canManage || role.archived;
 
   const save = (patch: RolePatch) =>
@@ -160,6 +165,15 @@ function RoleDetail({
             ? gt`This role is archived. Its setup, memory and handoffs stay as they are until it is restored.`
             : gt`This role is archived. You can still send messages in this chat. Its setup, memory and handoffs stay as they are until it is restored.`}
         </p>
+      )}
+
+      {sharedFrom && (
+        <div className="text-xs text-muted-foreground">
+          <p>
+            {gt`Shared with the team`} <RelativeTime timestamp={sharedFrom} />
+          </p>
+          <p>{gt`Teammates can't see what came before that, but this role still remembers it.`}</p>
+        </div>
       )}
 
       {!role.archived && earlier && (
@@ -277,6 +291,7 @@ function RoleDetail({
               environmentId={environmentId}
               projectId={projectId}
               selection={role.modelSelection}
+              access={role}
               disabled={locked}
               onPick={(modelSelection) => save({ modelSelection })}
             />
@@ -287,6 +302,13 @@ function RoleDetail({
               environmentId={environmentId}
               value={role.permissionMode}
               disabled={locked}
+              readOnlyRefusal={
+                entry &&
+                role.permissionMode !== "read-only" &&
+                isRoleProviderBlocked("read-only", entry.snapshot)
+                  ? gt`${{ agent: entry.displayName }} can't keep the project read-only. Choose another model first.`
+                  : undefined
+              }
               onChange={(permissionMode) => save({ permissionMode })}
             />
           </DefaultRow>

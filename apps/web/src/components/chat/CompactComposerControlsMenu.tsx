@@ -17,6 +17,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   showPermissions: boolean;
+  disabled?: boolean;
   size?: "sm" | "xs";
   /** Close the portaled popup when its trigger hides. */
   hidden?: boolean;
@@ -35,6 +36,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
       onOpenChangeComplete={(isOpen) => focusRequestedPermission(isOpen, triggerRef.current)}
     >
       <MenuTrigger
+        disabled={props.disabled}
         render={
           <ComposerControl
             ref={triggerRef}

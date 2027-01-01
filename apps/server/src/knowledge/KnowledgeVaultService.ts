@@ -437,7 +437,7 @@ const make = Effect.gen(function* () {
       if (
         !validId(target.noteId) ||
         !writable(target, capture) ||
-        !canRead(options?.reader, target.roleMemory)
+        !canRead(options?.reader, target.roleOwner)
       ) {
         return yield* new KnowledgeError({
           message: "Choose a writable project note or a wiki inbox.",

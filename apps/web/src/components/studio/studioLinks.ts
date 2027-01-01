@@ -1,35 +1,30 @@
-import type { StudioPost, ThreadId } from "@t3tools/contracts";
+import type { PostDesign, PostDesigns } from "@t3tools/client-runtime/state/studio-timeline";
+import type { ThreadId } from "@t3tools/contracts";
 import { knowledgeLinks } from "@t3tools/shared/knowledgeLinks";
 import { useGT } from "gt-react";
 import { createContext } from "react";
 
-interface PostDesign {
-  readonly id: string;
-  readonly number: number;
-  readonly threadId: ThreadId;
-}
-export type PostDesigns = ReadonlyMap<string, PostDesign>;
-
 export const StudioDesignsContext = createContext<PostDesigns>(new Map());
 
-export function postDesigns(posts: readonly StudioPost[]): PostDesigns {
-  return new Map(
-    posts.flatMap(({ threadId, designs = [] }) =>
-      designs.map(({ id, number }) => [id.toLowerCase(), { id, number, threadId }] as const),
-    ),
-  );
-}
+/** The chat whose Swarm a spec number means, where only one chat in the Room has written it. */
+export const StudioSpecsContext = createContext<ReadonlyMap<string, ThreadId>>(new Map());
 
 const DESIGN_HREF = "#studio-design=";
+const SPEC_HREF = "#studio-spec=";
 
 /** The design a link written by `useStudioText` points to. */
 export function linkedDesign(href: string | null | undefined, designs: PostDesigns) {
   return href?.startsWith(DESIGN_HREF) ? designs.get(href.slice(DESIGN_HREF.length)) : undefined;
 }
 
+/** The chat whose Swarm holds the spec a link written by `useStudioText` points to. */
+export function linkedSpec(href: string | null | undefined, specs: ReadonlyMap<string, ThreadId>) {
+  return href?.startsWith(SPEC_HREF) ? specs.get(href.slice(SPEC_HREF.length)) : undefined;
+}
+
 const DESIGN_NOTE = /(?:^|\/)design-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\.md)?$/i;
 const DESIGN_NAME = /^design d(\d+)$/i;
-const SPEC_NOTE = /(?:^|\/)spec-v(\d+)(?:\.md)?$/i;
+const SPEC_NOTE = /(?:^|\/)spec[- ]v(\d+)(?:\.md)?$/i;
 // Fenced blocks, one still streaming included, then inline code.
 const CODE = /(^[ \t]*(?:```|~~~)[\s\S]*?(?:^[ \t]*(?:```|~~~)[ \t]*$|$(?![\s\S]))|`[^`\n]*`)/m;
 
@@ -46,6 +41,7 @@ export function useStudioText(memoryPath?: string) {
       readonly target: string;
       readonly label: string;
       readonly design: PostDesign | undefined;
+      readonly spec: string | undefined;
     }) => string,
     /** The chat whose own numbers "Design D1" uses. Another chat has a different D1. */
     threadId?: ThreadId,
@@ -84,7 +80,7 @@ export function useStudioText(memoryPath?: string) {
                   : spec
                     ? gt`Spec v${{ version: spec }}`
                     : written;
-          result += part.slice(offset, index) + write({ raw, target, label, design });
+          result += part.slice(offset, index) + write({ raw, target, label, design, spec });
           offset = index + raw.length;
         }
         return result + part.slice(offset);
@@ -103,19 +99,25 @@ export function useStudioText(memoryPath?: string) {
         threadId,
         notes,
         openDesigns,
+        specs,
       }: {
         readonly threadId?: ThreadId | undefined;
         readonly notes: boolean;
         readonly openDesigns: boolean;
+        /** The specs that can open here. */
+        readonly specs?: ReadonlyMap<string, ThreadId> | undefined;
       },
     ) =>
       rewrite(
         text,
         designs,
-        ({ raw, target, label, design }) => {
+        ({ raw, target, label, design, spec }) => {
           if (design) {
             return openDesigns ? `[${label}](${DESIGN_HREF}${design.id.toLowerCase()})` : label;
           }
+          // A path names one exact board, which the note index knows.
+          if (spec && !target.includes("/") && specs?.has(spec))
+            return `[${label}](${SPEC_HREF}${spec})`;
           if (!notes) return label;
           // An unescaped bar would split a table cell.
           return label === target || raw.includes("|") ? raw : `[[${target}\\|${label}]]`;

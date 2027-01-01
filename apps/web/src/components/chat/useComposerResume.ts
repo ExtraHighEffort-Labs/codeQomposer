@@ -105,6 +105,11 @@ export function useComposerResume(input: ComposerResumeInput) {
     }
     const threadId = activeThread.id;
     const threadRef = scopeThreadRef(environmentId, threadId);
+    const roleBlockReason = composerRef.current?.getSendContext().roleBlockReason;
+    if (roleBlockReason) {
+      setThreadError(threadId, roleBlockReason);
+      return;
+    }
     sendInFlightRef.current = true;
     setResumingThreadKeys((current) => new Set(current).add(routeThreadKey));
     setThreadError(threadId, null);

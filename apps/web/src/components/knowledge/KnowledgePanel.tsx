@@ -18,6 +18,7 @@ import type {
   KnowledgeDocument,
   KnowledgeNote,
   KnowledgeProject,
+  KnowledgeReceiptInfo,
   KnowledgeState,
   ServerSettings,
   ThreadId,
@@ -27,6 +28,7 @@ import { useGT } from "gt-react";
 import {
   BookOpenIcon,
   BrainIcon,
+  ChevronRightIcon,
   FileTextIcon,
   OrbitIcon,
   PaletteIcon,
@@ -38,8 +40,9 @@ import {
   SettingsIcon,
   UserRoundIcon,
 } from "lucide-react";
-import { lazy, Suspense, useId, useState } from "react";
+import { Fragment, lazy, Suspense, useId, useRef, useState } from "react";
 
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { knowledgeEnvironment } from "~/state/knowledge";
 import { useEnvironmentQuery } from "~/state/query";
@@ -54,10 +57,12 @@ import { useRoles } from "../roles/useRoles";
 import { openTickets } from "../tickets/openTickets";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
 import { KnowledgeEditor } from "./KnowledgeEditor";
 import { KnowledgeReceiptList } from "./KnowledgeReceiptList";
+import { KnowledgeSaveNotices } from "./KnowledgeSaveNotices";
 import { openKnowledge, useKnowledgeNoteId } from "./openKnowledge";
 import { type KnowledgeTarget, useKnowledgePanel, writableNote } from "./useKnowledgePanel";
 
@@ -69,18 +74,72 @@ const KnowledgeMarkdown = lazy(async () => ({
 
 export function KnowledgeReceipts(target: KnowledgeTarget) {
   const { state } = useKnowledgePanel(target);
-  const actionable = state?.receipts.filter(
-    ({ status }) => status === "pending" || status === "applied",
-  );
-  if (!actionable?.length) return null;
+  if (!state) return null;
+  const key = JSON.stringify([scopedThreadKey(target.threadRef), target.projectId]);
+  const pending = state.receipts.filter(({ status }) => status === "pending");
   return (
-    <div className="max-h-[min(32dvh,20rem)] min-w-0 overflow-y-auto overscroll-contain">
-      <KnowledgeReceiptList
-        key={scopedThreadKey(target.threadRef)}
-        {...target}
-        receipts={actionable}
-      />
-    </div>
+    <Fragment key={key}>
+      <KnowledgeSaveNotices {...target} receipts={state.receipts} />
+      <PendingReviews {...target} receipts={pending} />
+    </Fragment>
+  );
+}
+
+/** Pending changes in full, or one row that opens them where a phone keyboard leaves no room. */
+function PendingReviews({
+  receipts,
+  ...target
+}: KnowledgeTarget & { readonly receipts: readonly KnowledgeReceiptInfo[] }) {
+  const gt = useGT();
+  const short = useMediaQuery("(max-height: 32rem)");
+  const [reviewing, setReviewing] = useState(false);
+  const rowRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [first] = receipts;
+  // The next proposal must not reopen a review that has finished.
+  if (reviewing && !first) setReviewing(false);
+  return (
+    <>
+      {first &&
+        (short ? (
+          <div data-pending-reviews="" className="grid min-w-0 grid-cols-1">
+            <Button
+              ref={rowRef}
+              size="compact"
+              variant="warning-outline"
+              aria-haspopup="dialog"
+              onClick={() => setReviewing(true)}
+            >
+              <FileTextIcon aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate text-start" dir="auto">
+                {receipts.length === 1
+                  ? gt`Review ${{ title: first.title }}`
+                  : gt`Review ${{ count: receipts.length }} note changes`}
+              </span>
+              <ChevronRightIcon aria-hidden="true" className="rtl:rotate-180" />
+            </Button>
+          </div>
+        ) : (
+          <div
+            ref={listRef}
+            tabIndex={-1}
+            className="max-h-[min(32dvh,20rem)] min-w-0 overflow-y-auto overscroll-contain outline-none"
+          >
+            <KnowledgeReceiptList {...target} receipts={receipts} />
+          </div>
+        ))}
+      {/* Opening this closes the keyboard, which can make the page tall again. The review stays open. */}
+      <Dialog open={reviewing && first !== undefined} onOpenChange={setReviewing}>
+        <DialogPopup finalFocus={() => rowRef.current ?? listRef.current}>
+          <DialogHeader>
+            <DialogTitle>{gt`Review note changes`}</DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <KnowledgeReceiptList {...target} receipts={receipts} />
+          </DialogPanel>
+        </DialogPopup>
+      </Dialog>
+    </>
   );
 }
 
@@ -500,6 +559,19 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
                 </Button>
               )}
             </form>
+            {state.receipts.length > 0 && (
+              <details
+                className="space-y-2"
+                open={state.receipts.some(
+                  ({ status, noteId }) => status === "pending" || noteId === selected,
+                )}
+              >
+                <summary className="cursor-pointer rounded-md px-1 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-ring">
+                  {gt`Changes in this chat (${{ count: state.receipts.length }})`}
+                </summary>
+                <KnowledgeReceiptList {...target} receipts={state.receipts} noteId={selected} />
+              </details>
+            )}
             {search.error && <p role="alert">{search.error}</p>}
             {search.isPending && <p role="status">{gt`Searching…`}</p>}
             {projectNotes.length ? (
@@ -552,17 +624,6 @@ function KnowledgeBrowser({ state, project, settings, onCapture, ...target }: Br
             )}
             {pinError && (
               <p role="alert">{gt`Couldn’t change pins. Check project access and the 32-note limit.`}</p>
-            )}
-            {state.receipts.length > 0 && (
-              <details
-                className="space-y-2"
-                open={state.receipts.some((receipt) => receipt.status === "pending")}
-              >
-                <summary className="cursor-pointer rounded-md px-1 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-ring">
-                  {gt`Changes in this chat (${{ count: state.receipts.length }})`}
-                </summary>
-                <KnowledgeReceiptList {...target} receipts={state.receipts} />
-              </details>
             )}
           </div>
           {document.error ? (

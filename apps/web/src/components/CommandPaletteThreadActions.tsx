@@ -33,7 +33,11 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
-import { THREAD_ACTION_SHORTCUTS, type ThreadActionMenuId } from "./threadActionMenu.logic";
+import {
+  isThreadMenuSection,
+  THREAD_ACTION_SHORTCUTS,
+  type ThreadActionMenuId,
+} from "./threadActionMenu.logic";
 
 const ICONS: Record<string, LucideIcon> = {
   "list-tree": ListTreeIcon,
@@ -123,5 +127,7 @@ export function useCommandPaletteThreadActions(input: {
     };
   };
 
-  return menu.items.flatMap((item) => toPaletteItem(item) ?? []);
+  return menu.items
+    .flatMap((item) => (isThreadMenuSection(item.id) && item.children) || [item])
+    .flatMap((item) => toPaletteItem(item) ?? []);
 }

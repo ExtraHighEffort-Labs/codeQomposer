@@ -130,7 +130,7 @@ function mergeEntry(
 /**
  * Older clients send whole entries with nothing to compare, possibly from an old copy. No client
  * removes the workflow or project shortcuts by leaving them out, so an entry without them keeps
- * them, and none may turn connectors back on over an explicit off.
+ * them, and none may turn connectors or automatic handoffs back on over an explicit off.
  */
 function replaceEntry(
   stored: ProjectSettingsOverrides,
@@ -139,9 +139,12 @@ function replaceEntry(
   const storedShortcuts =
     stored.shortcutOverrides === undefined ? {} : { shortcutOverrides: stored.shortcutOverrides };
   const storedKnowledge = stored.knowledge === undefined ? {} : { knowledge: stored.knowledge };
+  const storedHandoffsOff =
+    stored.autoApproveRoleHandoffs === false ? { autoApproveRoleHandoffs: false } : {};
   if (edited === null) {
     return {
       ...storedKnowledge,
+      ...storedHandoffsOff,
       ...(stored.workflow === undefined ? {} : { workflow: stored.workflow }),
       ...storedShortcuts,
     };
@@ -160,6 +163,7 @@ function replaceEntry(
     ...pickKeys(stored, false),
     ...pickKeys(edited, true),
     ...storedKnowledge,
+    ...storedHandoffsOff,
     ...(workflow === undefined ? {} : { workflow }),
     ...(Object.hasOwn(edited, "providerInstances") || stored.providerInstances === undefined
       ? {}

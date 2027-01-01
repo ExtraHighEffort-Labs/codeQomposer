@@ -3,6 +3,7 @@ import {
   CALM_HOST_PRESSURE,
   DEFAULT_HEADROOM_SETTINGS,
   type HeadroomEntry,
+  type HeadroomSettings,
   type HostResourcesSnapshot,
   ProjectId,
   ThreadId,
@@ -17,7 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Headroom from "./HeadroomService.ts";
-import { headroomLimits } from "./policy.ts";
+import { headroomLimits, waitReason } from "./policy.ts";
 
 const GiB = 1024 ** 3;
 const host: HostResourcesSnapshot = {
@@ -215,3 +216,84 @@ it.effect("Adaptive holds memory for new jobs, then lets settled and old waits t
     yield* Fiber.interrupt(short);
   }),
 );
+
+it.effect("holds a fixed preset's whole cap while a new job warms up", () =>
+  Effect.gen(function* () {
+    const { slots, controls, sample, view } = yield* setup;
+    yield* controls.updateSettings({ headroom: { preset: "performance" } });
+    const free = (gib: number, sampledAt: number) =>
+      Ref.set(sample, { ...desktop, sampledAt, availableMemoryBytes: gib * GiB });
+
+    yield* free(12, 0);
+    const one = yield* slots.acquire(work("one", first, "heavy"));
+    assert.equal(one.limits.memoryMiB, 8192);
+    const queued = yield* slots.acquire(work("two", first, "heavy")).pipe(Effect.forkChild);
+    assert.include((yield* view(1))[0]!.reason, "4.0 GB available, 6.0 GB required");
+    // A newer reading still shows memory the first job has yet to use.
+    yield* free(11.5, 5_000);
+    yield* TestClock.adjust("3 seconds");
+    assert.include((yield* view(1))[0]!.reason, "3.5 GB available");
+    yield* free(9, 30_000);
+    yield* TestClock.adjust("3 seconds");
+    const two = yield* Fiber.join(queued);
+    yield* one.release;
+    yield* two.release;
+  }),
+);
+
+it.effect("starts everything while Headroom is off and gates again once it is back on", () =>
+  Effect.gen(function* () {
+    const { slots, controls, sample, view } = yield* setup;
+    yield* Ref.set(sample, { ...host, availableMemoryBytes: GiB, cpuUtilization: 1 });
+    const jobs = yield* Effect.forEach(["one", "two", "three"], (id) =>
+      slots.acquire(work(id, first, "heavy")).pipe(Effect.forkChild),
+    );
+    yield* view(3);
+    yield* controls.updateSettings({ headroom: { enabled: false } });
+    const leases = yield* Effect.forEach(jobs, Fiber.join);
+    // Off lifts the wait, not the ceiling on a runaway job.
+    for (const { limits } of leases) assert.equal(limits.memoryMiB, 4096);
+    yield* controls.updateSettings({ headroom: { enabled: true } });
+    const gated = yield* slots.acquire(work("four", first, "heavy")).pipe(Effect.forkChild);
+    assert.match((yield* view(1))[0]!.reason, /3\/1 heavy/);
+    yield* Fiber.interrupt(gated);
+    for (const lease of leases) yield* lease.release;
+  }),
+);
+
+const idle = { agents: 0, heavy: 0, allocatedMiB: 0, freshMiB: 0 };
+const withFree = (gib: number) => ({ ...desktop, availableMemoryBytes: gib * GiB });
+const heavyWait = (
+  preset: HeadroomSettings["preset"],
+  gib: number,
+  used = idle,
+  overrides: Partial<HeadroomSettings> = {},
+) => {
+  const config = { ...DEFAULT_HEADROOM_SETTINGS, ...overrides, preset };
+  const reading = withFree(gib);
+  return waitReason("heavy", reading, headroomLimits(config, reading, used), used, false);
+};
+
+it("starts the first heavy job by its start size, never by its memory cap", () => {
+  for (const preset of ["adaptive", "lightweight", "balanced", "performance", "custom"] as const) {
+    for (const gib of [6, 8, 11.7, 12]) {
+      assert.isUndefined(heavyWait(preset, gib), `${preset} with ${gib} GiB free`);
+    }
+    assert.match(heavyWait(preset, 3) ?? "", /free memory/, `${preset} under pressure`);
+  }
+  // Performance starts with less free than Balanced, and Balanced with less than Lightweight.
+  assert.isUndefined(heavyWait("performance", 3.6));
+  assert.isDefined(heavyWait("balanced", 3.6));
+  assert.isUndefined(heavyWait("balanced", 4.6));
+  assert.isDefined(heavyWait("lightweight", 4.6));
+});
+
+it("asks for more room before stacking heavy jobs", () => {
+  const one = { ...idle, heavy: 1, allocatedMiB: 4096 };
+  assert.include(heavyWait("balanced", 6, one) ?? "", "7.0 GB required");
+  assert.include(heavyWait("performance", 5, one) ?? "", "6.0 GB required");
+  assert.isUndefined(heavyWait("performance", 6, one));
+  // Caps already promised cannot add up to more than the machine has.
+  const full = { ...idle, heavy: 3, allocatedMiB: 3 * 8192 };
+  assert.include(heavyWait("performance", 20, { ...full, allocatedMiB: 28_000 }) ?? "", "3.8 GB");
+});

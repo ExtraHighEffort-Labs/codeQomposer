@@ -2617,6 +2617,306 @@ it.effect.each([
 it.effect.each([
   { kind: "exclusive", capabilities: ExclusiveCapabilities },
   { kind: "shared", capabilities: CodexCapabilities },
+])("gives a $kind provider with a live dev server Swarm tools in place", ({ capabilities }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const reloads = yield* Ref.make<ReadonlyArray<string | null | undefined>>([]);
+    const reloadFails = yield* Ref.make(true);
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const registry = yield* McpSessionRegistry.McpSessionRegistry;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("preview-lead");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      const input = { threadId, providerSessionId, modelSelection, runtimePolicy, providerThread };
+      const code = yield* manager.open({ ...input, ticketLead: false, ticketEditor: false });
+      yield* code.resumeThread({ providerThread });
+      const token = (yield* sessions.read(threadId))!.authorizationHeader.slice("Bearer ".length);
+      const granted = registry
+        .resolve(token)
+        .pipe(Effect.map((scope) => scope?.capabilities.has("tickets")));
+
+      const run = makeRun(threadId, RunId.make("preview-promotion"), now, { status: "starting" });
+      yield* eventSink.write({
+        events: [
+          runEvent("preview-run", "run.created", run),
+          messageUpdatedEvent(
+            "preview-message",
+            makeMessage(threadId, run.userMessageId, now, {
+              runId: run.id,
+              role: "user",
+              createdBy: "user",
+              creationSource: "web",
+              context: { version: 1, records: [], tickets: { autoDispatch: true } },
+            }),
+          ),
+        ],
+      });
+      const lead = manager.open({ ...input, ticketLead: true, ticketEditor: false });
+
+      // A running turn keeps the tools it started with.
+      yield* manager.holdForTurnStart(
+        { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+        Effect.flip(lead),
+      );
+      assert.isEmpty(yield* Ref.get(reloads));
+      assert.isFalse(yield* granted);
+
+      // A credential must not claim tools the agent never loaded.
+      yield* Effect.flip(lead);
+      assert.isFalse(yield* granted);
+      yield* Ref.set(reloadFails, false);
+      assert.strictEqual(yield* lead, code);
+      assert.isTrue(yield* granted);
+      assert.isTrue((yield* sessions.read(threadId))?.capabilities?.has("tickets"));
+      assert.strictEqual(yield* lead, code);
+      assert.deepEqual(yield* Ref.get(reloads), ["native-thread", "native-thread"]);
+
+      // An ordinary turn can list the tools again without Swarm, so the next one reloads them.
+      assert.strictEqual(
+        yield* manager.open({ ...input, ticketLead: false, ticketEditor: false }),
+        code,
+      );
+      assert.isFalse(yield* granted);
+      assert.strictEqual(yield* lead, code);
+      assert.isTrue(yield* granted);
+      assert.lengthOf(yield* Ref.get(reloads), 3);
+
+      const { closeCount, openCount, unloadedNativeThreadIds } = yield* Ref.get(state);
+      assert.deepEqual(
+        { closeCount, openCount, unloadedNativeThreadIds },
+        { closeCount: 0, openCount: 1, unloadedNativeThreadIds: [] },
+      );
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          capabilities,
+          idleTimeoutMs: 60_000,
+          portDiscoveryLayer: PortScanner.layerTestWith({
+            hasAgentServerForThreads: () => Effect.succeed(true),
+          }),
+          runtime: {
+            reloadMcpTools: ({ providerThread }) =>
+              Ref.update(reloads, (ids) => [...ids, providerThread.nativeThreadRef?.nativeId]).pipe(
+                Effect.andThen(Ref.get(reloadFails)),
+                Effect.flatMap((fails) => (fails ? unimplemented("reload failed") : Effect.void)),
+              ),
+          },
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect.each([
+  { name: "a writable Code role", listed: true },
+  { name: "a read-only Code role", permissionMode: "read-only" as const },
+  { name: "a Design role", workspaceMode: "design" as const },
+  { name: "an archived Code role", archived: true },
+  { name: "a Code role's subagent", subagent: true },
+  { name: "a chat without a role", bound: false },
+  { name: "a Code role while Swarm is off", swarm: false },
+  { name: "a Code role while Agent Team is off", roles: false },
+])("lists Swarm tools from launch only for a role that can lead ($name)", (test) =>
+  Effect.gen(function* () {
+    const { listed = false, archived = false, subagent = false, bound = true, swarm = true } = test;
+    const state = yield* Ref.make(emptyState);
+    const projectId = ProjectId.make("project-swarm-listing");
+    const threadId = ThreadId.make("swarm-listing");
+    const roleStore = RoleContext.get(
+      yield* Layer.build(RoleFixtures.setup(undefined, { projectId, threadIds: [threadId] })),
+      RoleStore,
+    );
+    if (bound) {
+      const role = {
+        ...RoleFixtures.draft("lead"),
+        permissionMode: test.permissionMode ?? ("full-access" as const),
+        workspaceMode: test.workspaceMode ?? ("code" as const),
+      };
+      yield* roleStore.save({ projectId, role, expectedRevision: null });
+      yield* roleStore.bind({ projectId, threadId, roleId: role.slug });
+      if (archived) {
+        yield* roleStore.archive({
+          projectId,
+          roleId: role.slug,
+          expectedRevision: 1,
+          archived: true,
+        });
+      }
+    }
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({
+            idAllocator,
+            threadId,
+            now,
+            projectId,
+            ...(subagent ? { delegatedBy: ThreadId.make("swarm-listing-parent") } : {}),
+          }),
+        ],
+      });
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const granted = (yield* sessions.read(threadId))?.capabilities;
+      assert.equal(granted?.has("swarm-role"), listed);
+      assert.isFalse(granted?.has("tickets"));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          serverSettingsLayer: ServerSettings.layerTest({
+            features: { roles: test.roles ?? true, swarm },
+          }),
+          roleStoreLayer: Layer.succeed(RoleStore, roleStore),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect.each([
+  { kind: "exclusive", capabilities: ExclusiveCapabilities, was: "swarm" as const },
+  { kind: "shared", capabilities: CodexCapabilities, was: "swarm" as const },
+  { kind: "exclusive", capabilities: ExclusiveCapabilities, was: "code" as const },
+  { kind: "shared", capabilities: CodexCapabilities, was: "code" as const },
+])("$kind chat opened in a $was role only switches access to lead a Swarm", (test) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const { capabilities, was } = test;
+    const projectId = ProjectId.make("project-swarm-role");
+    const threadId = ThreadId.make("swarm-role");
+    const roleStore = RoleContext.get(
+      yield* Layer.build(RoleFixtures.setup(undefined, { projectId, threadIds: [threadId] })),
+      RoleStore,
+    );
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const now = yield* DateTime.now;
+      const role = {
+        ...RoleFixtures.draft("lead"),
+        permissionMode: "full-access" as const,
+        workspaceMode: was,
+      };
+      yield* roleStore.save({ projectId, role, expectedRevision: null });
+      yield* roleStore.bind({ projectId, threadId, roleId: role.slug });
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now, projectId })],
+      });
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      const input = { threadId, providerSessionId, modelSelection, runtimePolicy, providerThread };
+      const granted = sessions
+        .read(threadId)
+        .pipe(
+          Effect.map((session) =>
+            ["swarm-role", "tickets"].filter((name) => session?.capabilities?.has(name)),
+          ),
+        );
+      const build = manager.open({ ...input, ticketLead: false, ticketEditor: false });
+      const original = yield* build;
+      yield* original.resumeThread({ providerThread });
+      assert.deepEqual(yield* granted, ["swarm-role"]);
+      if (was === "code") {
+        yield* roleStore.save({
+          projectId,
+          role: { ...role, workspaceMode: "swarm" },
+          expectedRevision: 1,
+        });
+      }
+
+      const run = makeRun(threadId, RunId.make("role-swarm"), now, { status: "starting" });
+      yield* eventSink.write({
+        events: [
+          runEvent("role-swarm-run", "run.created", run),
+          messageUpdatedEvent(
+            "role-swarm-message",
+            makeMessage(threadId, run.userMessageId, now, {
+              runId: run.id,
+              role: "user",
+              createdBy: "user",
+              creationSource: "web",
+              context: { version: 1, records: [], tickets: { autoDispatch: true } },
+            }),
+          ),
+        ],
+      });
+      const lead = manager.open({ ...input, ticketLead: true, ticketEditor: false });
+      yield* manager.holdForTurnStart(
+        { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+        Effect.flip(lead),
+      );
+      assert.deepEqual(yield* granted, ["swarm-role"]);
+      assert.strictEqual(yield* lead, original);
+      assert.deepEqual(yield* granted, ["swarm-role", "tickets"]);
+      yield* eventSink.write({
+        events: [
+          runEvent("role-swarm-done", "run.updated", {
+            ...run,
+            status: "completed",
+            completedAt: now,
+          }),
+        ],
+      });
+      assert.strictEqual(yield* build, original);
+      assert.deepEqual(yield* granted, ["swarm-role"]);
+      const { closeCount, unloadedNativeThreadIds } = yield* Ref.get(state);
+      assert.deepEqual(
+        { closeCount, unloadedNativeThreadIds },
+        { closeCount: 0, unloadedNativeThreadIds: [] },
+      );
+
+      // A role that can no longer lead stops listing them once its chat opens again.
+      yield* roleStore.save({
+        projectId,
+        role: { ...role, workspaceMode: "design" },
+        expectedRevision: was === "code" ? 2 : 1,
+      });
+      yield* manager.detach({ providerSessionId, threadId });
+      yield* build;
+      assert.deepEqual(yield* granted, []);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          capabilities,
+          idleTimeoutMs: 60_000,
+          serverSettingsLayer: ServerSettings.layerTest({ features: { roles: true, swarm: true } }),
+          roleStoreLayer: Layer.succeed(RoleStore, roleStore),
+          portDiscoveryLayer: PortScanner.layerTestWith({
+            hasAgentServerForThreads: () => Effect.succeed(true),
+          }),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect.each([
+  { kind: "exclusive", capabilities: ExclusiveCapabilities },
+  { kind: "shared", capabilities: CodexCapabilities },
 ])("takes a server its role lost from a warm $kind provider before the next turn", (test) =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

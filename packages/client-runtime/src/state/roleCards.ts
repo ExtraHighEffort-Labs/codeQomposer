@@ -10,14 +10,26 @@ import {
   type RoleMemory,
   RoleSlug,
   type RoleTeam,
+  type StudioPost,
   type ThreadId,
 } from "@t3tools/contracts";
+import {
+  backgroundWorkHoldsCompletion,
+  isPullRequestWatchTask,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
 import { scopedThreadKey, scopeThreadRef } from "../environment/scoped.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
-import { resolveThreadListStatus, type ThreadListStatusInput } from "./threadStatus.ts";
+import { hasUnseenRunFailure } from "./threadSettled.ts";
+import {
+  hasUnseenCompletion,
+  resolveThreadListStatus,
+  resolveThreadRequest,
+  type ThreadListStatusInput,
+  type ThreadUnseenCompletionInput,
+} from "./threadStatus.ts";
 
 const SLUG_LIMIT = 48;
 const isRoleSlug = Schema.is(RoleSlug);
@@ -83,7 +95,7 @@ export const BLANK_ROLE: RoleCardDraft = {
   name: "",
   shortLabel: "",
   modelSelection: null,
-  permissionMode: "approval-required",
+  permissionMode: "auto",
   workspaceMode: "code",
   sessionCadence: "continuous",
   autoRefreshMemory: true,
@@ -157,18 +169,14 @@ export function roleDraftProblems(draft: RoleCardDraft) {
   };
 }
 
-/**
- * Names the role behind a thread, so Chats can leave it out. While Studio Room is off nothing else
- * leads to its threads, so they count as ordinary chats.
- */
+/** Names the role behind a thread, so Chats can leave it out. */
 export function roleThreadIndex(
-  teams: ReadonlyArray<{ environmentId: EnvironmentId; team: RoleTeam; studioRoom: boolean }>,
+  teams: ReadonlyArray<{ environmentId: EnvironmentId; team: RoleTeam }>,
 ) {
   const byThread = new Map<string, ProjectRole>();
-  for (const { environmentId, team, studioRoom } of teams) {
+  for (const { environmentId, team } of teams) {
     const roles = new Map(team.roles.map((role) => [role.id, role]));
-    for (const { threadId, roleId, studio } of team.bindings) {
-      if (studio && !studioRoom) continue;
+    for (const { threadId, roleId } of team.bindings) {
       const role = roles.get(roleId);
       if (role?.projectId === team.projectId) {
         byThread.set(scopedThreadKey(scopeThreadRef(environmentId, threadId)), role);
@@ -184,15 +192,22 @@ export function roleThreadIndex(
 type RoleChatShell = ThreadListStatusInput &
   Pick<
     EnvironmentThreadShell,
-    "id" | "projectId" | "title" | "archivedAt" | "deletedAt" | "updatedAt"
+    "id" | "projectId" | "title" | "archivedAt" | "deletedAt" | "updatedAt" | "runningSubagentCount"
   >;
 
 type RoleChatStatus = "needs-you" | "working" | "idle";
 
-function roleChatStatus(shell: ThreadListStatusInput): RoleChatStatus {
-  const status = resolveThreadListStatus(shell);
-  if (["approval", "input", "action", "request"].includes(status)) return "needs-you";
-  return ["preparing", "working"].includes(status) ? "working" : "idle";
+function roleChatStatus(shell: RoleChatShell): RoleChatStatus {
+  if (resolveThreadRequest(shell)) return "needs-you";
+  // Work it delegated wakes the role again, even after a turn that failed.
+  const delegates =
+    (shell.runningSubagentCount ?? 0) > 0 ||
+    backgroundWorkHoldsCompletion(
+      (shell.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task)),
+    );
+  return delegates || ["preparing", "working", "waiting"].includes(resolveThreadListStatus(shell))
+    ? "working"
+    : "idle";
 }
 
 export interface EarlierRoleChat {
@@ -229,7 +244,7 @@ export function earlierRoleChats(
   const byId = new Map(shells.map((shell) => [shell.id, shell]));
   return bindings
     .flatMap((binding): EarlierRoleChat[] => {
-      if (binding.studio || binding.roleId !== role.id || binding.threadId === currentId) return [];
+      if (binding.roleId !== role.id || binding.threadId === currentId) return [];
       const shell = byId.get(binding.threadId);
       if (shell && (shell.projectId !== role.projectId || shell.deletedAt !== null)) return [];
       const archived = binding.archived ?? (shell ? shell.archivedAt !== null : false);
@@ -257,6 +272,8 @@ export interface RoleActivity {
   /** The role's one chat. Null when the host has to find or start it. */
   readonly threadId: ThreadId | null;
   readonly resumeOnHost: boolean;
+  /** Drafts this chat proposed that still wait for an answer. */
+  readonly pendingHandoffs: number;
 }
 
 /** What the role's one chat is doing. `shells` are the ones on the role's own environment. */
@@ -266,52 +283,155 @@ export function roleActivity(
   shells: ReadonlyArray<RoleChatShell>,
 ): RoleActivity {
   const { primaryThreadId } = role;
+  const pendingHandoffs =
+    bindings.find(({ threadId }) => threadId === primaryThreadId)?.pendingHandoffs ?? 0;
+  const none = { status: "idle", threadId: null, resumeOnHost: false, pendingHandoffs: 0 } as const;
   const shell = shells.find(({ id }) => id === primaryThreadId);
   if (shell) {
     const live =
       shell.projectId === role.projectId && shell.archivedAt === null && shell.deletedAt === null;
     return live
-      ? { status: roleChatStatus(shell), threadId: shell.id, resumeOnHost: false }
-      : { status: "idle", threadId: null, resumeOnHost: false };
+      ? { ...none, status: roleChatStatus(shell), threadId: shell.id, pendingHandoffs }
+      : none;
   }
   // A settled chat can be outside the shell page. A 0.1.1 host may still name an archived one.
   if (primaryThreadId !== null && role.memoryPath !== undefined) {
-    return { status: "idle", threadId: primaryThreadId, resumeOnHost: false };
+    return { ...none, threadId: primaryThreadId, pendingHandoffs };
   }
   const resumeOnHost =
-    role.memoryPath === undefined &&
-    bindings.some((binding) => binding.roleId === role.id && !binding.studio);
-  return { status: "idle", threadId: null, resumeOnHost };
+    role.memoryPath === undefined && bindings.some((binding) => binding.roleId === role.id);
+  return { ...none, resumeOnHost };
 }
 
-export interface StudioRoleActivity {
-  readonly threadId: ThreadId;
-  readonly status: RoleChatStatus;
-  readonly pendingHandoffs: number;
-}
-
-/** The role's Studio Room thread that most needs someone, or null when none has anything going on. */
-export function studioRoleActivity(
-  role: Pick<ProjectRole, "id" | "projectId">,
+/** The role's own chat and the open ones it shares with the team, without its private earlier ones. */
+function deskChats<Shell extends RoleChatShell>(
+  role: Pick<ProjectRole, "id" | "projectId" | "primaryThreadId">,
   bindings: ReadonlyArray<RoleBinding>,
-  shells: ReadonlyArray<RoleChatShell>,
-): StudioRoleActivity | null {
+  shells: ReadonlyArray<Shell>,
+) {
+  const own = bindings.filter(({ roleId }) => roleId === role.id);
+  const ids = new Set(own.flatMap(({ studio, threadId }) => (studio ? [threadId] : [])));
+  if (role.primaryThreadId !== null) ids.add(role.primaryThreadId);
   const byId = new Map(shells.map((shell) => [shell.id, shell]));
-  const rooms = bindings.flatMap((binding): StudioRoleActivity[] => {
-    if (!binding.studio || binding.roleId !== role.id || binding.archived) return [];
-    const { threadId, pendingHandoffs = 0 } = binding;
+  return [...ids].flatMap((threadId) => {
+    const binding = own.find((candidate) => candidate.threadId === threadId);
     const shell = byId.get(threadId);
-    if (shell && (shell.projectId !== role.projectId || shell.archivedAt || shell.deletedAt)) {
+    if (
+      binding?.archived ||
+      (shell && (shell.projectId !== role.projectId || shell.archivedAt || shell.deletedAt))
+    ) {
       return [];
     }
-    return [{ threadId, pendingHandoffs, status: shell ? roleChatStatus(shell) : "idle" }];
+    return [{ threadId, shell, pendingHandoffs: binding?.pendingHandoffs ?? 0 }];
   });
-  return (
-    rooms.find(({ status }) => status === "needs-you") ??
-    rooms.find(({ pendingHandoffs }) => pendingHandoffs > 0) ??
-    rooms.find(({ status }) => status === "working") ??
-    null
+}
+
+interface RoleAttention {
+  readonly reason: NonNullable<ReturnType<typeof resolveThreadRequest>> | "handoff" | "unread";
+  /** The chat where the person can resolve it. */
+  readonly threadId: ThreadId;
+}
+
+/** What holds the role up until the person answers, or null. Unread handoffs hold nothing up. */
+export function roleAttention(
+  role: Pick<ProjectRole, "id" | "projectId" | "primaryThreadId">,
+  bindings: ReadonlyArray<RoleBinding>,
+  shells: ReadonlyArray<RoleChatShell>,
+): RoleAttention | null {
+  const chats = deskChats(role, bindings, shells);
+  for (const { threadId, shell } of chats) {
+    const reason = shell ? resolveThreadRequest(shell) : null;
+    if (reason) return { reason, threadId };
+  }
+  // A settled chat can be outside the loaded shells and still hold a draft.
+  const drafted = chats.find(({ pendingHandoffs }) => pendingHandoffs > 0);
+  return drafted ? { reason: "handoff", threadId: drafted.threadId } : null;
+}
+
+export interface RoleDesk {
+  readonly status: "needs-you" | "working" | "failed" | "done" | "idle";
+  /** Why it needs the person. Null in every other status. */
+  readonly attention: RoleAttention | null;
+  /** Chats whose latest result nobody has opened or marked reviewed. */
+  readonly unseen: ReadonlyArray<ThreadId>;
+}
+
+type DeskPost = Pick<
+  StudioPost,
+  "threadId" | "roleId" | "status" | "createdAt" | "reply" | "replyAt" | "finishedAt"
+>;
+
+/**
+ * The chat with its last real result. A queued message removed after that result leaves its own
+ * cancelled run as the latest, which would hide it.
+ */
+function withLastResult<Shell extends RoleChatShell & ThreadUnseenCompletionInput>(
+  shell: Shell,
+  posts: ReadonlyArray<DeskPost>,
+): Shell {
+  const { latestRun } = shell;
+  if (latestRun?.status !== "cancelled" || latestRun.startedAt !== null) return shell;
+  let last: { readonly status: DeskPost["status"]; readonly at: string } | undefined;
+  for (const { threadId, status, reply, createdAt, replyAt, finishedAt } of posts) {
+    // A stopped turn that had answered is a result too, so an older failure does not return.
+    const ended =
+      status === "completed" || status === "failed" || (status === "cancelled" && reply);
+    if (threadId !== shell.id || !ended) continue;
+    const at = finishedAt ?? replyAt ?? createdAt;
+    if (!last || Date.parse(at) >= Date.parse(last.at)) last = { status, at };
+  }
+  if (last?.status !== "completed" && last?.status !== "failed") return shell;
+  return { ...shell, latestRun: { ...latestRun, status: last.status, completedAt: last.at } };
+}
+
+/** What a role's desk says. A handoff it is working on is not the person's to read yet. */
+export function roleDesk(
+  role: Pick<ProjectRole, "id" | "projectId" | "primaryThreadId" | "unread">,
+  bindings: ReadonlyArray<RoleBinding>,
+  shells: ReadonlyArray<RoleChatShell & ThreadUnseenCompletionInput>,
+  posts: ReadonlyArray<DeskPost>,
+): RoleDesk {
+  const chats = deskChats(role, bindings, shells).flatMap(({ shell }) =>
+    shell ? withLastResult(shell, posts) : [],
   );
+  const failed = chats.filter(hasUnseenRunFailure);
+  const unseen = chats
+    .filter((shell) => hasUnseenRunFailure(shell) || hasUnseenCompletion(shell))
+    .map(({ id }) => id);
+  const attention = roleAttention(role, bindings, shells);
+  if (attention) return { status: "needs-you", attention, unseen };
+  // A pending post can be held after Stop or a failure. The chat itself says when a queue is moving.
+  const working =
+    chats.some((shell) => roleChatStatus(shell) === "working") ||
+    posts.some(({ roleId, status }) => roleId === role.id && status === "working");
+  if (working) return { status: "working", attention: null, unseen };
+  if (role.unread > 0 && role.primaryThreadId !== null) {
+    const unread = { reason: "unread", threadId: role.primaryThreadId } as const;
+    return { status: "needs-you", attention: unread, unseen };
+  }
+  const status = failed.length > 0 ? "failed" : unseen.length > 0 ? "done" : "idle";
+  return { status, attention: null, unseen };
+}
+
+/** The post each role's desk shows: what it works on, else its last result, else what never ran. */
+export function deskPosts<Post extends DeskPost>(
+  posts: ReadonlyArray<Post>,
+  shells: ReadonlyArray<RoleChatShell>,
+): ReadonlyMap<string, Post> {
+  const busy = new Set(
+    shells.flatMap((shell) => (roleChatStatus(shell) === "working" ? [shell.id] : [])),
+  );
+  const rank = ({ threadId, status, reply }: Post) => {
+    if (status === "working") return 3;
+    if (status === "pending") return busy.has(threadId) ? 2 : 0;
+    return status === "cancelled" && !reply ? 0 : 1;
+  };
+  const shown = new Map<string, Post>();
+  for (const post of posts) {
+    const current = shown.get(post.roleId);
+    if (!current || rank(post) >= rank(current)) shown.set(post.roleId, post);
+  }
+  return shown;
 }
 
 /** Where "Open @role" leads now, whichever chat a handoff was sent in. Null when it has none. */
@@ -336,9 +456,12 @@ export function readableRoleMemory(content: string): string {
   return content.replace(AUTO_MEMORY_MARKER, "").trim();
 }
 
-/** Role memory reaches only its own role's chat, so nothing may pin, attach or cite it. */
-export function isShareableNote(note: Pick<KnowledgeNote, "roleMemory">): boolean {
-  return note.roleMemory === undefined;
+/** A role's instructions and memory reach only its own chat, so nothing may pin or attach them. */
+export function isShareableNote({
+  roleGuidance,
+  roleMemory,
+}: Pick<KnowledgeNote, "roleGuidance" | "roleMemory">): boolean {
+  return !roleGuidance && roleMemory === undefined;
 }
 
 /** A link target beyond the first page says nothing about its owner, so its path decides. */
@@ -346,7 +469,7 @@ export function isCitableNote(
   note: KnowledgeNote | NonNullable<KnowledgeState["moreLinkTargets"]>[number],
 ): boolean {
   return "pinned" in note
-    ? isShareableNote(note)
+    ? note.roleMemory === undefined
     : !/^cq-internal\/roles\/[^/.]+\.memory\.md$/i.test(note.id);
 }
 
@@ -445,7 +568,7 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
       name: "Product & QA",
       shortLabel: "PQ",
       avatar: "rabbit",
-      permissionMode: "approval-required",
+      permissionMode: "auto",
       workspaceMode: "code",
       autoRefreshMemory: true,
       instructions: `You look after product quality on this project.
@@ -463,7 +586,7 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
       name: "UI Designer",
       shortLabel: "UI",
       avatar: "parrot",
-      permissionMode: "approval-required",
+      permissionMode: "auto",
       workspaceMode: "design",
       autoRefreshMemory: true,
       instructions: `You design the interface of this project.
@@ -481,7 +604,7 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
       name: "Reviewer",
       shortLabel: "RV",
       avatar: "owl",
-      permissionMode: "read-only",
+      permissionMode: "auto",
       workspaceMode: "code",
       autoRefreshMemory: true,
       instructions: `You review finished work independently.

@@ -1,37 +1,63 @@
-import type { ProjectRole } from "./roles.ts";
+import type { ProjectRole, RoleTeam, StudioSendInput } from "./roles.ts";
 
-export type StudioRecipientError = "unknown" | "ambiguous" | "empty" | "multiple" | "unavailable";
+export type StudioRecipientError = "unknown" | "ambiguous" | "empty" | "unavailable";
 export type StudioRecipient =
   | { readonly role: ProjectRole; readonly text: string }
   | { readonly error: StudioRecipientError };
 
-const code = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
-const url = /https?:\/\/\S+/gi;
-// Latin only, so an address is skipped while a mention right after Chinese or Japanese text counts.
-const insideWord = /[\p{Script=Latin}\p{N}_]$/u;
 const nameContinues = /^(?:[\p{L}\p{M}\p{N}_]|[-.][\p{L}\p{N}_])/u;
 const packageScope = /^@[\w.~-]+\/\w/;
+const possessive = /^['’]\p{L}/u;
+
+/** Part of a name, such as "lead" or "designer". Any run of its words counts. */
+function shortNames({ name, slug }: ProjectRole) {
+  const short = new Set<string>();
+  for (const label of [name.normalize("NFC"), slug]) {
+    const words = label.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+    for (let from = 0; from < words.length; from += 1) {
+      for (let to = from + 1; to <= words.length; to += 1) {
+        const run = words.slice(from, to);
+        if (!run.some((word) => /\p{L}{2}/u.test(word))) continue;
+        short.add(run.join(" "));
+        short.add(run.join("-"));
+      }
+    }
+  }
+  // The built-in lead is called "Lead Dev". People write it out.
+  if (slug === "lead-dev") short.add("lead developer").add("lead-developer");
+  return short;
+}
 
 type Match = { readonly end: number; readonly found: ProjectRole | StudioRecipientError };
 
-/** The longest name or slug at `at`, so "@Lead Dev" never reaches a role called "Lead". */
-function matchRole(roles: readonly ProjectRole[], text: string, at: number): Match | null {
+/**
+ * The longest name at the start of `text`, so "@Lead Dev" never reaches a role called "Lead". A
+ * full name or slug comes before a short name of the same length.
+ */
+function matchRole(roles: readonly ProjectRole[], text: string): Match | null {
   let length = 0;
-  let matches: { readonly role: ProjectRole; readonly slug: boolean }[] = [];
+  let matches: { readonly role: ProjectRole; readonly slug: boolean; readonly full: boolean }[] =
+    [];
+  const consider = (role: ProjectRole, label: string, full: boolean) => {
+    if (label.length < length) return;
+    const end = 1 + label.length;
+    const written = text.slice(1, end);
+    if (written.toLowerCase() !== label.toLowerCase()) return;
+    if (nameContinues.test(text.slice(end, end + 3))) return;
+    if (label.length > length) matches = [];
+    length = label.length;
+    matches.push({ role, slug: written === role.slug, full });
+  };
   for (const role of roles) {
     for (const label of new Set([role.name.normalize("NFC"), role.name, role.slug])) {
-      if (label.length < length) continue;
-      const end = at + 1 + label.length;
-      const written = text.slice(at + 1, end);
-      if (written.toLowerCase() !== label.toLowerCase()) continue;
-      if (nameContinues.test(text.slice(end, end + 3))) continue;
-      if (label.length > length) matches = [];
-      length = label.length;
-      matches.push({ role, slug: written === role.slug });
+      consider(role, label, true);
     }
+    // An archived role keeps its full name, but never makes a short one ambiguous.
+    if (!role.archived) for (const label of shortNames(role)) consider(role, label, false);
   }
   if (matches.length === 0) return null;
-  const end = at + 1 + length;
+  const end = 1 + length;
+  if (matches.some(({ full }) => full)) matches = matches.filter(({ full }) => full);
   const active = matches.filter(({ role }) => !role.archived);
   if (active.length === 0) return { end, found: "unavailable" };
   // Names can repeat but slugs cannot, so an exact slug still reaches one of two namesakes.
@@ -40,55 +66,80 @@ function matchRole(roles: readonly ProjectRole[], text: string, at: number): Mat
   return { end, found: exact ?? "ambiguous" };
 }
 
-function withoutMention(text: string, start: number, end: number) {
-  const before = text.slice(0, start);
-  const after = text.slice(end);
-  if (before.trim() === "") return after.replace(/^\s*[,:]?/, "").trim();
-  // "@Reviewer's notes" needs the name to stay readable.
-  if (/^['’]\p{L}/u.test(after)) return (before + text.slice(start + 1)).trim();
-  return (/^(?:\s|[,.;:!?]|$)/.test(after) ? before.replace(/[ \t]$/, "") : before)
-    .concat(after)
-    .trim();
+/** The mention a message opens with, or null when it opens with anything else. */
+function openingMention(roles: readonly ProjectRole[], text: string): Match | null {
+  if (!text.startsWith("@")) return null;
+  const match = matchRole(roles, text);
+  // "@Reviewer's notes" is about the reviewer.
+  if (match) return possessive.test(text.slice(match.end)) ? null : match;
+  const start = text.slice(0, 256);
+  return /^@[\p{L}\p{N}_]/u.test(start) && !packageScope.test(start)
+    ? { end: 0, found: "unknown" }
+    : null;
+}
+
+const afterMention = (message: string, { end }: Match) =>
+  message.slice(end).replace(/^\s*[,:]?\s*/, "");
+
+/** A message without the mention it opens with, for sending it to someone else. */
+export function studioMessageBody(roles: readonly ProjectRole[], text: string): string {
+  const message = text.trimStart();
+  const mention = openingMention(roles, message);
+  return mention?.end ? afterMention(message, mention) : text;
 }
 
 /**
- * The one role a team message goes to, and the message without the mention that chose it.
- * Any mention that is not clearly one active role is an error, never a guess. Code and links are not
- * read for mentions. A read-only role is reached only by name.
+ * Whether a role is called a reviewer. A reviewer can have any access, so read-only alone does not
+ * tell who reviews. "Previewer" is not one.
+ */
+export const isNamedReviewer = ({ slug, name }: Pick<ProjectRole, "slug" | "name">) =>
+  [slug, name].some((label) => /(?<!p)reviewer/i.test(label));
+
+/** Who answers a message that opens with no mention, while nobody has been chosen. */
+function defaultRole(roles: readonly ProjectRole[]) {
+  const writable = roles.filter((role) => !role.archived && role.permissionMode !== "read-only");
+  const builders = writable.filter((role) => !isNamedReviewer(role));
+  return builders.find(({ slug }) => slug === "lead-dev") ?? builders[0] ?? writable[0];
+}
+
+/**
+ * Only the leading mention addresses a message. Without one, use the selected role or default
+ * to a builder before a reviewer. Read-only roles require an explicit recipient.
  */
 export function resolveStudioRecipient(
   roles: readonly ProjectRole[],
   text: string,
+  targetRoleId?: string,
 ): StudioRecipient {
-  const prose = text
-    .replace(code, (span) => " ".repeat(span.length))
-    .replace(url, (link) => " ".repeat(link.length));
-  let chosen: { readonly role: ProjectRole; readonly start: number; readonly end: number } | null =
-    null;
-  let several = false;
-  for (let at = prose.indexOf("@"); at >= 0; at = prose.indexOf("@", at + 1)) {
-    if (insideWord.test(prose.slice(Math.max(0, at - 2), at))) continue;
-    const match = matchRole(roles, prose, at);
-    if (!match) {
-      const rest = prose.slice(at, at + 256);
-      if (/^@[\p{L}\p{N}_]/u.test(rest) && !packageScope.test(rest)) return { error: "unknown" };
-      continue;
-    }
-    if (typeof match.found === "string") return { error: match.found };
-    if (chosen && chosen.role !== match.found) several = true;
-    chosen ??= { role: match.found, start: at, end: match.end };
-    at = match.end - 1;
+  const message = text.trim();
+  const mention = openingMention(roles, message);
+  if (mention) {
+    if (typeof mention.found === "string") return { error: mention.found };
+    const rest = afterMention(message, mention);
+    return rest ? { role: mention.found, text: rest } : { error: "empty" };
   }
-  if (several) return { error: "multiple" };
-  if (chosen) {
-    const rest = withoutMention(text, chosen.start, chosen.end);
-    return rest ? { role: chosen.role, text: rest } : { error: "empty" };
-  }
-  const rest = text.trim();
-  if (!rest) return { error: "empty" };
-  const writable = roles.filter((role) => !role.archived && role.permissionMode !== "read-only");
-  const role = writable.find(({ slug }) => slug === "lead-dev") ?? writable[0];
-  return role ? { role, text: rest } : { error: "unavailable" };
+  if (!message) return { error: "empty" };
+  const role =
+    targetRoleId === undefined
+      ? defaultRole(roles)
+      : roles.find(({ id, archived }) => id === targetRoleId && !archived);
+  return role ? { role, text: message } : { error: "unavailable" };
+}
+
+/**
+ * The post in a form its host understands, or null when it reaches no one. An older host reads the
+ * recipient from the text, so the text names it. That host refuses a post that also mentions someone
+ * else, which is better than one that reaches them instead.
+ */
+export function studioPostFor(
+  team: Pick<RoleTeam, "roles" | "studioTarget">,
+  post: StudioSendInput,
+): StudioSendInput | null {
+  if (team.studioTarget) return post;
+  const { delivery: _, targetRoleId, ...rest } = post;
+  const sent = resolveStudioRecipient(team.roles, post.text, targetRoleId);
+  // A slug is never shared, and the colon keeps the message out of a longer role name.
+  return "role" in sent ? { ...rest, text: `@${sent.role.slug}: ${sent.text}` } : null;
 }
 
 /** What to write after "@" to reach `role`: its name, or its slug when another role shares the name. */

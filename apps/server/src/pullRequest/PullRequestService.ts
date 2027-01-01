@@ -9,7 +9,6 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -124,10 +123,6 @@ import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
-
-export interface PullRequestMergeEvent extends PullRequestRef {
-  readonly mergedAt: string;
-}
 
 type PullRequestReading = Pick<
   PullRequestSummary,
@@ -248,11 +243,6 @@ export class PullRequestService extends Context.Service<
     readonly linkStack: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestStack | null, PullRequestError>;
-    readonly subscribeMerges: Effect.Effect<
-      Stream.Stream<PullRequestMergeEvent>,
-      never,
-      Scope.Scope
-    >;
     readonly subscribeStateChanges: Effect.Effect<
       Stream.Stream<ThreadPullRequestKey>,
       never,
@@ -934,7 +924,6 @@ const observeRead = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A,
 });
 
 export const make = Effect.gen(function* () {
-  const mergedPullRequests = yield* PubSub.sliding<PullRequestMergeEvent>(64);
   const stateChanges = yield* PubSub.sliding<ThreadPullRequestKey>(64);
   const pullRequestRefreshEvents = yield* PubSub.sliding<PullRequestRefreshEvent>(64);
   let latestRefreshEvent: PullRequestRefreshEvent | null = null;
@@ -5186,31 +5175,19 @@ export const make = Effect.gen(function* () {
       project,
       inputRef: input,
     });
-    if (input.action === "merge") {
-      // A successful merge action can merely enqueue the PR or enable auto-merge.
-      const merged = summary?.state === "merged" ? summary : null;
-      const confirmed =
-        merged?.mergedAt != null
-          ? merged
-          : yield* summaryUncached({ ...input, repository }).pipe(
-              Effect.map((reread) => (reread.state === "merged" ? reread : merged)),
-              Effect.catch((error) =>
-                Effect.logWarning("failed to confirm pull request merge", { error }).pipe(
-                  Effect.as(merged),
-                ),
-              ),
-            );
-      if (confirmed?.state === "merged") {
-        yield* PubSub.publish(mergedPullRequests, {
-          projectId: input.projectId,
-          repository,
-          number: input.number,
-          mergedAt: confirmed.mergedAt ?? DateTime.formatIso(yield* DateTime.now),
-        });
-        if (input.replyWithSummary === true) return confirmed;
-      }
+    if (input.replyWithSummary !== true) return undefined;
+    if (input.action !== "merge" || (summary?.state === "merged" && summary.mergedAt != null)) {
+      return summary;
     }
-    return input.replyWithSummary === true ? summary : undefined;
+    // A successful merge action can merely enqueue the PR or enable auto-merge.
+    return yield* summaryUncached({ ...input, repository }).pipe(
+      Effect.map((reread) => (reread.state === "merged" ? reread : summary)),
+      Effect.catch((error) =>
+        Effect.logWarning("failed to confirm pull request merge", { error }).pipe(
+          Effect.as(summary),
+        ),
+      ),
+    );
   });
 
   const credentialCached =
@@ -5373,9 +5350,6 @@ export const make = Effect.gen(function* () {
     mergeLandsStack,
     stack: credentialCached(stack),
     linkStack: credentialCached(linkStack),
-    subscribeMerges: PubSub.subscribe(mergedPullRequests).pipe(
-      Effect.map((subscription) => Stream.fromSubscription(subscription)),
-    ),
     subscribeStateChanges: PubSub.subscribe(stateChanges).pipe(
       Effect.map((subscription) => Stream.fromSubscription(subscription)),
     ),

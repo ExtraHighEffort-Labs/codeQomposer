@@ -1,0 +1,122 @@
+[data-studio-card] {
+  display: grid;
+  gap: 0.5rem 0.75rem;
+  min-inline-size: 0;
+}
+
+/* The design card sits in the strip that also holds its handoff. */
+[data-studio-card]:not([data-studio-card="design"]) {
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: var(--card);
+}
+
+[data-studio-card-shot] {
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+[data-studio-card-shot]:enabled {
+  cursor: pointer;
+}
+[data-studio-card-shot] > img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+[data-studio-card-shot] > svg {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+
+[data-studio-card-body] {
+  display: grid;
+  align-content: center;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+[data-studio-card-title] {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  min-inline-size: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+[data-studio-card-title] > a:hover {
+  text-decoration: underline;
+}
+[data-studio-card-title] > a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 0.25rem;
+}
+[data-studio-card-number] {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+[data-studio-card-meta] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.625rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+[data-studio-card-meta] > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+[data-studio-card-meta] svg {
+  flex: none;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+[data-studio-card-actions] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+@media (pointer: coarse) {
+  [data-studio-card-actions] {
+    gap: 0.75rem;
+  }
+}
+[data-studio-card-footer] {
+  grid-column: 1 / -1;
+  padding-block-start: 0.5rem;
+  border-block-start: 1px solid var(--border);
+}
+[data-studio-card-footer]:empty {
+  display: none;
+}
+
+@container studio-timeline (width >= 28rem) {
+  [data-studio-card]:is([data-studio-card="design"], [data-studio-card="preview"]) {
+    grid-template-columns: 9.5rem minmax(0, 1fr);
+  }
+}
+
+/* A `[[reference]]` the Room resolved itself reads like the note chips beside it. */
+[data-studio-message-body] a:is([href^="#studio-design="], [href^="#studio-spec="]) {
+  padding: 0.0625rem 0.375rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--muted);
+  color: var(--foreground);
+  text-decoration: none;
+}
+[data-studio-message-body] a:is([href^="#studio-design="], [href^="#studio-spec="]):hover {
+  background: var(--accent);
+}

@@ -58,6 +58,7 @@ export interface SettingsSearchItem {
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly deleteOldToolCallsOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
+  readonly autoCollaborateOnly?: boolean;
   readonly telemetryOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly webPushOnly?: boolean;
@@ -81,6 +82,7 @@ export interface SettingsSearchAvailability {
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
+  readonly hasAutoCollaborateEnvironment?: boolean;
   readonly hasTelemetryReceiver?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
@@ -563,6 +565,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     msg("headroom memory cpu ram limit parallel agents builds tests heavy jobs waiting swarm"),
     { ...environmentDefaults, feature: "swarm" },
   ),
+  projectInstructions(
+    "auto-collaborate",
+    msg("Auto-collaborate"),
+    msg("agent team roles handoffs automatic approve ask me team chat studio room"),
+    { autoCollaborateOnly: true, feature: "roles" },
+  ),
   workspace(
     "workspace-layout",
     msg("Workspace layout"),
@@ -1041,14 +1049,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     environmentDefaults,
   ),
   autoSettlement(
-    "auto-settle-merged-threads",
-    msg("Auto-settle merged conversations"),
-    msg("pull request merge closed automatically sidebar done finished"),
-  ),
-  autoSettlement(
     "keep-threads-with-pull-requests",
     msg("Keep conversations with a pull request"),
-    msg("pull request inactivity auto-settle merge close sidebar"),
+    msg("pull request inactivity auto-settle sidebar"),
     { targetId: "auto-settle-inactive-threads" },
   ),
   autoSettlement(
@@ -1710,6 +1713,7 @@ const AVAILABILITY_CHECKS: ReadonlyArray<readonly [keyof SettingOptions, Availab
   ["fastWorktreeCheckoutOnly", (state) => state.hasFastWorktreeCheckoutEnvironment === true],
   ["deleteOldToolCallsOnly", (state) => state.hasDeleteOldToolCallsEnvironment === true],
   ["agentFeedbackOnly", (state) => state.hasAgentFeedbackEnvironment === true],
+  ["autoCollaborateOnly", (state) => state.hasAutoCollaborateEnvironment === true],
   ["telemetryOnly", (state) => state.hasTelemetryReceiver === true],
   ["secretProvidersOnly", (state) => state.hasSecretProvidersEnvironment === true],
   ["textGeneratorsOnly", (state) => state.hasTextGeneratorsEnvironment === true],
@@ -1811,6 +1815,7 @@ export function getSettingsSearchTargetScope(targetId: string) {
         scope: item.scope === undefined ? (SETTINGS_CATEGORY_SCOPES[item.to] ?? null) : item.scope,
         ...(item.requiresThreadAutoSettlement ? { requiresThreadAutoSettlement: true } : {}),
         ...(item.agentFeedbackOnly ? { agentFeedbackOnly: true } : {}),
+        ...(item.autoCollaborateOnly ? { autoCollaborateOnly: true } : {}),
       }
     : null;
 }

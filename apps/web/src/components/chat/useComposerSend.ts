@@ -2007,13 +2007,14 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         if (backgroundThreadRef) {
           if (backgroundDraftOpened) {
-            toastManager.add({
+            const startedToastId = toastManager.add({
               type: "success",
               title: m(msg("Started in background")),
               timeout: 5_000,
               actionProps: {
                 children: m(msg({ context: "verb, opens the background thread" })`Open`),
                 onClick: () => {
+                  toastManager.close(startedToastId);
                   void navigate({
                     to: "/$environmentId/$threadId",
                     params: buildThreadRouteParams(backgroundThreadRef),
@@ -2091,7 +2092,7 @@ export function useComposerSend(input: ComposerSendInput) {
         (draftId || deliveryUnknown) &&
         (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey)
       ) {
-        toastManager.add(
+        const failedToastId = toastManager.add(
           stackedThreadToast({
             type: "error",
             title: deliveryUnknown
@@ -2106,12 +2107,14 @@ export function useComposerSend(input: ComposerSendInput) {
               ? {
                   children: m(msg("Open draft")),
                   onClick: () => {
+                    toastManager.close(failedToastId);
                     void navigate({ to: "/draft/$draftId", params: { draftId } });
                   },
                 }
               : {
                   children: m(msg("Open thread")),
                   onClick: () => {
+                    toastManager.close(failedToastId);
                     void navigate({
                       to: "/$environmentId/$threadId",
                       params: buildThreadRouteParams(threadRefForSend),
@@ -2245,7 +2248,10 @@ export function useComposerSend(input: ComposerSendInput) {
     const text = formatInlineContextReference(previewAnnotationContextReference(annotation));
     const { sendCtx, turnPlan, block } = planSeparateTurn(text);
     if (block !== null || activeThread === undefined || sendCtx === undefined) {
-      throw new Error(reviewedFeedbackBlockMessage(block ?? "unavailable", m));
+      throw new Error(
+        (block === "model-unavailable" && sendCtx?.roleBlockReason) ||
+          reviewedFeedbackBlockMessage(block ?? "unavailable", m),
+      );
     }
     const threadId = activeThread.id;
     const threadRef = scopeThreadRef(environmentId, threadId);
@@ -2435,7 +2441,10 @@ export function useComposerSend(input: ComposerSendInput) {
     if (!message || threadKey !== currentRouteThreadKeyRef.current) return stale;
     const { sendCtx, turnPlan, block } = planSeparateTurn(message.text);
     if (block !== null || sendCtx === undefined) {
-      return implementDesignBlockMessage(block ?? "unavailable", m);
+      return (
+        (block === "model-unavailable" && sendCtx?.roleBlockReason) ||
+        implementDesignBlockMessage(block ?? "unavailable", m)
+      );
     }
     const invalid = getComposerPromptLengthValidationMessage(message.text, m);
     if (invalid !== null) return invalid;

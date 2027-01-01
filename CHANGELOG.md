@@ -1,5 +1,17 @@
 # codeQomposer release highlights
 
+## 0.2.2
+
+- See the whole team in the panoramic **Studio Room**. Each role now has one conversation across Team Chat and its own desk. If you had two chats for a role, find its earlier private conversation under **Earlier chats** in the Role panel.
+- Turn on **Auto-collaborate** to let teammates hand work to each other without asking each time. It’s off by default. Use **Stop** for one teammate or **Stop team** to end the group’s work and clear queued automatic handoffs.
+- New roles start in **Auto**. Change access in the composer or Role Card and both stay in sync. If a provider can’t enforce **Read-only**, you’ll see a warning before sending.
+- Open **Designs**, **Preview** or **PRs** directly from Team Chat. Search older versions and compare saved pages without scrolling through the conversation.
+- **Adaptive** headroom starts heavy jobs based on available memory. It leaves room for other apps and queues extra jobs when memory runs low.
+- Recover a Swarm after a restart, or choose **Close Swarm** to stop unfinished work and start again without losing the spec, messages or commits. New Swarms use an eligible Reviewer on your team by default.
+- Claude keeps connectors and plugins out of read-only roles and independent Swarm reviews. Your other chats keep their usual setup.
+
+**Before upgrading**, back up your codeQomposer data. This update changes the local database for shared role chats and handoff recovery. In-app rollback to 0.2.1 is unavailable.
+
 ## 0.2.1
 
 - Turn on **Studio Room** in **Settings → Features** to chat with your project team. Type **@** to address one role. Choose **Focus** to hide the sidebar. For a one-on-one chat, select a teammate’s desk and choose **Open chat**. Use **Back to room** to return to the group.

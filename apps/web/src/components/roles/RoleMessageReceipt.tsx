@@ -1,163 +1,86 @@
-import {
-  deliveredHandoffId,
-  isIncomingHandoff,
-  unreadHandoffs,
-} from "@t3tools/client-runtime/state/role-handoffs";
-import {
-  type MessageId,
-  type ProjectId,
-  ROLE_HANDOFF_PAGE_SIZE,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { part, plural, useGT } from "gt-react";
-import { useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 
-import { useThreadWorkspace } from "~/state/entities";
-import { useFeatures } from "~/state/features";
+import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+import { HiddenThreadContext } from "../chat/backgroundThread";
 import { Button } from "../ui/button";
-import { useRoles } from "./useRoles";
+import { useUnreadRoleMessages } from "./useUnreadRoleMessages";
 
-/** Marks a teammate's message as read once the person has it on screen. */
-export function RoleMessageReceipt({
-  threadRef,
-  messageId,
-}: {
-  readonly threadRef: ScopedThreadRef | null;
-  readonly messageId: MessageId;
-}) {
-  const handoffId = deliveredHandoffId(messageId);
-  return threadRef && handoffId ? (
-    <ThreadReceipt key={handoffId} threadRef={threadRef} handoffId={handoffId} />
-  ) : null;
-}
-
-function ThreadReceipt({
-  threadRef,
-  handoffId,
-}: {
+interface RoleChatRef {
   readonly threadRef: ScopedThreadRef;
-  readonly handoffId: string;
-}) {
-  const features = useFeatures(threadRef.environmentId);
-  const projectId = useThreadWorkspace(threadRef)?.projectId;
-  return features.roles && projectId ? (
-    <UnreadReceipt threadRef={threadRef} handoffId={handoffId} projectId={projectId} />
-  ) : null;
-}
-
-function UnreadReceipt({
-  threadRef,
-  handoffId,
-  projectId,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly handoffId: string;
   readonly projectId: ProjectId;
-}) {
-  const gt = useGT();
-  const roles = useRoles({ ...threadRef, projectId });
-  const [failed, setFailed] = useState(false);
-  // Every render watches the message again, so one that failed waits for the person to retry it.
-  const asked = useRef(false);
-  const handoff = roles.team?.handoffs.find(({ id }) => id === handoffId);
-  if (
-    !handoff ||
-    handoff.read ||
-    !isIncomingHandoff(handoff, threadRef.threadId) ||
-    !roles.canMarkRead
-  ) {
-    return null;
-  }
-  async function markRead() {
-    asked.current = true;
-    setFailed(false);
-    setFailed(!(await roles.markRead([handoffId])));
-  }
-  return (
-    <>
-      <div className="relative w-full">
-        <SeenMarker
-          onSeen={() => {
-            if (!asked.current) void markRead();
-          }}
-        />
-      </div>
-      {failed && (
-        <div className="flex max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1">
-          <p role="alert" className="text-xs text-destructive-foreground">
-            {gt`This message couldn't be marked as read.`}
-          </p>
-          <Button size="xs" variant="outline" onClick={() => void markRead()}>
-            {gt`Try again`}
-          </Button>
-        </div>
-      )}
-    </>
+}
+
+/** Whether the person is looking at this window, by the same rule that marks a chat visited. */
+function useWindowViewed() {
+  const view = useOwnerWindow();
+  return useSyncExternalStore(
+    (onChange) => subscribeDocumentActivity(onChange, view),
+    () => {
+      const { visible, focused } = getDocumentActivity(view);
+      return visible && focused;
+    },
   );
 }
 
-/** Clears messages the timeline may never show, such as one removed from the queue. */
-export function RoleUnreadMessages({
+/** Marks teammates' messages as read while the person views their chat, wherever it is scrolled. */
+export function RoleMessageReceipt({
   threadRef,
   projectId,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly projectId: ProjectId;
-}) {
+  covered,
+}: RoleChatRef & { readonly covered: boolean }) {
   const gt = useGT();
-  const roles = useRoles({ ...threadRef, projectId });
-  const unread = unreadHandoffs(roles.team?.handoffs ?? [], threadRef.threadId);
-  if (unread.length === 0 || !roles.canMarkRead) return null;
-  const ids = unread.slice(0, ROLE_HANDOFF_PAGE_SIZE).map(({ id }) => id);
+  const hidden = use(HiddenThreadContext);
+  const viewed = useWindowViewed() && !hidden && !covered;
+  const { ids, markRead } = useUnreadRoleMessages(threadRef, projectId);
+  const [failed, setFailed] = useState(false);
+  const page = ids.length > 0 ? JSON.stringify(ids) : null;
+  function acknowledge() {
+    void markRead().then((saved) => setFailed(!saved));
+  }
+  const onViewed = useEffectEvent((_page: string) => acknowledge());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the host what the person has seen as messages arrive or the window comes back
+  useEffect(() => {
+    if (viewed && page) onViewed(page);
+  }, [viewed, page]);
+  if (!failed || !page) return null;
+  function retry() {
+    setFailed(false);
+    acknowledge();
+  }
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      <span>
-        {gt`${plural(
-          { count: unread.length },
-          {
-            one: part`${{ count: unread.length }} unread message from a teammate`,
-            other: part`${{ count: unread.length }} unread messages from teammates`,
-          },
-        )}`}
-      </span>
-      <Button size="xs" variant="outline" onClick={() => void roles.markRead(ids)}>
-        {gt`Mark as read`}
+    <div className="mb-2 flex max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1">
+      <p role="alert" className="text-xs text-destructive-foreground">
+        {gt`Messages from teammates couldn't be marked as read.`}
+      </p>
+      <Button size="xs" variant="outline" onClick={retry}>
+        {gt`Try again`}
       </Button>
     </div>
   );
 }
 
-/** Calls `onSeen` once, when `node` is on screen in a visible window. */
-function watchUntilSeen(node: HTMLElement, onSeen: () => void) {
-  const { ownerDocument } = node;
-  let onScreen = false;
-  const observer = new IntersectionObserver(
-    (entries) => {
-      onScreen = (entries.at(-1)?.intersectionRatio ?? 0) >= 0.9;
-      check();
-    },
-    { threshold: 0.9 },
-  );
-  function stop() {
-    observer.disconnect();
-    ownerDocument.removeEventListener("visibilitychange", check);
-  }
-  function check() {
-    if (!onScreen || ownerDocument.visibilityState !== "visible") return;
-    stop();
-    onSeen();
-  }
-  observer.observe(node);
-  ownerDocument.addEventListener("visibilitychange", check);
-  return stop;
-}
-
-function SeenMarker({ onSeen }: { readonly onSeen: () => void }) {
+/** Lets the person clear unread messages from the role's panel. */
+export function RoleUnreadMessages({ threadRef, projectId }: RoleChatRef) {
+  const gt = useGT();
+  const { count, markRead } = useUnreadRoleMessages(threadRef, projectId);
+  if (count === 0) return null;
   return (
-    <span
-      ref={(node) => (node ? watchUntilSeen(node, onSeen) : undefined)}
-      aria-hidden
-      className="pointer-events-none absolute inset-x-0 top-0 h-6"
-    />
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <span>
+        {gt`${plural(
+          { count },
+          {
+            one: part`${{ count }} unread message from a teammate`,
+            other: part`${{ count }} unread messages from teammates`,
+          },
+        )}`}
+      </span>
+      <Button size="xs" variant="outline" onClick={() => void markRead()}>
+        {gt`Mark as read`}
+      </Button>
+    </div>
   );
 }

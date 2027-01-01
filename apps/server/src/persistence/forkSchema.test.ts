@@ -60,8 +60,25 @@ const dropHandoffLifecycle = Effect.gen(function* () {
   yield* sql`DROP TABLE IF EXISTS cq_role_memory_seen`;
 });
 
+// What 0.2.1 lacks, where a role could have a chat of its own and another for the Studio Room.
+const dropOneChat = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DROP TRIGGER IF EXISTS cq_roles_primary_on_timeline`;
+  yield* sql`ALTER TABLE cq_role_threads DROP COLUMN shared_from`;
+});
+
+// What 0.2.1 lacks, where every handoff waited for a person.
+const dropCollaboration = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE cq_role_threads DROP COLUMN stopped_at`;
+  for (const column of ["source_run_id", "source_request_json", "auto_state", "progress"]) {
+    yield* sql`ALTER TABLE cq_role_handoffs DROP COLUMN ${sql(column)}`;
+  }
+});
+
 const dropStudio = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  yield* dropOneChat;
   yield* sql`ALTER TABLE cq_role_threads DROP COLUMN studio`;
 });
 
@@ -148,7 +165,7 @@ describe("codeQomposer schema", () => {
         ],
       );
       assert.deepStrictEqual(yield* sql`SELECT thread_id, studio FROM cq_role_threads`, [
-        { thread_id: "other", studio: 0 },
+        { thread_id: "other", studio: 1 },
       ]);
       for (const id of ["web", "other"]) {
         yield* sql`INSERT INTO cq_role_memory_seen VALUES (${id}, 'lead', '{}')`;
@@ -173,6 +190,87 @@ describe("codeQomposer schema", () => {
       yield* sql`DELETE FROM projection_projects WHERE project_id = 'web'`;
       assert.deepStrictEqual(yield* sql`SELECT * FROM cq_roles`, []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM cq_role_memory_seen`, []);
+      yield* assertSecondRunWritesNothing;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("gives each role one chat on upgrade and keeps the other with its messages", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* dropOneChat;
+      yield* insertProject;
+      // Each chat's latest message, "" for none, and whether the chat is archived.
+      const roles = [
+        { id: "room-used", own: "", room: "2026-12-29", keeps: "room" },
+        { id: "room-newer", own: "2026-12-28", room: "2026-12-29", keeps: "room" },
+        { id: "own-newer", own: "2026-12-30", room: "2026-12-29", keeps: "room" },
+        { id: "own-used", own: "2026-12-30", room: "", keeps: "own" },
+        { id: "own-only", own: "2026-12-30", room: null, keeps: "own" },
+        { id: "untouched", own: "", room: "", keeps: "own" },
+        { id: "own-archived", own: "2026-12-30", room: "", archived: "own", keeps: "room" },
+        { id: "room-archived", own: "", room: "2026-12-30", archived: "room", keeps: "own" },
+        { id: "room-only", own: null, room: "2026-12-29", keeps: "room" },
+      ];
+      for (const { id, archived, ...chats } of roles) {
+        yield* sql`
+          INSERT INTO cq_roles (project_id, role_id, card_json, revision, primary_thread_id)
+          VALUES ('web', ${id}, '{}', 1, ${chats.own === null ? null : `${id}:own`})
+        `;
+        for (const kind of ["own", "room"] as const) {
+          const latest = chats[kind];
+          if (latest === null) continue;
+          const threadId = `${id}:${kind}`;
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, archived_at, payload_json
+            ) VALUES (
+              ${threadId}, 'web', 'Role', 'codex', 'auto', 'default', '', '',
+              ${archived === kind ? "2026-12-30" : null}, '{}'
+            )
+          `;
+          yield* sql`
+            INSERT INTO cq_role_threads (thread_id, project_id, role_id, studio)
+            VALUES (${threadId}, 'web', ${id}, ${kind === "room" ? 1 : 0})
+          `;
+          if (latest === "") continue;
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_messages (
+              message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+            ) VALUES (${threadId}, ${threadId}, 'user', 0, ${latest}, ${latest}, '{}')
+          `;
+        }
+      }
+      const threads = sql`SELECT * FROM orchestration_v2_projection_threads ORDER BY thread_id`;
+      const messages = sql`SELECT * FROM orchestration_v2_projection_messages ORDER BY message_id`;
+      const before = [yield* threads, yield* messages];
+
+      assert.isTrue((yield* checkMigrations()).pending);
+      yield* runMigrations();
+      assert.deepStrictEqual(
+        yield* sql`SELECT role_id AS id, primary_thread_id AS chat FROM cq_roles ORDER BY rowid`,
+        roles.map(({ id, keeps }) => ({ id, chat: `${id}:${keeps}` })),
+      );
+      assert.deepStrictEqual([yield* threads, yield* messages], before);
+      // Room posts stay on the team timeline. A private chat joins it only as the role's one chat.
+      assert.deepStrictEqual(
+        yield* sql`SELECT thread_id AS id FROM cq_role_threads WHERE studio = 0 ORDER BY rowid`,
+        roles
+          .filter(({ own, keeps }) => own !== null && keeps === "room")
+          .map(({ id }) => ({ id: `${id}:own` })),
+      );
+      // What a chat held while it was private stays out of the team's sight.
+      assert.deepStrictEqual(
+        yield* sql`
+          SELECT thread_id AS id, shared_from > '2026-12-30' AS later FROM cq_role_threads
+          WHERE shared_from IS NOT NULL ORDER BY rowid
+        `,
+        ["own-used:own", "own-only:own"].map((id) => ({ id, later: 1 })),
+      );
+      assert.lengthOf(yield* sql`SELECT * FROM cq_role_threads`, roles.length * 2 - 2);
+
+      yield* sql`UPDATE cq_roles SET primary_thread_id = 'room-used:own' WHERE role_id = 'room-used'`;
       yield* assertSecondRunWritesNothing;
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -265,6 +363,47 @@ describe("codeQomposer schema", () => {
           "stranded-sent",
         ].map((id) => ({ id, target: "kept" })),
       );
+      yield* assertSecondRunWritesNothing;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("keeps waiting handoffs for a person when it adds automatic ones", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* dropCollaboration;
+      yield* insertProject;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        ) VALUES ('lead', 'web', 'Role', 'codex', 'auto', 'default', '', '', '{}')
+      `;
+      yield* sql`INSERT INTO cq_role_threads (thread_id, project_id, role_id) VALUES ('lead', 'web', 'lead')`;
+      yield* sql`
+        INSERT INTO cq_role_handoffs (
+          id, project_id, thread_id, source_role_id, target_role_id, request_json, origin,
+          status, created_at
+        ) VALUES ('waiting', 'web', 'lead', 'lead', 'reviewer', '{}', 'agent', 'pending', '')
+      `;
+
+      assert.isTrue((yield* checkMigrations()).pending);
+      yield* runMigrations();
+      assert.deepStrictEqual(
+        yield* sql`SELECT id, status, source_run_id, auto_state, progress FROM cq_role_handoffs`,
+        [
+          {
+            id: "waiting",
+            status: "pending",
+            source_run_id: null,
+            auto_state: null,
+            progress: null,
+          },
+        ],
+      );
+      assert.deepStrictEqual(yield* sql`SELECT thread_id, stopped_at FROM cq_role_threads`, [
+        { thread_id: "lead", stopped_at: null },
+      ]);
       yield* assertSecondRunWritesNothing;
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

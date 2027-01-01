@@ -132,7 +132,11 @@ Traps that have broken multiple adapters:
   continuations when needed, and report pending background work so idle cleanup does not kill the
   session. A detached server the agent started, such as a dev server or a database, also ends with the
   provider process, and no provider reports it. Check for a listening one before any optional
-  process replacement.
+  process replacement. When a turn needs tools such a process never listed, `reloadMcpTools` adds
+  them in place. Codex can't: `config/mcpServer/reload` keeps the tool list of a connection whose
+  config is unchanged. So a writable Code or Swarm role's chat lists Swarm's tools from launch, and
+  each turn only switches its access to them. Code is included because a person can switch the role to
+  Swarm while its dev server runs.
 - **Terminal settlement.** Every terminal path (completion, Stop, provider error, process exit) must
   settle open tool calls, subagents, and pending requests.
 - **Usage limits.** Classify quota/rate-limit errors as `usage_limit` (with reset time when

@@ -533,11 +533,7 @@ function TeamChatHeader({ projectId, ...props }: ChatHeaderProps & { projectId: 
   const gt = useGT();
   const threadRef = scopeThreadRef(props.activeThreadEnvironmentId, props.activeThreadId);
   const { studioRoom } = useFeatures(props.activeThreadEnvironmentId);
-  const { role, team } = useRoles({ ...threadRef, projectId });
-  // The desk marks a role's own chat. A thread doing the Room's shared work is not one.
-  const ownChat = !team?.bindings.some(
-    (binding) => binding.threadId === props.activeThreadId && binding.studio,
-  );
+  const { role } = useRoles({ ...threadRef, projectId });
   if (!role) return <ThreadHeader {...props} />;
   const title = props.provisionalTitle
     ? gt`${{ role: role.name }} · New chat`
@@ -549,7 +545,6 @@ function TeamChatHeader({ projectId, ...props }: ChatHeaderProps & { projectId: 
       // A pop-out holds one chat, so it has no Room to go back to.
       studioHome={
         studioRoom &&
-        ownChat &&
         props.activeProject &&
         props.onNewThreadInProject && <StudioHome project={props.activeProject} role={role} />
       }
@@ -797,7 +792,7 @@ function ThreadHeader({
                 autoFocus
                 dir="auto"
                 aria-label={gt`Thread title`}
-                className="min-w-0 flex-1 rounded-sm bg-transparent text-sm font-medium text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
+                className="min-w-0 flex-1 rounded-lg border border-border bg-card px-2.5 py-1 text-sm font-medium text-foreground outline-hidden selection:bg-primary/20 selection:text-foreground focus:border-ring focus:ring-1 focus:ring-inset focus:ring-ring/40"
                 defaultValue={renamingTitle}
                 onBlur={(event) => {
                   if (renameCommittedRef.current) return;
@@ -822,7 +817,10 @@ function ThreadHeader({
                     aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
                     aria-haspopup="menu"
                     onClick={openMenuFromTitle}
-                    onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
+                    // On a role's chat only the menu renames, so quick clicks just open and close it.
+                    onDoubleClick={
+                      canOperateThread && !roleBadge ? handleTitleDoubleClick : undefined
+                    }
                     className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }

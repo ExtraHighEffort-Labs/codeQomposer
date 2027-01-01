@@ -17,16 +17,19 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer, Tool } from "effect/ai";
 
 import * as DesignMemory from "../../../../testkit/DesignMemory.ts";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import { makeRun, runEvent, threadCreatedEvent } from "../../../../testkit/PersistenceFixtures.ts";
+import * as RoleFixtures from "../../../../testkit/RoleFixtures.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../../../orchestration-v2/ThreadViewers.ts";
 import * as PreviewVersionsTestkit from "../../../preview/PreviewVersions.testkit.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
+import { RoleStore } from "../../../roles/RoleStore.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -36,6 +39,7 @@ import { DesignToolkit } from "./tools.ts";
 const threadId = ThreadId.make("thread:design");
 const runId = RunId.make("run:design");
 const shell = McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: runId });
+const { projectId } = shell;
 const { thread } = McpToolAccessTestkit.idleThreadProjection(shell);
 
 const scope: McpInvocationContext.McpInvocationScope = {
@@ -82,8 +86,25 @@ const layerServer = (input: {
   readonly memory: DesignMemory.DesignMemory;
   readonly commands?: Array<OrchestrationV2Command>;
   readonly wrapThreads?: Partial<ThreadManagement.ThreadManagementService["Service"]>;
+  readonly teamOff?: boolean;
+  /** The chat that delegated this one. */
+  readonly parentId?: ThreadId;
 }) => {
-  const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({ name: "mcp-design" });
+  const { parentId } = input;
+  const delegated = Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_object('lineage', json_object(
+        'parentThreadId', ${parentId ?? null}, 'relationshipToParent', 'subagent'
+      ))
+      WHERE thread_id = ${threadId}
+    `,
+  );
+  const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
+    name: "mcp-design",
+    ...(input.teamOff ? { settings: { features: { roles: false } } } : {}),
+  });
   const layerThreads = Layer.effect(
     ThreadManagement.ThreadManagementService,
     Effect.map(ThreadManagement.ThreadManagementService, (real) =>
@@ -108,6 +129,16 @@ const layerServer = (input: {
     }),
     PreviewVersionsTestkit.layerEmpty(),
     DocumentText.layer.pipe(Layer.provide(layerBase)),
+    // Keeps the team in its own database, which only the store sees.
+    Layer.effect(RoleStore, RoleStore).pipe(
+      Layer.provide(
+        RoleFixtures.setup(
+          new Map(),
+          { projectId, threadIds: [threadId, ...(parentId ? [parentId] : [])] },
+          parentId ? { beforeStore: delegated } : {},
+        ),
+      ),
+    ),
     ThreadViewers.layer,
     FetchHttpClient.layer,
   );
@@ -276,6 +307,146 @@ it.effect("a Code turn opens Design for the next message and only then writes th
     const saved = yield* call("design_snapshot", { name: "First" });
     expect(saved.structuredContent).toMatchObject({ number: 1, name: "First" });
   }).pipe(Effect.provide(layerServer({ memory: DesignMemory.makeDesignMemory(), commands })));
+});
+
+const joinTeam = Effect.fn("joinTeam")(function* (
+  own: "lead-dev" | "ui-designer" | null,
+  chat = threadId,
+) {
+  const store = yield* RoleStore;
+  const save = (slug: string, workspaceMode: "swarm" | "design") =>
+    store.save({
+      projectId,
+      expectedRevision: null,
+      role: {
+        ...RoleFixtures.draft(slug, "Standing prompt."),
+        permissionMode: "auto",
+        workspaceMode,
+      },
+    });
+  yield* save("lead-dev", "swarm");
+  const designer = yield* save("ui-designer", "design");
+  if (own) yield* store.bind({ projectId, threadId: chat, roleId: own });
+  return { store, designer };
+});
+
+const designWrites = [
+  ["design_open", {}],
+  ["design_write_artifact", { file: "index.html", content: "<p>b</p>", expectedRevision: 1 }],
+  [
+    "design_update",
+    { file: "index.html", expectedRevision: 1, edits: [{ oldText: "a", newText: "b" }] },
+  ],
+  ["design_snapshot", { name: "Mine" }],
+] as const;
+
+it.effect("sends another role's design work to the project's designer as a handoff", () => {
+  const commands: Array<OrchestrationV2Command> = [];
+  const memory = DesignMemory.makeDesignMemory({ "index.html": "<p>a</p>" });
+  return Effect.gen(function* () {
+    yield* seed(undefined, "design");
+    const { store, designer } = yield* joinTeam("lead-dev");
+    for (const [name, args] of designWrites) {
+      const refused = yield* call(name, args);
+      expect(refused.isError, name).toBe(true);
+      expect(textOf(refused), name).toMatch(/role_propose_handoff.*ui-designer/s);
+      expect(textOf(refused), name).not.toContain("Standing prompt.");
+    }
+    expect(memory).toMatchObject({ revision: 1, snapshots: [] });
+    expect((yield* call("design_read", { file: "index.html" })).isError).not.toBe(true);
+
+    yield* movePill("code");
+    expect(textOf(yield* call("design_open"))).toContain("role_propose_handoff");
+    expect(commands).toEqual([]);
+
+    const { id: roleId, revision: expectedRevision } = designer;
+    yield* store.archive({ projectId, roleId, expectedRevision, archived: true });
+    expect((yield* call("design_open")).isError, "nobody else designs").not.toBe(true);
+    expect(commands).toHaveLength(1);
+  }).pipe(Effect.provide(layerServer({ memory, commands })));
+});
+
+it.effect("keeps a Design turn in another role's chat from taking over the designer's work", () => {
+  const memory = DesignMemory.makeDesignMemory({ "index.html": "<p>a</p>" });
+  return Effect.gen(function* () {
+    yield* seed({ mode: "design" }, "design");
+    yield* joinTeam("lead-dev");
+    for (const [name, args] of designWrites) {
+      const refused = yield* call(name, args);
+      expect(refused.isError, name).toBe(true);
+      expect(textOf(refused), name).toMatch(/role_propose_handoff.*ui-designer/s);
+    }
+    expect(memory).toMatchObject({ revision: 1, snapshots: [] });
+  }).pipe(Effect.provide(layerServer({ memory })));
+});
+
+const leadId = ThreadId.make("thread:lead");
+const designChild: McpInvocationContext.McpInvocationScope = {
+  ...scope,
+  thread: { ...scope.thread!, subagent: true },
+  ticketDesignChild: true,
+  capabilities: new Set(["orchestration", "design", "ticket-child"]),
+};
+
+it.effect.each([
+  { parent: "lead-dev", refused: true },
+  { parent: "ui-designer", refused: false },
+  { parent: null, refused: false },
+] as const)("a Swarm design task of $parent is refused: $refused", ({ parent, refused }) => {
+  const memory = DesignMemory.makeDesignMemory({ "index.html": "<p>a</p>" });
+  return Effect.gen(function* () {
+    yield* seed({ mode: "design" }, "design");
+    yield* joinTeam(parent, leadId);
+    for (const [name, args] of designWrites) {
+      const text = textOf(yield* call(name, args, designChild));
+      if (refused) {
+        expect(text, name).toMatch(/ui-designer.*report to the agent that gave it to you/s);
+        expect(text, name).not.toContain("role_propose_handoff");
+      } else expect(text, name).not.toContain("ui-designer");
+    }
+    expect(memory.revision > 1).toBe(!refused);
+  }).pipe(Effect.provide(layerServer({ memory, parentId: leadId })));
+});
+
+it.effect("names the designer without a handoff in a turn that can't propose one", () =>
+  Effect.gen(function* () {
+    yield* seed(undefined, "code");
+    yield* joinTeam("lead-dev");
+    const refused = yield* call("design_open");
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("ui-designer");
+    expect(textOf(refused)).not.toContain("role_propose_handoff");
+  }).pipe(
+    Effect.provide(
+      layerServer({
+        memory: DesignMemory.makeDesignMemory(),
+        wrapThreads: {
+          getThreadShell: () =>
+            Effect.succeed({
+              ...shell,
+              design: { mode: "code" as const },
+              interactionMode: "plan" as const,
+            }),
+        },
+      }),
+    ),
+  ),
+);
+
+it.effect.each([
+  { name: "a chat without a role", own: null, run: "design", teamOff: false },
+  { name: "the designer's own chat", own: "ui-designer", run: "design", teamOff: false },
+  { name: "a project with Agent Team off", own: "lead-dev", run: "code", teamOff: true },
+] as const)("still designs in $name", ({ own, run: mode, teamOff }) => {
+  const memory = DesignMemory.makeDesignMemory({ "index.html": "<p>a</p>" });
+  return Effect.gen(function* () {
+    yield* seed(mode === "design" ? { mode } : undefined, "design");
+    yield* joinTeam(own);
+    for (const [name, args] of designWrites) {
+      expect(textOf(yield* call(name, args)), name).not.toContain("ui-designer");
+    }
+    expect(memory.revision).toBeGreaterThan(1);
+  }).pipe(Effect.provide(layerServer({ memory, teamOff })));
 });
 
 it.effect("a refused starter leaves the conversation in Code", () => {

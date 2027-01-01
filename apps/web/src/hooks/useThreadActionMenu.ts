@@ -447,7 +447,13 @@ export function useThreadActionMenu(input: {
         );
         return;
       }
-      const clicked = await settlePromise(() => api.contextMenu.show(menu.items, position, source));
+      const clicked = await settlePromise(() =>
+        api.contextMenu.show(menu.items, position, source, {
+          minWidth: 232,
+          minRowHeight: 28,
+          inPage: true,
+        }),
+      );
       if (clicked._tag === "Failure" || clicked.value === null) return;
       await menu.run(clicked.value);
     })();

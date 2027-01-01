@@ -3,7 +3,6 @@ import {
   type ProposeRoleHandoffInput,
   type RoleRef,
   type RoleTeamInput,
-  type StudioRoomInput,
   visibleFeatures,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -39,10 +38,10 @@ export function makeRoleRpc(
     }
   });
 
-  const checkStudio = Effect.fn("RoleRpc.checkStudio")(function* ({ projectId }: StudioRoomInput) {
+  const checkStudio = Effect.fn("RoleRpc.checkStudio")(function* (input: RoleTeamInput) {
     const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
     if (!visibleFeatures(current.features).studioRoom) return yield* unavailable();
-    yield* check({ projectId });
+    yield* check(input);
   });
 
   const command =
@@ -77,5 +76,6 @@ export function makeRoleRpc(
     refreshMemory: command(service.refreshMemory),
     studioChanges: watch(service.studioChanges, checkStudio),
     studioSend: command(service.studioSend, checkStudio),
+    studioStop: command(service.studioStop, checkStudio),
   };
 }

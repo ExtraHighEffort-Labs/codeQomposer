@@ -7,6 +7,7 @@ import {
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import {
   AuthOrchestrationReadScope,
+  DEFAULT_SERVER_SETTINGS,
   type HeadroomEntry,
   HeadroomError,
   type HeadroomSnapshot,
@@ -56,7 +57,11 @@ const entry: HeadroomEntry = {
 // The line is one run of text, so its title has no element of its own.
 const WAITING = `Waiting for resources · ${entry.reason}`;
 
-const withHeadroom = (config: ServerConfig): ServerConfig => ({ ...config, headroom: true });
+const withHeadroom = (config: ServerConfig): ServerConfig => ({
+  ...config,
+  headroom: true,
+  headroomControls: true,
+});
 
 /** The fake environment's connection, to a server that supports Headroom. */
 const headroomDriver: ConnectionDriver["Service"] = {
@@ -182,6 +187,35 @@ it("says why work waits and lets it run now until the server starts it", async (
   await expect.element(screen.getByText(WAITING)).not.toBeInTheDocument();
 });
 
+it("changes the preset and pauses the limits from the wait, with a way back", async () => {
+  using _environment = installFakeEnvironment([]);
+  using _server = answerWaits();
+  const patches: Array<unknown> = [];
+  using _update = answerRpc(
+    WS_METHODS.serverUpdateSettings,
+    ({ patch }: { readonly patch: unknown }) =>
+      Effect.sync(() => {
+        patches.push(patch);
+        return DEFAULT_SERVER_SETTINGS;
+      }),
+  );
+  using connection = connectedRegistry();
+  await using screen = await render(waits(connection.registry));
+
+  const adjust = screen.getByRole("button", { name: "Adjust resource limits" });
+  await userEvent.click(adjust);
+  await userEvent.click(page.getByRole("menuitemradio", { name: /^Performance/ }));
+  await expect.poll(() => patches).toEqual([{ headroom: { preset: "performance" } }]);
+
+  await expect.element(adjust).toBeEnabled();
+  await userEvent.click(adjust);
+  await userEvent.click(page.getByRole("menuitem", { name: "Pause resource limits" }));
+  await userEvent.click(page.getByRole("button", { name: "Resume limits" }));
+  await expect
+    .poll(() => patches.slice(1))
+    .toEqual([{ headroom: { enabled: false } }, { headroom: { enabled: true } }]);
+});
+
 it("hides Run now without permission and stops watching once nothing can wait", async () => {
   using _environment = installFakeEnvironment([], { scopes: [AuthOrchestrationReadScope] });
   using server = answerWaits();
@@ -190,6 +224,9 @@ it("hides Run now without permission and stops watching once nothing can wait", 
 
   await expect.element(screen.getByText(WAITING)).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Run now" })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Adjust resource limits" }))
+    .not.toBeInTheDocument();
   expect(server.watched).toEqual([threadRef.threadId]);
 
   await screen.rerender(waits(connection.registry, false));

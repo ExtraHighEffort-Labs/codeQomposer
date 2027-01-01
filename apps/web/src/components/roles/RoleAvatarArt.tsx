@@ -311,12 +311,19 @@ const ART: Record<RoleAvatarId, { readonly tile: string; readonly drawing: React
   },
 };
 
-export function RoleAvatarArt({ id }: { readonly id: RoleAvatarId }) {
+export function RoleAvatarArt({
+  id,
+  bare = false,
+}: {
+  readonly id: RoleAvatarId;
+  /** Leaves out the tile, for an animal that stands in a scene. */
+  readonly bare?: boolean;
+}) {
   const { tile, drawing } = ART[id];
   return (
     // A button or toggle around it sizes and pulls in its icons, which would crop the drawing.
     <svg viewBox="0 0 24 24" focusable="false" className="mx-0! size-full opacity-100">
-      <path fill={tile} d="M0 0h24v24H0z" />
+      {bare ? null : <path fill={tile} d="M0 0h24v24H0z" />}
       {drawing}
     </svg>
   );

@@ -85,7 +85,9 @@ type LaunchArgs = (
 
 const makeHarness = Effect.fn("makeModeSwitchHarness")(function* (options?: {
   readonly launchArgs?: LaunchArgs;
-  readonly mcpServerStatus?: () => ReadonlyArray<McpServerStatus>;
+  readonly mcpServerStatus?: (
+    launched: ClaudeAdapter.ClaudeAgentSdkQueryOptions,
+  ) => ReadonlyArray<McpServerStatus>;
   readonly setPermissionMode?: () => Effect.Effect<
     void,
     ClaudeAdapter.ClaudeAgentSdkQueryRunnerError
@@ -108,7 +110,7 @@ const makeHarness = Effect.fn("makeModeSwitchHarness")(function* (options?: {
   const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
     instanceId: SELECTION.instanceId,
     settings: { ...SETTINGS, launchArgs },
-    environment: {},
+    environment: { CLAUDE_CONFIG_DIR: path.join(directory, "claude-home") },
     attachmentsDir: directory,
     fileSystem,
     path,
@@ -151,7 +153,7 @@ const makeHarness = Effect.fn("makeModeSwitchHarness")(function* (options?: {
               ),
             renameSession: () => Effect.void,
             backgroundTasks: () => Effect.succeed(false),
-            mcpServerStatus: Effect.sync(() => options?.mcpServerStatus?.() ?? []),
+            mcpServerStatus: Effect.sync(() => options?.mcpServerStatus?.(cli.options) ?? []),
             readMcpResource: () => Effect.die("unexpected MCP resource read"),
             callMcpTool: () => Effect.die("unexpected MCP tool call"),
             mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -703,7 +705,7 @@ describe("ClaudeAdapter live plan-to-build switch", () => {
 });
 
 describe("Claude read-only role handoffs", () => {
-  const T3_TOOLS = ["role_list", "role_propose_handoff"];
+  const T3_TOOLS = ["role_list", "role_propose_handoff", "t3_thread_read"];
   const t3Server = (tools = T3_TOOLS, name = "t3-code") =>
     ({
       name,
@@ -713,7 +715,7 @@ describe("Claude read-only role handoffs", () => {
   const locked = { ...DESIGN_ACCESS, allowExternalConnectors: false } as const;
   const role = { mode: "default", policy: { ...locked, roleHandoff: true } } as const;
 
-  it.effect("offers only the two role tools, and none once the role loses them", () =>
+  it.effect("offers only the role tools, and none once the role loses them", () =>
     scenario(
       Effect.gen(function* () {
         let servers = [t3Server()];
@@ -756,6 +758,62 @@ describe("Claude read-only role handoffs", () => {
         yield* h.setMcp("Bearer role", ["orchestration"]);
         yield* h.startTurn(role).pipe(Effect.flip);
         assert.deepEqual(h.counts().prompts, [0]);
+      }),
+    ),
+  );
+
+  it.effect("keeps plugins that add a server at run time out of a restricted session", () =>
+    scenario(
+      Effect.gen(function* () {
+        const plugins = [
+          "user@shop",
+          "project@shop",
+          "launch@shop",
+          "personal@skills-dir",
+          "repository@skills-dir",
+        ];
+        const h = yield* makeHarness({
+          launchArgs: () => Effect.succeed(`--settings '{"enabledPlugins":{"launch@shop":true}}'`),
+          // Claude lists these servers even under strict MCP config.
+          mcpServerStatus: ({ settings }) =>
+            plugins
+              .filter(
+                (id) => typeof settings !== "object" || settings.enabledPlugins?.[id] !== false,
+              )
+              .map((id) => ({
+                name: id.split("@")[0]!,
+                status: "connected",
+                source: "plugin",
+                tools: [{ name: "inspect" }],
+              })),
+        });
+        const write = (content: string, ...file: ReadonlyArray<string>) => {
+          const target = h.path.join(h.directory, ...file);
+          return h.fileSystem
+            .makeDirectory(h.path.dirname(target), { recursive: true })
+            .pipe(Effect.andThen(h.fileSystem.writeFileString(target, content)));
+        };
+        const enable = (id: string) => `{"enabledPlugins":{"${id}":true}}`;
+        yield* write(enable("user@shop"), "claude-home", "settings.json");
+        yield* write(enable("project@shop"), ".claude", "settings.json");
+        for (const [root, name] of [
+          ["claude-home", "personal"],
+          [".claude", "repository"],
+        ] as const) {
+          yield* write(`{"name":"${name}"}`, root, "skills", name, ".claude-plugin", "plugin.json");
+        }
+
+        yield* h.turn({ mode: "default", policy: locked });
+        assert.deepEqual(h.counts().prompts, [1]);
+        assert.deepInclude(h.processes[0]!.options.settings, {
+          enabledPlugins: Object.fromEntries(plugins.map((id) => [id, false])),
+          syncClaudeAiPlugins: false,
+        });
+
+        yield* h.turn({ mode: "default" });
+        assert.deepInclude(h.processes[1]!.options.settings, {
+          enabledPlugins: { "launch@shop": true },
+        });
       }),
     ),
   );

@@ -1,7 +1,9 @@
+import { versionPage } from "@t3tools/client-runtime/state/preview-version-selectors";
 import type { PreviewVersion, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { XIcon } from "lucide-react";
 import { use, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
 import { DesignStudioContext } from "../design/designStudio";
 import { CompareFilmstrip } from "./CompareFilmstrip";
@@ -11,7 +13,7 @@ import { CompareShell } from "./CompareShell";
 import { CompareSizes } from "./CompareSizes";
 import { framesAligned, primaryDevice, sizeColumn } from "./CompareSizes.logic";
 import { CompareSwipe } from "./CompareSwipe";
-import { initialComparison, versionPage } from "./PreviewVersionViewer.logic";
+import { initialComparison } from "./PreviewVersionViewer.logic";
 import { useCanApproveDesign } from "./openDesign";
 import type {
   CompareDevice,
@@ -36,6 +38,8 @@ interface Props {
   agentLabel: string | null;
   /** Closing shows the live page, rather than whatever is open behind. */
   returnsToLive: boolean;
+  /** Fills this element and leaves the rest of the window in use. */
+  host?: HTMLElement | undefined;
   onBackToDesign: () => void;
   onBackToChat: () => void;
   onClose: () => void;
@@ -52,6 +56,13 @@ function present(dialog: HTMLDialogElement | null) {
   return () => dialog.close();
 }
 
+function presentBeside(dialog: HTMLDialogElement | null) {
+  if (!dialog) return;
+  dialog.show();
+  dialog.focus({ preventScroll: true });
+  return () => dialog.close();
+}
+
 function useFrame(threadRef: ScopedThreadRef, frame: CompareFrame | null) {
   const { src, error, retry } = usePreviewVersionImage(threadRef, frame?.id ?? null);
   return {
@@ -63,7 +74,7 @@ function useFrame(threadRef: ScopedThreadRef, frame: CompareFrame | null) {
 }
 
 export default function PreviewCompare(props: Props) {
-  const { versions, threadRef, requested, onClose } = props;
+  const { versions, threadRef, requested, host, onClose } = props;
   const gt = useGT();
   const { reference, save } = useCompareReference(threadRef, versions);
   const [editingReference, setEditingReference] = useState(false);
@@ -79,19 +90,30 @@ export default function PreviewCompare(props: Props) {
     setEditingReference(false);
     if (versions[0]) setPair(initialComparison(versions, versions[0], null));
   };
-  return (
+  const leave = () => {
+    if (editingReference) setEditingReference(false);
+    else onClose();
+  };
+  const dialog = (
     <dialog
-      ref={present}
+      ref={host ? presentBeside : present}
       data-preview-compare=""
+      data-beside={host ? "" : undefined}
       data-keybinding-capture=""
       aria-label={gt`Compare site versions`}
       onCancel={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (editingReference) setEditingReference(false);
-        else onClose();
+        leave();
       }}
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        // The browser cancels only a modal dialog on Escape.
+        if (host && event.key === "Escape" && !event.defaultPrevented) {
+          event.preventDefault();
+          leave();
+        }
+      }}
     >
       {before && after ? (
         <Workspace
@@ -132,6 +154,7 @@ export default function PreviewCompare(props: Props) {
       )}
     </dialog>
   );
+  return host ? createPortal(dialog, host) : dialog;
 }
 
 function Workspace({

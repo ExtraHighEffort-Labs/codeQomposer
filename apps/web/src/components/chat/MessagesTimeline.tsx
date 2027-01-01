@@ -46,6 +46,7 @@ import { DesignBuiltCard } from "../design/DesignBuilt";
 import { DesignSnapshotCards } from "../design/DesignSnapshotCards";
 import { DesignRetryRunContext, DesignTimelineContext } from "../design/designStudio";
 import { DesignRetry } from "../design/DesignRetry";
+import { ChatCompletionActions, CompletionContext } from "../completion/CompletionProvider";
 import { designActionBlocked } from "../design/designRecovery.logic";
 import { PreviewTimelineContext, TurnPreviewVersion } from "../preview/PreviewVersions";
 import { previewVersionRows } from "../preview/previewVersionIndex";
@@ -910,6 +911,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     designScope && scopedThreadKey(designScope.threadRef) === listIdentityKey ? designScope : null;
   const designRows = designSnapshotRows(rows, designs?.byRun);
   const builtDesignRows = designSnapshotRows(rows, designs?.built ?? undefined);
+  const completion = use(CompletionContext);
+  const completionRows =
+    completion && !isWorking && scopedThreadKey(completion.threadRef) === listIdentityKey
+      ? previewVersionRows(rows, new Map([[completion.work.runId, true]]))
+      : null;
   const latestReply = rows.findLast(
     (row) =>
       row.kind === "assistant-meta" || (row.kind === "message" && row.message.role === "assistant"),
@@ -2217,6 +2223,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                     version={previewVersion}
                     designs={designRows?.get(item.id)}
                     builtDesign={builtDesignRows?.get(item.id)?.[0]}
+                    completed={completionRows?.has(item.id) === true}
                     last={footer === null && item === rows.at(-1)}
                   />
                 </LiveLogStart>
@@ -2236,6 +2243,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     versionRows,
     designRows,
     builtDesignRows,
+    completionRows,
     live,
     completedTime,
     gapRowsKey,
@@ -2699,12 +2707,15 @@ const TimelineRowCards = memo(function TimelineRowCards({
   version,
   designs,
   builtDesign,
+  completed,
   last,
 }: {
   row: TimelineRow;
   version: PreviewVersion | undefined;
   designs: readonly DesignSnapshot[] | undefined;
   builtDesign: DesignSnapshot | undefined;
+  /** The chat's newest finished work ends here. */
+  completed: boolean;
   last: boolean;
 }) {
   const ctx = use(TimelineRowCtx);
@@ -2728,7 +2739,9 @@ const TimelineRowCards = memo(function TimelineRowCards({
       row.runId === retryRun &&
       row.designBlocked) ||
       entries?.some((entry) => entry.runId === retryRun && designActionBlocked(entry)));
-  if (!commands && !changes && !version && !designs && !builtDesign && !blocked) return null;
+  if (!commands && !changes && !version && !designs && !builtDesign && !completed && !blocked) {
+    return null;
+  }
   return (
     <div data-turn-cards="" data-last={last || undefined}>
       {commands ? (
@@ -2748,7 +2761,8 @@ const TimelineRowCards = memo(function TimelineRowCards({
       ) : null}
       {designs ? <DesignSnapshotCards snapshots={designs} /> : null}
       {version ? <TurnPreviewVersion version={version} /> : null}
-      {builtDesign ? <DesignBuiltCard snapshot={builtDesign} /> : null}
+      {builtDesign ? <DesignBuiltCard snapshot={builtDesign} completed={completed} /> : null}
+      {completed && !builtDesign ? <ChatCompletionActions /> : null}
     </div>
   );
 });

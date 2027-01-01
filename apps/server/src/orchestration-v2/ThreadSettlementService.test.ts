@@ -8,7 +8,6 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import type * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 
 const NOW_MS = Date.parse("2026-06-10T12:00:00.000Z");
@@ -18,10 +17,7 @@ function at(offsetMs: number): DateTime.Utc {
   return DateTime.makeUnsafe(NOW_MS + offsetMs);
 }
 
-type SettlementShell = OrchestrationV2ThreadShell &
-  Pick<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt">;
-
-function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
+function shell(overrides: Partial<OrchestrationV2ThreadShell> = {}): OrchestrationV2ThreadShell {
   return {
     id: ThreadId.make("thread-1"),
     projectId: ProjectId.make("project-1"),
@@ -58,7 +54,6 @@ function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
     latestRunStartedAt: null,
     latestRunCompletedAt: null,
     latestUserMessageAt: null,
-    latestResumingMessageAt: overrides.latestUserMessageAt ?? null,
     createdAt: at(-30 * DAY_MS),
     updatedAt: at(-10 * DAY_MS),
     archivedAt: null,
@@ -72,9 +67,9 @@ function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
 }
 
 function persistedLink(
-  state: "open" | "merged" | null,
+  state: "open" | "merged" | "closed" | null,
   linkedAt: DateTime.Utc,
-): NonNullable<SettlementShell["pullRequests"]>[number] {
+): NonNullable<OrchestrationV2ThreadShell["pullRequests"]>[number] {
   return {
     host: "example.test",
     repository: "owner/repository",
@@ -94,6 +89,7 @@ function persistedLink(
             updatedAt: DateTime.formatIso(linkedAt),
             syncedAt: DateTime.formatIso(linkedAt),
             ...(state === "merged" && { mergedAt: DateTime.formatIso(at(-1_000)) }),
+            ...(state === "closed" && { closedAt: DateTime.formatIso(at(-1_000)) }),
           },
     stack: null,
   };
@@ -161,53 +157,59 @@ describe("isAutoSettlementCandidate", () => {
 });
 
 describe("resolveAutoSettlementAt", () => {
-  it("keeps a planning thread active when the agent merges a PR from another checkout", () => {
-    const link = { ...persistedLink("merged", at(-5 * 60_000)), source: "agent" as const };
-    const thread = shell({
-      branch: "planning",
-      latestUserMessageAt: at(-6 * 60_000),
-      latestRunCompletedAt: at(-100),
-      pullRequests: [link],
-    });
-    const input = {
-      thread,
-      pullRequest: null,
-      nowMs: NOW_MS,
-      autoSettleAfterDays: 7,
-      autoSettleOnMerge: true,
-    };
-    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
-
-    const review = { ...link, reviewTarget: true };
-    const worktree = {
-      ...thread,
-      branch: "review/pr-42",
-      worktreePath: "/reviews/pr-42",
-      branchPullRequest: null,
-    };
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({
+  it.each(["merged", "closed"] as const)(
+    "never settles a thread because its pull request %s, only once it goes idle",
+    (state) => {
+      const link = {
+        ...persistedLink(state, at(-60 * 60_000)),
+        source: "created" as const,
+        reviewTarget: true,
+      };
+      const input = {
+        thread: shell({
+          latestUserMessageAt: at(-6 * 60_000),
+          latestRunCompletedAt: at(-5 * 60_000),
+          pullRequests: [link],
+        }),
+        nowMs: NOW_MS,
+        autoSettleAfterDays: 3,
+      };
+      expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
+      const idle = {
         ...input,
-        thread: { ...worktree, pullRequests: [review] },
-      }),
-    ).toEqual(thread.latestRunCompletedAt);
-    const open = { ...persistedLink("open", at(-60_000)), number: 43 };
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({
-        ...input,
-        thread: { ...worktree, pullRequests: [review, open] },
-      }),
-    ).toBeNull();
-
-    // A checked-out fork can have a different local branch name.
-    const branchPullRequest = { ...link, projectId: thread.projectId };
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({
-        ...input,
-        thread: { ...thread, branchPullRequest },
-      }),
-    ).toEqual(thread.latestRunCompletedAt);
-  });
+        thread: shell({
+          latestUserMessageAt: at(-4 * DAY_MS),
+          pullRequests: [{ ...link, linkedAt: DateTime.formatIso(at(-5 * DAY_MS)) }],
+        }),
+      };
+      expect(ThreadSettlementService.resolveAutoSettlementAt(idle)).toEqual(at(-4 * DAY_MS));
+      expect(
+        ThreadSettlementService.resolveAutoSettlementAt({ ...idle, autoSettleAfterDays: null }),
+      ).toBeNull();
+      expect(
+        ThreadSettlementService.resolveAutoSettlementAt({
+          ...idle,
+          autoSettleKeepPullRequests: true,
+        }),
+      ).toBeNull();
+      // A link made after the pull request finished records completed work, so it keeps nothing.
+      // Without a finish time that cannot be told, so the link still keeps the thread.
+      const late = persistedLink(state, at(0));
+      const undated = { ...late, snapshot: { ...late.snapshot!, mergedAt: null, closedAt: null } };
+      for (const [lateLink, settledAt] of [
+        [late, at(-4 * DAY_MS)],
+        [undated, null],
+      ] as const) {
+        expect(
+          ThreadSettlementService.resolveAutoSettlementAt({
+            ...idle,
+            thread: { ...idle.thread, pullRequests: [lateLink] },
+            autoSettleKeepPullRequests: true,
+          }),
+        ).toEqual(settledAt);
+      }
+    },
+  );
 
   it("keeps threads with a PR from inactivity settlement only when asked", () => {
     const input = {
@@ -220,10 +222,8 @@ describe("resolveAutoSettlementAt", () => {
           url: "https://example.test/owner/repo/pull/1",
         },
       }),
-      pullRequest: null,
       nowMs: NOW_MS,
       autoSettleAfterDays: 3,
-      autoSettleOnMerge: true,
       autoSettleKeepPullRequests: true,
     };
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
@@ -233,12 +233,20 @@ describe("resolveAutoSettlementAt", () => {
         autoSettleKeepPullRequests: false,
       }),
     ).toEqual(at(-4 * DAY_MS));
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({
-        ...input,
-        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-1)) },
-      }),
-    ).toEqual(at(-4 * DAY_MS));
+    // One found only by branch keeps the thread too, unless it finished before the thread existed.
+    const unlinked = { ...input, thread: { ...input.thread, linkedPullRequest: null } };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(unlinked)).toEqual(at(-4 * DAY_MS));
+    for (const [unlinkedPullRequest, settledAt] of [
+      [{ state: "open" }, null],
+      [{ state: "merged", mergedAt: DateTime.formatIso(at(-1_000)) }, null],
+      [{ state: "closed", closedAt: DateTime.formatIso(at(-1_000)) }, null],
+      [{ state: "closed", closedAt: null }, null],
+      [{ state: "merged", mergedAt: DateTime.formatIso(at(-31 * DAY_MS)) }, at(-4 * DAY_MS)],
+    ] as const) {
+      expect(
+        ThreadSettlementService.resolveAutoSettlementAt({ ...unlinked, unlinkedPullRequest }),
+      ).toEqual(settledAt);
+    }
   });
 
   it("settles an idle thread with an open persisted link only while retention is off", () => {
@@ -247,10 +255,8 @@ describe("resolveAutoSettlementAt", () => {
         latestUserMessageAt: at(-4 * DAY_MS),
         pullRequests: [{ ...persistedLink("open", at(-5 * DAY_MS)), source: "agent" }],
       }),
-      pullRequest: null,
       nowMs: NOW_MS,
       autoSettleAfterDays: 3,
-      autoSettleOnMerge: true,
       autoSettleKeepPullRequests: false,
     };
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-4 * DAY_MS));
@@ -258,14 +264,6 @@ describe("resolveAutoSettlementAt", () => {
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,
         autoSettleKeepPullRequests: true,
-      }),
-    ).toBeNull();
-    // Even a PR from another checkout keeps the thread's own merge from settling it.
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({
-        ...input,
-        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-1)) },
-        autoSettleAfterDays: null,
       }),
     ).toBeNull();
   });
@@ -276,10 +274,8 @@ describe("resolveAutoSettlementAt", () => {
         latestUserMessageAt: at(-4 * DAY_MS),
         pullRequests: [persistedLink(null, at(-5 * DAY_MS))],
       }),
-      pullRequest: null,
       nowMs: NOW_MS,
       autoSettleAfterDays: 3,
-      autoSettleOnMerge: true,
       autoSettleKeepPullRequests: false,
     };
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-4 * DAY_MS));
@@ -300,10 +296,8 @@ describe("resolveAutoSettlementAt", () => {
     });
     const input = {
       thread: idle,
-      pullRequest: null,
       nowMs: NOW_MS,
       autoSettleAfterDays: 2,
-      autoSettleOnMerge: true,
     };
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-3 * DAY_MS));
     expect(
@@ -317,10 +311,8 @@ describe("resolveAutoSettlementAt", () => {
   it("anchors an empty thread's inactivity at its creation time", () => {
     const input = {
       thread: shell({ createdAt: at(-3 * DAY_MS) }),
-      pullRequest: null,
       nowMs: NOW_MS,
       autoSettleAfterDays: 2,
-      autoSettleOnMerge: false,
     };
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-3 * DAY_MS));
     expect(
@@ -346,97 +338,13 @@ describe("resolveAutoSettlementAt", () => {
     };
     const input = {
       thread,
-      pullRequest: null,
       nowMs: NOW_MS,
       autoSettleAfterDays: 1,
-      autoSettleOnMerge: false,
     };
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, nowMs: NOW_MS + DAY_MS }),
     ).toEqual(at(-1_000));
-  });
-
-  it("settles on merge until a message reopens the thread and preserves the activity time", () => {
-    const thread = shell({
-      latestUserMessageAt: at(-2 * 60 * 60 * 1_000),
-      latestRunCompletedAt: at(-90 * 60 * 1_000),
-    });
-    const input = {
-      thread,
-      pullRequest: {
-        state: "merged" as const,
-        mergedAt: DateTime.formatIso(at(-60 * 60 * 1_000)),
-      },
-      nowMs: NOW_MS,
-      autoSettleAfterDays: null,
-      autoSettleOnMerge: true,
-    };
-    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-90 * 60 * 1_000));
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({ ...input, autoSettleOnMerge: false }),
-    ).toBeNull();
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({
-        ...input,
-        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-3 * 60 * 60 * 1_000)) },
-      }),
-    ).toEqual(at(-90 * 60 * 1_000));
-    const merged = DateTime.formatIso(at(-3 * 60 * 60 * 1_000));
-    for (const { reopen, settles } of [
-      { reopen: { reopenedAt: at(-2 * 60 * 60 * 1_000) }, settles: false },
-      { reopen: { reopenedAt: DateTime.makeUnsafe(merged) }, settles: false },
-      { reopen: { reopenedAt: at(-4 * 60 * 60 * 1_000) }, settles: true },
-      // A background or scheduled wake moves only unsettledAt.
-      { reopen: { reopenedAt: null, unsettledAt: at(-2 * 60 * 60 * 1_000) }, settles: true },
-      // Threads from before reopenedAt: the message at -2h brought it back, or did not.
-      { reopen: { unsettledAt: at(-2 * 60 * 60 * 1_000) }, settles: false },
-      { reopen: { unsettledAt: at(-100 * 60 * 1_000) }, settles: true },
-    ]) {
-      expect(
-        ThreadSettlementService.resolveAutoSettlementAt({
-          ...input,
-          thread: { ...thread, ...reopen },
-          pullRequest: { state: "merged", mergedAt: merged },
-        }) !== null,
-      ).toBe(settles);
-    }
-    // Closing without a merge still waits for the user's last message.
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({
-        ...input,
-        pullRequest: { state: "closed", closedAt: merged },
-      }),
-    ).toBeNull();
-    // "created" also covers a pull request the thread only found or printed after it finished.
-    const foundMerged = { ...persistedLink("merged", at(0)), source: "created" as const };
-    const foundClosed = {
-      ...foundMerged,
-      snapshot: {
-        ...foundMerged.snapshot!,
-        state: "closed" as const,
-        mergedAt: null,
-        closedAt: DateTime.formatIso(at(-1_000)),
-      },
-    };
-    for (const link of [foundMerged, foundClosed]) {
-      expect(
-        ThreadSettlementService.resolveAutoSettlementAt({
-          ...input,
-          thread: { ...thread, pullRequests: [link] },
-          pullRequest: null,
-          autoSettleOnMerge: link === foundMerged,
-        }),
-      ).toBeNull();
-    }
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({
-        ...input,
-        thread: shell(),
-        pullRequest: { state: "closed", closedAt: DateTime.formatIso(at(-1)) },
-        autoSettleOnMerge: false,
-      }),
-    ).toEqual(shell().createdAt);
   });
 });
 
@@ -473,7 +381,7 @@ describe("isSnoozed", () => {
       ),
     ).toBe(false);
   });
-  it("keeps a run completed after snoozing parked until the timer or a merge", () => {
+  it("keeps a run completed after snoozing parked until the timer", () => {
     const thread = shell({
       ...snoozed,
       status: "completed",
@@ -484,42 +392,28 @@ describe("isSnoozed", () => {
 
     const input = {
       thread,
-      pullRequest: { state: "merged" as const, mergedAt: DateTime.formatIso(at(-1)) },
       nowMs: NOW_MS,
       autoSettleAfterDays: 0,
-      autoSettleOnMerge: true,
     };
     expect(ThreadSettlementService.isSnoozed(thread, NOW_MS)).toBe(true);
-    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-DAY_MS));
-    const reopened = { ...thread, settledOverride: "active" as const };
-    expect(ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread: reopened })).toEqual(
-      at(-DAY_MS),
-    );
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({
-        ...input,
-        thread: reopened,
-        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-3 * DAY_MS)) },
-      }),
-    ).toBeNull();
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
-    ).toBeNull();
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
+    const woken = { ...input, nowMs: NOW_MS + DAY_MS + 1 };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(woken)).toEqual(at(DAY_MS));
   });
 });
 
 describe("worktreeUsedByOtherThread", () => {
   it("waits for the last open thread in the worktree, not for children of a thread there", () => {
     const settling = ThreadId.make("thread-1");
-    const sibling = (id: string, overrides: Partial<SettlementShell> = {}) =>
+    const sibling = (id: string, overrides: Partial<OrchestrationV2ThreadShell> = {}) =>
       shell({ id: ThreadId.make(id), ...overrides });
     const childOf = (parentThreadId: ThreadId) =>
       sibling("child", {
         lineage: { rootThreadId: parentThreadId, parentThreadId, relationshipToParent: "subagent" },
       });
     const used = (
-      others: ReadonlyArray<SettlementShell>,
-      archivedThreads: ReadonlyArray<SettlementShell> = [],
+      others: ReadonlyArray<OrchestrationV2ThreadShell>,
+      archivedThreads: ReadonlyArray<OrchestrationV2ThreadShell> = [],
     ) =>
       ThreadSettlementService.worktreeUsedByOtherThread(settling, {
         threads: [shell(), ...others],

@@ -97,6 +97,12 @@ const NEW_SWARM = new RegExp(
   "i",
 );
 
+/** The person wants the agent itself to do this, or nothing at all. */
+export const declinesSwarm = (text: string) =>
+  /\b(?:do it yourself|never mind|nevermind|don['’]t swarm|do not swarm|just explain)\b/i.test(
+    withoutExamples(text),
+  );
+
 // Only a direct request at the start of a message can enroll a lead and spend provider quota.
 export function swarmRequest(prompt: string) {
   const text = prompt.trim();
@@ -112,11 +118,6 @@ export function swarmRequest(prompt: string) {
     (next !== null &&
       /^,?\s+(?:to|for|that|on (?:the|this)|with [1-9]\d* workers?|please:)\s+\S/i.test(rest));
   if (!standalone && !withBrief) return undefined;
-  if (
-    /\b(?:do it yourself|never mind|nevermind|don['’]t swarm|do not swarm|just explain)\b/i.test(
-      withoutExamples(rest),
-    )
-  )
-    return undefined;
+  if (declinesSwarm(rest)) return undefined;
   return { autoDispatch: !requestsDispatchHold(rest) };
 }

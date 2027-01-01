@@ -49,6 +49,9 @@ const DERIVED_FROM: ReadonlyMap<string, string> = new Map([
   ["compactIdleThreads", "idleCompaction"],
 ]);
 
+/** No longer do anything. Policies that set them still load, but new ones are not offered them. */
+const RETIRED_KEYS: ReadonlySet<string> = new Set(["sidebarAutoSettleOnMerge"]);
+
 /**
  * Settings another one overrides when it is set: `worktreeCleanup`, also per project, wins over
  * the worktree rules in `storageCleanup`. A lock on the first alone would look enforced without
@@ -238,7 +241,7 @@ const lockTargets = (encoded: unknown, entry: Entry): ReadonlyArray<Segments> =>
 
 /**
  * A user's stored default runtime mode can sit above a ceiling deployed after it was chosen, and
- * the built-in default is the broadest mode. Every new thread would then be refused, so the
+ * the built-in default can too. Every new thread would then be refused, so the
  * effective default is the ceiling instead. The stored value is untouched and returns with the
  * policy's removal; existing threads keep their modes and are refused turns instead.
  */
@@ -297,6 +300,7 @@ export function listManageableSettings() {
     .filter(
       ([key]) =>
         !UNMANAGEABLE_KEYS.has(key) &&
+        !RETIRED_KEYS.has(key) &&
         !ENVIRONMENT_OVERRIDDEN_KEYS.has(key) &&
         !DERIVED_FROM.has(key),
     )

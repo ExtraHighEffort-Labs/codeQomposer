@@ -813,19 +813,26 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.cq-design-version-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-inline-size: 0;
+  padding-inline-end: 10px;
+  background: var(--studio-paper);
+  border-block-end: 1px solid var(--studio-line);
+}
 .cq-design-versions {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: none;
+  flex: 0 1 auto;
   min-inline-size: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
   scroll-padding-inline: 10px;
   padding: 6px 10px;
-  background: var(--studio-paper);
-  border-block-end: 1px solid var(--studio-line);
 }
 .cq-design-version {
   position: relative;
@@ -871,6 +878,7 @@
   font-variant-numeric: tabular-nums;
 }
 .cq-design-version-built {
+  flex: none;
   padding: 1px 5px;
   border-radius: 999px;
   background: color-mix(in oklab, var(--success) 12%, var(--studio-paper));

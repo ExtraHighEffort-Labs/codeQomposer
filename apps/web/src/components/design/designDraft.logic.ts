@@ -5,8 +5,13 @@ import type {
   OrchestrationV2Run,
   RunId,
   ThreadDesign,
+  TicketState,
 } from "@t3tools/contracts";
-import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  isSwarmOpen,
+  latestProviderTurnForAttempt,
+} from "@t3tools/contracts";
 import type {
   ThreadStructure,
   ThreadStructureTurnItem,
@@ -21,6 +26,7 @@ export type DesignDraftStep = "project" | "style" | "page";
 
 interface Implementation {
   readonly snapshotId: string;
+  readonly swarm: boolean;
   latest: OrchestrationV2Run;
   stopped: boolean;
   waiting: boolean;
@@ -31,6 +37,11 @@ export function designBuildState(
   projection: Pick<ThreadStructure, "runs" | "messages" | "turnItems">,
   tasks: readonly OrchestrationV2PendingBackgroundTask[],
   executingId: RunId | null,
+  /** The chat's own Swarm, or null while it is unknown. */
+  board: Pick<
+    TicketState,
+    "runId" | "spec" | "tickets" | "reconciliation" | "closedAt"
+  > | null = null,
 ) {
   const { runs, messages, turnItems } = projection;
   const triggers = new Map(messages.map((message) => [message.id, message]));
@@ -73,7 +84,8 @@ export function designBuildState(
         background &&
         (notice.outcome === "failed" || notice.outcome === "cancelled");
     } else if (snapshotId !== null && notice?.source.kind !== "monitor") {
-      build = { snapshotId, latest: run, stopped: false, waiting: false };
+      const swarm = run.design?.mode === "code" && run.design.swarm === true;
+      build = { snapshotId, swarm, latest: run, stopped: false, waiting: false };
       builds.push(build);
     }
     if (build) byRun.set(run.id, build);
@@ -109,8 +121,20 @@ export function designBuildState(
     const owner = byRun.get(item.runId);
     if (owner?.latest.id === item.runId) owner.stopped = true;
   }
+  const boardStart = runs.findIndex(({ id }) => id === board?.runId);
+  const boardBuilt =
+    board !== null &&
+    boardStart !== -1 &&
+    board.closedAt === undefined &&
+    !isSwarmOpen(board) &&
+    board.tickets.some(({ status }) => status !== "cancelled");
+  // The turn that writes a Swarm's spec completes before anything is built. The chat keeps only its
+  // latest board, so a build from before that board started stays unconfirmed.
   const finished = (build: Implementation) =>
-    build.latest.status === "completed" && !build.stopped && !build.waiting;
+    build.latest.status === "completed" &&
+    !build.stopped &&
+    !build.waiting &&
+    (!build.swarm || (boardBuilt && runs.indexOf(build.latest) >= boardStart));
   const current = (executingId === null ? undefined : byRun.get(executingId)) ?? builds.at(-1);
   if (!current) return null;
   const { latest, snapshotId } = current;

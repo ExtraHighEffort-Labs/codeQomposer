@@ -1756,6 +1756,7 @@ it.effect("waits on a thread's unanswered forge lookup once, not once per MCP re
       const lookupStarted = yield* Deferred.make<void>();
       const firstAnswer = yield* Deferred.make<boolean>();
       let lookups = 0;
+      let duringLookup: Effect.Effect<unknown> = Effect.void;
       const registryContext = yield* Layer.build(layerSessionRegistry);
       const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
       // A `gh auth token` stuck on the secret service never hands back an answer in time.
@@ -1767,7 +1768,7 @@ it.effect("waits on a thread's unanswered forge lookup once, not once per MCP re
               ? Deferred.succeed(lookupStarted, undefined).pipe(
                   Effect.andThen(Deferred.await(firstAnswer)),
                 )
-              : Effect.succeed(false);
+              : duringLookup.pipe(Effect.as(false));
           }),
         ),
       );
@@ -1777,12 +1778,37 @@ it.effect("waits on a thread's unanswered forge lookup once, not once per MCP re
       const issued = yield* registry.issue({
         threadId: hungThreadId,
         providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-        capabilities: new Set(["pull-requests"]),
+        capabilities: new Set(["pull-requests", "knowledge"]),
         subagent: false,
       });
       const token = issued.config.authorizationHeader.slice("Bearer ".length);
+      const admittedRuns: Array<RunId | null | undefined> = [];
+      const ProbeToolkit = Toolkit.make(
+        Tool.make("probe", {
+          description: "Reports the caller's run.",
+          success: Schema.Struct({ ok: Schema.Boolean }),
+          failure: OrchestratorMcpFailure,
+          failureMode: "return",
+          dependencies: [McpInvocationContext.McpInvocationContext],
+        }),
+      );
       const serverLayer = McpHttpServer.layerMcpTransport(
-        McpHttpServer.layerPullRequestsToolkit,
+        Layer.mergeAll(
+          McpHttpServer.layerPullRequestsToolkit,
+          McpHttpServer.toolkitRegistration(
+            ProbeToolkit,
+            McpToolAccess.toLayer(ProbeToolkit, {
+              probe: McpToolAccess.reads(() =>
+                McpInvocationContext.McpInvocationContext.pipe(
+                  Effect.tap(({ activeRunId }) =>
+                    Effect.sync(() => admittedRuns.push(activeRunId)),
+                  ),
+                  Effect.as({ ok: true }),
+                ),
+              ),
+            }),
+          ),
+        ),
       ).pipe(
         Layer.provide(Layer.succeedContext(registryContext)),
         Layer.provide(Layer.succeedContext(supportContext)),
@@ -1808,28 +1834,25 @@ it.effect("waits on a thread's unanswered forge lookup once, not once per MCP re
       yield* TestClock.adjust("1 second");
       const initialized = yield* Fiber.join(initialize);
       expect(initialized.status).toBe(200);
-      const listTools = httpClient
-        .post("/mcp", {
+      const rpc = (request: string) =>
+        httpClient.post("/mcp", {
           headers: {
             ...headers,
             "mcp-session-id": initialized.headers["mcp-session-id"]!,
             "mcp-protocol-version": "2025-06-18",
           },
-          body: HttpBody.text(
-            `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
-            "application/json",
-          ),
-        })
-        .pipe(
-          Effect.flatMap((response) => response.json),
-          Effect.map((body) =>
-            (
-              body as {
-                readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
-              }
-            ).result.tools.map((tool) => tool.name),
-          ),
-        );
+          body: HttpBody.text(request, "application/json"),
+        });
+      const listTools = rpc(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`).pipe(
+        Effect.flatMap((response) => response.json),
+        Effect.map((body) =>
+          (
+            body as {
+              readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
+            }
+          ).result.tools.map((tool) => tool.name),
+        ),
+      );
 
       // The handshake's next request answers at once, with forge tools listed, while the
       // lookup is still out.
@@ -1842,6 +1865,33 @@ it.effect("waits on a thread's unanswered forge lookup once, not once per MCP re
       yield* TestClock.adjust("61 seconds");
       expect(yield* listTools).not.toContain("pull_request_read");
       expect(lookups).toBe(2);
+
+      // A request belongs to the run that sent it, even when that run ends during the lookup.
+      const now = yield* DateTime.now;
+      const sender = makeRun(hungThreadId, RunId.make("run-sender"), now, { status: "running" });
+      const next = makeRun(hungThreadId, RunId.make("run-next"), now, {
+        ordinal: 2,
+        status: "running",
+      });
+      yield* eventSink.write({ events: [runEvent("sender", "run.created", sender)] });
+      duringLookup = eventSink
+        .write({
+          events: [
+            runEvent("sender-stopped", "run.updated", {
+              ...sender,
+              status: "interrupted",
+              completedAt: now,
+            }),
+            runEvent("next", "run.created", next),
+          ],
+        })
+        .pipe(Effect.orDie);
+      yield* TestClock.adjust("61 seconds");
+      yield* rpc(
+        `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"probe","arguments":{}}}`,
+      ).pipe(Effect.flatMap((response) => response.text));
+      expect(lookups).toBe(3);
+      expect(admittedRuns).toEqual([sender.id]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -2089,6 +2139,19 @@ const seedTicketFollowup = Effect.fn("test.seedTicketFollowup")(function* () {
   expect(yield* ticketAccess(projections, store, lead.id, lead.providerInstanceId, false)).toBe(
     "tickets",
   );
+  // Building a saved design keeps the Swarm's tools only when that build leads the Swarm.
+  const referenceSnapshotId = "00000000-0000-4000-8000-0000000000d1";
+  for (const [name, design, access] of [
+    ["direct", { mode: "code", referenceSnapshotId }, undefined],
+    ["swarm", { mode: "code", referenceSnapshotId, swarm: true }, "tickets"],
+  ] as const) {
+    yield* events.write({
+      events: [runEvent(`lead-${name}`, "run.updated", { ...leadRun, design })],
+    });
+    expect(yield* ticketAccess(projections, store, lead.id, lead.providerInstanceId, false)).toBe(
+      access,
+    );
+  }
   yield* store.apply(lead.id, {
     type: "spec",
     expectedVersion: 0,
@@ -2275,9 +2338,17 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ),
       );
       const roleStore = Context.get(roleServices, RoleStore);
+      const roleService = Context.get(roleServices, RoleService.RoleService);
+      const proposedBy: Array<{ origin: string; runId: RunId | null | undefined }> = [];
       const layerRoles = Layer.merge(
         Layer.succeed(RoleStore, roleStore),
-        Layer.succeed(RoleService.RoleService, Context.get(roleServices, RoleService.RoleService)),
+        Layer.succeed(RoleService.RoleService, {
+          ...roleService,
+          propose: (input, origin, runId) => {
+            proposedBy.push({ origin, runId });
+            return roleService.propose(input, origin, runId);
+          },
+        }),
       );
       const builder = {
         ...RoleFixtures.draft("builder"),
@@ -2427,6 +2498,24 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const plan = yield* session(yield* issueVault(false, planId), "deferred");
       const fenced = yield* session(yield* issueVault(false, fencedId), "deferred");
       const lookups = ["knowledge_read", "knowledge_search"];
+      // A Swarm role's chat lists the Lead's tools in every turn, but only a turn that leads can call.
+      const roleChat = yield* registry.issue({
+        threadId: ThreadId.make("swarm-role-chat"),
+        providerInstanceId: shell.providerInstanceId,
+        capabilities: new Set(["swarm-role"]),
+      });
+      const idleRole = yield* session(
+        roleChat.config.authorizationHeader.slice("Bearer ".length),
+        "deferred",
+      );
+      expect(yield* idleRole.listed).toEqual(
+        expect.arrayContaining(["spec_write", "ticket_dispatch", "ticket_read"]),
+      );
+      const written = yield* idleRole.callRaw("spec_write", {
+        content: "Dates",
+        tickets: [{ title: "Dates", task: "Format dates", checklist: ["Dates match"] }],
+      });
+      expect(written).toContain("cannot use that ticket tool");
       const ticketSession = (subagent: boolean) =>
         registry
           .issue({
@@ -2721,7 +2810,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ],
       });
 
-      // An agent reaches only its own role's memory, and a subagent has no role.
+      // An agent reaches only its own role's instructions and memory, and a subagent has no role.
       const sql = Context.get(support, SqlClient.SqlClient);
       const internal = `${yield* fs.realPath(Context.get(support, ServerConfig.ServerConfig).stateDir)}/knowledge-vaults`;
       const [vaultFolder] = yield* fs.readDirectory(internal);
@@ -2735,6 +2824,10 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           `${internal}/${vaultFolder}/roles/${id}.memory.md`,
           `Quince notes of ${id}.`,
         );
+        yield* fs.writeFileString(
+          `${internal}/${vaultFolder}/roles/${id}.md`,
+          `Quince rules of ${id}.`,
+        );
       }
       const withKnowledge = Effect.fnUntraced(function* (knowledge: KnowledgeProject) {
         const saved = yield* settings.getSettings;
@@ -2747,22 +2840,36 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       yield* withKnowledge(DEFAULT_KNOWLEDGE_PROJECT);
       const memoryId = (id: string) => `cq-internal/roles/${id}.memory.md`;
       const roleChild = yield* roleSession(true);
-      const memories = (caller: Pick<typeof bound, "call">, query: string) =>
-        caller
-          .call("knowledge_search", { query })
-          .pipe(Effect.map((body) => JSON.stringify(body.result?.structuredContent)));
-      for (const query of ["quince", ""]) {
-        expect(yield* memories(bound, query)).toContain(memoryId("builder"));
-        expect(yield* memories(bound, query)).not.toContain(memoryId("qa-review"));
-        expect(yield* memories(roleChild, query)).not.toContain(".memory.md");
+      const guidanceId = (id: string) => `cq-internal/roles/${id}.md`;
+      for (const [tool, input] of [
+        ["knowledge_search", { query: "quince" }],
+        ["knowledge_search", { query: "" }],
+        ["knowledge_list", {}],
+      ] as const) {
+        const found = (caller: Pick<typeof bound, "call">) =>
+          caller
+            .call(tool, input)
+            .pipe(Effect.map((body) => JSON.stringify(body.result?.structuredContent)));
+        const mine = yield* found(bound);
+        for (const noteId of [memoryId, guidanceId]) {
+          expect(mine).toContain(noteId("builder"));
+          expect(mine).not.toContain(noteId("qa-review"));
+        }
+        expect(yield* found(roleChild)).not.toContain("cq-internal/roles/");
       }
       for (const [caller, id] of [
         [bound, "qa-review"],
         [roleChild, "builder"],
       ] as const) {
-        const refused = yield* caller.call("knowledge_read", { noteId: memoryId(id) });
-        expect(JSON.stringify(refused)).not.toContain("Quince");
+        for (const noteId of [memoryId(id), guidanceId(id)]) {
+          const refused = yield* caller.call("knowledge_read", { noteId });
+          expect(JSON.stringify(refused)).not.toContain("Quince");
+        }
       }
+      const rules = yield* bound.call("knowledge_read", { noteId: guidanceId("builder") });
+      expect(rules.result?.structuredContent).toMatchObject({
+        content: "Quince rules of builder.",
+      });
       const own = yield* bound.call("knowledge_read", { noteId: memoryId("builder") });
       expect(own.result?.structuredContent).toMatchObject({ content: "Quince notes of builder." });
       const memoryEdit = {
@@ -2800,6 +2907,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         targetRoleId: "qa-review",
         status: "pending",
       });
+      // No run was active when the request arrived, so the one the handler sees did not send it.
+      expect(proposedBy).toEqual([{ origin: "agent", runId: null }]);
       expect(yield* proposals).toMatchObject([
         {
           ...handoff,
@@ -2815,10 +2924,16 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         role: { ...builder, permissionMode: "read-only" },
         expectedRevision: 1,
       });
-      // A read-only role may propose, because only a person can send it. Nothing else opens up.
+      // A read-only role may propose. Nothing else opens up.
       expect(yield* bound.listed).toEqual(["role_list", "role_propose_handoff"]);
       expect(yield* handoffs.listed).toEqual(["role_list", "role_propose_handoff"]);
       expect((yield* handoffs.call("knowledge_read", {})).error?.message).toContain("not found");
+      const sender = makeRun(threadId, RunId.make("run-sender"), yield* DateTime.now, {
+        status: "running",
+      });
+      yield* Context.get(support, EventSink.EventSinkV2).write({
+        events: [runEvent("sender-run", "run.created", sender)],
+      });
       const asked = yield* handoffs.call("role_propose_handoff", {
         ...handoff,
         summary: "Fix the failing retry test.",
@@ -2826,6 +2941,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(asked.result?.structuredContent, JSON.stringify(asked)).toMatchObject({
         status: "pending",
       });
+      // The handler already sees a newer run, but the handoff stays with the run that sent it.
+      expect(shell.activeRunId).not.toBe(sender.id);
+      expect(proposedBy.at(-1)).toEqual({ origin: "agent", runId: sender.id });
       expect(yield* proposals).toHaveLength(2);
       expect((yield* proposals).every(({ targetThreadId }) => targetThreadId === null)).toBe(true);
       for (const name of ["delegate_task", "schedule_task", "knowledge_propose_edit"]) {

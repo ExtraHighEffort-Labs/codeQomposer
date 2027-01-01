@@ -58,6 +58,7 @@ export interface StoryOptions extends Pick<
   | "responseStreamingMode"
   | "wrapProjectionStore"
   | "textGeneration"
+  | "design"
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;

@@ -14,6 +14,11 @@ export function AboutReleases() {
   const gt = useGT();
   const milestones = [
     [
+      "0.2.2",
+      gt`One chat per role and live handoffs`,
+      gt`Continue the same conversation in Studio Room or at a teammate’s desk. Turn on Auto-collaborate to let teammates pass work to each other. Stop one teammate or the whole team at any time.`,
+    ],
+    [
       "0.2.1",
       gt`Studio Room and shared Swarms`,
       gt`Chat with your project team in Studio Room, approve handoffs and send a saved design to a teammate to build. Follow the shared Swarm board from any chat and start the next Swarm in the same conversation.`,

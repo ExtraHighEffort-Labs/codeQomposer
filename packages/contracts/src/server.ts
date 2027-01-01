@@ -408,6 +408,17 @@ export const ServerProvider = Schema.Struct({
 });
 export type ServerProvider = typeof ServerProvider.Type;
 
+/** Older hosts omit protection for enforced sandboxes. Checked agents can act without asking. */
+export function roleReadOnlyProtection(
+  provider: Pick<ServerProvider, "driver" | "design" | "supportedRuntimeModes"> | undefined,
+): "enforced" | "unavailable" {
+  return provider?.design?.available === true &&
+    (provider.design.protection ?? "enforced") === "enforced" &&
+    provider.supportedRuntimeModes?.includes("approval-required") !== false
+    ? "enforced"
+    : "unavailable";
+}
+
 /** A provider without the lists that equal the ones its reader already holds. */
 export const ServerProviderDelta = ServerProvider.mapFields((fields) => ({
   ...fields,
@@ -1277,6 +1288,8 @@ export const ServerConfig = Schema.Struct({
   /** Send window fields only when advertised. */
   threadSnapshotPagination: Schema.optionalKey(Schema.Boolean),
   headroom: Schema.optionalKey(Schema.Boolean),
+  /** Headroom settings may carry `enabled` and `heavyStartMiB`; older servers drop them silently. */
+  headroomControls: Schema.optionalKey(Schema.Boolean),
   threadFind: Schema.optionalKey(Schema.Boolean),
   threadFindProgressive: Schema.optionalKey(Schema.Boolean),
   /** Server resolves skill labels from its provider catalog when `searchThread` omits `skills`. */

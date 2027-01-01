@@ -36,6 +36,10 @@ import * as DesktopLinuxUrlHandler from "./DesktopLinuxUrlHandler.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
+import {
+  CODEQOMPOSER_DESKTOP_BACKEND_PORT,
+  DEFAULT_DESKTOP_BACKEND_PORT,
+} from "../backend/desktopBackendPorts.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
@@ -51,9 +55,6 @@ import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import { msg } from "gt-i18n";
 import { m } from "../i18n/messages.ts";
 
-const DEFAULT_DESKTOP_BACKEND_PORT = 3773;
-// T3 Code keeps 3773, so both apps can run side by side.
-const CODEQOMPOSER_DESKTOP_BACKEND_PORT = 3873;
 const MAX_TCP_PORT = 65_535;
 
 const LinuxDesktopSessionConfig = Config.all({

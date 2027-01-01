@@ -517,6 +517,19 @@ it.effect(
           expect((yield* authorize(propose, { ...designer, roles: "read" })).allowed).toBe(false);
           expect((yield* authorize(propose, { ...scope, roles: "propose" })).allowed).toBe(false);
           expect((yield* authorize("knowledge_propose_edit", designer)).allowed).toBe(false);
+          // Reading a teammate needs both the role and the limit that keeps it to teammates.
+          const read = "t3_thread_read";
+          const reader = { ...designer, teamReadsOnly: true };
+          expect((yield* authorize(read, reader)).allowed).toBe(true);
+          expect((yield* authorize(read, { ...reader, roles: "read" })).allowed).toBe(true);
+          expect((yield* authorize(read, designer)).allowed).toBe(false);
+          expect((yield* authorize(read, { ...context, teamReadsOnly: true })).allowed).toBe(false);
+          expect(
+            (yield* authorize(read, { ...scope, roles: "read", teamReadsOnly: true })).allowed,
+          ).toBe(false);
+          for (const write of ["t3_thread_send", "t3_thread_interrupt", "t3_pending_request"]) {
+            expect((yield* authorize(write, reader)).allowed, write).toBe(false);
+          }
           expect((yield* authorize(tool)).allowed).toBe(true);
           expect((yield* authorize(tool, { ...scope, ticketDesignChild: false })).allowed).toBe(
             false,

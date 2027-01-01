@@ -8,6 +8,7 @@ import {
   isCitableNote,
   patchRole,
   readableRoleMemory,
+  ROLE_TEMPLATES,
   roleAvatar,
   roleDraftProblems,
   roleEditState,
@@ -70,6 +71,20 @@ it("keeps the chosen avatar and gives a preset saved before avatars its own", ()
   const newer = roleDraft(decodeRole({ ...reviewer, avatar: "sea-otter" }));
   expect(roleAvatar(newer)).toBeNull();
   expect(encodeCard(patchRole(newer, { name: "Auditor" })).avatar).toBe("sea-otter");
+});
+
+it("starts every new role in Auto and keeps the permission saved on an existing one", () => {
+  expect(BLANK_ROLE.permissionMode).toBe("auto");
+  expect(ROLE_TEMPLATES.map(({ id, draft }) => [id, draft.permissionMode])).toEqual([
+    ["lead-dev", "auto"],
+    ["product-qa", "auto"],
+    ["ui-designer", "auto"],
+    ["reviewer", "auto"],
+  ]);
+  for (const permissionMode of ["read-only", "approval-required", "full-access"] as const) {
+    const saved = roleDraft(decodeRole({ ...reviewer, permissionMode }));
+    expect(patchRole(saved, { name: "Auditor" }).permissionMode).toBe(permissionMode);
+  }
 });
 
 it("asks about a role that changed underneath an edit, unless the change is that same edit", () => {

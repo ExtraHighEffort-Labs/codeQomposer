@@ -1,4 +1,4 @@
-import { BLANK_ROLE } from "@t3tools/client-runtime/state/role-cards";
+import { BLANK_ROLE, patchRole } from "@t3tools/client-runtime/state/role-cards";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type AuthEnvironmentScope,
@@ -14,6 +14,8 @@ import {
   type KnowledgeSubscribeInput,
   MessageId,
   ProjectId,
+  ProviderInstanceId,
+  ProviderSessionId,
   RunId,
   ThreadId,
   type DecideRoleHandoffInput,
@@ -28,9 +30,12 @@ import {
   type RoleTeam,
   type RoleTeamInput,
   type RoleHandoff,
+  type SaveRoleInput,
   type SaveRoleMemoryInput,
+  type ServerSettings,
   type ServerSettingsPatch,
   type StudioRoomState,
+  type StudioStopInput,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -42,15 +47,22 @@ import { cdp, type Locator, page, userEvent } from "vite-plus/test/browser";
 
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useThreadSelectionStore } from "~/threadSelectionStore";
+import { STUDIO_VIEW_STORAGE_KEY } from "./studio/studioView";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
   assistantItem,
+  dispatchedCommands,
+  emitProviders,
+  emitServerSettings,
   emitThreadEvent,
+  emitThreadShell,
   isThreadSubscribed,
   runningRun,
   threadWithHistory,
+  threadWithQuestion,
   userItem,
   type FakeThread,
 } from "../../test/fakeEnvironment";
@@ -157,6 +169,8 @@ function openRoleApp(
   others: ReadonlyArray<FakeThread> = [],
   scopes?: ReadonlyArray<AuthEnvironmentScope>,
   features?: Partial<FeatureSettings>,
+  settings: Record<string, unknown> = {},
+  capabilities?: Record<string, boolean>,
 ) {
   return openApp(
     1280,
@@ -165,9 +179,10 @@ function openRoleApp(
     undefined,
     undefined,
     others,
-    { features: { ...FOCUSED_FEATURES, roles: true, ...features } },
+    { ...settings, features: { ...FOCUSED_FEATURES, roles: true, ...features } },
     true,
     scopes,
+    capabilities,
   );
 }
 
@@ -546,14 +561,24 @@ function serveHomeTeam(initial: Partial<RoleTeam>) {
       Stream.make(team),
       Stream.unwrap(Deferred.await(changed).pipe(Effect.map(watch))),
     );
-  const subscription = answerRpc(WS_METHODS.roleSubscribe, ({ projectId }: RoleTeamInput) =>
+  const teamFor = ({ projectId, threadId }: RoleTeamInput) =>
     projectId === PROJECT_ID
-      ? watch()
+      ? watch().pipe(
+          // The host sends handoffs only to someone watching one of the chats they are between.
+          Stream.map((current) => ({
+            ...current,
+            handoffs: current.handoffs.filter(
+              (item) =>
+                threadId !== undefined &&
+                (item.threadId === threadId || item.targetThreadId === threadId),
+            ),
+          })),
+        )
       : Stream.concat(
           Stream.make({ projectId, roles: [], bindings: [], handoffs: [] }),
           Stream.never,
-        ),
-  );
+        );
+  const subscription = answerRpc(WS_METHODS.roleSubscribe, teamFor);
   return {
     update(change: (current: RoleTeam) => Partial<RoleTeam>) {
       team = { ...team, ...change(team) };
@@ -714,6 +739,77 @@ it("shows a teammate's message once in the chat, and retries marking it as read"
   await retry.click();
   await expect.element(retry).not.toBeInTheDocument();
   expect(reads).toEqual(["first", "first"]);
+});
+
+it("marks a teammate's message as read when its chat opens below it, and not before", async () => {
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const threadId = ThreadId.make("review-chat");
+  const summary = "Look at the cart.";
+  const history = threadWithHistory("review-chat", 12);
+  const chat: FakeThread = {
+    ...history,
+    items: history.items.map((item, index) =>
+      index === 0 && item.type === "user_message"
+        ? {
+            ...item,
+            messageId: MessageId.make("message:role-handoff:first:1"),
+            text: `Handoff from @Project Lead\n\n${summary}`,
+            context: {
+              version: 1,
+              records: [],
+              roleHandoff: {
+                handoffId: "first",
+                sourceRoleId: "lead",
+                sourceName: "Project Lead",
+                sourceThreadId: ThreadId.make("home"),
+                summary,
+                notes: [],
+              },
+            },
+          }
+        : item,
+    ),
+  };
+  const lead = homeRole("lead", "Project Lead", { primaryThreadId: ThreadId.make("home") });
+  const reviewer = homeRole("reviewer", "Reviewer", { primaryThreadId: threadId, unread: 1 });
+  using team = serveHomeTeam({
+    roles: [lead, reviewer],
+    bindings: [
+      { threadId: ThreadId.make("home"), roleId: "lead", unread: 0 },
+      { threadId, roleId: "reviewer", unread: 1 },
+    ],
+    handoffs: [sentHandoff("first", { summary, targetThreadId: threadId })],
+  });
+  const reads: ReadRoleHandoffsInput[] = [];
+  using _read = answerRpc(WS_METHODS.roleRead, (input: ReadRoleHandoffsInput) => {
+    reads.push(input);
+    return Effect.sync(() =>
+      team.update(({ bindings, handoffs }) => ({
+        roles: [lead, { ...reviewer, unread: 0 }],
+        bindings: bindings.map((binding) => ({ ...binding, unread: 0 })),
+        handoffs: handoffs.map((item) => ({ ...item, read: true })),
+      })),
+    );
+  });
+  await using app = await openRoleApp([chat]);
+  const badge = list().getByText("1 unread handoff", { exact: true });
+  await expect.element(badge).toBeInTheDocument();
+  // The sender's own chat lists the message too, and reading that one settles nothing.
+  await expect.element(page.getByRole("button", { name: /^Role: Project Lead\./ })).toBeVisible();
+  expect(reads).toEqual([]);
+
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId },
+  });
+  await expect.element(page.getByText(/^Answer 11 for review-chat/)).toBeInViewport();
+  await expect.element(badge).not.toBeInTheDocument();
+  expect(reads).toEqual([{ projectId: PROJECT_ID, threadId, handoffIds: ["first"] }]);
+  const onScreen = page
+    .getByText(summary)
+    .elements()
+    .filter((element) => element.getBoundingClientRect().bottom > 0);
+  expect(onScreen).toEqual([]);
 });
 
 it("opens a role's current chat from a sent handoff, and fits a long name on a phone", async () => {
@@ -1292,7 +1388,11 @@ it("keeps keyboard focus beside a dismissed Studio suggestion", async () => {
   using team = serveHomeTeam({
     roles: [
       homeRole("lead", "Project Lead", { primaryThreadId: ThreadId.make("home") }),
-      homeRole("reviewer", "Reviewer"),
+      // Its card follows the project's Codex, but a handoff goes to its chat, on Antigravity.
+      homeRole("reviewer", "Reviewer", {
+        permissionMode: "read-only",
+        primaryThreadId: ThreadId.make("review-chat"),
+      }),
       homeRole("writer", "Writer"),
       homeRole("tester", "Tester"),
       homeRole("designer", "Designer"),
@@ -1325,7 +1425,13 @@ it("keeps keyboard focus beside a dismissed Studio suggestion", async () => {
     }));
     room.update({ posts: [post], pendingHandoffs: [...pending] });
   };
-  await using app = await openRoleApp([], undefined, { studioRoom: true });
+  await using app = await openRoleApp(
+    [threadWithHistory("review-chat", 1, ANTIGRAVITY)],
+    undefined,
+    { studioRoom: true },
+    ANTIGRAVITY_ON,
+  );
+  using _providers = emitAntigravity("checked");
   await app.router.navigate({
     to: "/projects/$projectKey",
     params: { projectKey: `${ENVIRONMENT_ID}:/workspace/render` },
@@ -1339,6 +1445,12 @@ it("keeps keyboard focus beside a dismissed Studio suggestion", async () => {
     await userEvent.keyboard("{Enter}");
   }
   const release = ({ id }: RoleHandoff) => Deferred.doneUnsafe(answers.get(id)!, Effect.void);
+
+  // An agent that can't lock the project can't be sent to, but its suggestion can still go.
+  const approve = (name: string) => card(name).getByRole("button", { name: "Approve & send" });
+  await expect.element(approve("Reviewer")).toHaveAccessibleDescription(CANNOT_LOCK);
+  await expect.element(approve("Reviewer")).toBeDisabled();
+  await expect.element(approve("Writer")).toBeEnabled();
 
   // A suggestion under a reply hands focus to that reply.
   await dismiss("Reviewer");
@@ -1377,6 +1489,598 @@ it("keeps keyboard focus beside a dismissed Studio suggestion", async () => {
   expect(decisions).toEqual([inline!.id, first!.id, moved!.id, last!.id]);
 });
 
+it("keeps a desk working past a stopped handoff, and idles a reviewed one", async () => {
+  const review = threadWithHistory("review-chat", 1);
+  const design = threadWithHistory("design-chat", 1);
+  const lead = homeRole("lead", "Project Lead", { primaryThreadId: ThreadId.make("home") });
+  const reviewer = homeRole("reviewer", "Reviewer", { primaryThreadId: review.id, unread: 1 });
+  const designer = homeRole("designer", "Designer", { primaryThreadId: design.id });
+  using team = serveHomeTeam({
+    roles: [lead, reviewer, designer],
+    bindings: [
+      { threadId: ThreadId.make("home"), roleId: "lead", unread: 0, studio: true },
+      { threadId: review.id, roleId: "reviewer", unread: 1, studio: true },
+      { threadId: design.id, roleId: "designer", unread: 0, studio: true },
+    ],
+    handoffs: [sentHandoff("first", { targetThreadId: review.id })],
+  });
+  const post = (id: string, patch: Partial<StudioRoomState["posts"][number]>) => ({
+    id,
+    threadId: design.id,
+    messageId: MessageId.make(id),
+    roleId: "designer",
+    roleName: "Designer",
+    text: "Design the checkout.",
+    createdAt: "2026-12-28T10:00:00.000Z",
+    status: "working" as const,
+    ...patch,
+  });
+  using _room = serveStudioRoom({
+    posts: [
+      post("asked", { runId: RunId.make("design-chat-run-0") }),
+      post("queued", {
+        author: "agent",
+        sourceRoleId: "lead",
+        autoApproved: true,
+        createdAt: "2026-12-28T10:01:00.000Z",
+        status: "cancelled",
+      }),
+    ],
+  });
+  const reads: ReadRoleHandoffsInput[] = [];
+  using _read = answerRpc(WS_METHODS.roleRead, (input: ReadRoleHandoffsInput) => {
+    reads.push(input);
+    return Effect.sync(() =>
+      team.update(({ bindings, handoffs }) => ({
+        roles: [lead, { ...reviewer, unread: 0 }, designer],
+        bindings: bindings.map((binding) => ({ ...binding, unread: 0 })),
+        handoffs: handoffs.map((item) => ({ ...item, read: true })),
+      })),
+    );
+  });
+  await using app = await openRoleApp([review, design], undefined, { studioRoom: true });
+  await app.router.navigate({
+    to: "/projects/$projectKey",
+    params: { projectKey: `${ENVIRONMENT_ID}:/workspace/render` },
+  });
+  const scene = page.getByRole("region", { name: "Studio room", exact: true });
+  const desk = (name: string) => scene.getByRole("button", { name, exact: true });
+  await expect.element(desk("Designer, Working")).toBeVisible();
+  // Its last turn finished before the person's last visit.
+  await expect.element(desk("Project Lead, Idle")).toBeVisible();
+
+  await pressRow(desk("Reviewer, Needs you"));
+  const peek = page.getByRole("complementary", { name: "Room details" });
+  await expect.element(peek.getByText("Unread handoff from @Project Lead")).toBeVisible();
+  await peek.getByRole("button", { name: "Mark reviewed", exact: true }).click();
+  await expect.element(desk("Reviewer, Idle")).toBeVisible();
+  expect(reads).toEqual([{ projectId: PROJECT_ID, threadId: review.id, handoffIds: ["first"] }]);
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "thread.visit", threadId: review.id }),
+    ),
+  );
+  await expect.element(desk("Designer, Working")).toBeVisible();
+});
+
+it("returns to Team chat from a role's open Design tab, by its header and by the sidebar", async () => {
+  const projectKey = `${ENVIRONMENT_ID}:/workspace/render`;
+  const design = threadWithHistory("design-chat", 1);
+  const designRef = scopeThreadRef(ENVIRONMENT_ID, design.id);
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => {
+    window.localStorage.removeItem(STUDIO_VIEW_STORAGE_KEY);
+    useRightPanelStore.getState().removeThread(designRef);
+  });
+  // A project last left on its Overview still leads back to the team.
+  const views = JSON.stringify({ [projectKey]: "overview" });
+  window.localStorage.setItem(STUDIO_VIEW_STORAGE_KEY, views);
+  using _team = serveHomeTeam({
+    roles: [
+      homeRole("designer", "Designer", { workspaceMode: "design", primaryThreadId: design.id }),
+    ],
+    bindings: [{ threadId: design.id, roleId: "designer", unread: 0, studio: true }],
+  });
+  using _room = serveStudioRoom({ posts: [] });
+  await using app = await openRoleApp(
+    [design],
+    undefined,
+    { studioRoom: true, design: true },
+    {},
+    { designMode: true },
+  );
+  const showDesign = async () => {
+    await app.router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: design.id },
+    });
+    await act(() => useRightPanelStore.getState().open(designRef, "design"));
+    await expect.element(page.getByRole("heading", { name: "Design", exact: true })).toBeVisible();
+  };
+  const composer = page.getByRole("textbox", { name: "Message the team" });
+
+  await showDesign();
+  await page.getByRole("button", { name: "Team chat", exact: true }).click();
+  await expect.element(composer).toBeVisible();
+
+  await showDesign();
+  await expect.element(composer).not.toBeInTheDocument();
+  await list()
+    .getByRole("button", { name: /^Studio · Team chat/ })
+    .click();
+  await expect.element(composer).toBeVisible();
+});
+
+it("answers a teammate's permission and questions from the Studio Room, in the chat that asked", async () => {
+  const asks = (name: string, change: (thread: FakeThread) => FakeThread): FakeThread => ({
+    ...change(threadWithQuestion(name, "Which layout?")),
+    shellRequest: true,
+  });
+  const room = asks("lead-room", (thread) => ({
+    ...thread,
+    items: thread.items.map((item) =>
+      item.type === "user_input_request"
+        ? {
+            ...item,
+            type: "approval_request",
+            requestKind: "command",
+            prompt: "pnpm build",
+          }
+        : item,
+    ),
+    runtimeRequests: thread.runtimeRequests!.map((request) => ({
+      ...request,
+      kind: "command",
+      responseCapability: {
+        type: "live",
+        providerSessionId: ProviderSessionId.make("lead-room-session"),
+      },
+    })),
+  }));
+  const tester = asks("tester-chat", (thread) => ({
+    ...thread,
+    items: thread.items.map((item) =>
+      item.type === "user_input_request"
+        ? {
+            ...item,
+            questions: [
+              ...item.questions,
+              { id: "note", header: "Note", question: "Anything else?", options: [] },
+            ],
+          }
+        : item,
+    ),
+  }));
+  using _team = serveHomeTeam({
+    roles: [
+      homeRole("lead", "Project Lead", { primaryThreadId: ThreadId.make("home") }),
+      homeRole("tester", "Tester", { primaryThreadId: tester.id }),
+    ],
+    // The chat an earlier version kept for the room still belongs to its role.
+    bindings: [
+      { threadId: ThreadId.make("home"), roleId: "lead" },
+      { threadId: room.id, roleId: "lead", studio: true },
+      { threadId: tester.id, roleId: "tester" },
+    ],
+  });
+  using _room = serveStudioRoom({ posts: [] });
+  await using app = await openRoleApp([room, tester], undefined, { studioRoom: true });
+  await app.router.navigate({
+    to: "/projects/$projectKey",
+    params: { projectKey: `${ENVIRONMENT_ID}:/workspace/render` },
+  });
+  const responses = () =>
+    dispatchedCommands().filter((command) => command.type === "runtime-request.respond");
+  const waiting = page.getByRole("region", { name: "Waiting for you" });
+  const lead = waiting.getByRole("article", { name: "@Project Lead", exact: true });
+  const question = waiting.getByRole("article", { name: "@Tester", exact: true });
+
+  await expect.element(lead.getByText("pnpm build")).toBeVisible();
+  const allow = lead.getByRole("button", { name: "Allow once", exact: true });
+  await allow.click();
+  await expect.element(lead.getByText("Decision sent")).toBeVisible();
+  await expect.element(allow).toBeDisabled();
+  expect(responses()).toEqual([
+    expect.objectContaining({
+      threadId: room.id,
+      requestId: "lead-room-request",
+      decision: "accept",
+    }),
+  ]);
+
+  const [request] = room.runtimeRequests!;
+  await emitThreadEvent(room.id, {
+    type: "runtime-request.updated",
+    payload: { ...request!, status: "resolved", resolvedAt: request!.createdAt },
+  });
+  await expect.element(lead).not.toBeInTheDocument();
+  // The question below it takes the focus its button held.
+  expect(question.element().contains(document.activeElement)).toBe(true);
+
+  await question.getByRole("button", { name: /Continue/ }).click();
+  await question.getByRole("button", { name: "Next" }).click();
+  await question.getByRole("textbox", { name: "Your answer" }).fill("Keep it short");
+  await question.getByRole("button", { name: "Review answers" }).click();
+  expect(responses()).toHaveLength(1);
+  await question.getByRole("button", { name: "Start new turn" }).click();
+  await expect.element(question.getByText("Answer sent")).toBeVisible();
+  expect(responses().slice(1)).toEqual([
+    expect.objectContaining({
+      threadId: tester.id,
+      requestId: "tester-chat-request",
+      answers: { choice: "continue", note: "Keep it short" },
+    }),
+  ]);
+});
+
+it("opens Team chat cards beside the chat and leaves their requests unsent", async () => {
+  const designChat = ThreadId.make("design-chat");
+  const leadChat = ThreadId.make("home");
+  using _team = serveHomeTeam({
+    roles: [
+      homeRole("lead", "Project Lead", { primaryThreadId: leadChat }),
+      homeRole("designer", "Designer", { workspaceMode: "design", primaryThreadId: designChat }),
+      homeRole("reviewer", "Reviewer", { permissionMode: "read-only" }),
+    ],
+    bindings: [
+      { threadId: leadChat, roleId: "lead", unread: 0, studio: true },
+      { threadId: designChat, roleId: "designer", unread: 0, studio: true },
+    ],
+  });
+  using _room = serveStudioRoom({
+    posts: [
+      {
+        id: "drawn",
+        threadId: designChat,
+        messageId: MessageId.make("drawn"),
+        roleId: "designer",
+        roleName: "Designer",
+        text: "Design the checkout.",
+        createdAt: "2026-12-28T10:00:00.000Z",
+        status: "completed",
+        reply: "Ready, following [[spec-v3|Spec v3]].",
+        designs: [
+          {
+            id: "11111111-1111-4111-8111-111111111111" as never,
+            number: 1,
+            title: "Checkout",
+          },
+        ],
+      },
+    ],
+  });
+  const sent: unknown[] = [];
+  using _send = answerRpc(WS_METHODS.studioSend, (input: unknown) => {
+    sent.push(input);
+    return Effect.never;
+  });
+  using _versions = answerRpc(WS_METHODS.previewVersionList, (input: { threadId: ThreadId }) =>
+    Effect.succeed({
+      versions:
+        input.threadId === designChat
+          ? [
+              {
+                threadId: designChat,
+                version: 1,
+                id: "ae94041c-47a6-4842-b1a1-2f192d328ba1",
+                runId: RunId.make("design-chat-run-0"),
+                tabId: "closed",
+                siteKey: "shop",
+                runtime: "server",
+                root: "",
+                route: "/",
+                port: 5173,
+                branch: "main",
+                checkpoint: null,
+                profileId: null,
+                width: 1280,
+                height: 800,
+                scrollX: 0,
+                scrollY: 0,
+                // Before the message, so only the switcher offers it.
+                createdAt: "2026-12-27T10:00:00.000Z",
+              },
+            ]
+          : [],
+    }),
+  );
+  const url = "https://github.com/acme/shop/pull/12";
+  await using app = await openRoleApp(
+    [
+      {
+        ...threadWithHistory("design-chat", 1),
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "acme/shop",
+            number: 12,
+            url,
+            source: "created",
+            linkedAt: "2026-12-28T11:00:00.000Z",
+            snapshot: {
+              state: "open",
+              title: "Build the checkout",
+              headBranch: "checkout",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: null,
+              syncedAt: "2026-12-28T11:00:00.000Z",
+              checksState: "failing",
+            },
+            stack: null,
+          },
+        ],
+      },
+    ],
+    undefined,
+    { studioRoom: true, design: true },
+  );
+  await app.router.navigate({
+    to: "/projects/$projectKey",
+    params: { projectKey: `${ENVIRONMENT_ID}:/workspace/render` },
+  });
+  const room = app.router.state.location.pathname;
+  const composer = page.getByRole("textbox", { name: "Message the team" });
+  const messages = page.getByRole("group", { name: "Messages" });
+  await expect
+    .element(messages.getByText("Ready, following Spec v3.", { exact: true }))
+    .toBeVisible();
+
+  // The chat's own tab opens beside the messages, which stay in use.
+  const design = messages.getByRole("group", { name: "Design D1" });
+  await design.getByRole("button", { name: "Open D1" }).click();
+  const panel = page.getByRole("complementary", { name: "Design", exact: true });
+  await expect.element(panel).toBeVisible();
+  await expect.element(messages).toBeVisible();
+  expect(app.router.state.location.pathname).toBe(room);
+
+  await design.getByRole("button", { name: "Revise D1" }).click();
+  await expect.element(composer).toHaveValue("Revise D1: ");
+  await expect.element(page.getByText("To Designer", { exact: true })).toBeInTheDocument();
+  await expect.element(panel).toBeVisible();
+
+  // The header switches between the project's work without leaving the Room.
+  const browse = page
+    .getByRole("region", { name: "Team chat", exact: true })
+    .getByRole("group", { name: "Browse project work" });
+  const beside = (name: string) => page.getByRole("complementary", { name, exact: true });
+  for (const [button, opened] of [
+    ["PRs", "Pull request #12"],
+    ["Preview", "Preview"],
+    ["Designs", "Design"],
+  ] as const) {
+    const control = browse.getByRole("button", { name: button, exact: true });
+    await control.click();
+    await expect.element(beside(opened)).toBeVisible();
+    await expect.element(control).toHaveAttribute("aria-current", "true");
+    await expect.element(messages).toBeVisible();
+    expect(app.router.state.location.pathname).toBe(room);
+  }
+
+  // On a phone the same tab covers the chat, and closing it returns to the button.
+  await page.viewport(390, 844);
+  await expect.element(composer).not.toBeInTheDocument();
+  await panel.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.element(panel).not.toBeInTheDocument();
+  await expect.element(design.getByRole("button", { name: "Open D1" })).toHaveFocus();
+
+  await userEvent.clear(composer);
+  const pullRequest = messages.getByRole("group", { name: "Pull request #12" });
+  await expect
+    .element(pullRequest.getByText("Some checks were not successful", { exact: true }))
+    .toBeVisible();
+  await pullRequest.getByRole("button", { name: "Send to @Reviewer" }).click();
+  await expect.element(composer).toHaveValue(`Review pull request #12: ${url}`);
+  await expect.element(page.getByText("To Reviewer", { exact: true })).toBeInTheDocument();
+  expect(sent).toEqual([]);
+  useRightPanelStore.getState().removeThread(scopeThreadRef(ENVIRONMENT_ID, designChat));
+});
+
+it("keeps Auto-collaborate off until chosen for one project, and stops a teammate or the team", async () => {
+  const threads = ["review-chat", "design-chat"].map((name) => threadWithHistory(name, 1));
+  const [review, design] = threads;
+  using _team = serveHomeTeam({
+    roles: [
+      homeRole("lead", "Project Lead", { primaryThreadId: ThreadId.make("home") }),
+      homeRole("reviewer", "Reviewer", { primaryThreadId: review!.id }),
+      homeRole("designer", "Designer", { primaryThreadId: design!.id }),
+    ],
+    bindings: [
+      { threadId: ThreadId.make("home"), roleId: "lead", studio: true },
+      { threadId: review!.id, roleId: "reviewer", studio: true },
+      { threadId: design!.id, roleId: "designer", studio: true },
+    ],
+  });
+  const post = (
+    { id, runs }: FakeThread,
+    roleId: string,
+    roleName: string,
+  ): StudioRoomState["posts"][number] => ({
+    id: `post-${roleId}`,
+    threadId: id,
+    messageId: MessageId.make(`post-${roleId}`),
+    roleId,
+    roleName,
+    text: "Improve the checkout.",
+    createdAt: "2026-12-28T10:00:00.000Z",
+    status: "working",
+    runId: runs[0]!.id,
+  });
+  const posts = [post(review!, "reviewer", "Reviewer"), post(design!, "designer", "Designer")];
+  using room = serveStudioRoom({ posts });
+  let settings: ServerSettings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    features: { ...FOCUSED_FEATURES, roles: true, studioRoom: true },
+  };
+  using _settings = answerRpc(
+    WS_METHODS.serverUpdateSettings,
+    ({ patch }: { patch: ServerSettingsPatch }) =>
+      Effect.sync(() => {
+        settings = applyServerSettingsPatch(settings, patch);
+        emitServerSettings(settings);
+        return settings;
+      }),
+  );
+  const stops: StudioStopInput[] = [];
+  using _stop = answerRpc(WS_METHODS.studioStop, (input: StudioStopInput) => {
+    stops.push(input);
+    return Effect.void;
+  });
+  await using app = await openRoleApp(
+    threads.map((thread) => ({ ...thread, shellRunning: true })),
+    undefined,
+    { studioRoom: true },
+  );
+  await app.router.navigate({
+    to: "/projects/$projectKey",
+    params: { projectKey: `${ENVIRONMENT_ID}:/workspace/render` },
+  });
+
+  const auto = page.getByRole("switch", { name: "Auto-collaborate" });
+  await expect.element(auto).not.toBeChecked();
+  await auto.click();
+  await expect.element(auto).toBeChecked();
+  expect(settings.projectSettingsOverrides[PROJECT_ID]?.autoApproveRoleHandoffs).toBe(true);
+  // Other projects keep asking.
+  expect(settings.autoApproveRoleHandoffs).toBe(false);
+  expect(Object.keys(settings.projectSettingsOverrides)).toEqual([PROJECT_ID]);
+  // The switch is disabled until the host has answered the save.
+  await expect.element(auto).toBeEnabled();
+  await auto.click();
+  await expect.element(auto).not.toBeChecked();
+  expect(settings.projectSettingsOverrides[PROJECT_ID]?.autoApproveRoleHandoffs ?? false).toBe(
+    false,
+  );
+
+  const messages = page.getByRole("group", { name: "Messages" });
+  const stopTeam = page.getByRole("button", { name: "Stop team", exact: true });
+  await messages.getByRole("button", { name: "Stop Reviewer", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(stops).toEqual([
+      { projectId: PROJECT_ID, threadId: review!.id, expectedLatestRunId: review!.runs[0]!.id },
+    ]),
+  );
+  await expect.element(stopTeam).toBeVisible();
+
+  // Every turn has ended, but the Designer's subagent can still wake it to hand off again.
+  await emitThreadShell(review!);
+  await emitThreadShell({ ...design!, runningSubagentCount: 1 });
+  room.update({ posts: posts.map((item) => ({ ...item, status: "completed" })) });
+  const stopDesigner = messages.getByRole("button", { name: "Stop Designer", exact: true });
+  await expect
+    .element(messages.getByRole("button", { name: /^Stop(ping)? Reviewer$/ }))
+    .not.toBeInTheDocument();
+  await expect.element(stopDesigner).toBeVisible();
+  await stopTeam.click();
+  await vi.waitFor(() => expect(stops.slice(1)).toEqual([{ projectId: PROJECT_ID }]));
+
+  await emitThreadShell(design!);
+  await expect.element(stopDesigner).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: /^Stop(ping the)? team$/ }))
+    .not.toBeInTheDocument();
+});
+
+it("shows all of a sent handoff's notes, and holds a repeated one until a person approves it", async () => {
+  const ending = "Keep the old totals until the migration lands.";
+  const repeated = sentHandoff("repeated", {
+    origin: "agent",
+    status: "pending",
+    targetThreadId: null,
+    summary: "Check the totals again.",
+    autoPaused: true,
+  });
+  using _team = serveHomeTeam({
+    roles: [
+      homeRole("lead", "Project Lead", { primaryThreadId: ThreadId.make("home") }),
+      homeRole("reviewer", "Reviewer"),
+    ],
+    handoffs: [repeated],
+  });
+  using _room = serveStudioRoom({
+    posts: [
+      {
+        id: "handed",
+        threadId: ThreadId.make("receipts"),
+        messageId: MessageId.make("handed"),
+        roleId: "reviewer",
+        roleName: "Reviewer",
+        author: "agent",
+        sourceRoleId: "lead",
+        handoffId: "handed",
+        autoApproved: true,
+        text: [...Array.from({ length: 30 }, (_, i) => `Check total ${i + 1}.`), ending].join(
+          "\n\n",
+        ),
+        createdAt: "2026-12-28T10:00:00.000Z",
+        status: "completed",
+        reply: "The totals match.",
+      },
+    ],
+    pendingHandoffs: [repeated],
+  });
+  const decisions: DecideRoleHandoffInput[] = [];
+  using _decide = answerRpc(WS_METHODS.roleDecide, (input: DecideRoleHandoffInput) => {
+    decisions.push(input);
+    return Effect.succeed({
+      ...repeated,
+      status: "sent" as const,
+      targetThreadId: ThreadId.make("receipts"),
+    });
+  });
+  await using app = await openRoleApp(
+    [],
+    undefined,
+    { studioRoom: true },
+    { projectSettingsOverrides: { [PROJECT_ID]: { autoApproveRoleHandoffs: true } } },
+  );
+  await app.router.navigate({
+    to: "/projects/$projectKey",
+    params: { projectKey: `${ENVIRONMENT_ID}:/workspace/render` },
+  });
+
+  const messages = page.getByRole("group", { name: "Messages" });
+  const card = messages.getByRole("article", { name: "@Project Lead handed off to @Reviewer" });
+  const notes = card.getByText("Handoff notes", { exact: true });
+  const last = card.getByText(ending, { exact: true });
+  const shown = () => last.query()?.checkVisibility() ?? false;
+  /** Whether a box around the last line cuts it off. The list itself only scrolls. */
+  const cutOff = () => {
+    const { bottom } = last.element().getBoundingClientRect();
+    for (let box = last.element().parentElement; box; box = box.parentElement) {
+      if (box === messages.element()) return false;
+      const clips = /hidden|clip/.test(getComputedStyle(box).overflowY);
+      if (clips && bottom > box.getBoundingClientRect().bottom + 1) return true;
+    }
+    return false;
+  };
+  await expect.element(card.getByText("Sent automatically")).toBeVisible();
+  await vi.waitFor(() => expect(cutOff()).toBe(true));
+  await card.getByRole("button", { name: "Show more" }).click();
+  await vi.waitFor(() => expect([shown(), cutOff()]).toEqual([true, false]));
+  await card.getByRole("button", { name: "Show less" }).click();
+  await vi.waitFor(() => expect(cutOff()).toBe(true));
+  await notes.click();
+  await vi.waitFor(() => expect(shown()).toBe(false));
+  await notes.click();
+  await vi.waitFor(() => expect(shown()).toBe(true));
+
+  const held = page.getByRole("article", { name: "Message to @Reviewer" });
+  await expect
+    .element(
+      held.getByText("Auto-collaborate paused on a repeated handoff. Approve to continue.", {
+        exact: true,
+      }),
+    )
+    .toBeVisible();
+  expect(decisions).toEqual([]);
+  await held.getByRole("button", { name: "Approve & send" }).click();
+  await expect.element(held.getByText("Sent to @Reviewer")).toBeVisible();
+  expect(decisions).toEqual([
+    expect.objectContaining({ handoffId: repeated.id, decision: "approve" }),
+  ]);
+});
+
 it("clears the unread badge when a queued handoff is removed before it runs", async () => {
   const threadId = ThreadId.make("review-chat");
   const reviewer = homeRole("reviewer", "Reviewer", { primaryThreadId: threadId, unread: 1 });
@@ -1386,6 +2090,8 @@ it("clears the unread badge when a queued handoff is removed before it runs", as
     bindings: [{ threadId, roleId: "reviewer", unread: 1 }],
     handoffs: [sentHandoff("queued", { targetThreadId: threadId })],
   });
+  // Answered, since role requests queue behind it. The host settles this message only on removal.
+  using _read = answerRpc(WS_METHODS.roleRead, () => Effect.void);
   await using app = await openRoleApp([threadWithHistory("review-chat", 1)]);
   await app.router.navigate({
     to: "/$environmentId/$threadId",
@@ -1404,4 +2110,256 @@ it("clears the unread badge when a queued handoff is removed before it runs", as
   }));
   await expect.element(badge).not.toBeInTheDocument();
   await expect.element(notice).not.toBeInTheDocument();
+});
+
+const ANTIGRAVITY = { instanceId: ProviderInstanceId.make("antigravity"), model: "gpt-5.4" };
+// Antigravity is off until the host's settings turn it on, even when it reports itself ready.
+const ANTIGRAVITY_ON = {
+  providerInstances: { antigravity: { driver: "antigravity", enabled: true } },
+};
+/** Reports how Antigravity holds a project unchanged. An older host names no protection. */
+const emitAntigravity = (protection?: "checked") =>
+  emitProviders([
+    CODEX_PROVIDER,
+    {
+      ...CODEX_PROVIDER,
+      instanceId: ANTIGRAVITY.instanceId,
+      driver: "antigravity",
+      design: { available: true, ...(protection && { protection }) },
+    },
+  ]);
+const CANNOT_LOCK = /Antigravity can't keep the project read-only/;
+const sentMessages = () =>
+  dispatchedCommands().filter((command) => command.type === "message.dispatch");
+
+/** The open chat's composer. While it can't send, its button is named by the reason. */
+async function chatComposer(roleName: string) {
+  await expect
+    .element(page.getByRole("button", { name: new RegExp(`^Role: ${roleName}\\.`) }))
+    .toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  return {
+    editor,
+    notice: page.getByText(CANNOT_LOCK),
+    blocked: page.getByRole("button", { name: CANNOT_LOCK }),
+    send: page.getByRole("button", { name: "Send message", exact: true }),
+  };
+}
+
+it("shows and saves the role's own permissions in its chat, and sends only once its agent can hold them", async () => {
+  const threadId = ThreadId.make("review-chat");
+  const reviewer = homeRole("reviewer", "Reviewer", {
+    primaryThreadId: threadId,
+    permissionMode: "read-only",
+    modelSelection: ANTIGRAVITY,
+  });
+  using team = serveHomeTeam({
+    roles: [reviewer],
+    bindings: [{ threadId, roleId: "reviewer", unread: 0 }],
+  });
+  const newer: ProjectRole = { ...reviewer, name: "Senior Reviewer", revision: 2 };
+  const saves: SaveRoleInput[] = [];
+  using _save = answerRpc(WS_METHODS.roleSave, (input: SaveRoleInput) => {
+    saves.push(input);
+    if (input.expectedRevision !== newer.revision) {
+      return Effect.fail(new RoleError({ message: "This role changed. Try again." }));
+    }
+    return Effect.sync(() => {
+      const saved: ProjectRole = { ...newer, ...input.role, revision: 3 };
+      team.update(() => ({ roles: [saved] }));
+      return saved;
+    });
+  });
+  // The fake thread itself is recorded with full access.
+  await using app = await openRoleApp(
+    [threadWithHistory("review-chat", 1, ANTIGRAVITY)],
+    undefined,
+    undefined,
+    ANTIGRAVITY_ON,
+  );
+  using _providers = emitAntigravity("checked");
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId },
+  });
+  const readOnly = page.getByRole("button", { name: "Role permissions: Read-only", exact: true });
+  const menu = page.getByRole("menu");
+  const choice = (name: string) => menu.getByRole("menuitemradio", { name, exact: true });
+  await expect.element(readOnly).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: /^Permissions: / }))
+    .not.toBeInTheDocument();
+
+  // The reason is there before anything is written, and neither the button nor Enter sends.
+  const composer = await chatComposer("Reviewer");
+  await expect.element(composer.notice.first()).toBeVisible();
+  const text = "Check the migration.";
+  await userEvent.type(composer.editor, text);
+  await expect.element(composer.blocked).toBeDisabled();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(composer.editor).toHaveTextContent(text);
+  {
+    using _enforced = emitAntigravity();
+    await expect.element(composer.send).toBeEnabled();
+    await expect.element(composer.notice).not.toBeInTheDocument();
+  }
+  await expect.element(composer.blocked).toBeDisabled();
+
+  await readOnly.click();
+  await expect.element(menu.getByText(CANNOT_LOCK)).toBeVisible();
+  for (const name of ["Read-only", "Supervised", "Auto-accept edits", "Auto", "Full access"]) {
+    await expect.element(choice(name)).toBeVisible();
+  }
+
+  // Someone else saved the role first, so this pick is refused and nothing looks changed.
+  await choice("Auto").click();
+  await expect.element(menu.getByRole("alert")).toHaveTextContent("This role changed. Try again.");
+  await expect.element(choice("Read-only")).toHaveAttribute("aria-checked", "true");
+  team.update(() => ({ roles: [newer] }));
+  // The open menu can hide the page behind it from assistive technology.
+  await expect
+    .element(page.getByRole("button", { name: /^Role: Senior Reviewer\./, includeHidden: true }))
+    .toBeInTheDocument();
+  await choice("Auto").click();
+
+  await expect
+    .element(page.getByRole("button", { name: "Role permissions: Auto", exact: true }))
+    .toBeVisible();
+  expect(saves).toEqual(
+    [reviewer, newer].map((role) => ({
+      projectId: PROJECT_ID,
+      role: patchRole(role, { permissionMode: "auto" }),
+      expectedRevision: role.revision,
+    })),
+  );
+  // The host moves the role's chats itself, so the app never edits this one alone.
+  expect(
+    dispatchedCommands().filter((command) => command.type === "thread.runtime-mode.set"),
+  ).toEqual([]);
+
+  // The person's own change of permission is the way out, and the draft is still there to send.
+  await expect.element(composer.notice).not.toBeInTheDocument();
+  await expect.element(composer.send).toBeEnabled();
+  expect(sentMessages()).toEqual([]);
+  await composer.send.click();
+  await vi.waitFor(() =>
+    expect(sentMessages()).toEqual([expect.objectContaining({ threadId, text })]),
+  );
+});
+
+it("holds a read-only role to the same lock in Design, where other roles keep the checked one", async () => {
+  const chat: FakeThread = {
+    ...threadWithHistory("design-chat", 1, ANTIGRAVITY),
+    design: { mode: "design" },
+  };
+  using cleanup = new DisposableStack();
+  cleanup.defer(() =>
+    useRightPanelStore.getState().removeThread(scopeThreadRef(ENVIRONMENT_ID, chat.id)),
+  );
+  const designer = homeRole("designer", "Designer", {
+    primaryThreadId: chat.id,
+    workspaceMode: "design",
+    permissionMode: "read-only",
+    modelSelection: ANTIGRAVITY,
+  });
+  using team = serveHomeTeam({
+    roles: [designer],
+    bindings: [{ threadId: chat.id, roleId: "designer", unread: 0 }],
+  });
+  await using app = await openRoleApp([chat], undefined, { design: true }, ANTIGRAVITY_ON, {
+    designMode: true,
+  });
+  using _providers = emitAntigravity("checked");
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: chat.id },
+  });
+  const { editor, notice, blocked, send } = await chatComposer("Designer");
+  await expect.element(notice.first()).toBeVisible();
+  const text = "Design the checkout.";
+  await userEvent.type(editor, text);
+  await expect.element(blocked).toBeDisabled();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).toHaveTextContent(text);
+
+  team.update(() => ({ roles: [{ ...designer, permissionMode: "auto", revision: 2 }] }));
+  await expect.element(send).toBeEnabled();
+  await expect.element(notice).not.toBeInTheDocument();
+  await expect
+    .element(
+      page.getByRole("button", {
+        name: /^(Checked after each turn|Can't be checked: no Git)$/,
+      }),
+    )
+    .toBeVisible();
+  expect(sentMessages()).toEqual([]);
+  await send.click();
+  await vi.waitFor(() =>
+    expect(sentMessages()).toEqual([expect.objectContaining({ threadId: chat.id, text })]),
+  );
+});
+
+it("sends from Team chat to a read-only role only while its agent can lock the project", async () => {
+  const role = (id: string, name: string, patch: Partial<ProjectRole>) =>
+    homeRole(id, name, { modelSelection: ANTIGRAVITY, ...patch });
+  const readers = [
+    role("reviewer", "Reviewer", { permissionMode: "read-only" }),
+    role("designer", "Designer", { permissionMode: "read-only", workspaceMode: "design" }),
+    role("planner", "Planner", { permissionMode: "read-only", workspaceMode: "swarm" }),
+  ];
+  const writers = [
+    role("lead", "Project Lead", { permissionMode: "auto" }),
+    role("painter", "Painter", { permissionMode: "auto", workspaceMode: "design" }),
+  ];
+  using _team = serveHomeTeam({
+    roles: [...writers, ...readers],
+    bindings: [],
+    studioTarget: true,
+  });
+  using _room = serveStudioRoom({ posts: [] });
+  const sent: unknown[] = [];
+  using _send = answerRpc(WS_METHODS.studioSend, (input: unknown) => {
+    sent.push(input);
+    return Effect.succeed(ThreadId.make("review-chat"));
+  });
+  await using app = await openRoleApp([], undefined, { studioRoom: true }, ANTIGRAVITY_ON);
+  using _providers = emitAntigravity("checked");
+  await app.router.navigate({
+    to: "/projects/$projectKey",
+    params: { projectKey: `${ENVIRONMENT_ID}:/workspace/render` },
+  });
+  const composer = page.getByRole("textbox", { name: "Message the team" });
+  const notice = page.getByText(CANNOT_LOCK);
+  const send = ({ name }: ProjectRole) =>
+    page.getByRole("button", { name: `Send to ${name}`, exact: true });
+  const address = async (to: ProjectRole) => {
+    await composer.fill(`@${to.name} Check the checkout.`);
+    await expect.element(send(to)).toBeVisible();
+  };
+
+  for (const reader of readers) {
+    await address(reader);
+    await expect.element(notice.first()).toBeVisible();
+    await expect.element(send(reader)).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(composer).toHaveValue(`@${reader.name} Check the checkout.`);
+  }
+  for (const writer of writers) {
+    await address(writer);
+    await expect.element(send(writer)).toBeEnabled();
+    await expect.element(notice).not.toBeInTheDocument();
+  }
+
+  using _enforced = emitAntigravity();
+  for (const reader of readers.toReversed()) {
+    await address(reader);
+    await expect.element(send(reader)).toBeEnabled();
+    await expect.element(notice).not.toBeInTheDocument();
+  }
+  expect(sent).toEqual([]);
+  await send(readers[0]!).click();
+  await vi.waitFor(() =>
+    expect(sent).toEqual([expect.objectContaining({ targetRoleId: "reviewer" })]),
+  );
 });

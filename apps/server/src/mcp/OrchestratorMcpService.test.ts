@@ -63,6 +63,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { draft, layerStore } from "../../testkit/RoleFixtures.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -94,6 +95,7 @@ import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMoc
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -586,6 +588,7 @@ const layerIsolatedMcpEnvironment = (options: {
     Layer.provide(layerAdapters),
     Layer.provide(layerThreads),
     Layer.provide(layerRemote),
+    Layer.provideMerge(layerStore),
     Layer.provideMerge(layerSupport),
     Layer.fresh,
   );
@@ -4638,6 +4641,89 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     }),
   );
 
+  it.effect("starts work no higher than the role's card when its chat stores more", () =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("codex");
+      const cwd = yield* checkpointWorkspace("mcp-role-limit");
+      const layerTest = layerIsolatedMcpEnvironment({
+        name: "mcp-role-limit",
+        runtimePolicyOverride: { cwd },
+        adapters: [makeStubAdapter(codexInstanceId)],
+        settings: { providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } } },
+        providers: [providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" })],
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const roles = yield* RoleStore;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("role-chat:create"),
+          threadId: parentThreadId,
+          projectId,
+          title: "Builder",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("role-chat:start"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("role-chat:message"),
+          text: "Delegate it.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const card = { ...draft("builder"), permissionMode: "approval-required" as const };
+        const saved = yield* roles.save({ projectId, role: card, expectedRevision: null });
+        yield* roles.bind({ projectId, threadId: parentThreadId, roleId: "builder" });
+
+        const modeOf = (threadId: ThreadId) =>
+          orchestrator.getThreadProjection(threadId).pipe(
+            Effect.map(({ thread }) => thread.runtimeMode),
+            Effect.orDie,
+          );
+        const delegate = (key: string, runtimeMode?: "approval-required" | "full-access") =>
+          service
+            .delegateTask(scope, {
+              task: "Review.",
+              mode: "async",
+              clientRequestId: key,
+              ...(runtimeMode === undefined ? {} : { runtimeMode }),
+            })
+            .pipe(Effect.flatMap(({ childThreadId: id }) => modeOf(id!)));
+        const create = (key: string, runtimeMode?: "full-access") =>
+          service
+            .createThreads(scope, {
+              threads: [{ title: "Review", ...(runtimeMode === undefined ? {} : { runtimeMode }) }],
+              clientRequestId: key,
+            })
+            .pipe(Effect.flatMap(({ threads }) => modeOf(threads[0]!.threadId)));
+
+        assert.equal(yield* delegate("inherit"), "approval-required");
+        assert.equal(yield* create("inherit"), "approval-required");
+        for (const refused of [delegate("raise", "full-access"), create("raise", "full-access")]) {
+          assert.equal((yield* Effect.flip(refused)).code, "runtime_mode_escalation_denied");
+        }
+
+        yield* roles.save({
+          projectId,
+          role: { ...card, permissionMode: "full-access" },
+          expectedRevision: saved.revision,
+        });
+        assert.equal(yield* delegate("allowed"), "full-access");
+        assert.equal(yield* delegate("weaker", "approval-required"), "approval-required");
+      }).pipe(Effect.provide(layerTest));
+    }),
+  );
+
   describe("resolveRuntimeMode", () => {
     const muse = {
       modelSelection: { instanceId: ProviderInstanceId.make("muse"), model: "muse-model" },
@@ -5225,6 +5311,128 @@ describe("OrchestratorMcpService thread stop", () => {
           const expected = ["Stopped by an agent: Make room", stopper];
           assert.deepEqual(yield* interrupts(threadId), [expected]);
           assert.deepEqual(yield* interrupts(childThreadId), [expected]);
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect.each([
+    ["approval-required", "interrupt_requested"],
+    ["full-access", "runtime_mode_escalation_denied"],
+  ] as const)(
+    "a role's chat that stores more than its card stops itself, with a %s task: %s",
+    ([childMode, expected]) =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("mcp-own-stop");
+        const layerTest = layerIsolatedMcpEnvironment({
+          name: "mcp-own-stop",
+          adapters: [liveAdapter(cwd)],
+        });
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const roles = yield* RoleStore;
+          const projectId = ProjectId.make("project:mcp-stop");
+          const running = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create"),
+            threadId,
+            projectId,
+            title: "Builder",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("send"),
+            threadId,
+            messageId: MessageId.make("message"),
+            text: "work",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(running);
+          const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+          const childRunning = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" &&
+                event.threadId !== threadId &&
+                event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make("delegate"),
+            parentThreadId: threadId,
+            parentRunId: run.id,
+            parentNodeId: run.rootNodeId!,
+            task: "child work",
+            modelSelection,
+            runtimeMode: childMode,
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(childRunning);
+          yield* roles.save({
+            projectId,
+            role: { ...draft("builder"), permissionMode: "approval-required" },
+            expectedRevision: null,
+          });
+          yield* roles.bind({ projectId, threadId, roleId: "builder" });
+
+          const outcome = yield* service
+            .interruptThread(
+              {
+                ...client,
+                client: undefined,
+                thread: {
+                  threadId,
+                  providerSessionId: "provider-session:mcp-stop",
+                  providerInstanceId: instanceId,
+                },
+              },
+              { threadId, stop: true, clientRequestId: "stop" },
+            )
+            .pipe(
+              // As `writesThreads` admits a call on the caller's own thread.
+              Effect.provideService(DispatchModeLimit, {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+              }),
+              Effect.match({ onFailure: ({ code }) => code, onSuccess: ({ status }) => status }),
+            );
+          assert.equal(outcome, expected);
+          const { turnItems, subagents } = yield* orchestrator.getThreadProjection(threadId);
+          assert.isTrue(turnItems.some((item) => item.type === "run_interrupt_request"));
+          const child = yield* orchestrator.getThreadProjection(subagents[0]!.childThreadId!);
+          assert.equal(
+            child.turnItems.some((item) => item.type === "run_interrupt_request"),
+            expected === "interrupt_requested",
+          );
         }).pipe(Effect.provide(layerTest));
       }),
   );

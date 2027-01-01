@@ -1172,7 +1172,7 @@ describe("scoped settings writes", () => {
 
 describe("scoped settings mixed values", () => {
   it("agrees while a save is in flight and follows the environment once it reports back", () => {
-    const patch = { defaultRuntimeMode: "auto" as const };
+    const patch = { defaultRuntimeMode: "full-access" as const };
     const saved = environment("Laptop", { settings: patch });
     let waiting = environment("Server");
     const save = {};

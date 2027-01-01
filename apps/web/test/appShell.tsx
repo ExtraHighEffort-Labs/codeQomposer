@@ -49,6 +49,7 @@ async function openApp(
   settings: Record<string, unknown> = {},
   agentRoles = false,
   scopes?: ReadonlyArray<AuthEnvironmentScope>,
+  capabilities: Record<string, boolean> = {},
 ) {
   const { width, threadId } =
     typeof initial === "number" ? { width: initial, threadId: "home" } : initial;
@@ -78,11 +79,15 @@ async function openApp(
         planProposals: true,
         plannedConnectorPolicy: true,
         previewVersionKeep: true,
+        swarmClose: true,
         featureSettings: true,
         agentRoles,
         ...((settings as { features?: { studioRoom?: boolean } }).features?.studioRoom && {
           studioRoom: true,
+          studioCollaboration: true,
+          projectSettingsOverrides: true,
         }),
+        ...capabilities,
       },
       settings: { defaultThreadEnvMode: "local", ...settings },
       extraProjects: [{ id: NORTHWIND_ID, title: "Northwind" }],

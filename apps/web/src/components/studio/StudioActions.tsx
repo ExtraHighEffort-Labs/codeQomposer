@@ -1,20 +1,27 @@
-import { designBuilders, inactiveHandoffRole } from "@t3tools/client-runtime/state/role-handoffs";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  canBuildWithSwarm,
+  designBuilders,
+  inactiveHandoffRole,
+} from "@t3tools/client-runtime/state/role-handoffs";
 import type { ProjectRole, RoleHandoff, StudioPost } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { ArrowUpRightIcon, CheckIcon, HammerIcon, PaletteIcon, SendIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon, ChevronDownIcon, HammerIcon } from "lucide-react";
 import { type ReactNode, use, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useServerConfigs } from "~/state/entities";
 import { useFeatures } from "~/state/features";
-import { openDesignVersion } from "../preview/openDesign";
+import { type DesignSwarm, DesignSwarmChoice, DesignSwarmNote } from "../design/DesignSwarmChoice";
+import { ApproveHandoffButton, HandoffProtectionNotice } from "../roles/HandoffApproval";
+import { HandoffPausedNote } from "../roles/RoleHandoffs";
 import { RoleRecipient, RoleRecipientSelect } from "../roles/RoleRecipientSelect";
 import { useRoles } from "../roles/useRoles";
 import { Button } from "../ui/button";
+import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+import { StudioDesignCard } from "./StudioCards";
 import { StudioDesignsContext, useStudioText } from "./studioLinks";
-import { ReferenceChip, StudioReferences, type StudioSource } from "./StudioReferences";
+import { StudioReferences, type StudioSource } from "./StudioReferences";
 
 interface ActionProps {
   readonly source: StudioSource;
@@ -46,7 +53,7 @@ function settle(strip: HTMLElement | null, pressed: HTMLElement | null, update: 
 }
 
 const enabledButton = (scope: Element | null | undefined, except?: Element) =>
-  [...(scope?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])].find(
+  [...(scope?.querySelectorAll<HTMLElement>('button:not(:disabled, [tabindex="-1"])') ?? [])].find(
     (button) => !except?.contains(button),
   );
 
@@ -88,7 +95,9 @@ function SentLine({
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
       <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
-      <span className="min-w-0 wrap-anywhere">{gt`Sent to @${{ role }}`}</span>
+      <span className="min-w-0 wrap-anywhere">
+        {handoff.autoApproved ? gt`Sent automatically to @${{ role }}` : gt`Sent to @${{ role }}`}
+      </span>
       {targetThreadId && (
         <Button size="xs" variant="ghost-muted" onClick={() => onOpenThread(targetThreadId)}>
           {gt`Open chat`}
@@ -223,6 +232,8 @@ export function StudioSuggestion({
       : []
     : roles.filter((role) => role.id !== handoff.sourceRoleId && !role.archived);
   const targetRoleId = redirect ?? handoff.targetRoleId;
+  const target = roles.find((role) => role.id === targetRoleId);
+  const recipient = { environmentId: source.environmentId, handoff, target };
   const inactive = team && inactiveHandoffRole({ ...handoff, targetRoleId }, team.roles);
   // An older host ignores the new recipient and would send to the first one.
   const canRedirect = team?.handoffRedirect === true && control.canOperate;
@@ -275,7 +286,7 @@ export function StudioSuggestion({
       )}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
         <RecipientField
-          target={roles.find((role) => role.id === targetRoleId)}
+          target={target}
           targets={targets}
           fallback={targetRoleId}
           canChange={canRedirect}
@@ -283,16 +294,13 @@ export function StudioSuggestion({
           onChange={setRedirect}
         />
         <div className="ms-auto flex shrink-0 items-center gap-1 pointer-coarse:gap-3">
-          <Button
-            size="xs"
+          <ApproveHandoffButton
+            {...recipient}
             disabled={disabled || inactive !== null}
-            onClick={() => void decide("approve")}
-          >
-            <SendIcon aria-hidden />
-            {handoff.origin === "agent"
-              ? gt`Approve & send`
-              : gt({ context: "button, sends a message" })`Send`}
-          </Button>
+            noticeId={`${id}-protection`}
+            describedBy={handoff.autoPaused ? `${id}-paused` : undefined}
+            onApprove={() => void decide("approve")}
+          />
           <Button
             size="xs"
             variant="ghost-muted"
@@ -303,6 +311,8 @@ export function StudioSuggestion({
           </Button>
         </div>
       </div>
+      <HandoffProtectionNotice {...recipient} id={`${id}-protection`} />
+      {handoff.autoPaused && <HandoffPausedNote id={`${id}-paused`} />}
       <p
         id={`${id}-summary`}
         dir="auto"
@@ -328,6 +338,7 @@ export function StudioSuggestion({
           </Button>
         </div>
       )}
+      <DesignSwarmNote handoff={handoff} />
       <StudioReferences source={source} noteIds={handoff.noteIds} handoff={handoff} />
       {inactive && (
         <p className="text-xs text-warning-foreground wrap-anywhere">
@@ -387,22 +398,26 @@ export function StudioDesign({
   source,
   roles: listed,
   disabled: locked,
-  design: { id: designSnapshotId, number, title },
+  design,
+  reviser,
   suggestions,
 }: ActionProps & {
   readonly design: NonNullable<StudioPost["designs"]>[number];
+  readonly reviser?: ProjectRole | undefined;
   readonly suggestions: readonly RoleHandoff[];
 }) {
   const gt = useGT();
   const strip = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
   const inFlight = useRef(false);
   const [choice, setChoice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [delivered, setDelivered] = useState<RoleHandoff | null>(null);
   const { environmentId, projectId, threadId, onOpenThread } = source;
-  const features = useFeatures(environmentId);
+  const { id: designSnapshotId, number, title } = design;
   const configs = useServerConfigs();
+  const features = useFeatures(environmentId);
   const control = useRoles({ environmentId, projectId, threadId });
   const { team } = control;
   // An older server would deliver the message without the design.
@@ -411,6 +426,7 @@ export function StudioDesign({
     control.canOperate;
   const builders = supported && team ? designBuilders(control.role, team, threadId) : [];
   const builder = builders.find((role) => role.id === choice) ?? builders[0];
+  const canSwarm = builder && team ? canBuildWithSwarm(builder, team, features) : false;
   const own = (team?.handoffs ?? suggestions).filter(
     (handoff) => handoff.threadId === threadId && handoff.designSnapshotId === designSnapshotId,
   );
@@ -419,12 +435,12 @@ export function StudioDesign({
   const waiting = sending ? undefined : own.find((handoff) => handoff.status === "pending");
   const disabled = locked || sending || control.busy;
 
-  async function implement(target: ProjectRole) {
+  async function implement(target: ProjectRole, designSwarm?: DesignSwarm) {
     if (inFlight.current || disabled) return;
     inFlight.current = true;
     setSending(true);
     setError(null);
-    const pressed = holdFocus(strip.current);
+    const pressed = holdFocus(strip.current) ?? more.current;
     let reason: string | null = null;
     const result = await control
       .sendMessage(
@@ -436,8 +452,11 @@ export function StudioDesign({
             ? gt`Implement “${{ name: title }}” (D${{ number }}) in this project.`
             : gt`Implement D${{ number }} in this project.`,
           designSnapshotId,
+          ...(designSwarm && { designSwarm }),
         },
         {
+          // Choosing another way after a failure replaces the unsent message, so only one can build.
+          draftId: `design:${designSnapshotId}`,
           onError: (message) => {
             reason = message;
           },
@@ -456,26 +475,7 @@ export function StudioDesign({
 
   return (
     <div ref={strip} tabIndex={-1} data-studio-design="" className={stripClass} aria-busy={sending}>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-        <ReferenceChip
-          label={gt`Open Design D${{ number }}`}
-          onOpen={
-            features.design
-              ? () => {
-                  openDesignVersion(scopeThreadRef(environmentId, threadId), designSnapshotId);
-                  onOpenThread(threadId, "design");
-                }
-              : undefined
-          }
-        >
-          <PaletteIcon aria-hidden />
-          {gt`[[Design D${{ number }}]]`}
-        </ReferenceChip>
-        {title && (
-          <span dir="auto" className="min-w-0 max-w-full truncate text-xs text-muted-foreground">
-            {title}
-          </span>
-        )}
+      <StudioDesignCard source={source} design={design} reviser={reviser} disabled={locked}>
         {!sent && !waiting && builder && (
           <div className="ms-auto flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1.5">
             <RecipientField
@@ -492,9 +492,31 @@ export function StudioDesign({
                 ? gt`Sending…`
                 : gt({ context: "button, has an agent build a saved design" })`Implement`}
             </Button>
+            {canSwarm && (
+              <Menu>
+                <MenuTrigger
+                  ref={more}
+                  render={<Button size="icon-xs" variant="outline" />}
+                  aria-label={gt`Choose how to implement D${{ number }}`}
+                  disabled={disabled}
+                >
+                  <ChevronDownIcon aria-hidden />
+                </MenuTrigger>
+                <MenuPopup
+                  align="end"
+                  // Sending disables the trigger, so the card holds focus meanwhile.
+                  finalFocus={() => (inFlight.current ? strip.current : true)}
+                >
+                  <DesignSwarmChoice
+                    role={builder}
+                    onImplement={(designSwarm) => void implement(builder, designSwarm)}
+                  />
+                </MenuPopup>
+              </Menu>
+            )}
           </div>
         )}
-      </div>
+      </StudioDesignCard>
       {sent && (
         <SentLine handoff={sent} roles={team?.roles ?? listed} onOpenThread={onOpenThread} />
       )}

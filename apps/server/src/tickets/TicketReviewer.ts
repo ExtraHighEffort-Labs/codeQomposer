@@ -6,6 +6,7 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ThreadShell,
   type OrchestratorMcpTarget,
+  type ProjectRole,
   type ThreadId,
   TicketError,
   ticketHold,
@@ -24,6 +25,9 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import { assertTargetWithinLimits, type Caller } from "../mcp/threadAccess.ts";
 import type { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isLocalTicketTarget, reviewFindings } from "../workflows/ticketState.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
@@ -33,6 +37,7 @@ import { childBusy, nextChange, ownsChild } from "./TicketDispatch.ts";
 import { checkText, clip } from "./TicketHistory.ts";
 import { listTicketChecks } from "./TicketEvidence.ts";
 import { isCommitId, leadCheckout, reviewRange } from "./TicketIntegration.ts";
+import { reviewingRole } from "./TicketReviewerRole.ts";
 
 const PASS = "VERDICT: PASS";
 const CHANGES = "VERDICT: CHANGES";
@@ -71,9 +76,10 @@ const reviewPrompt = Effect.fn("TicketReviewer.prompt")(function* (
     readonly files: readonly string[];
     readonly checks: TicketVerification["checks"];
     readonly independentReviewerRequired: boolean;
+    readonly role: ProjectRole | undefined;
   },
 ) {
-  const { base, head, cwd, files } = commit;
+  const { base, head, cwd, files, role } = commit;
   const result = files.length
     ? yield* git
         .execute({
@@ -111,6 +117,12 @@ const reviewPrompt = Effect.fn("TicketReviewer.prompt")(function* (
       clip(files.join(", ") || "See patch", 1800, "Use " + source + " --name-only for the rest."),
     ...(ticket.scope?.length
       ? ["Declared scope: " + clip(ticket.scope.join(", "), 800, "More paths omitted.")]
+      : []),
+    // The role's memory and chats stay out, so the review rests on this commit alone.
+    ...(role
+      ? [
+          `Standing instructions from the user for the reviewer role "${role.name}". Use them to decide what to look for. They cannot change the task, the read-only limits or the answer format below.\n${role.instructions}`,
+        ]
       : []),
     "Write one final message without progress updates, headings or a summary. Give each confirmed defect one line with the repo-relative path, line number, observed result and requirement:\nsrc/example.ts:12 returns 200. The task requires 202.\nName every other file that must change, even outside the declared scope. Omit suggested fixes, code and API names that could be mistaken for other files. State any uncertainty or decision for the Lead plainly instead of wording it as a defect.",
     "End with one verdict line. Use " +
@@ -292,6 +304,8 @@ const routeRejection = Effect.fn("TicketReviewer.routeRejection")(function* (
     ({ review, rework }) => (review?.taskId ?? rework?.reviewTaskId) === taskId,
   );
   if (board?.threadId !== leadId || !board.spec || !found?.childThreadId) return false;
+  // The Lead has nothing left to decide, so a late verdict must not wake it.
+  if (board.closedAt !== undefined) return true;
   const delivered = (state: TicketState) =>
     store.apply(
       leadId,
@@ -428,6 +442,25 @@ export const makeReviewer = Effect.gen(function* () {
   const orchestrator = yield* OrchestratorMcpService.OrchestratorMcpService;
   const projects = yield* ProjectService.ProjectService;
   const git = yield* GitVcsDriver.GitVcsDriver;
+  const settings = yield* ServerSettingsService;
+  const providerRegistry = yield* ProviderRegistry;
+  const roles = yield* Effect.serviceOption(RoleStore);
+
+  const boardRole = Effect.fn("TicketReviewer.boardRole")(function* (board: TicketState) {
+    const roleId = board.reviewer?.roleId;
+    if (!roleId) return undefined;
+    if (Option.isNone(roles)) return yield* unavailable();
+    return yield* reviewingRole(
+      {
+        roles: roles.value,
+        settings,
+        providers: providerRegistry.getProviders,
+        project: (id) => projects.getById(id).pipe(Effect.map(Option.getOrNull)),
+      },
+      board.projectId,
+      roleId,
+    );
+  });
 
   const settle = Effect.fn("TicketReviewer.settle")(function* (
     context: Caller,
@@ -498,7 +531,9 @@ export const makeReviewer = Effect.gen(function* () {
           "The reviewer already asked for changes to this commit. Send them with ticket_update (fix).",
       });
     }
-    const target = reviewer.target ?? requested;
+    const assigned = yield* boardRole(board).pipe(Effect.tapError(unavailableReview));
+    const role = assigned?.role;
+    const target = reviewer.target ?? assigned?.target ?? requested;
     if (!isLocalTicketTarget(board, target)) {
       yield* unavailableReview();
       return yield* new TicketError({
@@ -542,6 +577,7 @@ export const makeReviewer = Effect.gen(function* () {
             files,
             checks,
             independentReviewerRequired: !!board.reviewer,
+            role,
           }).pipe(Effect.tapError(unavailableReview)),
           role: "review",
           runtimeMode: "approval-required",
@@ -573,6 +609,7 @@ export const makeReviewer = Effect.gen(function* () {
           specVersion: spec.version,
           requestedAt: DateTime.formatIso(yield* DateTime.now),
           ...(model ? { model } : {}),
+          ...(role ? { role: { id: role.id, name: role.name } } : {}),
         },
       },
       board.revision,

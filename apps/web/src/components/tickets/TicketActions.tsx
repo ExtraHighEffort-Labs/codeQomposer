@@ -158,7 +158,7 @@ export function TicketActions(props: DetailProps) {
   const draft = useTaskDraft(props);
   const wait = useTicketHeadroom(threadRef, ticket);
   const blockers = cancelBlockers(board.tickets, ticket);
-  if (ticket.status === "cancelled") return null;
+  if (ticket.status === "cancelled" || board.closedAt !== undefined) return null;
   return (
     <>
       {wait && <HeadroomRunNow environmentId={environmentId} entry={wait} />}

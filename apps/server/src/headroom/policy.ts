@@ -5,6 +5,7 @@ const MiB = 1024 * 1024;
 export interface HeadroomLimits {
   readonly maxAgents: number;
   readonly maxHeavyJobs: number;
+  /** Ceiling the OS enforces on one heavy job, not room it needs to start. */
   readonly memoryMiB: number;
   readonly reservedMiB: number;
   /** Room above the reserve that another heavy job needs. Its cap can be higher or lower. */
@@ -14,20 +15,33 @@ export interface HeadroomLimits {
   readonly prioritizeActiveProject: boolean;
 }
 
+const MIN_JOB_MIB = 1536;
+const FULL_JOB_MIB = 4096;
+const MIB_PER_WORKER = 768;
+
 const profiles = {
   lightweight: {
     maxAgents: 3,
     maxHeavyJobs: 1,
     memoryMiB: 2048,
+    heavyStartMiB: MIN_JOB_MIB,
     reservedMiB: 4096,
     cpuPercent: 65,
   },
-  balanced: { maxAgents: 6, maxHeavyJobs: 2, memoryMiB: 4096, reservedMiB: 8192, cpuPercent: 80 },
+  balanced: {
+    maxAgents: 6,
+    maxHeavyJobs: 2,
+    memoryMiB: 4096,
+    heavyStartMiB: MIN_JOB_MIB,
+    reservedMiB: 3072,
+    cpuPercent: 80,
+  },
   performance: {
     maxAgents: 12,
     maxHeavyJobs: 4,
     memoryMiB: 8192,
-    reservedMiB: 8192,
+    heavyStartMiB: MIN_JOB_MIB,
+    reservedMiB: 2048,
     cpuPercent: 90,
   },
 } as const;
@@ -38,10 +52,6 @@ export interface Occupancy {
   allocatedMiB: number;
   freshMiB: number;
 }
-
-const MIN_JOB_MIB = 1536;
-const FULL_JOB_MIB = 4096;
-const MIB_PER_WORKER = 768;
 
 const clamp = (value: number, minimum: number, maximum: number) =>
   Math.max(minimum, Math.min(maximum, value));
@@ -63,6 +73,7 @@ function adaptiveLimits(
   host: HostResourcesSnapshot,
   used: Occupancy,
   aged: boolean,
+  enabled: boolean,
 ): HeadroomLimits {
   const maxHeavyJobs = clamp(Math.min(Math.floor(cores / 4), Math.floor(total / 8192)), 1, 6);
   const largestMiB = clamp(Math.floor(total / 5), 256, 8192);
@@ -75,7 +86,10 @@ function adaptiveLimits(
   );
   const usable = roomMiB(host, used) - reservedMiB;
   const shareMiB = maxHeavyJobs > 1 ? Math.floor(usable / 2) : usable;
-  const memoryMiB = clamp(Math.min(usable, Math.max(fullMiB, shareMiB)), smallestMiB, largestMiB);
+  // With Headroom off a job starts whatever is free, so a cap sized to that would only kill it.
+  const memoryMiB = enabled
+    ? clamp(Math.min(usable, Math.max(fullMiB, shareMiB)), smallestMiB, largestMiB)
+    : largestMiB;
   // A job that runs for hours must not hold back an old wait that a smaller cap would fit.
   const nextMiB = aged ? Math.max(smallestMiB, Math.floor(fullMiB / 2)) : fullMiB;
   const cpuCount = Math.floor((cores * 80) / (100 * maxHeavyJobs));
@@ -102,7 +116,9 @@ export function headroomLimits(
   const total = Math.max(512, Math.floor(host.totalMemoryBytes / MiB));
   const cores = Math.max(1, host.cpuCount);
   const preset = config.preset;
-  if (preset === "adaptive") return adaptiveLimits(total, cores, host, used, aged);
+  if (preset === "adaptive") {
+    return adaptiveLimits(total, cores, host, used, aged, config.enabled);
+  }
   const profile = preset === "custom" ? config : profiles[preset];
   const reservedMiB =
     preset === "custom"
@@ -112,12 +128,15 @@ export function headroomLimits(
     preset === "custom"
       ? profile.memoryMiB
       : Math.min(profile.memoryMiB, Math.max(256, Math.floor((total - reservedMiB) / 2)));
+  const firstMiB = Math.min(profile.heavyStartMiB, memoryMiB);
   return {
     maxAgents: profile.maxAgents,
     maxHeavyJobs: profile.maxHeavyJobs,
     memoryMiB,
     reservedMiB,
-    heavyStartMiB: memoryMiB,
+    // The first job never waits for its whole cap. One beside it needs room for a full-size job.
+    heavyStartMiB:
+      used.heavy === 0 ? firstMiB : Math.max(firstMiB, Math.min(FULL_JOB_MIB, memoryMiB)),
     cpuPercent: profile.cpuPercent,
     cpuCount: Math.max(1, Math.floor((cores * profile.cpuPercent) / (100 * profile.maxHeavyJobs))),
     prioritizeActiveProject: preset !== "custom" || config.prioritizeActiveProject,

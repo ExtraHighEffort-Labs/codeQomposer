@@ -39,6 +39,7 @@ export function FirstLightInstall({
   const readiness = resolveInstallReadiness({
     directory: info.location.directory,
     verified: info.verified,
+    checksumsPresent: info.checksumsPresent,
     sha256: info.sha256,
     freeBytes: info.location.freeBytes,
     installedBytes: info.installedBytes,
@@ -57,8 +58,10 @@ export function FirstLightInstall({
         : gt`Free space unavailable`;
 
   const blockerParts: string[] = [];
-  if (readiness.checksum === "unverified") {
-    blockerParts.push(gt`Companion SHA256SUMS.txt is missing or does not match.`);
+  if (readiness.checksum === "no-file") {
+    blockerParts.push(gt`Install is off until SHA256SUMS.txt is beside this installer.`);
+  } else if (readiness.checksum === "unverified") {
+    blockerParts.push(gt`Install is off because SHA256SUMS.txt does not match this installer.`);
   } else if (readiness.checksum === "missing") {
     blockerParts.push(gt`Could not verify SHA-256 against SHA256SUMS.txt.`);
   }
@@ -76,9 +79,18 @@ export function FirstLightInstall({
   }
   const blockerHint = blockerParts.join(" ");
 
+  const installer = `codeQomposer-Setup-${version}-x64.exe`;
+  const checksumFix =
+    readiness.checksum === "no-file"
+      ? gt`Download SHA256SUMS.txt from the same release as this installer. Put it in the same folder as ${{ installer }}, then close and reopen Setup.`
+      : readiness.checksum === "unverified"
+        ? gt`SHA256SUMS.txt is here, but it does not match this installer. Download both files again from the same release into one folder, then reopen Setup from there.`
+        : null;
+
   const shortcutsLabelId = `${id}-shortcuts`;
   const fixedNoteId = `${id}-fixed`;
   const hintId = `${id}-hint`;
+  const checksumFixId = `${id}-checksum-fix`;
   const headingId = `${id}-heading`;
 
   const installDisabled = busy || !readiness.canInstall;
@@ -211,9 +223,9 @@ export function FirstLightInstall({
                 <dd className={readiness.checksum === "verified" ? "ap-good" : "ap-p1-bad"}>
                   {readiness.checksum === "verified"
                     ? gt`Matched`
-                    : readiness.checksum === "unverified"
-                      ? gt`Not verified`
-                      : gt`Unavailable`}
+                    : readiness.checksum === "missing"
+                      ? gt`Unavailable`
+                      : gt`Not verified`}
                 </dd>
               </div>
             </dl>
@@ -235,6 +247,11 @@ export function FirstLightInstall({
                 {gt`Not verified`}
               </span>
             )}
+            {checksumFix ? (
+              <p id={checksumFixId} className="ap-p1-fix">
+                {checksumFix}
+              </p>
+            ) : null}
           </aside>
         </div>
       </main>
@@ -261,7 +278,11 @@ export function FirstLightInstall({
             type="button"
             className="ap-btn ap-pri"
             disabled={installDisabled}
-            aria-describedby={blockerHint ? hintId : undefined}
+            aria-describedby={
+              [blockerHint ? hintId : null, checksumFix ? checksumFixId : null]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
             onClick={() => {
               if (installDisabled) return;
               onInstall({

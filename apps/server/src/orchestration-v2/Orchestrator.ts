@@ -116,6 +116,7 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { designSwarmNeverStarted } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import * as ClientModeChanges from "./ClientModeChanges.ts";
@@ -1204,7 +1205,11 @@ function dispatchedRunDesign(
   continuesRunId: RunId | undefined,
 ): RunDesign | undefined {
   if (command.implementDesign !== undefined) {
-    return { mode: "code", referenceSnapshotId: command.implementDesign };
+    return {
+      mode: "code",
+      referenceSnapshotId: command.implementDesign,
+      ...(command.context?.tickets && { swarm: true as const }),
+    };
   }
   const continuedId =
     continuesRunId ??
@@ -8660,7 +8665,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         source === undefined ||
         (source.status !== "interrupted" &&
           failure?.class !== "usage_limit" &&
-          failure?.code !== WORKSPACE_MISSING_ERROR_CODE) ||
+          failure?.code !== WORKSPACE_MISSING_ERROR_CODE &&
+          !designSwarmNeverStarted(source, failure)) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -9522,6 +9528,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection.thread.worktreePath === null
         ? latestRun
         : undefined;
+    // Checked here because starting the queue just before this can pause it. A steer that already
+    // reached the chat keeps its place.
+    if (
+      command.context?.roleHandoff?.autoApproved === true &&
+      command.steerFollowUpOfRunId === undefined &&
+      (worktreeMissingRun !== undefined ||
+        projection.runs.some((run) => run.status === "queued" && run.queueHeld === true))
+    ) {
+      return yield* dispatchError(
+        command,
+        "This chat's queue is paused, so an automatic handoff can't join it.",
+      );
+    }
     // A launch without a message prepares its worktree with no run to queue behind; a message
     // now would start in the project checkout and lose its turn when the worktree is bound, or
     // start in the bound worktree before its blocking setup script finishes.

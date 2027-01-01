@@ -117,8 +117,13 @@ export const RoleBinding = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
   archived: Schema.optionalKey(Schema.Boolean),
   updatedAt: Schema.optionalKey(IsoDateTime),
-  /** The role's chat for team room posts, kept apart from its private chats. */
+  /**
+   * Teammates share this chat, because it is or was the role's one chat. Absent on a private chat.
+   * A 0.2.1 host sets it only on a second chat that it keeps for the room.
+   */
   studio: Schema.optionalKey(Schema.Literal(true)),
+  /** The chat was private until then, and what it held before stays so. */
+  sharedFrom: Schema.optionalKey(IsoDateTime),
 });
 export type RoleBinding = typeof RoleBinding.Type;
 
@@ -164,6 +169,8 @@ export const ProposeRoleHandoffInput = Schema.Struct({
   noteIds: Schema.optionalKey(Schema.Array(KnowledgeNoteId).check(Schema.isMaxLength(12))),
   /** A saved design of this chat for the other role to build. Only a person can choose this. */
   designSnapshotId: Schema.optionalKey(DesignSnapshotId),
+  /** Builds the design with a Swarm. Absent when the role builds it directly. */
+  designSwarm: Schema.optionalKey(Schema.Literals(["auto-dispatch", "pause-after-spec"])),
 });
 export type ProposeRoleHandoffInput = typeof ProposeRoleHandoffInput.Type;
 export const RoleHandoff = Schema.Struct({
@@ -177,6 +184,10 @@ export const RoleHandoff = Schema.Struct({
   targetThreadId: Schema.NullOr(ThreadId),
   createdAt: IsoDateTime,
   read: Schema.Boolean,
+  /** Auto-collaborate sent it without a person's decision. Only the host sets this. */
+  autoApproved: Schema.optionalKey(Schema.Literal(true)),
+  /** Auto-collaborate held this pending handoff because it repeats earlier ones. */
+  autoPaused: Schema.optionalKey(Schema.Literal(true)),
 });
 export type RoleHandoff = typeof RoleHandoff.Type;
 
@@ -216,6 +227,10 @@ export const RoleTeam = Schema.Struct({
   handoffs: Schema.Array(RoleHandoff),
   /** The host can change a handoff's recipient on approval. Older hosts would ignore the change. */
   handoffRedirect: Schema.optionalKey(Schema.Literal(true)),
+  /** The host honors `designSwarm`. Older hosts would drop it and build the design directly. */
+  designSwarm: Schema.optionalKey(Schema.Literal(true)),
+  /** The host honors a post's `targetRoleId` and `delivery`. Older hosts route on its text alone. */
+  studioTarget: Schema.optionalKey(Schema.Literal(true)),
   /** Older hosts accept a role edit but discard the avatar field. */
   roleAvatars: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -229,8 +244,20 @@ export const StudioSendInput = Schema.Struct({
   requestId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   text: TrimmedNonEmptyString.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
   noteIds: ProposeRoleHandoffInput.fields.noteIds,
+  /** Who answers unless the text opens with a mention. The lead when absent. */
+  targetRoleId: Schema.optionalKey(RoleSlug),
+  /** `steer` joins the turn the role is running, if it can take one. Otherwise the post waits. */
+  delivery: Schema.optionalKey(Schema.Literals(["queue", "steer"])),
 });
 export type StudioSendInput = typeof StudioSendInput.Type;
+/** Stops one role's chat, or the whole team without `threadId`, and any automatic handoff from it. */
+export const StudioStopInput = Schema.Struct({
+  projectId: ProjectId,
+  threadId: Schema.optionalKey(ThreadId),
+  /** The newest run the person was shown in `threadId`, so a late stop spares a newer one. */
+  expectedLatestRunId: Schema.optionalKey(RunId),
+});
+export type StudioStopInput = typeof StudioStopInput.Type;
 /** A message to the team, with the answer of the role it went to. */
 export const StudioPost = Schema.Struct({
   id: Schema.String,
@@ -242,11 +269,21 @@ export const StudioPost = Schema.Struct({
   author: Schema.optionalKey(Schema.Literals(["human", "agent"])),
   /** The role a handoff came from. */
   sourceRoleId: Schema.optionalKey(RoleSlug),
+  /** The chat a handoff came from, which its commit and receipt belong to. */
+  sourceThreadId: Schema.optionalKey(ThreadId),
   text: Schema.String,
   createdAt: IsoDateTime,
   noteIds: Schema.optionalKey(Schema.Array(KnowledgeNoteId)),
   handoffId: Schema.optionalKey(RoleHandoff.fields.id),
+  autoApproved: RoleHandoff.fields.autoApproved,
+  commitSha: RoleHandoff.fields.commitSha,
+  receiptId: RoleHandoff.fields.receiptId,
+  receiptLeadId: RoleHandoff.fields.receiptLeadId,
   reply: Schema.optionalKey(Schema.String),
+  /** When the answer last moved on or ended. Absent before there is one, and from older hosts. */
+  replyAt: Schema.optionalKey(IsoDateTime),
+  /** When the work ended, with or without an answer. Only on a completed or failed post. */
+  finishedAt: Schema.optionalKey(IsoDateTime),
   status: Schema.Literals(["pending", "working", "completed", "failed", "cancelled"]),
   runId: Schema.optionalKey(RunId),
   error: Schema.optionalKey(Schema.String),

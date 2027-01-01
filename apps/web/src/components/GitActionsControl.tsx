@@ -192,6 +192,11 @@ interface GitActionsViewProps {
   workspaceMutationId?: string | null;
   /** Starts the flow from elsewhere. Its outcome is then a toast, as no row here shows it. */
   approveRef?: Ref<GitApproveHandle>;
+  /**
+   * Set where the flow runs outside its thread's own page. Its messages then show on any page, and
+   * this brings up the pull request that the thread's side panel was given.
+   */
+  onPullRequestShown?: (() => void) | undefined;
 }
 
 export interface GitApproveHandle {
@@ -1087,6 +1092,7 @@ function CheckoutGitActionsControl({
   onOpenChanges,
   workspaceMutationId = null,
   approveRef,
+  onPullRequestShown,
 }: GitActionsControlProps) {
   const gt = useGT();
   const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
@@ -1112,12 +1118,14 @@ function CheckoutGitActionsControl({
     activeEnvironmentId,
     availableEditors ?? [],
   );
-  const threadToastData = activeThreadRef ? { threadRef: activeThreadRef } : undefined;
+  const threadToastData =
+    activeThreadRef && !onPullRequestShown ? { threadRef: activeThreadRef } : undefined;
   const canCreateFeatureBranch = canWriteSourceControl && (branchFollower?.canFollow() ?? true);
   const [isCommitDialogOpen, setIsCommitDialogOpen] = useState(false);
   const openInSystemBrowser = useOpenInSystemBrowser(activeEnvironmentId);
+  /** False when the pull request could not be opened. */
   const viewPullRequest = (url: string, number: number | undefined) => {
-    if (!activeThreadRef) return;
+    if (!activeThreadRef) return false;
     // The branch's PR may differ from the thread's current linked PR, even at the same number.
     const pr = pullRequestLinkPanelTarget({
       url,
@@ -1132,7 +1140,7 @@ function CheckoutGitActionsControl({
         title: gt`Unable to open pull request link`,
         data: threadToastData,
       });
-      return;
+      return false;
     }
     useRightPanelStore.getState().openPullRequest(activeThreadRef, {
       projectId: pr.project.id,
@@ -1141,6 +1149,8 @@ function CheckoutGitActionsControl({
       number: pr.number,
       url,
     });
+    onPullRequestShown?.();
+    return true;
   };
   const [approving, setApproving] = useState<Extract<ApproveStep, { kind: "commit" }> | null>(null);
   const pushesCommit = approving !== null && approving.action !== "commit";
@@ -1476,7 +1486,7 @@ function CheckoutGitActionsControl({
     const createdPullRequest = actionResult.pr.status === "created";
     if (approveRef) {
       const url = actionResult.pr.url;
-      toastManager.add(
+      const toastId = toastManager.add(
         stackedThreadToast({
           type: "success",
           title: actionResult.toast.title,
@@ -1490,7 +1500,9 @@ function CheckoutGitActionsControl({
                     { term: changeRequestTermKind(changeRequestTerminology) },
                     { mr: "MR", cr: "change request", other: "PR" },
                   )}`,
-                  onClick: () => viewPullRequest(url, actionResult.pr.number),
+                  onClick: () => {
+                    if (viewPullRequest(url, actionResult.pr.number)) toastManager.close(toastId);
+                  },
                 },
               }
             : {}),

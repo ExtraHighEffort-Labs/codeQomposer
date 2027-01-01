@@ -1,6 +1,7 @@
 import {
   KNOWLEDGE_NOTE_PAGE_SIZE,
   type KnowledgeNote,
+  type KnowledgeReceiptInfo,
   type KnowledgeState,
   type KnowledgeSelection,
   type RunId,
@@ -17,6 +18,32 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
+
+const ROLE_MEMORY_NOTE = /^cq-internal\/roles\/([^/.]+)\.memory\.md$/;
+
+/** The role whose memory this note is, or undefined for any other note. */
+export const memoryNoteRoleId = (noteId: string) => ROLE_MEMORY_NOTE.exec(noteId)?.[1];
+
+/**
+ * The latest save of each note that this chat has not announced yet, and the saves to remember.
+ * The first list a chat loads is history, not news. An approved proposal counts once it is saved.
+ */
+export function announceKnowledgeSaves(
+  receipts: readonly KnowledgeReceiptInfo[],
+  announced: ReadonlySet<string> | null,
+) {
+  const saved = receipts.filter(({ status }) => status === "applied");
+  const latest = new Map<string, KnowledgeReceiptInfo>();
+  for (const receipt of announced ? saved : []) {
+    if (announced?.has(receipt.id)) continue;
+    const other = latest.get(receipt.noteId);
+    if (!other || receipt.createdAt > other.createdAt) latest.set(receipt.noteId, receipt);
+  }
+  return {
+    saves: [...latest.values()],
+    announced: new Set([...(announced ?? []), ...saved.map(({ id }) => id)]),
+  };
+}
 
 export function createKnowledgeAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>) {
   const state = createEnvironmentRpcSubscriptionAtomFamily(runtime, {

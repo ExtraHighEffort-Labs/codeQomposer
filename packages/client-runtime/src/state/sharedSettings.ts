@@ -2,6 +2,7 @@ import type {
   CodexMcpToolApproval,
   EnvironmentId,
   ProjectId,
+  ServerConfig,
   ServerSettings,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
@@ -15,6 +16,25 @@ interface SettingsEnvironmentState {
 
 export function supportsSharedSettingsSync(environment: SettingsEnvironmentState): boolean {
   return environment.connection.phase === "connected" && environment.serverConfig !== null;
+}
+
+/**
+ * Whether to offer `autoApproveRoleHandoffs` for a scope with these `settings`. Hiding Agent Team
+ * leaves the setting in force, so one that is on can still be turned off.
+ */
+export function offersAutoCollaborate({
+  environment,
+  settings,
+}: {
+  readonly environment: { readonly serverConfig: Pick<ServerConfig, "environment"> };
+  readonly settings: Pick<ServerSettings, "features" | "autoApproveRoleHandoffs">;
+}): boolean {
+  const { capabilities } = environment.serverConfig.environment;
+  return (
+    capabilities.studioCollaboration === true &&
+    capabilities.agentRoles === true &&
+    (settings.features.roles || settings.autoApproveRoleHandoffs)
+  );
 }
 
 /** Connecting, or connected with its server config still arriving. */

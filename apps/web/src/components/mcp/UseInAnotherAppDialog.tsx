@@ -658,16 +658,16 @@ function TextButton({
   );
 }
 
-function openLink(url: string, m: M) {
+function openLink(url: string, m: M, onOpened?: () => void) {
   void readLocalApi()
     ?.shell.openExternal(url)
-    .catch((error: unknown) =>
+    .then(onOpened, (error: unknown) => {
       toastManager.add({
         type: "error",
         title: m(msg("Could not open the link")),
         description: thrownErrorMessage(error, m) ?? url,
-      }),
-    );
+      });
+    });
 }
 
 function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl: string }) {
@@ -714,7 +714,7 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
         });
         return;
       }
-      toastManager.add({
+      const toastId = toastManager.add({
         type: "success",
         title: copy.title,
         // A browser can block an open that follows the copy, and no platform reliably reports an
@@ -725,7 +725,9 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
               actionProps: {
                 children:
                   appLink === null ? gt`Open ${{ app: app.name }}` : gt`Get ${{ app: app.name }}`,
-                onClick: () => openLink(link, m),
+                onClick: () => {
+                  openLink(link, m, () => toastManager.close(toastId));
+                },
               },
             }),
       });

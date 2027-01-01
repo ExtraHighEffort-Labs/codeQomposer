@@ -92,6 +92,7 @@ import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import { RolesToolkit } from "../../mcp/toolkits/roles/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
 import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
@@ -985,6 +986,32 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       assert.equal(role.allowedTools?.includes("mcp__t3-code__role_propose_handoff"), !subagent);
       assert.isFalse(role.allowedTools?.includes("mcp__t3-code__delegate_task"));
     }
+    // A role's Design turn reads its teammates. The header is what limits it to them.
+    const teammate = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: true,
+      teamReads: true,
+    });
+    const teamTools = ["mcp__t3-code__role_list", "mcp__t3-code__t3_thread_read"];
+    assert.deepEqual(
+      teammate.allowedTools?.filter(
+        (name) => !ClaudeAdapter.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS.includes(name),
+      ),
+      teamTools,
+    );
+    const teamless = ClaudeAdapter.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: true });
+    for (const name of teamTools) assert.isFalse(teamless.allowedTools?.includes(name), name);
+    // Codex asks before a tool without these hints, and nobody can answer in a Design turn.
+    const { annotations } = RolesToolkit.tools.role_list;
+    assert.deepEqual(
+      [Tool.Readonly, Tool.Destructive, Tool.OpenWorld].map((hint) =>
+        Context.get(annotations, hint),
+      ),
+      [true, false, false],
+    );
+    assert.deepInclude(teammate.mcpServers?.["t3-code"], {
+      headers: { Authorization: "Bearer secret-claude-token", "t3-team-reads": "1" },
+    });
     const child = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession: {
         ...mcpSession,

@@ -62,9 +62,9 @@ export function useStripWork(source: StripSource | null): StripWork | null {
     lead && source ? { threadRef: source.threadRef, projectId: source.projectId } : null,
   );
   if (!source) return null;
-  const swarm = board?.spec ? board : null;
+  const swarm = board?.spec && board.closedAt === undefined ? board : null;
   const all = source.agents?.runs ?? [];
-  const runs = swarm ? runsOutsideTickets(all, source.threadRef, swarm.tickets) : all;
+  const runs = board ? runsOutsideTickets(all, source.threadRef, board.tickets) : all;
   return {
     ...source,
     swarm,

@@ -158,6 +158,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   accessDisplay?: "label" | "icon" | "hidden";
   /** Draw the icon in the label color, not muted (the mode differs from the user's default). */
   emphasized?: boolean;
+  disabled?: boolean;
   /** The mode's source and limits; the chip then names them and flags a blocked or replaced mode. */
   permission?: ComposerPermissionDetails | undefined;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
@@ -198,6 +199,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
         <TooltipTrigger
           render={
             <MenuTrigger
+              disabled={props.disabled}
               render={
                 <ComposerControl
                   ref={permissionsChipRef}

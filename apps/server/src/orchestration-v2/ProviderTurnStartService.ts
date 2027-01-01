@@ -1,5 +1,6 @@
 import {
   WORKSPACE_MISSING_ERROR_CODE,
+  allowsSwarm,
   visibleFeatures,
   missingWorkspaceMessage,
   TicketError,
@@ -9,6 +10,7 @@ import {
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { declinesSwarm } from "@t3tools/shared/swarmDispatch";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -128,15 +130,22 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as DesignPromptComposer from "../design/DesignPromptComposer.ts";
+import { DesignSandbox } from "../design/DesignSandbox.ts";
 import { knowledgeQuery, makeKnowledgeDelivery } from "../knowledge/KnowledgeDelivery.ts";
 import { KnowledgeVaultService } from "../knowledge/KnowledgeVaultService.ts";
 import { roleHandoffContext } from "../roles/DesignHandoffRouting.ts";
-import { studioTurnContext } from "../roles/StudioContext.ts";
+import { makeStudioDelivery } from "../roles/StudioContext.ts";
 import { RoleStore } from "../roles/RoleStore.ts";
 import * as HeavyLeaseHost from "../headroom/HeavyLeaseHost.ts";
 import { HEADROOM_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { isLiveLead } from "../mcp/ticketAccess.ts";
-import { prepareTicketPrompt, type TicketTurnContext } from "../tickets/TicketPrompt.ts";
+import {
+  heldBefore,
+  prepareTicketPrompt,
+  type TicketTurnContext,
+} from "../tickets/TicketPrompt.ts";
+import { clearLeftoverSwarm } from "../tickets/TicketLeftover.ts";
+import { teamReviewers } from "../tickets/TicketReviewerRole.ts";
 import { TicketStore } from "../workflows/TicketStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -463,6 +472,39 @@ const startFailureMessage = (error: Error): string => {
   );
 };
 
+/** The runs just before this one that never reached the agent, newest first. Their text goes with it. */
+const undeliveredBefore = (
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  run: OrchestrationV2Run,
+): ReadonlyArray<OrchestrationV2Run> => {
+  if (run.freshContext) return [];
+  const byOrdinal = new Map(runs.map((candidate) => [candidate.ordinal, candidate]));
+  const undelivered: Array<OrchestrationV2Run> = [];
+  for (let ordinal = run.ordinal - 1; ; ordinal -= 1) {
+    const source = byOrdinal.get(ordinal);
+    if (
+      !source ||
+      (source.status !== "failed" && source.status !== "interrupted") ||
+      source.startedAt !== null ||
+      source.freshContext
+    )
+      return undelivered;
+    undelivered.push(source);
+  }
+};
+
+/** A message that chose no other work, so it can't turn an unsent Swarm build into a direct one. */
+const carriesOutUnsentBuild = (
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ThreadProjection["messages"][number],
+) =>
+  // A failed start already saved the design it took over, but only its own request holds the Swarm.
+  (run.design === undefined || (allowsSwarm(run.design) && !message.context?.tickets)) &&
+  run.manualContinuationOfRunId === undefined &&
+  !message.context?.guest &&
+  !isSlashCommandMessage(message) &&
+  !declinesSwarm(message.text);
+
 export interface ProviderTurnStartServiceV2Shape {
   readonly start: (input: {
     readonly threadId: ThreadId;
@@ -531,6 +573,8 @@ export const layer: Layer.Layer<
     const knowledge = yield* Effect.serviceOption(KnowledgeVaultService);
     const serviceScope = yield* Effect.scope;
     const prepareKnowledge = makeKnowledgeDelivery();
+    const prepareStudio = makeStudioDelivery();
+    const designs = yield* Effect.serviceOption(DesignSandbox);
     const roles = yield* Effect.serviceOption(RoleStore);
     const ticketStore = yield* Effect.serviceOption(TicketStore);
     const heavyJobs = yield* Effect.serviceOption(HeavyLeaseHost.HeavyLeaseHost);
@@ -743,6 +787,18 @@ export const layer: Layer.Layer<
       };
     };
 
+    /** A start saves its Swarm before the agent opens, so a start that fails takes it back. */
+    const abandonSwarm = (run: Pick<OrchestrationV2Run, "id" | "threadId">) =>
+      Option.isNone(ticketStore)
+        ? Effect.void
+        : ticketStore.value
+            .abandon({ threadId: run.threadId, runId: run.id })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not take back an unstarted Swarm", error),
+              ),
+            );
+
     const writeBeforeStart = Effect.fn("orchestrationV2.providerTurnStart.writeBeforeStart")(
       function* (input: {
         readonly run: OrchestrationV2Run;
@@ -842,6 +898,7 @@ export const layer: Layer.Layer<
         // A steering restart that cannot start still ends a run whose earlier turns counted.
         if (!written.committed) return "stopped" as const;
         if (status === "starting") return "switched" as const;
+        if (status === "failed" && run.startedAt === null) yield* abandonSwarm(run);
         yield* launches.finish(attempt.id, false);
         yield* turnAnalytics.runSettled({
           runId,
@@ -1052,13 +1109,36 @@ export const layer: Layer.Layer<
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
-      const run = projection.runs.find((candidate) => candidate.id === runId);
-      if (run === undefined) {
+      const sentRun = projection.runs.find((candidate) => candidate.id === runId);
+      if (sentRun === undefined) {
         return yield* new ProviderTurnStartError({ runId, cause: `Run ${runId} was not found.` });
       }
-      if (projection.thread.deletedAt != null || run.status !== "starting") {
+      if (projection.thread.deletedAt != null || sentRun.status !== "starting") {
         return;
       }
+      const message = projection.messages.find(
+        (candidate) => candidate.id === sentRun.userMessageId,
+      );
+      const attempt = projection.attempts.find(
+        (candidate) => candidate.id === sentRun.activeAttemptId,
+      );
+      const manualResume =
+        sentRun.manualContinuationOfRunId !== undefined && attempt?.reason !== "steering_restart";
+      const resumeSource = manualResume
+        ? unsentManualContinuationSource(sentRun, projection)
+        : undefined;
+      const unsentResumeMessage =
+        resumeSource !== undefined
+          ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
+          : undefined;
+      const undeliveredRuns = undeliveredBefore(projection.runs, sentRun);
+      const sentMessage = unsentResumeMessage ?? message;
+      const unsentBuild =
+        sentMessage && carriesOutUnsentBuild(resumeSource ?? sentRun, sentMessage)
+          ? undeliveredRuns.find(({ design }) => design?.mode === "code" && design.swarm)
+          : undefined;
+      // The agent reads the unsent request with this message, so it follows that request's design.
+      const run = unsentBuild?.design ? { ...sentRun, design: unsentBuild.design } : sentRun;
       const roleResult = yield* (
         Option.isSome(roles)
           ? roles.value.forThread({
@@ -1089,11 +1169,9 @@ export const layer: Layer.Layer<
       }
       captureStartingRun(run);
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
-      const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === run.providerThreadId,
       );
-      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
@@ -1279,15 +1357,6 @@ export const layer: Layer.Layer<
         });
         if (!retired.committed) return;
       }
-      const manualResume =
-        run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
-      const resumeSource = manualResume
-        ? unsentManualContinuationSource(run, projection)
-        : undefined;
-      const unsentResumeMessage =
-        resumeSource !== undefined
-          ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
-          : undefined;
       const providerMessage = unsentResumeMessage ?? message;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
@@ -1731,17 +1800,54 @@ export const layer: Layer.Layer<
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
       let ticket: TicketTurnContext = { text: "" };
-      if (
+      const preparesTicket =
         Option.isSome(ticketStore) &&
         !isSlashCommandMessage(providerMessage) &&
-        !slashCommandMessageIds.has(run.userMessageId)
-      ) {
+        !slashCommandMessageIds.has(run.userMessageId);
+      if (preparesTicket) {
+        const undelivered: Array<typeof providerMessage> = [];
+        let unsentRequest: typeof message | undefined;
+        for (const source of undeliveredRuns) {
+          const unsent = yield* projectionStore.getRunMessage(threadId, source.id);
+          if (!unsent) continue;
+          undelivered.unshift(unsent);
+          // The build's run can itself have carried out an older request, so look back from it.
+          if (unsentBuild && source.ordinal <= unsentBuild.ordinal && unsent.context?.tickets)
+            unsentRequest ??= unsent;
+        }
+        const cleared = yield* clearLeftoverSwarm(
+          ticketStore.value,
+          threadId,
+          projection.omittedCompletedRuns
+            ? projectionStore
+                .getThreadRecords(threadId, ["runs"])
+                .pipe(Effect.map(({ runs }) => runs))
+            : Effect.succeed(projection.runs),
+        ).pipe(
+          Effect.tapError((error) => Effect.logWarning("Leftover Swarm check failed", error)),
+          Effect.mapError(
+            () => new TicketError({ message: "Could not check this chat's Swarm. Retry." }),
+          ),
+          Effect.result,
+        );
+        if (cleared._tag === "Failure") {
+          yield* settleStartFailure({
+            signal: "ticket-start-failure",
+            title: "Couldn't prepare Swarm",
+            error: cleared.failure,
+            message: cleared.failure.message,
+          });
+          return;
+        }
         const result = yield* prepareTicketPrompt(
           ticketStore.value,
           {
             thread: projection.thread,
-            run,
+            // Continuing an undelivered message sends that message, with the Swarm it asked for.
+            run: unsentResumeMessage ? { ...run, userMessageId: unsentResumeMessage.id } : run,
             message: providerMessage,
+            heldBefore: heldBefore(undelivered, cleared.success?.paused === true),
+            unsent: unsentRequest,
           },
           Option.getOrUndefined(knowledge),
           (board) =>
@@ -1755,6 +1861,20 @@ export const layer: Layer.Layer<
                 () => new TicketError({ message: "Could not check the project's Swarm. Retry." }),
               ),
             ),
+          Option.isSome(roles)
+            ? teamReviewers(
+                {
+                  roles: roles.value,
+                  settings: serverSettings,
+                  providers: Option.match(providerRegistry, {
+                    onNone: () => Effect.succeed([]),
+                    onSome: (registry) => registry.getProviders,
+                  }),
+                  project: (id) => projects.get(id).pipe(Effect.map(Option.getOrNull)),
+                },
+                projection.thread.projectId,
+              )
+            : undefined,
         ).pipe(Effect.result);
         if (result._tag === "Failure") {
           yield* settleStartFailure({
@@ -1773,11 +1893,22 @@ export const layer: Layer.Layer<
         ticketContext !== "" &&
         !ticketEditor &&
         projection.thread.lineage.relationshipToParent !== "subagent";
-      const sessionResult = yield* Effect.result(
-        providerSessions.open({
+      // A steer or a server restart starts this run again on its board, so only an ended run
+      // takes it back.
+      const abandonEndedSwarm = projectionStore.getRun(threadId, run.id).pipe(
+        Effect.flatMap((ended) =>
+          ended && ended.startedAt === null && !isActiveRun(ended)
+            ? abandonSwarm(run)
+            : Effect.void,
+        ),
+        Effect.ignore,
+      );
+      const openSession = providerSessions
+        .open({
           threadId: projection.thread.id,
-          ticketLead,
-          ticketEditor,
+          providerThread,
+          // A slash command keeps the tools the session has.
+          ...(preparesTicket ? { ticketLead, ticketEditor } : {}),
           initialTurnAllowsPromptSuggestions: canSuggestPrompt({
             appThread: projection.thread,
             message,
@@ -1800,8 +1931,9 @@ export const layer: Layer.Layer<
                 initialProviderItemIdentityVersion:
                   providerThread.nativeMetadata.itemIdentityVersion,
               }),
-        }),
-      );
+        })
+        .pipe(Effect.onInterrupt(() => abandonEndedSwarm));
+      const sessionResult = yield* Effect.result(openSession);
       if (sessionResult._tag === "Failure") {
         const failure = sessionResult.failure;
         const requiresSignIn =
@@ -1821,7 +1953,7 @@ export const layer: Layer.Layer<
         return;
       }
       const session = sessionResult.success;
-      if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      if (!(yield* isCurrentAttemptInStatus("starting"))) return yield* abandonEndedSwarm;
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
       if (
@@ -2203,6 +2335,25 @@ export const layer: Layer.Layer<
       const previousRun = projection.runs.findLast(
         ({ ordinal, startedAt }) => ordinal < run.ordinal && startedAt !== null,
       );
+      const latestCompaction = yield* Effect.cached(
+        projectionStore
+          .getThreadRecords(run.threadId, ["turnItems"], {
+            turnItemTypes: ["compaction"],
+            turnItemStatuses: ["completed"],
+          })
+          .pipe(
+            Effect.map(
+              ({ turnItems }) =>
+                turnItems.findLast(
+                  (item) =>
+                    item.type === "compaction" &&
+                    item.status === "completed" &&
+                    (item.providerThreadId === providerThread.id || item.providerThreadId === null),
+                )?.id,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          ),
+      );
       let knowledgeDelivery: ReturnType<typeof prepareKnowledge> | undefined;
       if (
         Option.isSome(knowledge) &&
@@ -2238,24 +2389,7 @@ export const layer: Layer.Layer<
             });
             return;
           }
-          const compaction = yield* projectionStore
-            .getThreadRecords(run.threadId, ["turnItems"], {
-              turnItemTypes: ["compaction"],
-              turnItemStatuses: ["completed"],
-            })
-            .pipe(
-              Effect.map(
-                ({ turnItems }) =>
-                  turnItems.findLast(
-                    (item) =>
-                      item.type === "compaction" &&
-                      item.status === "completed" &&
-                      (item.providerThreadId === providerThread.id ||
-                        item.providerThreadId === null),
-                  )?.id,
-              ),
-              Effect.orElseSucceed(() => undefined),
-            );
+          const compaction = yield* latestCompaction;
           const { thread } = projection;
           // Matches who may write Knowledge, so a role is never asked for a save it can't make.
           const keepsMemory =
@@ -2336,10 +2470,26 @@ export const layer: Layer.Layer<
               Effect.map(({ features }) => visibleFeatures(features)),
               Effect.orElseSucceed(() => undefined),
             );
-      const roomContext =
+      const studioDelivery =
         role && Option.isSome(roles) && roleFeatures?.studioRoom
-          ? yield* studioTurnContext(roles.value, projectionStore, role, providerMessage)
-          : "";
+          ? yield* prepareStudio({
+              store: roles.value,
+              projections: projectionStore,
+              designs: Option.getOrUndefined(designs),
+              role,
+              message: providerMessage,
+              runId: run.id,
+              runs: projection.runs,
+              providerThreadId: providerThread.id,
+              compaction: yield* latestCompaction,
+              fresh: opensThread || run.freshContext === true,
+              contextWindow:
+                session.getModelContextWindow?.(run.modelSelection, resolvedRuntimePolicy.cwd) ??
+                providerThread.contextUsage?.maxTokens ??
+                undefined,
+              promptBytes: Buffer.byteLength(userText),
+            })
+          : undefined;
       const roleHandoffGuidance =
         !roleFeatures || Option.isNone(roles)
           ? ""
@@ -2366,7 +2516,6 @@ export const layer: Layer.Layer<
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
         scheduledContext,
         ticketContext,
-        roomContext,
         roleHandoffGuidance,
         Option.isSome(heavyJobs) &&
         (ticketLead || isDelegatedAppThread(projection.thread)) &&
@@ -2383,6 +2532,7 @@ export const layer: Layer.Layer<
       const turnContextFor = ({ nativeThreadRef }: OrchestrationV2ProviderThread) =>
         [
           ...baseTurnContext,
+          studioDelivery?.context(nativeThreadRef?.nativeId ?? null) ?? "",
           knowledgeDelivery?.context(nativeThreadRef?.nativeId ?? null) ?? "",
           nativeThreadRef?.nativeId != null && nativeThreadsWithDesign.has(nativeThreadRef.nativeId)
             ? ""
@@ -3854,6 +4004,7 @@ export const layer: Layer.Layer<
                   yield* save;
                 }
               }
+              studioDelivery?.accepted(targetThread.nativeThreadRef?.nativeId ?? null);
               // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
               const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
               yield* Effect.forEach(

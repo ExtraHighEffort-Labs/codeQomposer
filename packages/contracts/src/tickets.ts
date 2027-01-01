@@ -83,6 +83,8 @@ export const TicketReview = Schema.Struct({
   specVersion: PositiveInt,
   requestedAt: IsoDateTime,
   model: Schema.optionalKey(Schema.String),
+  /** The Agent Team role that reviewed, named as it was then. */
+  role: Schema.optionalKey(Schema.Struct({ id: Schema.String, name: Schema.String })),
   verdict: Schema.optionalKey(TicketReviewVerdict),
   summary: Schema.optionalKey(Schema.String),
   completedAt: Schema.optionalKey(IsoDateTime),
@@ -194,8 +196,12 @@ export const TicketSpec = Schema.Struct({
   publishedSpecVersion: Schema.optionalKey(PositiveInt),
 });
 export type TicketSpec = typeof TicketSpec.Type;
-/** The independent reviewer every submission needs. Without a target it uses the Lead's model. */
+/**
+ * The independent reviewer every submission needs. A role brings its saved model and instructions,
+ * read again for each review. A target replaces that model. Without either it uses the Lead's model.
+ */
 export const TicketReviewer = Schema.Struct({
+  roleId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(48))),
   target: Schema.optionalKey(OrchestratorMcpTarget),
 });
 export type TicketReviewer = typeof TicketReviewer.Type;
@@ -232,10 +238,14 @@ export const TicketState = Schema.Struct({
   /** Set from a spec edit until every task is settled. Rapid edits keep the first `fromVersion`. */
   reconciliation: Schema.optionalKey(Schema.Struct({ fromVersion: PositiveInt })),
   reviewer: Schema.optionalKey(TicketReviewer),
+  /** A person set the reviewer or turned it off, so the team's default no longer applies here. */
+  reviewerChosen: Schema.optionalKey(Schema.Literal(true)),
   /** One for the whole Swarm and one per task for the tasks opened most recently. */
   walkthroughs: Schema.optionalKey(Schema.Array(TicketWalkthroughEntry)),
   /** Other chats a person let edit the spec while this is the project's shared board. */
   specWriters: Schema.optionalKey(Schema.Array(ThreadId)),
+  /** Set once a person ended this Swarm early. Nothing on the board changes after that. */
+  closedAt: Schema.optionalKey(IsoDateTime),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -344,6 +354,9 @@ export const TicketTaskCancelInput = Schema.Struct({
   planVersion: PositiveInt,
 });
 export type TicketTaskCancelInput = typeof TicketTaskCancelInput.Type;
+/** `runId` is the Swarm on screen, so a late request never closes the chat's next one. */
+export const TicketCloseInput = Schema.Struct({ threadId, runId: RunId });
+export type TicketCloseInput = typeof TicketCloseInput.Type;
 /** Both commits are the ones on screen. A different one on disk stops the merge. */
 export const TicketIntegrateInput = Schema.Struct({
   threadId,
@@ -537,18 +550,21 @@ export function isTicketSettled(
   );
 }
 
+/** The tasks that still need work, which closing the Swarm cancels. */
+export function unfinishedTickets({ spec, tickets }: Pick<TicketState, "spec" | "tickets">) {
+  const version = spec?.version ?? 0;
+  return tickets.filter(
+    (ticket) => ticket.status !== "cancelled" && !isTicketSettled(version, ticket),
+  );
+}
+
 /** Whether the Lead still has work on this board. */
-export function isSwarmOpen({
-  spec,
-  tickets,
-  reconciliation,
-}: Pick<TicketState, "spec" | "tickets" | "reconciliation">) {
+export function isSwarmOpen(
+  board: Pick<TicketState, "spec" | "tickets" | "reconciliation" | "closedAt">,
+) {
   return (
-    !spec ||
-    reconciliation !== undefined ||
-    tickets.some(
-      (ticket) => ticket.status !== "cancelled" && !isTicketSettled(spec.version, ticket),
-    )
+    board.closedAt === undefined &&
+    (!board.spec || board.reconciliation !== undefined || unfinishedTickets(board).length > 0)
   );
 }
 

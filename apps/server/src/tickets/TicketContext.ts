@@ -9,7 +9,7 @@ import { knowledgeLinkTargets, noteIndex, resolveNoteLink } from "@t3tools/share
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import * as Effect from "effect/Effect";
 
-import { isRoleMemory } from "../knowledge/KnowledgeScope.ts";
+import { isRoleNote } from "../knowledge/KnowledgeScope.ts";
 import type { KnowledgeVaultService } from "../knowledge/KnowledgeVaultService.ts";
 import { longestFitting, textPageEnd } from "../mcp/resultPages.ts";
 import type {
@@ -67,7 +67,7 @@ const findNote = Effect.fn("TicketContext.findNote")(function* (
   const query = target.replace(/\.md$/i, "").slice(target.indexOf("/") + 1);
   const { matches } = yield* knowledge.lookup({ projectId, query, mode: "picker" });
   if (matches.length >= PICKER_LIMIT) return undefined;
-  const notes = matches.map(({ note }) => note).filter((note) => !isRoleMemory(note));
+  const notes = matches.map(({ note }) => note).filter((note) => !isRoleNote(note));
   const id = resolveNoteLink(noteIndex(notes), target);
   return notes.find((note) => note.id === id);
 });
@@ -124,7 +124,7 @@ export const citedNotes = Effect.fn("TicketContext.citedNotes")(function* (
       if (!noteId || pinned || limit < CITED_EXCERPT_MINIMUM) return Effect.succeed(entry);
       return knowledge.read({ projectId, noteId }).pipe(
         Effect.map(({ content, note, revision }): CitedNote => {
-          if (isRoleMemory(note)) return { note: entry.note, status: UNAVAILABLE };
+          if (isRoleNote(note)) return { note: entry.note, status: UNAVAILABLE };
           const excerpt = excerptOf(content, limit);
           if (excerpt) sources.push({ note, revision, snippet: excerpt });
           return excerpt ? { ...entry, excerpt } : entry;

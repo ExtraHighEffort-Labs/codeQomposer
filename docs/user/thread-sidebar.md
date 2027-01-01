@@ -138,8 +138,8 @@ An open settled thread is closed: a **Settled** bar stands where you type. Choos
 
 ### Settlement rules and hooks
 
-- **Automatic settlement** runs even while your apps are closed. By default, the server settles a thread after 7 days of inactivity or when [its PR](#link-a-pull-request) merges or closes. Messages you send before a merged thread settles don't hold it open. One you send after it settles makes it active again. Active work, pending questions or approvals, and background work the agent is waiting for block automatic settlement. Configure rules in **Settings → Conversations → Settling** (per environment or **All environments**), including **Keep conversations with a pull request**; on mobile, use **Settings → Threads**.
-- **Per-thread override**: Click the thread's title above the chat → **Auto-settle behavior → Never** to exempt a single thread. **Follow settings** returns it to the rules.
+- **Automatic settlement** runs even while your apps are closed. By default, the server settles a thread after 7 days of inactivity. Merging or closing [its PR](#link-a-pull-request) doesn't settle it. A message you send after it settles makes it active again. Active work, pending questions or approvals, and background work the agent is waiting for block automatic settlement. Configure rules in **Settings → Conversations → Settling** (per environment or **All environments**), including **Keep conversations with a pull request**; on mobile, use **Settings → Threads**.
+- **Per-thread override**: Click the thread's title above the chat → **More → Auto-settle behavior → Never** to exempt a single thread. **Follow settings** returns it to the rules.
 - **Drag-to-settle** (web/desktop): Press and drag down/up from a thread's **Settle**, **Unsettle**, or **Wake** button to act on a contiguous range (`Esc` cancels).
 - **Offline settle/snooze**: Queues locally (**Pending** / **Waiting to sync**) and syncs on reconnect; remote changes take precedence if the thread changed in the meantime.
 - **Stop a dev server on settle**: Turn on **Stop it when the conversation settles** for a project action (or set `"stopOnSettle": true` in `t3.json`) and start the server through that action.
@@ -153,15 +153,13 @@ Customize presets in **Settings → Conversations → Snooze options** (duration
 
 The server automatically links open PRs matching an unsettled thread's branch. On web/desktop, right-click any PR link in a thread and choose **Link to thread** or **Unlink from thread** to override it.
 
-Merging or closing a PR can settle the thread if you opened it there, checked it out there, or linked it yourself. This also applies to other PRs in the same stack. While any linked PR is open, merging or closing another PR cannot settle the thread.
-
-An agent can also designate a PR for review when it launches a dedicated thread. That PR can settle the review thread even in a separate worktree. A fork keeps the PR link but loses the review designation. Asking for a review in an existing thread or having the agent link a PR for context doesn’t give it that designation.
+Merging or closing a linked PR leaves the thread open, so you can continue with follow-up work there. Choose **Settle** when you're done, or let the [inactivity rule](#settlement-rules-and-hooks) settle it.
 
 ## Find and reference work
 
 - **Command palette** (`Cmd/Ctrl+K`): Searches projects, chats, messages and commands together. Select **Chats** to search by title, branch or pull request, or **Messages** for individual matches (use `"exact phrase"` for exact matches); **Back to results** returns to the same search. Use **All machines** to choose a machine. On mobile, use the thread list search (or `Cmd+K` on iPad with a keyboard).
 - **Project overview** (web/desktop): Search one project's conversations by title, branch, agent, model or status, and use **Filter by state** to narrow the list. **Usage and timing** shows the project's report for each server.
-- **Copy reference**: Copies the linked PR URL if one exists, otherwise a [thread link](./prompt-links.md#share-a-thread) that pastes into any composer as a thread chip. Use **Copy link** in the thread menu (or **Copy thread** on mobile) to force a thread link, or **Copy other → Thread ID** for scripts and the `t3` CLI.
+- **Copy reference**: Copies the linked PR URL if one exists, otherwise a [thread link](./prompt-links.md#share-a-thread) that pastes into any composer as a thread chip. Use **Copy link** in the thread menu (or **Copy thread** on mobile) to force a thread link, or **Thread ID** beside it under **Copy** (**Copy other** in the sidebar) for scripts and the `t3` CLI.
 - **Move to another machine**: See [Continue a thread on another machine](./remote-access.md#continue-a-thread-on-another-machine).
 
 ## Usage limits, subagents, and thread details
@@ -187,7 +185,7 @@ On web and desktop, subagents, side chats, and [threads on linked machines](./re
 
 ## Pop a thread out into its own window (beta)
 
-In the desktop app, enable **Settings → Advanced → Labs → Conversation pop-out windows**. Then choose **Pop out into window** from the thread's title menu, its right-click menu in the sidebar, or the command palette. You can also bind a key to `thread.popout`. The thread opens in its own window, so you can keep it on another screen while you work in the main window.
+In the desktop app, enable **Settings → Advanced → Labs → Conversation pop-out windows**. Then choose **Pop out into window** from the thread's title menu (under **More**), its right-click menu in the sidebar, or the command palette. You can also bind a key to `thread.popout`. The thread opens in its own window, so you can keep it on another screen while you work in the main window.
 
 - A pop-out shows one thread with its thread details, terminal, and right panel. Files, diffs, pull requests, and commands you open or run there stay in that window. It has no thread list.
 - To bring a thread back, choose **Return to main window** from the pop-out's title menu, or **Bring back here** in the main window. Closing the pop-out also returns the thread, and leaves the main window where it is. A running turn and open terminals continue.

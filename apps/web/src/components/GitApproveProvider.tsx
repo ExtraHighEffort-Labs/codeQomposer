@@ -22,12 +22,15 @@ export function GitApproveProvider({
   threadRef,
   cwd,
   name,
+  onPullRequestShown,
   children,
 }: {
   /** Null where the chat has no Git folder of its own to approve. */
   readonly threadRef: ScopedThreadRef | null;
   readonly cwd: string | null;
   readonly name: string;
+  /** Set outside the chat's own page. Shows the pull request that its side panel was given. */
+  readonly onPullRequestShown?: (() => void) | undefined;
   readonly children: ReactNode;
 }) {
   const messages = useMessages();
@@ -65,6 +68,7 @@ export function GitApproveProvider({
           showActions={false}
           showChanges={false}
           approveRef={flow}
+          onPullRequestShown={onPullRequestShown}
         />
       ) : null}
     </GitApproveContext>

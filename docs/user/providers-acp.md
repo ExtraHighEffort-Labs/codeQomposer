@@ -38,7 +38,8 @@ Registry agents enforce their own sandbox and approval rules (switchable via the
 
 - **Supervised**: Shows approval requests in chat.
 - **Auto-accept edits**: Auto-approves edits inside the thread's folders; asks for everything else.
-- **Auto** and **Full access**: Approves automatically.
+- **Auto** falls back to **Supervised** because registry agents don't provide native Auto approvals.
+- **Full access** approves requests automatically.
 
 File reads and searches never wait for approval. Devin runs commands in codeQomposer terminals; other agents run their own terminals and report output/exit status.
 

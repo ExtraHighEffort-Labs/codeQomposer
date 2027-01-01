@@ -1,10 +1,21 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
+import {
+  type DesignState,
+  ProviderInstanceId,
+  ProviderSessionId,
+  type ThreadId,
+  type TicketState,
+} from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as DesignFixtures from "../testkit/DesignFixtures.ts";
+import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as TicketStore from "../src/workflows/TicketStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
@@ -292,6 +303,172 @@ const assertStartupFailure = (thread: ThreadId, title: string) =>
     assert.equal(nodes.find((node) => node.id === runs.at(-1)?.rootNodeId)?.status, "failed");
     assert.equal(turnItems.findLast((item) => item.type === "error")?.title, title);
   });
+
+describe("Regressions: Swarm turn startup", () => {
+  const swarm = (autoDispatch = true) => ({
+    context: { version: 1 as const, records: [], tickets: { autoDispatch } },
+  });
+  const LEADS = /You lead this Swarm/;
+  const opens = (thread: ThreadId) => Story.call(Provider.openSession, { threadId: thread });
+  const board = (thread: ThreadId, check: (state: TicketState | null) => void) =>
+    Story.run(
+      "read the Swarm board",
+      TicketStore.TicketStore.use((store) => store.read(thread)).pipe(
+        Effect.map(check),
+        Effect.provideContext(context),
+      ),
+    );
+  let context: Context.Context<TicketStore.TicketStore>;
+  const withStore = Effect.fnUntraced(function* <A, E, R>(effect: () => Effect.Effect<A, E, R>) {
+    context = yield* Layer.build(
+      TicketStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+    );
+    return yield* effect().pipe(Effect.provideContext(context));
+  }, Effect.scoped);
+
+  it.effect.each(["fails", "is stopped"])(
+    "takes back the Swarm of a start that %s, so the next message runs as Code",
+    (ending) =>
+      withStore(() => {
+        const thread = Thread.ref("swarm-start");
+        return scripted(
+          Story.when(Thread.create(thread)),
+          Story.when(Thread.send(thread, "Plan the import", swarm())),
+          opens(thread),
+          board(thread, (state) => assert.isNull(state?.spec)),
+          ending === "fails" ? openError(true) : Story.when(Thread.stop(thread)),
+          board(thread, assert.isNull),
+
+          Story.when(Thread.send(thread, "Implement D2")),
+          opens(thread),
+          Story.succeed(Provider.openSession),
+          Story.call(Provider.startTurn, {
+            threadId: thread,
+            text: /^(?![\s\S]*You lead this Swarm)/,
+          }),
+          Story.succeed(Provider.startTurn),
+          board(thread, assert.isNull),
+        );
+      }),
+  );
+
+  it.effect("keeps a person's hold when the Swarm that asked for it never started", () =>
+    withStore(() => {
+      const thread = Thread.ref("swarm-held");
+      return scripted(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "Plan the import", swarm(false))),
+        opens(thread),
+        openError(true),
+        Story.when(Thread.send(thread, "Try that again", swarm())),
+        opens(thread),
+        Story.succeed(Provider.openSession),
+        Story.call(Provider.startTurn, { threadId: thread, text: /Wait for the user to resume/ }),
+        Story.succeed(Provider.startTurn),
+        board(thread, (state) => assert.isTrue(state?.paused)),
+      );
+    }),
+  );
+
+  it.effect("starts the Swarm of a stopped start when the person continues it", () =>
+    withStore(() => {
+      const thread = Thread.ref("swarm-continued");
+      return scripted(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "Plan the import", swarm())),
+        opens(thread),
+        Story.when(Thread.stop(thread)),
+        Story.when(Thread.continue(thread)),
+        opens(thread),
+        Story.succeed(Provider.openSession),
+        Story.call(Provider.startTurn, {
+          threadId: thread,
+          text: /You lead this Swarm[\s\S]*Plan the import/,
+        }),
+        Story.succeed(Provider.startTurn),
+        board(thread, (state) => assert.isFalse(state?.paused)),
+      );
+    }),
+  );
+
+  it.effect.each([
+    "the person continues it",
+    "another message follows it",
+    "the person continues a follow-up that couldn't start either",
+  ])("a design Swarm that couldn't start keeps its design and its Swarm when %s", (next) =>
+    withStore(() => {
+      const thread = Thread.ref("design-swarm");
+      const referenceSnapshotId = "00000000-0000-4000-8000-0000000000d2";
+      const design = { mode: "code", referenceSnapshotId, swarm: true } as const;
+      const designs = Story.make({
+        name: "design-swarm-start",
+        providers: { codex: { scriptOpenSession: true } },
+        design: DesignFixtures.makeLayer({
+          setReference: () => Effect.succeed({} as DesignState),
+          forRun: () => Effect.succeed("Approved design D2"),
+        }),
+      });
+      return designs(
+        Story.when(Thread.create(thread)),
+        Story.when(
+          Thread.send(thread, "Implement D2", {
+            ...swarm(false),
+            implementDesign: referenceSnapshotId,
+          }),
+        ),
+        opens(thread),
+        openError(true),
+        board(thread, assert.isNull),
+
+        next === "the person continues it" ? [] : Story.when(Thread.send(thread, "Try that again")),
+        next === "the person continues a follow-up that couldn't start either"
+          ? [opens(thread), openError(true), board(thread, assert.isNull)]
+          : [],
+        next === "another message follows it" ? [] : Story.when(Thread.continue(thread)),
+        opens(thread),
+        Story.succeed(Provider.openSession),
+        Story.call(Provider.startTurn, {
+          threadId: thread,
+          text: /^(?=[\s\S]*Wait for the user to resume)(?=[\s\S]*Approved design D2)[\s\S]*Implement D2/,
+        }),
+        Story.succeed(Provider.startTurn),
+        board(thread, (state) => assert.isTrue(state?.paused)),
+        Story.projection(thread, ({ runs }) => {
+          assert.deepEqual(
+            runs.map((run) => run.design),
+            runs.map(() => design),
+          );
+        }),
+      );
+    }),
+  );
+
+  it.effect("keeps a Swarm that is still asking questions when a reply can't start", () =>
+    withStore(() => {
+      const thread = Thread.ref("swarm-reply");
+      return scripted(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "Plan the import", swarm())),
+        opens(thread),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(thread, LEADS),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.emit(Provider.streamEnded(thread)),
+
+        Story.when(Thread.send(thread, "Use CSV")),
+        opens(thread),
+        openError(true),
+        board(thread, (state) => assert.isNull(state!.spec)),
+        Story.when(Thread.send(thread, "Use CSV, please")),
+        opens(thread),
+        Story.succeed(Provider.openSession),
+        Story.call(Provider.resumeThread, { threadId: thread }),
+        Story.succeed(Provider.resumeThread),
+        Story.turnStarts(thread, LEADS),
+      );
+    }),
+  );
+});
 
 describe("Regressions: Provider turn startup", () => {
   it.effect(

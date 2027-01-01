@@ -35,11 +35,15 @@ Antigravity and other ACP agents can use verified read-only tools without prompt
 
 **Undo** and **Redo** apply to the draft. **Save version** keeps a named copy with a permanent number (D1, D2). Select a version to rename it or delete it with confirmation. Deleting a version leaves the draft and other versions intact. Versions the current build or a pending implementation needs are protected.
 
+The latest versions stay beside the draft. Choose **All** to search the rest, show only build references, or **Archive** old versions. Archiving tidies the list on this device only: links to the version still open it, and **Show archived** lets you bring it back.
+
 ## Build it
 
 Choose **Implement in repo**. The chat switches to **Code** and the agent builds the page with your project's own components and styles. **Live preview 1 (from D2)** is the running page built from design D2.
 
 In a chat that belongs to a Design role in **Agent Team**, **Implement in repo** sends the saved version to a teammate who can write code: whoever last sent work to this chat, or else the Lead Dev. That teammate gets its own copy of the version to build from and compare with, so later changes here don't affect the build, and this chat stays in **Design**. A teammate who is still working can't take a new design until they finish. Open the menu beside the button to choose another teammate or **Implement in this chat**.
+
+If that teammate works with a Swarm, the same menu offers **Implement directly** and **Implement with Swarm**, here and on the design's card in Team Chat. The button itself always builds directly. Turn on **Pause after spec** first to review the plan before subagents start. Either way the build stays linked to the version, so **Compare** works. A project runs one Swarm at a time, so finish or cancel an open one first.
 
 **Compare** lays the two over each other. **Live Tokens** in Preview changes your running app's style variables and saves them to your style file. **Approve** opens the commit, push or pull request step that fits your branch. **Back to Design** protects the project again.
 

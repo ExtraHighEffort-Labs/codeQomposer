@@ -1,3 +1,7 @@
+import {
+  filmFrames,
+  versionMatches,
+} from "@t3tools/client-runtime/state/preview-version-selectors";
 import type { PreviewVersion, ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, Var, plural, part } from "gt-react";
 import {
@@ -24,9 +28,11 @@ import {
 } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { announce } from "~/lib/announce";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { observeResize } from "~/lib/observeResize";
+import { useQuietThreadProjection } from "~/state/entities";
 import { formatShortTimestamp } from "~/timestampFormat";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -45,6 +51,15 @@ import {
   stepHandle,
 } from "./CompareFilmstrip.logic";
 import { ApproveButton } from "../GitApprove";
+import { roveIndex } from "./CompareShell.logic";
+import {
+  dayHeading,
+  historyDays,
+  openDayKeys,
+  RECENT_VERSIONS,
+  type HistoryDay,
+} from "./PreviewVersionHistory.logic";
+import { type EarlierRequests, useVersionRequests } from "./useVersionRequests";
 import { useVersionNames } from "./versionNames";
 import { usePreviewVersionImage } from "./usePreviewVersions";
 import "./CompareFilmstrip.css";
@@ -127,9 +142,10 @@ function scrollNearEdge(
 }
 
 /**
- * Every saved version of one site as a strip of real miniatures, oldest first, with a Before
+ * The saved versions of one site as a strip of real miniatures, oldest first, with a Before
  * handle and an After handle that pick the pair: drag them, click a version, use the arrow keys
- * on a handle, or press B or A on a version. Nothing here changes files or versions.
+ * on a handle, or press B or A on a version. Older days start folded, and a search looks through
+ * every version. Nothing here changes files or versions.
  */
 export function CompareFilmstrip({
   threadRef,
@@ -168,13 +184,34 @@ export function CompareFilmstrip({
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [drag, setDrag] = useState<ShownDrag | null>(null);
   const [armed, setArmed] = useState<FilmRole | null>(null);
-  const [focusSlot, setFocusSlot] = useState<number | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [folds, setFolds] = useState<Readonly<Record<string, boolean>>>({});
   const live = useRef<LiveDrag | null>(null);
   const resize = useRef<LiveResize | null>(null);
   const lastMoved = useRef<FilmRole>("after");
   const filmRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const film = versions.toReversed();
+  const projection = useQuietThreadProjection(threadRef);
+  const { promptFor, earlier } = useVersionRequests(threadRef, projection?.projection ?? null);
+  const pages = versions.filter((version) => version.source === undefined);
+  const days = historyDays(pages, null, null);
+  const defaultOpen = openDayKeys(days, []);
+  const dayOpen = (key: string) => folds[key] ?? defaultOpen.has(key);
+  const searching = query.trim() !== "";
+  const listed = searching
+    ? pages.filter((version) => versionMatches(version, promptFor(version)?.text ?? null, query))
+    : days
+        .filter((day) => dayOpen(day.key))
+        .flatMap((day) => day.entries.map((entry) => entry.version));
+  const listedIds = new Set(listed.map((version) => version.id));
+  const film = filmFrames(versions, (version) => listedIds.has(version.id), [
+    before.id,
+    after.id,
+    liveId,
+    referenceId,
+  ]);
+  const newerCount = new Map(versions.map((version, index) => [version.id, index]));
   const pair = filmPair(film, before, after);
   const shown = pair && drag ? placeHandle(pair, drag.role, drag.over) : pair;
   const beforeSlot = pair?.before ?? -1;
@@ -307,6 +344,14 @@ export function CompareFilmstrip({
       ?.focus();
   };
 
+  const focusFound = () => {
+    const slot = film.findIndex((version) => version.id === listed[0]?.id);
+    if (slot < 0) return;
+    filmRef.current
+      ?.querySelector<HTMLElement>(`[data-film="frame"][data-slot="${slot}"]`)
+      ?.focus();
+  };
+
   const follow = (current: LiveDrag) => {
     const { x, over } = pointerSlot(current);
     current.handle.style.setProperty(
@@ -430,12 +475,8 @@ export function CompareFilmstrip({
     else setArmed(null);
   };
 
-  const roving =
-    focusSlot !== null && focusSlot < film.length
-      ? focusSlot
-      : afterSlot >= 0
-        ? afterSlot
-        : film.length - 1;
+  const focusedSlot = film.findIndex((version) => version.id === focusedId);
+  const roving = focusedSlot >= 0 ? focusedSlot : afterSlot >= 0 ? afterSlot : film.length - 1;
   const ghostShown =
     drag !== null &&
     shown !== null &&
@@ -444,14 +485,14 @@ export function CompareFilmstrip({
   const ghostVersion = drag ? film[drag.from] : undefined;
   const low = shown ? Math.min(shown.before, shown.after) : 0;
   const high = shown ? Math.max(shown.before, shown.after) : 0;
-  const note = (version: PreviewVersion, slot: number) => {
+  const note = (version: PreviewVersion) => {
     if (version.source) return gt`Saved design`;
-    const mark = filmMark(slot, film.length);
+    const count = newerCount.get(version.id) ?? 0;
+    const mark = filmMark(count);
     const isLive = version.id === liveId;
     if (mark === "latest") return isLive ? gt`Latest, live in Preview` : gt`Latest version`;
     if (mark === "previous") return isLive ? gt`Previous, live in Preview` : gt`Previous version`;
     if (isLive) return gt`Live in Preview`;
-    const count = film.length - 1 - slot;
     return gt`${plural(
       { count },
       {
@@ -460,11 +501,11 @@ export function CompareFilmstrip({
       },
     )}`;
   };
-  const sideNote = (version: PreviewVersion, slot: number) => {
+  const sideNote = (version: PreviewVersion) => {
     const design = version.source ? null : names.designOf(version.runId);
     return design === null
-      ? note(version, slot)
-      : gt`From D${{ number: design }} · ${{ note: note(version, slot) }}`;
+      ? note(version)
+      : gt`From D${{ number: design }} · ${{ note: note(version) }}`;
   };
   const side = (role: FilmRole) => {
     const slot = shown?.[role];
@@ -475,7 +516,7 @@ export function CompareFilmstrip({
         role={role}
         version={version}
         time={time(version)}
-        note={sideNote(version, slot)}
+        note={sideNote(version)}
         reference={version.id === referenceId}
       />
     );
@@ -547,6 +588,19 @@ export function CompareFilmstrip({
         onPointerCancel={(event) => endResize(event, false)}
         onLostPointerCapture={(event) => endResize(event, false)}
       />
+      {(pages.length > RECENT_VERSIONS || searching) && (
+        <FilmFind
+          query={query}
+          onQuery={setQuery}
+          searching={searching}
+          found={listed.length}
+          days={days}
+          dayOpen={dayOpen}
+          onDay={(key, open) => setFolds((current) => ({ ...current, [key]: open }))}
+          earlier={pages.some((version) => promptFor(version) === null) ? earlier : null}
+          onLeave={focusFound}
+        />
+      )}
       <div data-film="deck" data-armed={armed ?? undefined} data-aside={aside ? "" : undefined}>
         {expanded ? (
           <div data-film="head">
@@ -654,14 +708,14 @@ export function CompareFilmstrip({
                       shown?.after === slot ||
                       (ghostShown && drag?.from === slot)
                     }
-                    mark={version.source ? null : filmMark(slot, film.length)}
+                    mark={version.source ? null : filmMark(newerCount.get(version.id) ?? 0)}
                     live={version.id === liveId}
                     reference={version.id === referenceId}
                     focusable={slot === roving}
                     expanded={expanded}
                     time={time(version)}
                     onPick={pick}
-                    onFocusSlot={setFocusSlot}
+                    onFocusVersion={setFocusedId}
                   />
                 );
               })}
@@ -712,6 +766,152 @@ export function CompareFilmstrip({
         {aside ? <div data-film="aside">{aside}</div> : expanded ? null : side("after")}
       </div>
     </section>
+  );
+}
+
+/** Finds versions to compare: a search, and the days they were saved on. */
+function FilmFind({
+  query,
+  onQuery,
+  searching,
+  found,
+  days,
+  dayOpen,
+  onDay,
+  earlier,
+  onLeave,
+}: {
+  query: string;
+  onQuery: (query: string) => void;
+  searching: boolean;
+  found: number;
+  days: readonly HistoryDay[];
+  dayOpen: (key: string) => boolean;
+  onDay: (key: string, open: boolean) => void;
+  earlier: EarlierRequests | null;
+  /** Moves focus from the search to the newest version it found. */
+  onLeave: () => void;
+}) {
+  const gt = useGT();
+  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [focusedDay, setFocusedDay] = useState<string | null>(null);
+  const tabDay = days.some((day) => day.key === focusedDay) ? focusedDay : days[0]?.key;
+  return (
+    <div data-film="find">
+      <input
+        ref={inputRef}
+        type="search"
+        data-film="search"
+        value={query}
+        aria-label={gt`Search versions by request, route or URL`}
+        placeholder={gt`Search request, route or URL`}
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(event) => onQuery(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "Escape" && query !== "") {
+            event.preventDefault();
+            event.stopPropagation();
+            onQuery("");
+          } else if (event.key === "ArrowDown") {
+            event.preventDefault();
+            onLeave();
+          }
+        }}
+      />
+      <span role="status" data-film="found">
+        {searching
+          ? gt`${plural(
+              { count: found },
+              {
+                one: part`${{ count: found }} match`,
+                other: part`${{ count: found }} matches`,
+              },
+            )}`
+          : null}
+      </span>
+      {searching ? (
+        <>
+          <button
+            type="button"
+            data-film="day"
+            onClick={() => {
+              onQuery("");
+              inputRef.current?.focus();
+            }}
+          >
+            {gt`Clear search`}
+          </button>
+          {earlier && (
+            <button
+              type="button"
+              data-film="day"
+              aria-disabled={earlier.loading || undefined}
+              onClick={earlier.loading ? undefined : earlier.load}
+            >
+              {earlier.loading
+                ? gt`Loading earlier requests…`
+                : earlier.failed
+                  ? gt`Couldn’t load earlier requests. Retry`
+                  : gt`Load earlier requests`}
+            </button>
+          )}
+        </>
+      ) : days.length > 1 ? (
+        <div
+          role="toolbar"
+          data-film="days"
+          aria-label={gt`Days shown`}
+          onKeyDown={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            const chips = Array.from(event.currentTarget.querySelectorAll("button"));
+            const next = roveIndex(
+              event.key,
+              chips.findIndex((chip) => chip === event.target),
+              chips.length,
+              "horizontal",
+              getComputedStyle(event.currentTarget).direction === "rtl",
+            );
+            if (next === null) return;
+            event.preventDefault();
+            chips[next]?.focus();
+          }}
+        >
+          {days.map((day) => {
+            const heading = dayHeading(new Date(day.at), nowMs);
+            const name =
+              heading.relative === "today"
+                ? gt`Today`
+                : heading.relative === "yesterday"
+                  ? gt`Yesterday`
+                  : (heading.date ?? heading.name);
+            const count = day.entries.length;
+            const open = dayOpen(day.key);
+            return (
+              <button
+                key={day.key}
+                type="button"
+                data-film="day"
+                aria-pressed={open}
+                tabIndex={day.key === tabDay ? 0 : -1}
+                onFocus={() => setFocusedDay(day.key)}
+                onClick={() => onDay(day.key, !open)}
+              >
+                {gt`${{ day: name }} · ${plural(
+                  { count },
+                  {
+                    one: part`${{ count }} version`,
+                    other: part`${{ count }} versions`,
+                  },
+                )}`}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -821,7 +1021,7 @@ function FilmFrame({
   expanded,
   time,
   onPick,
-  onFocusSlot,
+  onFocusVersion,
 }: {
   threadRef: ScopedThreadRef;
   version: PreviewVersion;
@@ -836,7 +1036,7 @@ function FilmFrame({
   expanded: boolean;
   time: string;
   onPick: (slot: number) => void;
-  onFocusSlot: (slot: number) => void;
+  onFocusVersion: (id: string) => void;
 }) {
   const gt = useGT();
   const names = useVersionNames();
@@ -898,7 +1098,7 @@ function FilmFrame({
         aria-describedby={facts.length > 0 ? factsId : undefined}
         aria-keyshortcuts="B A"
         onClick={() => onPick(slot)}
-        onFocus={() => onFocusSlot(slot)}
+        onFocus={() => onFocusVersion(version.id)}
       >
         {src !== null ? (
           <img

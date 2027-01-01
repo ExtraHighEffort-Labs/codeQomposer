@@ -46,6 +46,64 @@
   font-size: 11.5px;
   font-weight: 570;
   color: var(--muted-foreground);
+  border-radius: 4px;
+  cursor: pointer;
+  list-style: none;
+}
+
+[data-pvh="day"]::-webkit-details-marker {
+  display: none;
+}
+
+[data-pvh="day"]:hover {
+  color: var(--foreground);
+}
+
+[data-pvh="day"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+[data-pvh="day"] > svg {
+  flex: none;
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+[data-pvh="group"]:not([open]) > [data-pvh="day"] > svg {
+  rotate: -90deg;
+}
+
+[data-pvh="search"] {
+  flex: none;
+  padding: 7px 7px 0;
+}
+
+[data-pvh="results"],
+[data-pvh="earlier"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding-inline: 8px 0;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+
+[data-pvh="results"]:has(button) {
+  padding-block-start: 4px;
+}
+
+[data-pvh="earlier"] {
+  margin: 10px 0 4px;
+}
+
+[data-pvh="route"] {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
 }
 
 [data-pvh="removed"] {
@@ -277,6 +335,7 @@
   [data-pvh="jump"],
   [data-pvh="retry"],
   [data-pvh="row"],
+  [data-pvh="day"],
   [data-pvh="facts"] summary {
     min-block-size: 44px;
     align-content: center;

@@ -367,8 +367,12 @@ export const RoleHandoffAttribution = Schema.Struct({
   ),
   commitSha: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
   receiptId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+  receiptLeadId: Schema.optionalKey(ThreadId),
+  receiptSpecVersion: Schema.optionalKey(PositiveInt),
   receiptLeadTitle: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(120))),
   designSnapshotId: Schema.optionalKey(DesignSnapshotId),
+  /** Auto-collaborate sent it without a person's decision. */
+  autoApproved: Schema.optionalKey(Schema.Literal(true)),
 });
 export type RoleHandoffAttribution = typeof RoleHandoffAttribution.Type;
 

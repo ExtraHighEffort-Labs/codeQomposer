@@ -7,8 +7,12 @@ import type {
   RunAttemptId,
   RunId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
-import { unsentManualContinuationSource } from "./orchestrationV2ManualContinuation.ts";
+import {
+  designSwarmNeverStarted,
+  unsentManualContinuationSource,
+} from "./orchestrationV2ManualContinuation.ts";
 
 // The source only reads id/manualContinuationOfRunId on runs, runId+attemptOrdinal+reason+id
 // on attempts, and runAttemptId on turns, so the fixtures carry just those fields.
@@ -30,6 +34,43 @@ const projection = (
     OrchestrationV2ThreadProjection,
     "runs" | "attempts" | "providerTurns"
   >;
+
+describe("designSwarmNeverStarted", () => {
+  const referenceSnapshotId = "00000000-0000-4000-8000-0000000000d2";
+  const build = {
+    status: "failed",
+    startedAt: null,
+    design: { mode: "code", referenceSnapshotId, swarm: true },
+  } as const;
+
+  it.each<{
+    readonly name: string;
+    readonly source: Parameters<typeof designSwarmNeverStarted>[0];
+    readonly refused?: true;
+    readonly expected: boolean;
+  }>([
+    { name: "a design Swarm that failed to start", source: build, expected: true },
+    { name: "one refused as invalid", source: build, refused: true, expected: false },
+    {
+      name: "one whose agent began",
+      source: { ...build, startedAt: DateTime.makeUnsafe(0) },
+      expected: false,
+    },
+    {
+      name: "a design build without a Swarm",
+      source: { ...build, design: { mode: "code", referenceSnapshotId } },
+      expected: false,
+    },
+    {
+      name: "an ordinary message",
+      source: { status: "failed", startedAt: null },
+      expected: false,
+    },
+  ])("$name: $expected", ({ source, refused, expected }) => {
+    const failure = { class: refused ? "validation_error" : "provider_error" } as const;
+    expect(designSwarmNeverStarted(source, failure)).toBe(expected);
+  });
+});
 
 describe("unsentManualContinuationSource", () => {
   it("returns the source run when it never had an accepted attempt", () => {

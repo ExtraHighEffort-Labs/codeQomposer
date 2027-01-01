@@ -2,6 +2,7 @@ import {
   isRuntimeModeAbove,
   type ManagedPolicySummary,
   type ProviderDriverKind,
+  providerRuntimeMode,
   RuntimeMode,
 } from "@t3tools/contracts";
 
@@ -106,10 +107,7 @@ export function explainRuntimeMode(input: {
 }): RuntimeModeExplanation {
   const { origin } = input;
   const offered = offeredModes(input.supportedRuntimeModes);
-  // Same substitution as resolveCompatibleRuntimeMode: the narrowest mode the provider offers.
-  const effective = offered.includes(origin.requested)
-    ? origin.requested
-    : (offered[0] ?? origin.requested);
+  const effective = providerRuntimeMode(origin.requested, offered);
   const ceiling = input.managedPolicy?.limits?.maxRuntimeMode;
   const cap =
     ceiling === undefined || input.managedPolicy === undefined

@@ -19,12 +19,16 @@ import type * as Effect from "effect/Effect";
 export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
 /** Sent on Codex's direct-only MCP registration to list only its direct tools. */
 export const MCP_DIRECT_TOOLS_HEADER = "t3-direct-tools";
+/** Reads a teammate's shared chat. A read-only sandbox approves it only for a session it limits. */
+export const TEAM_READ_TOOL = "t3_thread_read";
+/** Sent by a role's Design session, whose `TEAM_READ_TOOL` then opens only its team's shared chats. */
+export const MCP_TEAM_READS_HEADER = "t3-team-reads";
 /**
  * Sent by a session that runs a read-only role without connectors. Its process keeps only
  * `ROLE_HANDOFF_TOOLS`, also after the role is changed, archived or taken off the thread.
  */
 export const MCP_ROLE_TOOLS_HEADER = "t3-role-tools";
-export const ROLE_HANDOFF_TOOLS = ["role_list", "role_propose_handoff"] as const;
+export const ROLE_HANDOFF_TOOLS = ["role_list", "role_propose_handoff", TEAM_READ_TOOL] as const;
 
 /** Whether a server's reported tools stay within `ROLE_HANDOFF_TOOLS`. */
 export const onlyRoleHandoffTools = (tools: ReadonlyArray<{ readonly name: string }>) =>

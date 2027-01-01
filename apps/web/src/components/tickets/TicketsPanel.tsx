@@ -12,6 +12,7 @@ import { ApproveButton } from "../GitApprove";
 import { SaveToKnowledge } from "../knowledge/KnowledgePanel";
 import { useTerminalActions } from "../terminal/TerminalCommand";
 import { Button } from "../ui/button";
+import { CloseSwarm, SwarmClosedNote } from "./CloseSwarm";
 import { openTickets } from "./openTickets";
 import { TicketCard } from "./TicketCard";
 import { TicketDetail } from "./TicketDetail";
@@ -206,6 +207,7 @@ function TicketBoard({ swarms, ...props }: BoardProps & { readonly swarms: Ticke
       </div>
     );
   }
+  const closed = board.closedAt !== undefined;
   const live = liveTickets(board.tickets);
   const cancelled = board.tickets.filter((ticket) => ticket.status === "cancelled");
   function fold(id: string, open: boolean) {
@@ -234,7 +236,9 @@ function TicketBoard({ swarms, ...props }: BoardProps & { readonly swarms: Ticke
           <FileTextIcon aria-hidden="true" />
           {gt`Spec v${{ version: board.spec?.version }}`}
         </Button>
+        <CloseSwarm {...props} />
       </header>
+      {closed && <SwarmClosedNote />}
       <ResumeTickets {...props} />
       {board.reconciliation && (
         <p role="status" className="rounded-lg border border-info/30 bg-info/5 px-3 py-2 text-xs">
@@ -247,8 +251,8 @@ function TicketBoard({ swarms, ...props }: BoardProps & { readonly swarms: Ticke
         </p>
       )}
       <TicketReview {...props} />
-      <TicketReviewerSetting {...props} />
-      {swarms && <TicketSharing target={props} board={board} swarms={swarms} />}
+      {!closed && <TicketReviewerSetting {...props} />}
+      {!closed && swarms && <TicketSharing target={props} board={board} swarms={swarms} />}
       {board.tickets.length ? (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,26rem),1fr))] items-start gap-2">
           {[...live, ...cancelled].map((ticket) => (
@@ -306,9 +310,15 @@ export function TicketsPanel({
           <p role="status">{gt`Loading tasks…`}</p>
         ) : !board ? (
           <p>{gt`Choose Swarm or ask “swarm this” in Code to start a spec.`}</p>
+        ) : !board.spec && board.closedAt !== undefined ? (
+          <SwarmClosedNote />
         ) : !board.spec ? (
           <>
-            <p role="status">{gt`Waiting for the lead to write the spec…`}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="status" className="me-auto">{gt`Waiting for the lead to write the spec…`}</p>
+              <CloseSwarm {...target} board={board} />
+            </div>
+            {view === "tickets" && <TicketReviewerSetting {...target} board={board} />}
             {swarms && <TicketSharing target={target} board={board} swarms={swarms} />}
           </>
         ) : view === "spec" ? (

@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink cannot make a Windows junction.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -199,7 +201,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const managedInstall = path.join(configDir, "plugins", "managed");
       yield* fs.makeDirectory(path.join(workspace, ".git"), { recursive: true });
       yield* fs.makeDirectory(nestedWorkspace, { recursive: true });
-      yield* fs.symlink(workspace, aliasedWorkspace);
+      yield* Effect.promise(() => NodeFSP.symlink(workspace, aliasedWorkspace, "junction"));
       for (const install of [userInstall, projectInstall, localInstall, managedInstall]) {
         yield* writeSkill(path.join(install, "skills"), "review", "# Review");
       }
@@ -309,7 +311,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         localSettings,
       );
       const linkedWorktree = path.join(tempDir, "linked-worktree");
-      yield* fs.symlink(worktree, linkedWorktree);
+      yield* Effect.promise(() => NodeFSP.symlink(worktree, linkedWorktree, "junction"));
       assert.deepEqual(
         yield* discoverClaudeSkills({ homePath: configDir }, linkedWorktree),
         localSettings,

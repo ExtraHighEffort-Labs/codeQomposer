@@ -177,7 +177,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ),
     reviewPullRequest: Schema.optional(
       Schema.String.annotate({
-        description: "Dedicated review thread's PR URL; it settles on merge.",
+        description: "Dedicated review thread's PR URL.",
       }),
     ),
     title: TrimmedNonEmptyString,

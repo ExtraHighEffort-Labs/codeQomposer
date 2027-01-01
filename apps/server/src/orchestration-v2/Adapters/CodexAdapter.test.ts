@@ -55,7 +55,7 @@ import { TestClock } from "effect/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { TICKET_TOOLS } from "@t3tools/provider-core/server/mcpSession";
+import { CODEX_DIRECT_ONLY_T3_TOOLS, TICKET_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -7254,7 +7254,7 @@ describe("CodexAdapter Design turns", () => {
 
   it.effect("gives a read-only role only its handoff tools, and takes them back", () =>
     Effect.gen(function* () {
-      const T3_TOOLS = ["role_list", "role_propose_handoff"];
+      const T3_TOOLS = ["role_list", "role_propose_handoff", "t3_thread_read"];
       const endpoint = "http://127.0.0.1:43123/mcp";
       const status = (name: string, tools: ReadonlyArray<string>, httpOrigin = endpoint) => ({
         name,
@@ -7320,6 +7320,7 @@ describe("CodexAdapter Design turns", () => {
           tool_timeout_sec: 3900,
           http_headers: { Authorization: "Bearer role", "t3-role-tools": "1" },
           enabled_tools: T3_TOOLS,
+          tools: { t3_thread_read: { approval_mode: "approve" } },
         },
       });
       assert.equal(resumes()[0]?.config["features.apps"], false);
@@ -7336,10 +7337,22 @@ describe("CodexAdapter Design turns", () => {
         servers = extra;
         yield* thread.turn("Review it.", role).pipe(Effect.flip);
       }
+      // A role's Design turn keeps its tools, and its thread reads stay with its team.
+      servers = [status("t3-code", T3_TOOLS)];
+      yield* thread.turn("Design it.", { runtimePolicy: { ...DESIGN, teamReads: true } });
+      assert.deepInclude(resumes().at(-1)?.config.mcp_servers, {
+        "t3-code": {
+          url: endpoint,
+          tool_timeout_sec: 3900,
+          http_headers: { Authorization: "Bearer role", "t3-team-reads": "1" },
+          disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
+          tools: { t3_thread_read: { approval_mode: "approve" } },
+        },
+      });
       // A reviewer without a role still accepts no server, not even codeQomposer's own.
       servers = [status("t3-code", T3_TOOLS)];
       yield* thread.turn("Independent review.", { runtimePolicy: locked }).pipe(Effect.flip);
-      assert.lengthOf(requestsOf(controller, "turn/start"), 4);
+      assert.lengthOf(requestsOf(controller, "turn/start"), 5);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

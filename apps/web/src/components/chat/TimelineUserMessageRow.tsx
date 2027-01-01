@@ -120,7 +120,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useFeedbackReceipts } from "../preview/FeedbackReceipts";
 import { matchSentFeedback } from "./SentFeedback.logic";
 import { SentFeedbackCard } from "./SentFeedbackCard";
-import { RoleMessageReceipt } from "../roles/RoleMessageReceipt";
 import { RoleReferences } from "../roles/RoleReferences";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
@@ -1216,7 +1215,6 @@ function UserTimelineRow({
           <T>Sent by codeQomposer</T>
         </p>
       ) : null}
-      <RoleMessageReceipt threadRef={ctx.threadRef} messageId={row.message.id} />
       {/* The row's heading already names the sender for screen readers. */}
       {roleHandoff ? (
         <p

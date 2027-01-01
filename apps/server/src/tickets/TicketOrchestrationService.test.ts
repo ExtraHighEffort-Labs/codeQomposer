@@ -28,6 +28,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as RoleFixtures from "../../testkit/RoleFixtures.ts";
 import { makeTurnItem, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import { ServerConfig } from "../config.ts";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
@@ -43,13 +44,17 @@ import * as ProviderContinuationService from "../orchestration-v2/ProviderContin
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { ticketAccess } from "../mcp/ticketAccess.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
 import * as Tickets from "./TicketOrchestrationService.ts";
 import { nextChange } from "./TicketDispatch.ts";
 import { routableFindings, routeRejections } from "./TicketReviewer.ts";
+import { teamReviewers } from "./TicketReviewerRole.ts";
 
 const threadId = ThreadId.make("lead");
 const projectId = ProjectId.make("invoices");
@@ -822,6 +827,99 @@ it.effect("a board reviewer must pass the exact submission before verification",
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+it.effect("a team role reviews with its own model and instructions, apart from its memory", () => {
+  const notes: RoleFixtures.Notes = new Map();
+  const team = Layer.effect(RoleStore, RoleStore.use(Effect.succeed)).pipe(
+    Layer.provide(RoleFixtures.setup(notes)),
+  );
+  return Effect.gen(function* () {
+    const { execute, finish, store, submit, texts, threads } = yield* setup(true);
+    const roles = yield* RoleStore;
+    const settings = yield* ServerSettingsService;
+    const registry = yield* ProviderRegistry;
+    const roleId = "night-watch";
+    const options = [{ id: "reasoningEffort", value: "high" }];
+    const card = {
+      ...RoleFixtures.draft(roleId, "Audit every status code."),
+      // Its name makes it the reviewer. Its own chat may edit, but the review below may not.
+      name: "Night Reviewer",
+      permissionMode: "auto" as const,
+      modelSelection: { ...selection, options },
+    };
+    const saved = yield* roles.save({ projectId, role: card, expectedRevision: null });
+    notes.set(RoleFixtures.noteKey(projectId, `${roleId}.memory`), "PRIVATE MEMORY");
+
+    const listed = yield* registry.getProviders;
+    const standing = (providers: typeof listed, enabled = true) =>
+      teamReviewers(
+        {
+          roles,
+          settings: {
+            ...settings,
+            getSettings: settings.getSettings.pipe(
+              Effect.map((value) => ({
+                ...value,
+                features: { ...value.features, roles: enabled },
+              })),
+            ),
+          },
+          providers: Effect.succeed(providers),
+          project: () => Effect.succeed(null),
+        },
+        projectId,
+      ).pipe(Effect.map((found) => found?.standing));
+    assert.deepEqual(yield* standing(listed), { roleId });
+    assert.isUndefined(yield* standing(listed, false));
+    // Codex without its Windows sandbox would refuse every review.
+    const unsafe = { available: false, detail: "Set up the sandbox." };
+    assert.isUndefined(yield* standing(listed.map((item) => ({ ...item, design: unsafe }))));
+
+    yield* execute({ type: "spec_write", content: "Return 202", tickets: [api] });
+    yield* store.apply(threadId, { type: "reviewer", reviewer: { roleId } });
+    yield* submit("T-1");
+    const request = { type: "ticket_review", ticketId: "T-1", specVersion: 1 } as const;
+    // The Lead cannot trade the role's model for another one.
+    const swapped = { providerInstanceId: ProviderInstanceId.make("missing") };
+    const review = (yield* execute({ ...request, target: swapped })).tickets[0]?.review;
+    assert.isDefined(review);
+    assert.deepEqual(review.role, { id: roleId, name: card.name });
+    const reviewer = yield* threads.getThreadShell(review.threadId);
+    assert.deepEqual(reviewer?.modelSelection.options, options);
+    assert.equal(reviewer?.runtimeMode, "approval-required");
+    assert.equal(reviewer?.interactionMode, "plan");
+    assert.isTrue(reviewer?.lineage.swarmReview);
+    const prompt = (yield* texts(review.threadId))[0]!;
+    assert.include(prompt, "Audit every status code.");
+    assert.notInclude(prompt, "PRIVATE MEMORY");
+    // Its access and the verdict rules come after anything the role says.
+    assert.isAbove(prompt.indexOf("End with one verdict line."), prompt.indexOf("Audit every"));
+
+    yield* finish(review.threadId);
+    assert.include((yield* Effect.flip(execute(verify))).message, "inconclusive");
+    const writer = { ...card, name: "Night Watch" };
+    yield* roles.save({ projectId, role: writer, expectedRevision: saved.revision });
+    yield* TestClock.adjust(1);
+    const refused = yield* Effect.flip(execute(request));
+    assert.include(refused.message, "Night Watch is no longer eligible to review this Swarm.");
+    assert.equal((yield* store.read(threadId))?.tickets[0]?.reviewIssue, "unavailable");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Tickets.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            TicketStore.layer,
+            OrchestratorMcpService.layer,
+            ThreadWorkService.layer,
+            team,
+          ),
+        ),
+        Layer.provideMerge(base),
+      ),
+    ),
+  );
+});
+
 const reviewedTask = Effect.fn("test.reviewedTask")(function* () {
   const test = yield* setup(true);
   const { execute, finish, lead, leadPath, record, store, submit, texts, threads } = test;
@@ -1151,6 +1249,62 @@ it.effect("a routed rejection does not wake the Lead, and a pass still does", ()
     const passed = yield* deliver("Every status matches.\nVERDICT: PASS", 2);
     assert.isTrue(passed.woken);
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "a closed Swarm takes no late work and wakes nobody, and the next one starts at once",
+  () =>
+    Effect.gen(function* () {
+      const { childId, context, execute, fixes, lead, review, routing, service, store, texts } =
+        yield* reviewedTask();
+      const projections = yield* ProjectionStoreV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const taskId = yield* review(rejection);
+      const { runId } = (yield* store.read(threadId))!;
+      const closed = yield* store.apply(threadId, { type: "close", runId });
+      const told = yield* texts(threadId);
+
+      // Handled means the Lead's wake for this verdict is dropped.
+      assert.deepEqual(yield* routeRejections(routing, threadId, [taskId]), [taskId]);
+      assert.lengthOf(yield* fixes, 0);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("late"),
+        threadId: childId,
+        messageId: MessageId.make("late"),
+        text: "One more thing",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      assert.isUndefined(yield* ticketAccess(projections, store, childId, instanceId, false));
+      const worker = yield* context(childId);
+      for (const action of [
+        { type: "ticket_progress", specVersion: 1, completed: [0] },
+        { type: "ticket_message_lead", message: "Late" },
+        { type: "ticket_submit_for_review", specVersion: 1, summary: "Late" },
+      ] satisfies TicketAction[]) {
+        assert.include((yield* Effect.flip(service.execute(worker, action))).message, "closed");
+      }
+      for (const action of [
+        { type: "ticket_create", ticket: api },
+        { type: "ticket_dispatch" },
+        { type: "spec_update", content: "Return 204", expectedVersion: 1 },
+      ] satisfies TicketAction[]) {
+        assert.include((yield* Effect.flip(service.execute(lead, action))).message, "closed");
+      }
+      assert.deepEqual(yield* store.read(threadId), closed);
+      assert.deepEqual(yield* texts(threadId), told);
+
+      yield* store.start({ threadId, projectId, runId: RunId.make("next"), autoDispatch: true });
+      const next = yield* execute({ type: "spec_write", content: "Export", tickets: [api] });
+      assert.equal(next.spec?.version, 2);
+      assert.deepEqual(
+        next.tickets.map(({ id, status }) => [id, status]),
+        [["T-2", "working"]],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("lead replies and spec sync reopen submitted work within the fix limit", () =>

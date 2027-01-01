@@ -2,8 +2,8 @@ import type { OrchestrationV2AppThread } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 /**
- * The `reopenedAt` for a thread a person brings back from Settled now. A linked pull request that
- * already finished stays covered when its host's clock runs ahead of this one.
+ * The `reopenedAt` for a thread a person brings back from Settled now, never earlier than a linked
+ * pull request's merge. Settlement no longer reads it; it stays recorded for compatibility.
  */
 export function reopenedByPerson(
   thread: Pick<OrchestrationV2AppThread, "pullRequests">,

@@ -85,9 +85,11 @@ import {
   CODEX_DIRECT_ONLY_T3_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
   MCP_ROLE_TOOLS_HEADER,
+  MCP_TEAM_READS_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
   ROLE_HANDOFF_TOOLS,
+  TEAM_READ_TOOL,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
@@ -110,6 +112,7 @@ import * as TicketsHandlers from "./toolkits/tickets/handlers.ts";
 import * as TicketOrchestrationService from "../tickets/TicketOrchestrationService.ts";
 import { TicketStore } from "../workflows/TicketStore.ts";
 import { RoleStore } from "../roles/RoleStore.ts";
+import { isDesigning } from "./designTurn.ts";
 import { roleAccess } from "./roleAccess.ts";
 import { ticketAccess } from "./ticketAccess.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -498,6 +501,15 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       return linkedEnvironmentsOff;
     }
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
+    // Read before the forge lookup, which can wait long enough for the calling run to be replaced.
+    const thread =
+      limited.thread &&
+      Option.isSome(projections) &&
+      (limited.capabilities.has("knowledge") || Option.isSome(roleStore))
+        ? yield* projections.value
+            .getThreadShell(limited.thread.threadId)
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
     const forge =
       limited.thread === undefined ? undefined : yield* lookupForge(limited.thread.threadId);
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
@@ -527,14 +539,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         capabilities.delete("ticket-child");
       }
     }
-    const thread =
-      limited.thread &&
-      Option.isSome(projections) &&
-      (capabilities.has("knowledge") || Option.isSome(roleStore))
-        ? yield* projections.value
-            .getThreadShell(limited.thread.threadId)
-            .pipe(Effect.orElseSucceed(() => null))
-        : null;
     const role =
       limited.thread && Option.isSome(roleStore) && Option.isSome(projections)
         ? yield* roleAccess(roleStore.value, thread, limited.thread)
@@ -577,8 +581,17 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         }
       }
     }
+    const roles =
+      settings?.features.roles && capabilities.has("orchestration") ? role?.access : undefined;
+    // A role's Design turn is read-only, so it reads its team's shared chats and no other thread.
+    const roleDesigning =
+      roles !== undefined &&
+      thread?.design !== undefined &&
+      Option.isSome(projections) &&
+      (yield* isDesigning(projections.value, thread.id));
     const readTools = [
       "role_list",
+      TEAM_READ_TOOL,
       ...(role?.access === "propose" ? ["role_propose_handoff"] : []),
       "knowledge_search",
       "knowledge_read",
@@ -588,16 +601,24 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const handoffOnly = request.headers[MCP_ROLE_TOOLS_HEADER] !== undefined;
     return {
       ...limited,
+      ...(thread === null ? {} : { activeRunId: thread.activeRunId }),
       ...(readOnly || handoffOnly
         ? {
             toolNames: (handoffOnly ? ROLE_HANDOFF_TOOLS : readTools).filter(
-              (name) => !limited.toolNames || limited.toolNames.includes(name),
+              (name) =>
+                (name !== TEAM_READ_TOOL || roles !== undefined) &&
+                (!limited.toolNames || limited.toolNames.includes(name)),
             ),
           }
         : {}),
       capabilities,
-      roles:
-        settings?.features.roles && capabilities.has("orchestration") ? role?.access : undefined,
+      roles,
+      ...(readOnly ||
+      handoffOnly ||
+      roleDesigning ||
+      request.headers[MCP_TEAM_READS_HEADER] !== undefined
+        ? { teamReadsOnly: true }
+        : {}),
       knowledgeWrite,
       ticketDesignChild,
       questionCursor:

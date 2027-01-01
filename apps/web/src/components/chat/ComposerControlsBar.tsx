@@ -19,6 +19,7 @@ import {
 import {
   type EnvironmentId,
   type ModelSelection,
+  type ProjectRole,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type RuntimeMode,
@@ -37,6 +38,8 @@ import {
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+import { RolePermissionControl } from "../roles/RolePermissionControl";
+import type { GetProviderNotice } from "../roles/roleProtection.logic";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -67,6 +70,11 @@ export function ComposerControlsBar(props: {
   /** The strip under the card names the permissions, so the row does not repeat them. */
   permissionsShownInStrip: boolean;
   permission?: ComposerPermissionDetails | undefined;
+  /** The role this chat belongs to. Its saved permission replaces the chat's own everywhere here. */
+  role?: ProjectRole | undefined;
+  roleLockedReason?: string | undefined;
+  /** It isn't known yet whether this chat has a role, so its permissions can't change. */
+  roleLoading: boolean;
   compatibleRuntimeMode: RuntimeMode;
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
@@ -99,6 +107,8 @@ export function ComposerControlsBar(props: {
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
+  /** Flags agents that can't hold this chat's read-only role. */
+  getProviderNotice?: GetProviderNotice | undefined;
   /** Reported capabilities this conversation cannot use right now, with the reason. */
   agentReportsOff?: Partial<Record<AgentReportId, string>> | undefined;
 }) {
@@ -161,7 +171,8 @@ export function ComposerControlsBar(props: {
     pickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
     canOperateThread: props.canOperateThread,
-    matchesDefault: accessMatchesDefault,
+    // The model picker leaves a role's permission out, so its own control always shows.
+    matchesDefault: accessMatchesDefault && !props.role,
     shownInStrip: props.permissionsShownInStrip,
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
@@ -186,11 +197,27 @@ export function ComposerControlsBar(props: {
     onPromptEdit,
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
+  const rolePermission = (iconOnly: boolean, hidden: boolean) =>
+    props.role && (
+      <RolePermissionControl
+        environmentId={environmentId}
+        role={props.role}
+        modelSelection={selectedModelSelection}
+        disabledReason={props.roleLockedReason}
+        size={controlSize}
+        iconOnly={iconOnly}
+        hidden={hidden}
+        shortcut
+      />
+    );
   const restingBlockDefs = showModeBlock
     ? [
         {
           id: "mode",
-          content: (
+          content: rolePermission(
+            accessDisplay === "icon",
+            composerControlsHidden || restingHiddenBlockCount > 0,
+          ) ?? (
             <ComposerFooterModeControls
               runtimeMode={compatibleRuntimeMode}
               permission={props.permission}
@@ -199,6 +226,7 @@ export function ComposerControlsBar(props: {
               hidden={composerControlsHidden || restingHiddenBlockCount > 0}
               accessDisplay={accessDisplay}
               emphasized={!accessMatchesDefault}
+              disabled={props.roleLoading}
               onRuntimeModeChange={handleRuntimeModeChange}
             />
           ),
@@ -267,7 +295,11 @@ export function ComposerControlsBar(props: {
             traits={traitsInput}
             runtimeMode={compatibleRuntimeMode}
             permission={props.permission}
-            runtimeModeOptions={props.canOperateThread ? compatibleRuntimeModeOptions : []}
+            runtimeModeOptions={
+              props.canOperateThread && !props.role && !props.roleLoading
+                ? compatibleRuntimeModeOptions
+                : []
+            }
             onRuntimeModeChange={handleRuntimeModeChange}
           />
         </>
@@ -284,6 +316,7 @@ export function ComposerControlsBar(props: {
         : {})}
       onOpenChange={onModelPickerOpenChange}
       getModelDisabledReason={getModelDisabledReason}
+      {...(props.getProviderNotice ? { getProviderNotice: props.getProviderNotice } : {})}
       onOpenProviderSetup={onOpenProviderSetup}
       {...(onAddProvider ? { onAddProvider } : {})}
     />
@@ -349,16 +382,19 @@ export function ComposerControlsBar(props: {
             hiddenRestingBlockIds.length === 0 && "pointer-events-none invisible absolute",
           )}
         >
-          <CompactComposerControlsMenu
-            runtimeMode={compatibleRuntimeMode}
-            permission={props.permission}
-            runtimeModeOptions={compatibleRuntimeModeOptions}
-            size={controlSize}
-            hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
-            // Permissions join the overflow only when their normal home is in it.
-            showPermissions={overflowShowsPermissions}
-            onRuntimeModeChange={handleRuntimeModeChange}
-          />
+          {rolePermission(true, composerControlsHidden || hiddenRestingBlockIds.length === 0) ?? (
+            <CompactComposerControlsMenu
+              runtimeMode={compatibleRuntimeMode}
+              permission={props.permission}
+              runtimeModeOptions={compatibleRuntimeModeOptions}
+              size={controlSize}
+              hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
+              // Permissions join the overflow only when their normal home is in it.
+              showPermissions={overflowShowsPermissions}
+              disabled={props.roleLoading}
+              onRuntimeModeChange={handleRuntimeModeChange}
+            />
+          )}
         </div>
       </>
     </>

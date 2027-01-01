@@ -6,7 +6,8 @@ export interface OffsetTextLine {
   readonly text: string;
 }
 
-export type ChecksumState = "verified" | "unverified" | "missing";
+/** `no-file`: SHA256SUMS.txt is not beside the installer. `missing`: the installer has no digest. */
+export type ChecksumState = "verified" | "unverified" | "no-file" | "missing";
 export type SpaceState = "enough" | "insufficient" | "unknown";
 
 export interface InstallReadiness {
@@ -82,13 +83,20 @@ export function splitLocationLabel(label: string): ReadonlyArray<OffsetTextLine>
 export function resolveInstallReadiness(input: {
   readonly directory: string;
   readonly verified: boolean;
+  readonly checksumsPresent: boolean;
   readonly sha256: string;
   readonly freeBytes: number | null;
   readonly installedBytes: number;
 }): InstallReadiness {
   const hashLines = formatSha256Lines(input.sha256);
   const checksum: ChecksumState =
-    hashLines === null ? "missing" : input.verified ? "verified" : "unverified";
+    hashLines === null
+      ? "missing"
+      : input.verified
+        ? "verified"
+        : input.checksumsPresent
+          ? "unverified"
+          : "no-file";
 
   const space: SpaceState =
     input.freeBytes === null ||

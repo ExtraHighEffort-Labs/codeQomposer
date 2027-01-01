@@ -51,7 +51,7 @@ The beta does not include:
    ```
 
 4. Run the setup as your normal Windows user, then open **Start → codeQomposer**.
-5. Check the permission selector before your first prompt. It may start at **Full access**; choose **Supervised** to be asked before commands and file changes. What an agent asks about depends on its provider; see [permission modes](./docs/user/permission-modes.md).
+5. Check the permission selector before your first prompt. It may start at **Auto**, or at **Full access** in older versions. Choose **Supervised** to be asked before commands and file changes. What an agent asks about depends on its provider; see [permission modes](./docs/user/permission-modes.md).
 
 **The installer is not code-signed.** Windows SmartScreen may warn about an unknown publisher or an unrecognized app, and an organization's policy may block it. A matching checksum shows that your download is the file listed in the release. It does not prove who published it.
 

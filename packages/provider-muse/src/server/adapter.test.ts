@@ -274,6 +274,78 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("holds a read-only role from its first turn, with only codeQomposer's own tools", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("test-environment"),
+        threadId: THREAD_ID,
+        providerSessionId: "test-session",
+        providerInstanceId: INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43210/mcp",
+        authorizationHeader: "Bearer thread-scoped-test-token",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            {
+              name: "files",
+              transport: { type: "http", url: "http://127.0.0.1:43211/mcp", headers: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "files",
+        },
+      });
+      const fake = yield* makeMuse();
+      fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
+      const launches: Array<ReadonlyArray<string>> = [];
+      const { harness, thread } = yield* openMuse(fake, {
+        runtimePolicy: {
+          runtimeMode: "approval-required",
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "readOnly", networkAccess: false },
+          allowExternalConnectors: false,
+          roleHandoff: true,
+        },
+        adapterOverrides: {
+          createHost: async (hostOptions) => {
+            launches.push(museServeArgs(hostOptions));
+            return fake.host;
+          },
+        },
+      });
+      assert.deepStrictEqual(launches, [
+        ["serve", "--trust-workspace", "--disable-shell", "--disable-write"],
+      ]);
+      const { params } = yield* fake.takeCall("session/start");
+      assert.strictEqual(params.permissionProfile, ":ask-me");
+      assert.strictEqual(params.approvalMode, "promptUnmatched");
+      assert.hasAllKeys((params.config as { mcpServers: object }).mcpServers, ["t3-code"]);
+
+      const { turn, nativeId } = yield* startTurn(thread, fake, "Review it");
+      const child = { subagentOrigin: { subagentId: "a7" } };
+      for (const [approvalId, choiceId, request] of [
+        ["t3-read", "once", { toolName: "mcp__t3-code__role_list", subject: { kind: "tool" } }],
+        ["external", "deny", { toolName: "mcp__files__read", subject: { kind: "tool" } }],
+        ["command", "deny", { toolName: "bash" }],
+        ["child-command", "deny", { toolName: "bash", ...child }],
+        [
+          "child-external",
+          "deny",
+          { toolName: "mcp__files__write", subject: { kind: "tool" }, ...child },
+        ],
+      ] as const) {
+        yield* fake.emit("approval/requested", { ...approval(nativeId, approvalId), ...request });
+        const decided = yield* fake.takeCall("approval/decide");
+        assert.strictEqual(decided.params.approvalId, approvalId);
+        assert.strictEqual(decided.params.choiceId, choiceId, approvalId);
+      }
+      assert.isEmpty(harness.requests());
+      fake.emitTextTurn(nativeId, "Reviewed");
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("retries a missing native session with a cleared ref on the same healthy host", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;

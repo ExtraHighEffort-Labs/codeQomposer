@@ -64,6 +64,13 @@ it("saves a preset alone and restores omitted machine limits without changing pa
     ...DEFAULT_SERVER_SETTINGS.headroom,
     preset: "custom",
   });
+  // Limits saved before the start size and the off switch existed keep their values.
+  const older = { headroom: { ...patch.headroom, memoryMiB: 8192, reservedMiB: 6144 } };
+  expect(decodeServerSettings(older).headroom).toMatchObject({
+    ...older.headroom,
+    enabled: true,
+    heavyStartMiB: 1536,
+  });
   expect(() => decodeServerSettingsPatch({ headroom: { maxAgents: 0 } })).toThrow();
 });
 
@@ -331,7 +338,46 @@ it("validates remote device hosts and rejects ambiguous host ids", () => {
   expect(() => decodeDeviceHostSettings({ deviceHosts: [{ ...host, port: 0 }] })).toThrow();
 });
 
+describe("ServerSettings default permission mode", () => {
+  it("is Auto until chosen, and keeps a saved environment or project choice", () => {
+    expect(decodeServerSettings({}).defaultRuntimeMode).toBe("auto");
+    const projectId = ProjectId.make("project-1");
+    for (const mode of ["approval-required", "auto-accept-edits", "full-access"] as const) {
+      const saved = decodeServerSettings({
+        defaultRuntimeMode: mode,
+        projectSettingsOverrides: { [projectId]: { defaultRuntimeMode: mode } },
+      });
+      expect(saved.defaultRuntimeMode).toBe(mode);
+      expect(saved.projectSettingsOverrides[projectId]?.defaultRuntimeMode).toBe(mode);
+    }
+  });
+});
+
 describe("ServerSettings project overrides across versions", () => {
+  it("keeps automatic role handoffs off for older settings and round-trips each choice", () => {
+    const older = decodeServerSettings({ projectSettingsOverrides: { "project-a": {} } });
+    expect(older.autoApproveRoleHandoffs).toBe(false);
+    expect(older.projectSettingsOverrides[ProjectId.make("project-a")]).toEqual({});
+    const saved = {
+      autoApproveRoleHandoffs: true,
+      projectSettingsOverrides: { "project-a": { autoApproveRoleHandoffs: false } },
+    };
+    expect(encodeServerSettings(decodeServerSettings(saved))).toMatchObject(saved);
+    const patch = decodeClientServerSettingsPatch(saved);
+    expect(encodeServerSettingsPatch(patch)).toEqual(saved);
+    expect(requiredScopesForServerSettingsPatch(patch)).toEqual(["settings:write"]);
+  });
+
+  it("keeps a saved merge settling choice without offering it per project", () => {
+    const saved = {
+      sidebarAutoSettleOnMerge: false,
+      projectSettingsOverrides: { "project-a": { sidebarAutoSettleOnMerge: true } },
+    };
+    expect(encodeServerSettings(decodeServerSettings(saved))).toMatchObject(saved);
+    expect(encodeServerSettingsPatch(decodeServerSettingsPatch(saved))).toEqual(saved);
+    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).not.toContain("sidebarAutoSettleOnMerge");
+  });
+
   it("sends back an override key from a newer server when an older client edits the entry", () => {
     const projectId = ProjectId.make("project-a");
     // As an older client reads a newer server's settings, with one key it does not know.

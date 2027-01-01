@@ -90,6 +90,14 @@
   color: var(--ap-terra);
 }
 
+.ap-p1 .ap-p1-fix {
+  margin-top: 16px;
+  font-size: max(13px, 0.8125rem);
+  line-height: 1.45;
+  color: var(--ap-ink);
+  overflow-wrap: anywhere;
+}
+
 .ap-p1 .ap-p1-hint {
   max-width: 390px;
   text-align: right;

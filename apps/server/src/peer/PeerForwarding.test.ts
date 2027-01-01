@@ -838,9 +838,8 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       });
       const retried = yield* launch("thread:laptop-plan");
       const [launched, relaunched] = (yield* Ref.get(seen)).launches;
-      // The thread there runs with the caller's own modes here, below the
-      // link's full access, and a retry asks for the same thread.
-      expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
+      // The destination defaults to Auto even on a full-access link. Plan follows the caller.
+      expect(launched).toMatchObject({ runtimeMode: "auto", interactionMode: "plan" });
       expect(relaunched?.threadId).toBe(launched?.threadId);
       expect(retried.structuredContent).toEqual(first.structuredContent);
 
@@ -858,6 +857,15 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).launches).toHaveLength(2);
+      const explicit = yield* launch("thread:laptop-plan", {
+        clientRequestId: "launch-3",
+        runtimeMode: "full-access",
+      });
+      expect(explicit.isError).toBe(false);
+      expect((yield* Ref.get(seen)).launches[2]).toMatchObject({
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

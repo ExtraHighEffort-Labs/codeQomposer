@@ -5,7 +5,9 @@ import {
   ProjectId,
   type ProjectRole,
   type ProposeRoleHandoffInput,
+  ProviderInstanceId,
   type RoleHandoff,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
@@ -13,14 +15,17 @@ import { expect, it } from "vite-plus/test";
 import {
   BLANK_ROLE,
   currentRoleChat,
+  deskPosts,
   earlierRoleChats,
   isArchivedRoleChat,
   needsAttention,
   roleActivity,
+  roleAttention,
+  roleDesk,
   roleThreadIndex,
-  studioRoleActivity,
 } from "./roleCards.ts";
 import {
+  canBuildWithSwarm,
   designBuilders,
   EMPTY_HANDOFF_DRAFT,
   handoffProposal,
@@ -79,7 +84,7 @@ it("keeps a role on its one chat and surfaces earlier chats that still need some
   const stored = ThreadId.make("stored");
   const drafted = ThreadId.make("drafted");
   const bindings = [
-    { roleId: role.id, threadId: reviewer, unread: 0 },
+    { roleId: role.id, threadId: reviewer, unread: 0, studio: true as const },
     { roleId: role.id, threadId: quiet.id, unread: 0 },
     { roleId: role.id, threadId: asking.id, unread: 0 },
     { roleId: role.id, threadId: handed.id, unread: 1 },
@@ -100,7 +105,11 @@ it("keeps a role on its one chat and surfaces earlier chats that still need some
     status: "idle",
     threadId: reviewer,
     resumeOnHost: false,
+    pendingHandoffs: 0,
   });
+  const drafting = bindings.map((binding) => ({ ...binding, pendingHandoffs: 1 }));
+  expect(roleActivity(role, drafting, shells).pendingHandoffs).toBe(1);
+  expect(roleActivity(role, drafting, []).pendingHandoffs).toBe(1);
   const earlier = earlierRoleChats(role, bindings, shells);
   expect(earlier.map(({ title }) => title)).toEqual([
     "asking",
@@ -109,7 +118,11 @@ it("keeps a role on its one chat and surfaces earlier chats that still need some
     "quiet",
     "Stored",
   ]);
-  expect(earlierRoleChats(role, [...bindings, roomBinding], [...shells, room])).toEqual(earlier);
+  // The second chat a role once had for Studio Room is one of its earlier chats.
+  expect(earlierRoleChats(role, [...bindings, roomBinding], [...shells, room])).toEqual([
+    expect.objectContaining({ threadId: room.id, status: "needs-you", pendingHandoffs: 1 }),
+    ...earlier,
+  ]);
   expect(earlier.filter(needsAttention)).toMatchObject([
     { title: "asking", pendingHandoffs: 0 },
     { title: "handed", unread: 1 },
@@ -143,25 +156,20 @@ it("keeps a role on its one chat and surfaces earlier chats that still need some
   );
   expect(roleActivity(role, bindings, []).threadId).toBe(reviewer);
   expect(roleActivity(older, bindings, [])).toMatchObject({ threadId: null, resumeOnHost: true });
-  expect(roleActivity(older, [roomBinding], [])).toMatchObject({ resumeOnHost: false });
   const gone = { ...current, archivedAt: "2026-12-29" };
   expect(roleActivity(role, bindings, [gone]).threadId).toBeNull();
   const moved = { ...current, projectId: ProjectId.make("other") };
   expect(roleActivity(role, bindings, [moved]).threadId).toBeNull();
   const withRoom = { ...team, bindings: [...bindings, roomBinding] };
-  const lookup = roleThreadIndex([{ environmentId, team: withRoom, studioRoom: true }]);
+  const lookup = roleThreadIndex([{ environmentId, team: withRoom }]);
   expect(lookup(room)).toBe(role);
-  // With Studio Room off its threads are ordinary chats, and still never the role's own.
-  const roomOff = roleThreadIndex([{ environmentId, team: withRoom, studioRoom: false }]);
-  expect(roomOff(room)).toBeUndefined();
-  expect(roomOff(quiet)).toBe(role);
   expect(lookup(chat("role-free"))).toBeUndefined();
   expect(lookup(quiet)).toBe(role);
   expect(lookup(moved)).toBeUndefined();
 });
 
-it("reports what needs someone in a role's Studio Room threads", () => {
-  const role = { id: "reviewer", projectId };
+it("reports what needs someone in the chats a role shares with its team", () => {
+  const role = { id: "reviewer", projectId, primaryThreadId: null };
   const shell = (id: string, patch: { archivedAt?: string; projectId?: ProjectId } = {}) => ({
     projectId,
     id: ThreadId.make(id),
@@ -183,16 +191,14 @@ it("reports what needs someone in a role's Studio Room threads", () => {
   const asking = shell("asking");
   const drafted = room("drafted", 1);
 
-  expect(studioRoleActivity(role, [drafted, room("asking")], [asking])).toEqual({
+  expect(roleAttention(role, [drafted, room("asking")], [asking])).toEqual({
+    reason: "approval",
     threadId: asking.id,
-    status: "needs-you",
-    pendingHandoffs: 0,
   });
   // A room thread outside the loaded shells can still hold a draft.
-  expect(studioRoleActivity(role, [room("quiet"), drafted], [])).toEqual({
+  expect(roleAttention(role, [room("quiet"), drafted], [])).toEqual({
+    reason: "handoff",
     threadId: drafted.threadId,
-    status: "idle",
-    pendingHandoffs: 1,
   });
   const quiet = [
     [{ roleId: role.id, threadId: asking.id }, asking],
@@ -203,8 +209,114 @@ it("reports what needs someone in a role's Studio Room threads", () => {
     [room("asking"), { ...asking, hasPendingApprovals: false }],
   ] as const;
   for (const [binding, thread] of quiet) {
-    expect(studioRoleActivity(role, [binding], [thread])).toBeNull();
+    expect(roleAttention(role, [binding], [thread])).toBeNull();
   }
+});
+
+it("keeps a desk on its real work, then on what nobody has reviewed yet", () => {
+  const role = { id: "designer", projectId, primaryThreadId: lead, unread: 0 };
+  const finished = {
+    projectId,
+    id: lead,
+    title: "Design",
+    updatedAt: "2026-12-31T12:17:00.000Z",
+    archivedAt: null,
+    deletedAt: null,
+    runtime: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    lastVisitedAt: "2026-12-31T12:00:00.000Z",
+    latestRun: {
+      runId: RunId.make("run"),
+      status: "completed",
+      requestedAt: null,
+      startedAt: null,
+      completedAt: "2026-12-31T12:17:00.000Z",
+      assistantMessageId: null,
+    },
+  } as const;
+  const bindings = [{ roleId: role.id, threadId: lead, studio: true as const }];
+  type Desk = Parameters<typeof roleDesk>;
+  const desk = (shell: Partial<Desk[2][number]>, posts: Desk[3] = [], unread = 0) =>
+    roleDesk({ ...role, unread }, bindings, [{ ...finished, ...shell }], posts);
+  const reviewed = { lastVisitedAt: finished.latestRun.completedAt };
+  const failed = { latestRun: { ...finished.latestRun, status: "failed" as const } };
+
+  expect(desk({})).toEqual({ status: "done", attention: null, unseen: [lead] });
+  expect(desk(failed).status).toBe("failed");
+  expect(desk(reviewed)).toEqual({ status: "idle", attention: null, unseen: [] });
+  expect(desk({ ...failed, ...reviewed }).status).toBe("idle");
+
+  // A queued handoff that was stopped never hides the turn it waited behind.
+  const post = (
+    status: Desk[3][number]["status"],
+    createdAt: string,
+    patch: Partial<Desk[3][number]> = {},
+  ) => ({ roleId: role.id, threadId: lead, status, createdAt, ...patch });
+  const working = post("working", "2026-12-31T12:10:00.000Z");
+  const stopped = post("cancelled", "2026-12-31T12:13:00.000Z");
+  expect(desk(reviewed, [working, stopped]).status).toBe("working");
+  expect(deskPosts([working, stopped], [finished]).get(role.id)).toBe(working);
+  expect(desk({ ...reviewed, runningSubagentCount: 1 }).status).toBe("working");
+
+  // A handoff it still works on waits for the turn to end before it asks to be read.
+  expect(desk(reviewed, [working], 1).status).toBe("working");
+  expect(desk({}, [stopped], 1)).toEqual({
+    status: "needs-you",
+    attention: { reason: "unread", threadId: lead },
+    unseen: [lead],
+  });
+  expect(desk({ hasPendingApprovals: true }, [working], 1)).toMatchObject({
+    status: "needs-you",
+    attention: { reason: "approval" },
+  });
+
+  // Stop and a failed turn both hold what is queued behind them, so nothing runs until the person
+  // sends again. Removing that message must not hide the result it waited behind.
+  const queued = post("pending", "2026-12-31T12:15:00.000Z");
+  const removed = post("cancelled", "2026-12-31T12:15:00.000Z");
+  // Sent before the last visit and ended after it.
+  const failure = post("failed", "2026-12-31T11:50:00.000Z", {
+    finishedAt: "2026-12-31T12:10:00.000Z",
+  });
+  const answer = post("completed", "2026-12-31T11:50:00.000Z", {
+    reply: "Saved D5.",
+    replyAt: "2026-12-31T12:10:00.000Z",
+  });
+  const latestRun = (status: "interrupted" | "cancelled" | "queued") => ({
+    latestRun: { ...finished.latestRun, status },
+  });
+  const cancelled = latestRun("cancelled");
+  expect({
+    heldAfterStop: desk(latestRun("interrupted"), [queued]).status,
+    heldAfterFailure: desk(failed, [failure, queued]).status,
+    removedAfterFailure: desk(cancelled, [failure, removed]).status,
+    removedAfterAnswer: desk(cancelled, [answer, removed]).status,
+    removedAfterReview: desk({ ...cancelled, ...reviewed }, [failure, removed]).status,
+  }).toEqual({
+    heldAfterStop: "idle",
+    heldAfterFailure: "failed",
+    removedAfterFailure: "failed",
+    removedAfterAnswer: "done",
+    removedAfterReview: "idle",
+  });
+  expect(deskPosts([failure, queued], [finished]).get(role.id)).toBe(failure);
+
+  // A queue that is moving still counts as work, and its message is the one to show.
+  const moving = {
+    ...finished,
+    ...latestRun("queued"),
+    runtime: {
+      status: "queued" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: null,
+      lastError: null,
+      updatedAt: finished.updatedAt,
+    },
+  };
+  expect(desk(moving, [answer, queued]).status).toBe("working");
+  expect(deskPosts([answer, queued], [moving]).get(role.id)).toBe(queued);
 });
 
 function handoff(id: string, patch: Partial<RoleHandoff> = {}): RoleHandoff {
@@ -299,6 +411,8 @@ it("drafts only what the server accepts and leaves empty links out", () => {
 it("sends a design back to whoever asked for it, else the Lead Dev, and only to roles that can build", () => {
   const card = (id: string, patch: Partial<ProjectRole> = {}) => ({
     id,
+    slug: id,
+    name: id,
     archived: false,
     permissionMode: "auto" as ProjectRole["permissionMode"],
     workspaceMode: "code" as ProjectRole["workspaceMode"],
@@ -337,6 +451,27 @@ it("sends a design back to whoever asked for it, else the Lead Dev, and only to 
   ).toEqual(["swarm", "api", "lead-dev"]);
   expect(pick([], null)).toEqual([]);
   expect(pick([], roles.at(-1))).toEqual([]);
+
+  // A reviewer that can write builds only when chosen, or when nobody else can.
+  const writer = card("reviewer");
+  const withWriter = (...team: typeof roles) =>
+    designBuilders(
+      designer,
+      { roles: [designer, writer, ...team], handoffs: [asked("reviewer", "10")] },
+      reviewer,
+    ).map(({ id }) => id);
+  expect(withWriter(card("api"), card("lead-dev"))).toEqual(["lead-dev", "api", "reviewer"]);
+  expect(withWriter(card("api"))).toEqual(["api", "reviewer"]);
+  expect(withWriter()).toEqual(["reviewer"]);
+
+  // Only a Swarm role that can write is offered one, and never on a host that would ignore it.
+  const swarms = (designSwarm?: true, swarm = true) =>
+    [...roles, card("locked", { workspaceMode: "swarm", permissionMode: "read-only" })]
+      .filter((role) => canBuildWithSwarm(role, designSwarm ? { designSwarm } : {}, { swarm }))
+      .map(({ id }) => id);
+  expect(swarms(true)).toEqual(["swarm"]);
+  expect(swarms()).toEqual([]);
+  expect(swarms(true, false)).toEqual([]);
 });
 
 /** A host that can lose its answers after saving. */

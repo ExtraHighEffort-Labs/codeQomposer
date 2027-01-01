@@ -4,8 +4,9 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type { KnowledgeDecisionInput, KnowledgeReceiptInfo } from "@t3tools/contracts";
 import { diffLines } from "diff";
 import { useGT, useMessages } from "gt-react";
-import { BookOpenIcon, CheckIcon, Undo2Icon } from "lucide-react";
-import { useId, useState } from "react";
+import { BookOpenIcon, CheckIcon, Undo2Icon, XIcon } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { create } from "zustand";
 
 import { knowledgeEnvironment } from "~/state/knowledge";
 import { useEnvironmentQuery } from "~/state/query";
@@ -15,6 +16,18 @@ import { openKnowledge } from "./openKnowledge";
 import type { KnowledgeTarget } from "./useKnowledgePanel";
 
 type CardProps = KnowledgeTarget & { readonly receipt: KnowledgeReceiptInfo };
+
+// Knowledge and the Role panel show the same changes, and switching tabs unmounts both lists.
+const useHiddenReceipts = create<ReadonlySet<string>>(() => new Set());
+
+function setReceiptHidden(id: string, hidden: boolean) {
+  useHiddenReceipts.setState((current) => {
+    const next = new Set(current);
+    if (hidden) next.add(id);
+    else next.delete(id);
+    return next;
+  }, true);
+}
 
 function Diff({ before, after }: { readonly before: string; readonly after: string }) {
   const gt = useGT();
@@ -74,7 +87,11 @@ function ReceiptDiff({ threadRef, projectId, receipt }: CardProps) {
   return <Diff before={query.data.before ?? ""} after={query.data.after} />;
 }
 
-function ReceiptCard(props: CardProps) {
+function ReceiptCard({
+  hidden,
+  onHide,
+  ...props
+}: CardProps & { readonly hidden: boolean; readonly onHide: () => void }) {
   const { threadRef, projectId, receipt } = props;
   const { environmentId, threadId } = threadRef;
   const gt = useGT();
@@ -131,6 +148,16 @@ function ReceiptCard(props: CardProps) {
           <span className="text-diff-addition-foreground">+{receipt.additions}</span>{" "}
           <span className="text-diff-deletion-foreground">−{receipt.deletions}</span>
         </span>
+        {!pending && !hidden && (
+          <Button
+            variant="ghost-muted"
+            size="icon-xs"
+            aria-label={gt`Dismiss ${{ title: receipt.title }}`}
+            onClick={onHide}
+          >
+            <XIcon aria-hidden="true" />
+          </Button>
+        )}
       </div>
       <div className="font-mono text-muted-foreground wrap-anywhere" dir="ltr">
         {receipt.noteId.slice(receipt.noteId.indexOf("/") + 1)}
@@ -186,6 +213,13 @@ function ReceiptCard(props: CardProps) {
             {gt`Undo write`}
           </Button>
         )}
+        {hidden && (
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            onClick={() => setReceiptHidden(receipt.id, false)}
+          >{gt`Keep in list`}</Button>
+        )}
       </div>
       {error && (
         <p role="alert" className="text-destructive-foreground">
@@ -198,10 +232,18 @@ function ReceiptCard(props: CardProps) {
 
 export function KnowledgeReceiptList({
   receipts,
+  noteId,
   ...target
-}: KnowledgeTarget & { readonly receipts: readonly KnowledgeReceiptInfo[] }) {
+}: KnowledgeTarget & {
+  readonly receipts: readonly KnowledgeReceiptInfo[];
+  /** The open note, whose latest change is never folded away. */
+  readonly noteId?: string | undefined;
+}) {
   const gt = useGT();
   const [all, setAll] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
+  const hiddenIds = useHiddenReceipts();
+  const sectionRef = useRef<HTMLElement>(null);
   const ordered = receipts
     .filter(
       (item) => item.projectId === target.projectId && item.threadId === target.threadRef.threadId,
@@ -212,16 +254,59 @@ export function KnowledgeReceiptList({
         b.createdAt.localeCompare(a.createdAt),
     );
   if (!ordered.length) return null;
+  const isHidden = ({ id, status }: KnowledgeReceiptInfo) =>
+    status !== "pending" && hiddenIds.has(id);
+  const hidden = ordered.filter(isHidden);
+  const kept = ordered.filter((receipt) => !isHidden(receipt));
+  const opened = kept.find((receipt) => receipt.noteId === noteId);
+  const shown = all ? kept : kept.filter((receipt, index) => index < 2 || receipt === opened);
+
+  function hide(receipt: KnowledgeReceiptInfo) {
+    setReceiptHidden(receipt.id, true);
+    // The pressed button goes away with its card.
+    sectionRef.current?.focus();
+  }
+
   return (
-    <section aria-label={gt`Knowledge changes`} className="grid min-w-0 grid-cols-1 gap-1.5">
-      {(all ? ordered : ordered.slice(0, 2)).map((receipt) => (
-        <ReceiptCard {...target} key={receipt.id} receipt={receipt} />
+    <section
+      ref={sectionRef}
+      tabIndex={-1}
+      aria-label={gt`Knowledge changes`}
+      className="grid min-w-0 grid-cols-1 gap-1.5 outline-none"
+    >
+      {(showHidden ? [...shown, ...hidden] : shown).map((receipt) => (
+        <ReceiptCard
+          {...target}
+          key={receipt.id}
+          receipt={receipt}
+          hidden={isHidden(receipt)}
+          onHide={() => hide(receipt)}
+        />
       ))}
-      {ordered.length > 2 && (
-        <div>
-          <Button variant="ghost-muted" size="xs" aria-expanded={all} onClick={() => setAll(!all)}>
-            {all ? gt`Show fewer changes` : gt`Show all ${{ count: ordered.length }} changes`}
-          </Button>
+      {(kept.length > 2 || hidden.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1">
+          {kept.length > 2 && (
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              aria-expanded={all}
+              onClick={() => setAll(!all)}
+            >
+              {all ? gt`Show fewer changes` : gt`Show all ${{ count: kept.length }} changes`}
+            </Button>
+          )}
+          {hidden.length > 0 && (
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              aria-expanded={showHidden}
+              onClick={() => setShowHidden(!showHidden)}
+            >
+              {showHidden
+                ? gt`Hide dismissed changes`
+                : gt`Show dismissed changes (${{ count: hidden.length }})`}
+            </Button>
+          )}
         </div>
       )}
     </section>

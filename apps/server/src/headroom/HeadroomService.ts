@@ -126,10 +126,7 @@ const make = Effect.gen(function* () {
       for (const { owner, charge, sampledAt } of active.values()) {
         used[owner.work.kind === "agent" ? "agents" : "heavy"]++;
         used.allocatedMiB += charge;
-        const warming =
-          config.preset === "adaptive" &&
-          owner.work.kind === "heavy" &&
-          resources.sampledAt - sampledAt < WARM_UP_MS;
+        const warming = owner.work.kind === "heavy" && resources.sampledAt - sampledAt < WARM_UP_MS;
         if (warming || sampledAt >= resources.sampledAt) used.freshMiB += charge;
       }
       const { prioritizeActiveProject } = headroomLimits(config, resources, used);
@@ -153,10 +150,14 @@ const make = Effect.gen(function* () {
         const force = request === override;
         const limits = headroomLimits(config, resources, used, aged(request));
         latest = { limits, sampledAt: resources.sampledAt };
-        const reason = waitReason(work.kind, resources, limits, used, force);
+        const reason = config.enabled
+          ? waitReason(work.kind, resources, limits, used, force)
+          : undefined;
         const maximum =
           (work.kind === "heavy" ? limits.maxHeavyJobs : limits.maxAgents) + Number(force);
-        const unlock = !reason && slots ? yield* slots.tryAcquire(work.kind, maximum) : Effect.void;
+        const slot = !reason && slots ? yield* slots.tryAcquire(work.kind, maximum) : Effect.void;
+        // Off still takes a free machine slot, so other servers count the work, but never waits for one.
+        const unlock = config.enabled ? slot : (slot ?? Effect.void);
         if (pending.get(work.id) !== request) {
           if (unlock) yield* unlock;
           continue;

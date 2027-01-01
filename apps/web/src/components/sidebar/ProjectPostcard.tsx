@@ -14,6 +14,7 @@ import type { AttentionItem } from "../../state/attention";
 import { ListProblems, useListStatus } from "./SidebarAttentionBlock";
 import { SidebarProjectFolderHeader, sidebarFolderRowId } from "./SidebarProjectFolderHeader";
 import { PostcardEmpty } from "./PostcardEmpty";
+import { SidebarStudioLink } from "../studio/SidebarStudioLink";
 
 type Activity = "working" | "attention";
 
@@ -100,6 +101,7 @@ export const ProjectPostcard = memo(function ProjectPostcard({
   moreCount,
   showingAll,
   onToggleRecents,
+  showStudio,
   teams,
   children,
   ...header
@@ -114,6 +116,8 @@ export const ProjectPostcard = memo(function ProjectPostcard({
   moreCount: number;
   showingAll: boolean;
   onToggleRecents: (key: string) => void;
+  /** Lists the project's team chat where it has one, open or closed. */
+  showStudio: boolean;
   teams: ReactNode;
   children: ReactNode;
 }) {
@@ -149,6 +153,7 @@ export const ProjectPostcard = memo(function ProjectPostcard({
     <li className="cq-postcard-panel" data-project-active={header.active || undefined}>
       <ul role="presentation">
         <SidebarProjectFolderHeader {...header} {...(summary ? { summary } : {})} />
+        {showStudio && <SidebarStudioLink group={header.group} rowId={parent} />}
         {teams && (
           <li className="min-w-0 px-1.5 pt-1" data-thread-selection-safe="">
             {teams}

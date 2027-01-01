@@ -328,7 +328,10 @@ describe("ScheduledTasksSettings", () => {
       await vi.waitFor(() =>
         expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
           environmentId,
-          input: expect.objectContaining({ modelSelection: selection }),
+          input: expect.objectContaining({
+            modelSelection: selection,
+            runtimeMode: editing ? task.runtimeMode : "auto",
+          }),
         }),
       );
     },

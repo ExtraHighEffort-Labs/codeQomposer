@@ -155,13 +155,21 @@ This chat is back in Code. For this message the project folder can be changed ag
 export const implementTurnText = (input: {
   readonly snapshot: DesignSnapshot;
   readonly files: DesignFiles;
+  /** This turn leads a Swarm that builds the design, instead of building it itself. */
+  readonly swarm?: boolean | undefined;
 }): string => {
   const label = `D${input.snapshot.number}`;
+  const start = input.swarm
+    ? `The user chose Implement with Swarm on ${snapshotLabel(input.snapshot)}. Plan it with spec_write as the Swarm guidance says. If the Swarm pauses after its spec, end the turn there without editing the project. The steps below are for the work once it may start.
+
+- Workers don't get these files. Name ${label} in the spec, cite its Knowledge note if the message lists one, and give each task the exact copy, layout, states and tokens it needs.
+- The design is settled, so use mode code for its tasks. Keep the integration, Preview and saved version for yourself, after the tasks are verified.`
+    : `The user chose Implement on ${snapshotLabel(input.snapshot)}. Build it in this project now, with normal file edits. Later messages may differ.
+`;
   return [
     `## Build design ${label}
 
-The user chose Implement on ${snapshotLabel(input.snapshot)}. Build it in this project now, with normal file edits. Later messages may differ.
-
+${start}
 - Look at the project first: framework, routes, components, styling and tokens. Build with those. Don't add a UI library, and don't drop the page in as a static file unless the project is plain HTML.
 - Match the design's layout, order, copy, hierarchy, states and small-screen behavior. Keep its semantics: headings, labels, links, buttons, focus and alt text.
 - Map its variables to the project's tokens. Add a missing one where the project keeps them.
@@ -210,6 +218,7 @@ export const layer = Layer.effect(
     const implementTurn = Effect.fn("DesignPromptComposer.implementTurn")(function* (
       threadId: ThreadId,
       snapshotId: string,
+      swarm: boolean | undefined,
     ) {
       const { snapshots } = yield* sandbox.state(threadId);
       const snapshot = snapshots.find(({ id }) => id === snapshotId);
@@ -223,6 +232,7 @@ export const layer = Layer.effect(
         sandbox.read({ threadId, file, snapshotId }).pipe(Effect.map(({ content }) => content));
       return implementTurnText({
         snapshot,
+        swarm,
         files: {
           "index.html": yield* read("index.html"),
           "tokens.css": yield* read("tokens.css"),
@@ -236,7 +246,7 @@ export const layer = Layer.effect(
         if (design === undefined) return "";
         return yield* design.mode === "design"
           ? designTurn(threadId)
-          : implementTurn(threadId, design.referenceSnapshotId);
+          : implementTurn(threadId, design.referenceSnapshotId, design.swarm);
       }),
     });
   }),

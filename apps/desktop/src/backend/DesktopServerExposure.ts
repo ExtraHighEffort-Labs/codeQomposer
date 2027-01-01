@@ -14,8 +14,9 @@ import {
 } from "@t3tools/contracts";
 import {
   isTailscaleIpv4Address,
-  readTailscaleServeRootHolder,
+  readTailscaleServeRoot,
   readTailscaleStatus,
+  reclaimTailscaleServePort,
 } from "@t3tools/tailscale";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -32,6 +33,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
+import { mayBeEarlierBackendPort } from "./desktopBackendPorts.ts";
 import * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 
@@ -299,6 +301,7 @@ export class DesktopServerExposure extends Context.Service<
     readonly setTailscaleServeEnabled: (input: {
       readonly enabled: boolean;
       readonly port?: number;
+      readonly reclaimPort?: number;
     }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
   }
@@ -510,19 +513,33 @@ export const make = Effect.gen(function* () {
     );
 
   const readServeProblem = (state: RuntimeState, port: number, timeout?: Duration.Duration) =>
-    readTailscaleServeRootHolder(
-      port,
-      { host: DESKTOP_LOOPBACK_HOST, port: state.port },
-      timeout,
-    ).pipe(
-      Effect.map((holder): DesktopTailscaleServeProblem | undefined =>
+    readTailscaleServeRoot(port, { host: DESKTOP_LOOPBACK_HOST, port: state.port }, timeout).pipe(
+      Effect.map(({ holder, stoppedPort }): DesktopTailscaleServeProblem | undefined =>
         holder === "other"
           ? { reason: "in-use", port }
           : holder === "dead"
-            ? { reason: "stopped-route", port }
+            ? {
+                reason: "stopped-route",
+                port,
+                ...(stoppedPort !== undefined && mayBeEarlierBackendPort(stoppedPort)
+                  ? { reclaimablePort: stoppedPort }
+                  : {}),
+              }
             : undefined,
       ),
       Effect.orElseSucceed((): DesktopTailscaleServeProblem => ({ reason: "unreadable", port })),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+      Effect.provideService(NetService.NetService, net),
+    );
+
+  const reclaimServePort = (localPort: number, servePort: number, stoppedPort: number) =>
+    reclaimTailscaleServePort({ localPort, servePort, stoppedPort }).pipe(
+      Effect.map((reclaimed) => (reclaimed ? ("reclaimed" as const) : ("changed" as const))),
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to reclaim the Tailscale Serve port", { cause, servePort }).pipe(
+          Effect.as("failed" as const),
+        ),
+      ),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
       Effect.provideService(NetService.NetService, net),
     );
@@ -605,7 +622,11 @@ export const make = Effect.gen(function* () {
   }, changePermit.withPermit);
 
   const setTailscaleServeEnabled = Effect.fn("desktop.serverExposure.setTailscaleServeEnabled")(
-    function* (input: { readonly enabled: boolean; readonly port?: number }) {
+    function* (input: {
+      readonly enabled: boolean;
+      readonly port?: number;
+      readonly reclaimPort?: number;
+    }) {
       yield* Effect.annotateCurrentSpan({
         enabled: input.enabled,
         ...(input.port === undefined ? {} : { port: input.port }),
@@ -613,7 +634,17 @@ export const make = Effect.gen(function* () {
       if (input.enabled && remoteAllowed) {
         const current = yield* Ref.get(stateRef);
         const servePort = input.port ?? (yield* desktopSettings.get).tailscaleServePort;
-        const problem = yield* readServeProblem(current, servePort);
+        const reclaim =
+          input.reclaimPort !== undefined && mayBeEarlierBackendPort(input.reclaimPort)
+            ? yield* reclaimServePort(current.port, servePort, input.reclaimPort)
+            : "changed";
+        // A route that changed after the user approved is left alone and reported as it is now.
+        const problem: DesktopTailscaleServeProblem | undefined =
+          reclaim === "reclaimed"
+            ? undefined
+            : reclaim === "failed"
+              ? { reason: "reclaim-failed", port: servePort }
+              : yield* readServeProblem(current, servePort);
         if (problem) {
           return {
             state: { ...toContractState(current), tailscaleServeProblem: problem },

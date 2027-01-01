@@ -1,11 +1,19 @@
 import { Toggle } from "@base-ui/react/toggle";
 import { ToggleGroup } from "@base-ui/react/toggle-group";
-import type { DesignSnapshot } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  archivedVersions,
+  INLINE_VERSIONS,
+  inlineVersions,
+} from "@t3tools/client-runtime/state/design-versions";
+import type { DesignSnapshot, ScopedThreadRef } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { PencilIcon, Trash2Icon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useClientSettings } from "~/hooks/useSettings";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
 import { designName } from "../preview/designName";
@@ -13,18 +21,24 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { DesignPreviewAction } from "./DesignPreviewAction";
+import { DesignVersionPicker } from "./DesignVersionPicker";
+
+const NONE_ARCHIVED: readonly string[] = [];
+const ArchivedIds = Schema.Array(Schema.String);
 
 function revealVersion(button: HTMLButtonElement | null) {
   button?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-/** The draft and its saved versions, newest first. */
+/** The draft and its recent versions, newest first, with the rest one click away. */
 export function DesignVersions({
+  threadRef,
   snapshots,
   viewing,
   buildStatus,
   onView,
 }: {
+  readonly threadRef: ScopedThreadRef;
   readonly snapshots: readonly DesignSnapshot[];
   readonly viewing: DesignSnapshot | null;
   readonly buildStatus: (id: string) => string | null;
@@ -32,49 +46,78 @@ export function DesignVersions({
 }) {
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const [stored, setStored] = useLocalStorage(
+    `t3code:design-archived:${scopedThreadKey(threadRef)}`,
+    NONE_ARCHIVED,
+    ArchivedIds,
+  );
+  const inBuild = (id: string) => buildStatus(id) !== null;
+  const archived = archivedVersions(snapshots, stored, inBuild);
+  const inline = inlineVersions(snapshots, viewing?.id ?? null, archived, inBuild);
+  const savedLabel = ({ createdAt }: DesignSnapshot) =>
+    gt`Saved ${{ time: formatDayAwareTimestamp(createdAt, timestampFormat) }}`;
+  const setArchived = (id: string, archive: boolean) =>
+    setStored((ids) => {
+      const others = ids.filter(
+        (entry) => entry !== id && snapshots.some((snapshot) => snapshot.id === entry),
+      );
+      return archive ? [...others, id] : others;
+    });
   return (
-    <ToggleGroup
-      className="cq-design-versions"
-      aria-label={gt`Design versions`}
-      value={[viewing?.id ?? "draft"]}
-      onValueChange={([next]) => {
-        if (typeof next === "string") onView(next === "draft" ? null : next);
-      }}
-    >
-      <Toggle
-        value="draft"
-        ref={viewing === null ? revealVersion : null}
-        className="cq-design-version"
+    <div className="cq-design-version-bar">
+      <ToggleGroup
+        className="cq-design-versions"
+        aria-label={gt`Design versions`}
+        value={[viewing?.id ?? "draft"]}
+        onValueChange={([next]) => {
+          if (typeof next === "string") onView(next === "draft" ? null : next);
+        }}
       >
-        {designName(gt, { number: null })}
-      </Toggle>
-      {snapshots.toReversed().map((snapshot) => {
-        const time = formatDayAwareTimestamp(snapshot.createdAt, timestampFormat);
-        const saved = gt`Saved ${{ time }}`;
-        const status = buildStatus(snapshot.id);
-        const detail = [snapshot.name, saved, status].filter(Boolean).join(" · ");
-        return (
-          <SharedTooltipTrigger
-            key={snapshot.id}
-            label={detail}
-            render={
-              <Toggle
-                className="cq-design-version"
-                value={snapshot.id}
-                ref={viewing?.id === snapshot.id ? revealVersion : null}
-                aria-description={snapshot.name ? saved : undefined}
-              />
-            }
-          >
-            <span className="cq-design-version-number">D{snapshot.number}</span>
-            <span className="truncate" dir="auto">
-              {snapshot.name ?? saved}
-            </span>
-            {status ? <span className="cq-design-version-built">{status}</span> : null}
-          </SharedTooltipTrigger>
-        );
-      })}
-    </ToggleGroup>
+        <Toggle
+          value="draft"
+          ref={viewing === null ? revealVersion : null}
+          className="cq-design-version"
+        >
+          {designName(gt, { number: null })}
+        </Toggle>
+        {inline.map((snapshot) => {
+          const saved = savedLabel(snapshot);
+          const status = buildStatus(snapshot.id);
+          const detail = [snapshot.name, saved, status].filter(Boolean).join(" · ");
+          return (
+            <SharedTooltipTrigger
+              key={snapshot.id}
+              label={detail}
+              render={
+                <Toggle
+                  className="cq-design-version"
+                  value={snapshot.id}
+                  ref={viewing?.id === snapshot.id ? revealVersion : null}
+                  aria-description={snapshot.name ? saved : undefined}
+                />
+              }
+            >
+              <span className="cq-design-version-number">D{snapshot.number}</span>
+              <span className="truncate" dir="auto">
+                {snapshot.name ?? saved}
+              </span>
+              {status ? <span className="cq-design-version-built">{status}</span> : null}
+            </SharedTooltipTrigger>
+          );
+        })}
+      </ToggleGroup>
+      {snapshots.length > INLINE_VERSIONS || archived.size > 0 ? (
+        <DesignVersionPicker
+          snapshots={snapshots}
+          viewingId={viewing?.id ?? null}
+          archived={archived}
+          buildStatus={buildStatus}
+          savedLabel={savedLabel}
+          onView={onView}
+          onArchive={setArchived}
+        />
+      ) : null}
+    </div>
   );
 }
 

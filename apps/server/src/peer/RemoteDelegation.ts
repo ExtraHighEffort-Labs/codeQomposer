@@ -46,6 +46,7 @@ import {
   taskPrompt,
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
+import { makeRoleLimit } from "../mcp/threadAccess.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -171,6 +172,7 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const limitToRole = yield* makeRoleLimit;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -309,6 +311,7 @@ const make = Effect.gen(function* () {
         });
       }
       const parentNodeId = parentRun.rootNodeId;
+      const parentMode = yield* limitToRole(threads, parent.thread);
       const { target } = input;
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
@@ -338,7 +341,7 @@ const make = Effect.gen(function* () {
       const options =
         target.options ??
         (inheritedOptions === undefined ||
-        (parent.thread.runtimeMode === "full-access" &&
+        (parentMode === "full-access" &&
           (yield* links.get(target.environmentId).pipe(
             Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
             Effect.orElseSucceed(() => false),
@@ -358,7 +361,7 @@ const make = Effect.gen(function* () {
       const runtimeMode =
         input.runtimeMode === undefined || input.runtimeMode === "inherit"
           ? undefined
-          : yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode);
+          : yield* resolveRuntimeMode(parentMode, input.runtimeMode);
       const interactionMode =
         input.interactionMode === undefined || input.interactionMode === "inherit"
           ? undefined

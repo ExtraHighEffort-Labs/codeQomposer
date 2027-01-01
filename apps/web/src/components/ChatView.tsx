@@ -60,6 +60,7 @@ import {
 import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { isClosedBySettling, UNSETTLE_FIRST } from "./chat/settledComposer.logic";
+import { CompletionProvider } from "./completion/CompletionProvider";
 import { DesignStudioProvider } from "./design/DesignStudioProvider";
 import { GitApproveProvider } from "./GitApproveProvider";
 import { useDesignChat } from "./design/useDesignChat";
@@ -355,8 +356,9 @@ import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query"
 import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useFeatures } from "~/state/features";
+import { chatRuntimeMode, resolveThreadRole } from "@t3tools/client-runtime/state/roles";
 import { roleEnvironment } from "~/state/roles";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScope, useEnvironmentSessionState } from "~/state/session";
 import {
   primaryServerKeybindingsAtom,
   providersIgnoringCheckedAtAtom,
@@ -1318,10 +1320,6 @@ export default function ChatView(props: ChatViewProps) {
     localServerError === null && visibleThreadError === serverRuntime?.lastError;
   const defaultRuntimeMode = resolveProjectSettings(settings, activeThread?.projectId ?? null)
     .settings.defaultRuntimeMode;
-  const runtimeMode =
-    composerRuntimeMode ??
-    (isServerThread ? activeThread?.runtimeMode : undefined) ??
-    defaultRuntimeMode;
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
@@ -1838,6 +1836,46 @@ export default function ChatView(props: ChatViewProps) {
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  const { design: designEnabled, roles: rolesEnabled } = useFeatures(environmentId);
+  const canReadThreads = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canReadRoleFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  // Same input as the role surfaces use, so this shares their subscription.
+  const roleQuery = useEnvironmentQuery(
+    rolesEnabled && canReadThreads && canReadRoleFiles && serverThread
+      ? roleEnvironment.state({
+          environmentId,
+          input: { projectId: serverThread.projectId, threadId: serverThread.id },
+        })
+      : null,
+  );
+  const roleTeam = roleQuery.data;
+  const roleSession = useEnvironmentSessionState(environmentId);
+  // A failed or refused lookup ends the wait, so the chat keeps its ordinary permissions.
+  const roleLoading =
+    serverThread !== null &&
+    (serverConfig === null ||
+      (rolesEnabled &&
+        !roleSession.hasError &&
+        (roleSession.data === null ||
+          (canReadThreads && canReadRoleFiles && roleTeam === null && roleQuery.error === null))));
+  const threadRole =
+    serverThread &&
+    resolveThreadRole(roleTeam, { projectId: serverThread.projectId, threadId: serverThread.id });
+  const chatRole = threadRole?.role;
+  const roleLockedReason =
+    threadRole && !threadRole.editable && !threadRole.role.archived
+      ? gt`This chat is archived. Open the role's current chat to change its permissions.`
+      : undefined;
+  const managedPolicy = useManagedPolicy(environmentId);
+  const runtimeMode = serverThread
+    ? chatRuntimeMode({
+        role: roleLoading ? "loading" : threadRole,
+        draftMode: composerRuntimeMode ?? undefined,
+        threadMode: serverThread.runtimeMode,
+        managedPolicy,
+        provider: activeProviderStatus ?? undefined,
+      })
+    : (composerRuntimeMode ?? defaultRuntimeMode);
   const activeUsageModel =
     [
       composerModelSelectionApplies ? composerSelectedModelSelection : null,
@@ -2477,6 +2515,8 @@ export default function ChatView(props: ChatViewProps) {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
+    const roleBlockReason = composerRef.current?.getSendContext().roleBlockReason;
+    if (roleBlockReason) throw new Error(roleBlockReason);
     const result = await startThreadTurn({
       environmentId,
       input: {
@@ -2494,8 +2534,12 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
-  const steerNextQueuedMessage = (repeat = false) =>
-    routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
+  const steerNextQueuedMessage = (repeat = false) => {
+    if (routeKind === "draft") return false;
+    // Like a held key, a blocked role keeps the shortcut without sending.
+    const blocked = Boolean(composerRef.current?.getSendContext().roleBlockReason);
+    return queuedRunsControlRef.current?.steerNext(repeat || blocked) === true;
+  };
   const steerNextQueuedMessageStable = useStableCallback(steerNextQueuedMessage);
 
   const {
@@ -2743,32 +2787,10 @@ export default function ChatView(props: ChatViewProps) {
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
   const versionRunId = activeRunningTurnId ?? activeActivityRun?.runId;
-  const featuresEnvironmentId = activeThreadRef?.environmentId ?? environmentId;
-  const { design: designEnabled, roles: rolesEnabled } = useFeatures(featuresEnvironmentId);
-  const canReadThreads = useEnvironmentScope(featuresEnvironmentId, AuthOrchestrationReadScope);
-  const canReadRoleFiles = useEnvironmentScope(featuresEnvironmentId, AuthFilesystemReadScope);
-  // Same input as the role surfaces use, so this shares their subscription.
-  const emptyChatRoles = useEnvironmentQuery(
-    rolesEnabled &&
-      canReadThreads &&
-      canReadRoleFiles &&
-      activeThreadRef &&
-      activeThreadProjectId &&
-      isServerThread &&
-      !threadDetailLoading &&
-      timelineMessages.length === 0
-      ? roleEnvironment.state({
-          environmentId: activeThreadRef.environmentId,
-          input: { projectId: activeThreadProjectId, threadId: activeThreadRef.threadId },
-        })
-      : null,
-  ).data;
-  const emptyChatRoleId = emptyChatRoles?.bindings.find(
-    (binding) => binding.threadId === activeThreadRef?.threadId,
-  )?.roleId;
-  const emptyChatRole = emptyChatRoles?.roles.find(
-    (role) => role.id === emptyChatRoleId && !role.archived,
-  );
+  const emptyChatRole =
+    !threadDetailLoading && timelineMessages.length === 0 && !chatRole?.archived
+      ? chatRole
+      : undefined;
   const design = useDesignStudio({
     offered:
       !embedded &&
@@ -4116,6 +4138,16 @@ export default function ChatView(props: ChatViewProps) {
     implement: implementDesign,
     review: diffAvailable ? addDiffSurfaceStable : null,
   });
+  const requestChangesStable = useStableCallback((text: string) => {
+    const drafted = useComposerDraftStore
+      .getState()
+      .getComposerDraft(composerDraftTarget)
+      ?.prompt.includes(text.trim());
+    if (!drafted && !designChat.ask(text, false)) return;
+    // The panel this was pressed in can cover the composer, maximized or as a sheet.
+    revealChatStable();
+    scheduleComposerFocusStable();
+  });
   const machineSendId = useLocation({ select: (location) => location.state.machineSend });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hand an explicit workspace Send click to the destination composer after navigation
   useEffect(() => {
@@ -5039,7 +5071,7 @@ export default function ChatView(props: ChatViewProps) {
             />
           </header>
         )}
-        <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-y-clip">
           <ThreadFindCanvas
             findOptions={{
               skills: timelineSkills,
@@ -5257,6 +5289,7 @@ export default function ChatView(props: ChatViewProps) {
               }}
               inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
+              data-chat-dock={draftHome || isDraftHeroState ? undefined : ""}
               className={cn(
                 TIMELINE_SELECTION_DRAG_LOCK_CLASS,
                 draftHome
@@ -5397,6 +5430,7 @@ export default function ChatView(props: ChatViewProps) {
                           <RoleHandoffs
                             threadRef={activeThreadRef}
                             projectId={activeThread.projectId}
+                            covered={conversationCovered}
                           />
                         )}
                         <InboxReturn threadRef={activeThreadRef} />
@@ -5595,6 +5629,9 @@ export default function ChatView(props: ChatViewProps) {
                                 {!composerMounted ? null : (
                                   <ChatComposer
                                     emptyRoleName={emptyChatRole?.name}
+                                    role={chatRole}
+                                    roleLockedReason={roleLockedReason}
+                                    roleLoading={roleLoading}
                                     canOperateThread={canOperateThread}
                                     reportedModelSelection={reportedModelSelection}
                                     multipleModelSelections={multipleModelSelections}
@@ -6281,7 +6318,21 @@ export default function ChatView(props: ChatViewProps) {
                       : null
                   }
                 >
-                  <AgentRunsContext value={agents}>{content}</AgentRunsContext>
+                  <CompletionProvider
+                    threadRef={
+                      !embedded && isServerThread && !isProviderSubagent && !backgroundThread
+                        ? activeThreadRef
+                        : null
+                    }
+                    projectId={activeProject?.id ?? null}
+                    runs={serverProjection?.runs ?? []}
+                    checkpoints={turnDiffSummaries}
+                    working={isWorking}
+                    onRequestChanges={canOperateThread ? requestChangesStable : null}
+                    onReview={designChat.review}
+                  >
+                    <AgentRunsContext value={agents}>{content}</AgentRunsContext>
+                  </CompletionProvider>
                 </PreviewVersionsProvider>
               </DesignStudioProvider>
             </GitApproveProvider>

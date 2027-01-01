@@ -1,9 +1,15 @@
-import { DEFAULT_HEADROOM_SETTINGS, type HeadroomSettings } from "@t3tools/contracts";
+import { DEFAULT_HEADROOM_SETTINGS } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { CpuIcon } from "lucide-react";
 
 import { useServerConfigs } from "../../state/entities";
+import {
+  HEADROOM_PRESET_LABELS,
+  HEADROOM_PRESET_NOTES,
+  HEADROOM_PRESETS,
+  type HeadroomPreset,
+} from "../headroom/headroomPresets";
 import { Select, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { PreferenceSection } from "./AdvancedSettings";
@@ -16,26 +22,6 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-
-type Preset = HeadroomSettings["preset"];
-
-const PRESETS: readonly Preset[] = ["adaptive", "lightweight", "balanced", "performance", "custom"];
-
-const PRESET_LABELS: Record<Preset, string | Msg> = {
-  adaptive: msg({ context: "resource preset" })`Adaptive`,
-  lightweight: msg({ context: "resource preset" })`Lightweight`,
-  balanced: msg({ context: "resource preset" })`Balanced`,
-  performance: msg({ context: "resource preset" })`Performance`,
-  custom: msg({ context: "resource preset" })`Custom`,
-};
-
-const PRESET_NOTES: Record<Preset, string> = {
-  adaptive: msg("Adjusts to the free memory and CPU on this machine."),
-  lightweight: msg("Runs less at once, so other apps stay responsive."),
-  balanced: msg("Shares the machine between agents and your other apps."),
-  performance: msg("Runs more at once and leaves less for other apps."),
-  custom: msg("Set your own limits."),
-};
 
 const MIB_PER_GB = 1024;
 
@@ -63,7 +49,19 @@ const LIMITS = [
   {
     key: "memoryMiB",
     title: msg("Memory per job"),
-    description: msg("How much memory each heavy job may use."),
+    description: msg("The most each heavy job may use. It doesn't have to be free first."),
+    unit: "GB",
+    scale: MIB_PER_GB,
+    min: 0.25,
+    max: 128,
+    step: 0.25,
+  },
+  {
+    key: "heavyStartMiB",
+    title: msg("Free memory to start a job"),
+    description: msg(
+      "What the first heavy job needs on top of the memory you keep free. A job beside it needs up to 4 GB.",
+    ),
     unit: "GB",
     scale: MIB_PER_GB,
     min: 0.25,
@@ -104,23 +102,34 @@ export function HeadroomSettingsSection() {
   const supported = connectedEnvironments.some(
     ({ environmentId }) => configs.get(environmentId)?.headroom === true,
   );
+  // An older server would drop these settings without an error.
+  const hasControls = connectedEnvironments.every(
+    ({ environmentId }) => configs.get(environmentId)?.headroomControls === true,
+  );
   if (!supported) return null;
   const mixedLabel = gt({ context: "values differ across targets" })`Mixed`;
   const isMachineScope = scope.kind !== "project" && scope.kind !== "checkout";
   const priorityTitle = gt`Prioritize the active project`;
+  const waitTitle = gt`Wait for free resources`;
 
   return (
     <PreferenceSection
       id="resource-management"
       icon={CpuIcon}
       title={gt`Resource management`}
-      summary={mixed ? mixedLabel : m(PRESET_LABELS[headroom.preset])}
+      summary={
+        mixed
+          ? mixedLabel
+          : headroom.enabled
+            ? m(HEADROOM_PRESET_LABELS[headroom.preset])
+            : gt({ context: "resource limits are paused" })`Paused`
+      }
     >
       <SettingsRow
         serverScoped
         settingKeys={["headroom"]}
         title={gt`Resource preset`}
-        description={gt`Set how many agents and heavy jobs can run at once. Queued work starts as capacity frees up.`}
+        description={gt`Set how many agents and heavy jobs can run at once. Work beside a running heavy job needs more free memory. Smaller machines use lower limits.`}
         resetAction={
           !mixed && Equal.equals(headroom, DEFAULT_HEADROOM_SETTINGS) ? null : (
             <SettingResetButton
@@ -133,28 +142,45 @@ export function HeadroomSettingsSection() {
           <Select
             value={mixed ? null : headroom.preset}
             onValueChange={(value) => {
-              const preset = PRESETS.find((candidate) => candidate === value);
+              const preset = HEADROOM_PRESETS.find((candidate) => candidate === value);
               if (preset) update({ headroom: { preset } });
             }}
           >
             <SelectTrigger size="sm" aria-label={gt`Resource preset`}>
               <SelectValue>
-                {(value: Preset | null) => (value === null ? mixedLabel : m(PRESET_LABELS[value]))}
+                {(value: HeadroomPreset | null) =>
+                  value === null ? mixedLabel : m(HEADROOM_PRESET_LABELS[value])
+                }
               </SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              {PRESETS.map((preset) => (
+              {HEADROOM_PRESETS.map((preset) => (
                 <SettingsChoiceItem
                   key={preset}
                   value={preset}
-                  label={m(PRESET_LABELS[preset])}
-                  note={m(PRESET_NOTES[preset])}
+                  label={m(HEADROOM_PRESET_LABELS[preset])}
+                  note={m(HEADROOM_PRESET_NOTES[preset])}
                 />
               ))}
             </SelectPopup>
           </Select>
         }
       />
+      {hasControls && !mixed ? (
+        <SettingsRow
+          serverScoped
+          managedPaths={["headroom.enabled"]}
+          title={waitTitle}
+          description={gt`Turn off to start all work at once, even on a busy machine. Heavy jobs keep their memory cap.`}
+          control={
+            <Switch
+              checked={headroom.enabled}
+              aria-label={waitTitle}
+              onCheckedChange={(checked) => update({ headroom: { enabled: Boolean(checked) } })}
+            />
+          }
+        />
+      ) : null}
       {mixed && isMachineScope ? (
         <p className="mh-set-hint">
           <T>Choose one machine beside Applies to, above, to see and change its own limits.</T>
@@ -162,41 +188,43 @@ export function HeadroomSettingsSection() {
       ) : null}
       {!mixed && isMachineScope && headroom.preset === "custom" ? (
         <>
-          {LIMITS.map(({ key, title, description, unit, scale, min, max, step }) => {
-            const name = m(title);
-            return (
-              <SettingsRow
-                key={key}
-                serverScoped
-                managedPaths={[`headroom.${key}`]}
-                title={name}
-                description={m(description)}
-                control={
-                  <span className="mh-set-general-unit">
-                    <SettingsNumberField
-                      slider
-                      labels={{
-                        decrease: gt`Decrease ${{ setting: name }}`,
-                        input: unit ? gt`${{ setting: name }}, in ${{ unit }}` : name,
-                        increase: gt`Increase ${{ setting: name }}`,
-                      }}
-                      value={headroom[key] / scale}
-                      min={min}
-                      max={max}
-                      step={step}
-                      normalize={(next) =>
-                        Math.round(Math.min(max, Math.max(min, next)) * scale) / scale
-                      }
-                      onCommit={(next, options) =>
-                        update({ headroom: { [key]: Math.round(next * scale) } }, options)
-                      }
-                    />
-                    <span className="w-5">{unit}</span>
-                  </span>
-                }
-              />
-            );
-          })}
+          {LIMITS.filter(({ key }) => hasControls || key !== "heavyStartMiB").map(
+            ({ key, title, description, unit, scale, min, max, step }) => {
+              const name = m(title);
+              return (
+                <SettingsRow
+                  key={key}
+                  serverScoped
+                  managedPaths={[`headroom.${key}`]}
+                  title={name}
+                  description={m(description)}
+                  control={
+                    <span className="mh-set-general-unit">
+                      <SettingsNumberField
+                        slider
+                        labels={{
+                          decrease: gt`Decrease ${{ setting: name }}`,
+                          input: unit ? gt`${{ setting: name }}, in ${{ unit }}` : name,
+                          increase: gt`Increase ${{ setting: name }}`,
+                        }}
+                        value={headroom[key] / scale}
+                        min={min}
+                        max={max}
+                        step={step}
+                        normalize={(next) =>
+                          Math.round(Math.min(max, Math.max(min, next)) * scale) / scale
+                        }
+                        onCommit={(next, options) =>
+                          update({ headroom: { [key]: Math.round(next * scale) } }, options)
+                        }
+                      />
+                      <span className="w-5">{unit}</span>
+                    </span>
+                  }
+                />
+              );
+            },
+          )}
           <SettingsRow
             serverScoped
             managedPaths={["headroom.prioritizeActiveProject"]}

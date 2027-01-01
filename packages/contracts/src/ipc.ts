@@ -567,11 +567,14 @@ export const DesktopServerExposureModeSchema = Schema.Literals([
 
 /**
  * Why Tailscale HTTPS was not set up on `port`: a running service holds it, a route to a stopped
- * server is still there, or the current routes could not be read.
+ * server is still there, the current routes could not be read, or Tailscale refused an approved
+ * reclaim. `reclaimablePort` is the stopped local port of a route codeQomposer may have left, which
+ * the user can approve replacing.
  */
 export const DesktopTailscaleServeProblemSchema = Schema.Struct({
-  reason: Schema.Literals(["in-use", "stopped-route", "unreadable"]),
+  reason: Schema.Literals(["in-use", "stopped-route", "unreadable", "reclaim-failed"]),
   port: Schema.Number,
+  reclaimablePort: Schema.optionalKey(Schema.Number),
 });
 export type DesktopTailscaleServeProblem = typeof DesktopTailscaleServeProblemSchema.Type;
 
@@ -1289,6 +1292,8 @@ export interface DesktopBridge {
   setTailscaleServeEnabled: (input: {
     readonly enabled: boolean;
     readonly port?: number;
+    /** The `reclaimablePort` the user approved replacing. Ignored if the route has changed since. */
+    readonly reclaimPort?: number;
   }) => Promise<DesktopServerExposureState>;
   getAdvertisedEndpoints: () => Promise<readonly AdvertisedEndpoint[]>;
   getWslState: () => Promise<DesktopWslState>;
@@ -1571,7 +1576,13 @@ export interface LocalApi {
       items: readonly ContextMenuItem<T>[],
       position?: { x: number; y: number },
       source?: ContextMenuSource,
-      options?: { minWidth: number },
+      options?: {
+        minWidth?: number;
+        /** Keeps in-page rows at least this many px tall at every interface size. */
+        minRowHeight?: number;
+        /** Draws the app's own menu on desktop too, where a native one can't show its icons. */
+        inPage?: boolean;
+      },
     ) => Promise<T | null>;
     close: () => Promise<void>;
   };

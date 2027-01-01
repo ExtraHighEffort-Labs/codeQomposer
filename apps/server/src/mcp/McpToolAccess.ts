@@ -34,6 +34,7 @@ import {
 } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
+import * as TeamReads from "./teamReads.ts";
 import {
   assertBroadestAccess,
   assertFullAccess,
@@ -42,6 +43,7 @@ import {
   type Caller,
   loadCaller,
   readCaller,
+  teamReadDenied,
   unavailable,
 } from "./threadAccess.ts";
 
@@ -244,7 +246,9 @@ export const writesThreads = <P, A, E, R>(
     (params: P) =>
       Effect.gen(function* () {
         const caller = yield* writingCaller;
-        for (const threadId of threads(params)) {
+        const team = yield* Effect.serviceOption(TeamReads.TeamReads);
+        const targets = threads(params);
+        for (const threadId of targets) {
           if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
           const target = yield* caller.threads
             .getThreadShell(threadId)
@@ -252,12 +256,23 @@ export const writesThreads = <P, A, E, R>(
           if (target !== null && target.deletedAt === null) {
             yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
             yield* assertSameLink(caller, target);
+            if (Option.isSome(team)) {
+              yield* team.value.refuseTeammate(caller.scope, caller.threads, threadId);
+            }
           }
         }
+        // A role's chat can store more than its turns may use, and may still rename itself. A fork
+        // copies the stored mode, so a tool that also names a target keeps the caller's limits.
+        const [only] = targets;
+        const own =
+          targets.length === 1 && (only === undefined || only === caller.caller?.id)
+            ? caller.caller
+            : undefined;
+        const { runtimeMode, interactionMode } = own ?? caller.limits;
         // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
         return yield* handle(params).pipe(
-          Effect.provideService(DispatchModeLimit, { ...caller.limits, refused }),
+          Effect.provideService(DispatchModeLimit, { runtimeMode, interactionMode, refused }),
           Effect.catch((error) =>
             Effect.flatMap(Ref.get(refused), (refusal) =>
               Effect.fail<E | OrchestratorMcpFailure>(
@@ -477,6 +492,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
 ) {
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+  const team = yield* TeamReads.make;
   const handlers: Record<string, unknown> = { ...checked };
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
     const tool = toolkit.tools[name];
@@ -505,6 +521,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
+        if (scope.teamReadsOnly === true) return yield* teamReadDenied();
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
@@ -521,6 +538,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
         params,
       ).pipe(
+        Effect.provideService(TeamReads.TeamReads, team),
         Effect.tapError(
           Effect.fnUntraced(function* (error) {
             const failure = yield* ToolFailures.ToolCallFailure;

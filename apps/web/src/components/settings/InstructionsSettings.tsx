@@ -28,6 +28,7 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { PreferenceSection } from "./AdvancedSettings";
+import { AutoCollaborateSection } from "./AutoCollaborateSettings";
 import { HeadroomSettingsSection } from "./HeadroomSettings";
 import { AgentDefaultsSection } from "./InstructionsSettingsDefaults";
 import { AgentProfilesSection } from "./InstructionsSettingsProfiles";
@@ -80,6 +81,8 @@ export function InstructionsSettingsPanel() {
             </T>
           </p>
         </PreferenceSection>
+
+        <AutoCollaborateSection />
 
         {features.swarm ? <HeadroomSettingsSection /> : null}
 

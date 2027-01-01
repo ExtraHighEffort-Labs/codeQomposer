@@ -260,6 +260,7 @@ export interface FakeThread {
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
+  readonly design?: OrchestrationV2ThreadShell["design"];
   readonly issues?: OrchestrationV2ThreadShell["issues"];
   readonly pullRequests?: OrchestrationV2ThreadShell["pullRequests"];
   /** Makes this a thread a linked environment's agent started, delegated from that thread. */
@@ -272,6 +273,10 @@ export interface FakeThread {
   readonly messages?: OrchestrationV2ThreadProjection["messages"];
   /** The shell reports the first pending runtime request, as a server's does for the sidebar. */
   readonly shellRequest?: true;
+  /** The shell reports the latest run as the one at work, whose turn Stop ends. */
+  readonly shellRunning?: true;
+  /** Subagents the shell reports at work, which can outlive the turn that started them. */
+  readonly runningSubagentCount?: number;
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -375,6 +380,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     branch: "main",
     worktreePath: thread.worktreePath ?? null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
+    ...(thread.design === undefined ? {} : { design: thread.design }),
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
     ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
@@ -389,11 +395,20 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     createdBy: thread.providerSubagentOf ? "agent" : "user",
     creationSource: thread.providerSubagentOf ? "provider" : "web",
     latestRunId: latest?.id ?? null,
-    activeRunId: null,
+    activeRunId: thread.shellRunning ? (latest?.id ?? null) : null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
-    status: latest?.status === "failed" ? "failed" : latest ? "completed" : "idle",
+    status: thread.shellRunning
+      ? "running"
+      : latest?.status === "failed"
+        ? "failed"
+        : latest
+          ? "completed"
+          : "idle",
     ...(latest?.status === "failed" ? { latestRunCompletedAt: latest.completedAt } : {}),
     ...(failedItem?.type === "error" ? { lastErrorClass: failedItem.failure.class } : {}),
+    ...(thread.runningSubagentCount === undefined
+      ? {}
+      : { runningSubagentCount: thread.runningSubagentCount }),
     pendingRuntimeRequest: pendingRequestOf(thread),
     latestVisibleMessage: null,
     latestUserMessageAt: AT,
@@ -436,6 +451,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       activeProviderThreadId: shell.activeProviderThreadId,
       lineage: shell.lineage,
       forkedFrom: null,
+      ...(shell.design === undefined ? {} : { design: shell.design }),
       ...(shell.linkOrigin === undefined ? {} : { linkOrigin: shell.linkOrigin }),
       ...(shell.delegatedFrom === undefined ? {} : { delegatedFrom: shell.delegatedFrom }),
       createdBy: shell.createdBy,
@@ -917,6 +933,14 @@ export function emitProviders(next: ReadonlyArray<unknown>): Disposable {
   const previous = baseServerConfig;
   push({ ...previous, providers: makeServerConfig(next).providers });
   return { [Symbol.dispose]: () => push(previous) };
+}
+
+/** Replaces the server settings, as the host tells its clients after a save. */
+export function emitServerSettings(settings: ServerConfig["settings"]): void {
+  baseServerConfig = { ...baseServerConfig, settings };
+  for (const queue of configSubscribers) {
+    Queue.offerUnsafe(queue, { version: 1, type: "settingsUpdated", payload: { settings } });
+  }
 }
 
 /** Adds a project, as when the server creates one. */

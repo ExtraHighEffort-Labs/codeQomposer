@@ -1,6 +1,14 @@
 import type { ProjectRole } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { BookOpenIcon, CatIcon, CheckIcon, HeartIcon, PinIcon, XIcon } from "lucide-react";
+import {
+  BookOpenIcon,
+  CatIcon,
+  CheckIcon,
+  HeartIcon,
+  MailIcon,
+  PinIcon,
+  XIcon,
+} from "lucide-react";
 import {
   type CSSProperties,
   type ReactNode,
@@ -11,8 +19,19 @@ import {
 } from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
-import { RoleAvatar } from "../roles/RoleIdentity";
-import { Button } from "../ui/button";
+import {
+  NoriBody,
+  NoriTail,
+  ROOM_HEIGHT,
+  RoomBoard,
+  RoomClock,
+  RoomLounge,
+  RoomPlant,
+  RoomShell,
+  RoomShelf,
+  RoomWindow,
+} from "./StudioRoomArt";
+import { StudioStation } from "./StudioStation";
 import "./StudioScene.css";
 
 export type StudioDesk = {
@@ -34,54 +53,81 @@ type StudioSceneProps = {
   headroomLabel?: string | undefined;
 };
 
-/** Pixels in the 824 × 740 art. `hit` is the center and size of the drawn object a pin names. */
-type Spot = {
-  readonly x: number;
-  readonly y: number;
-  readonly maxWidth: number;
-  readonly hit: readonly [x: number, y: number, width: number, height: number];
+/** Empty desks keep a small team from rattling around in a wide room. */
+const DESKS = 4;
+/** Width of the sofa corner, where a desk is 1. */
+const LOUNGE = 0.9;
+/** How far down the picture a note lands on a desk. */
+const DESK_HEIGHT = 112;
+/** A phone stacks the room in two storeys that show this much less wall. */
+const STOREY_HEIGHT = 142;
+
+/** Where something stands, counted in desk widths and drawing units, in each arrangement. */
+type Place = {
+  readonly wide: readonly [column: number, height: number];
+  readonly stacked: readonly [column: number, height: number];
 };
 
-const ART = { width: 824, height: 740 };
+/** An odd team leaves the last place in the lower storey free, so the sofa stands there. */
+function stackedRoom(seats: number) {
+  const half = Math.ceil(seats / 2);
+  const shared = seats % 2 === 1;
+  return { half, shared, width: shared ? half : half + LOUNGE };
+}
 
-// Any two pins are 12% of the height apart or have maxWidths that cannot meet, and CSS caps a pin
-// at 11% of the height. Keep both true when moving one, or long names collide in a narrow room.
-const DESKS: readonly Spot[] = [
-  { x: 343, y: 263, maxWidth: 360, hit: [372, 373, 130, 180] },
-  { x: 206, y: 485, maxWidth: 392, hit: [348, 528, 130, 160] },
-  { x: 527, y: 396, maxWidth: 440, hit: [508, 488, 110, 140] },
-  { x: 676, y: 303, maxWidth: 286, hit: [625, 423, 124, 170] },
-];
-const BOARD: Spot = { x: 665, y: 178, maxWidth: 304, hit: [636, 260, 124, 150] };
-const SHELF: Spot = { x: 445, y: 89, maxWidth: 480, hit: [474, 245, 130, 260] };
-const NORI: Spot = { x: 159, y: 379, maxWidth: 276, hit: [176, 433, 110, 80] };
-/** Where a handoff leaves or lands when its role has no desk: the row under the room. */
-const DOORWAY = { x: ART.width / 2, y: ART.height };
+function placeOf(id: string, desk: number, seats: number): Place {
+  const { half, shared, width } = stackedRoom(seats);
+  const cut = ROOM_HEIGHT - STOREY_HEIGHT;
+  if (id === ":swarm") {
+    return { wide: [3, 70], stacked: shared ? [2, 70 - cut] : [width - LOUNGE / 2, 60] };
+  }
+  if (id === ":knowledge") return { wide: [2, 70], stacked: [1, 70 - cut] };
+  if (id === ":cat") {
+    return {
+      wide: [seats + LOUNGE / 2, 130],
+      stacked: [width - (shared ? 0.5 : LOUNGE / 2), STOREY_HEIGHT + 130 - cut],
+    };
+  }
+  const row = desk < half ? 0 : 1;
+  return {
+    wide: [desk + 0.5, DESK_HEIGHT],
+    stacked: [desk - row * half + 0.5, row * STOREY_HEIGHT + DESK_HEIGHT - cut],
+  };
+}
+
+function flightStyle(from: Place | null, to: Place, seats: number) {
+  const width = seats + LOUNGE;
+  const stackedWidth = stackedRoom(seats).width;
+  // Without a sender the message comes from the person, up from the chat below the room.
+  const wide: Place["wide"] = from?.wide ?? [to.wide[0], ROOM_HEIGHT + 20];
+  const stacked: Place["stacked"] = from?.stacked ?? [to.stacked[0], STOREY_HEIGHT * 2 + 20];
+  return {
+    "--wide-from-x": wide[0] / width,
+    "--wide-from-y": wide[1],
+    "--wide-to-x": to.wide[0] / width,
+    "--wide-to-y": to.wide[1],
+    "--stacked-from-x": stacked[0] / stackedWidth,
+    "--stacked-from-y": stacked[1],
+    "--stacked-to-x": to.stacked[0] / stackedWidth,
+    "--stacked-to-y": to.stacked[1],
+    "--lift": from ? 58 : 14,
+  } as CSSProperties;
+}
+
+function seatStyle(seat: number, seats: number) {
+  const half = Math.ceil(seats / 2);
+  return {
+    "--column": seat + 1,
+    "--stacked-column": (seat % half) + 1,
+    "--stacked-row": seat < half ? 1 : 2,
+  } as CSSProperties;
+}
 
 const DOUBLE_CLICK_WINDOW_MS = 1_000;
 
 function subscribeToVisibility(notify: () => void) {
   document.addEventListener("visibilitychange", notify);
   return () => document.removeEventListener("visibilitychange", notify);
-}
-
-function arcPath(from: { x: number; y: number }, to: { x: number; y: number }) {
-  const lift = 50 + Math.hypot(to.x - from.x, to.y - from.y) * 0.18;
-  const bendY = Math.max(20, Math.min(from.y, to.y) - lift);
-  return `M ${from.x} ${from.y} Q ${(from.x + to.x) / 2} ${bendY} ${to.x} ${to.y}`;
-}
-
-function spotStyle(spot: Spot) {
-  const [x, y, width, height] = spot.hit;
-  return {
-    left: `${(spot.x / ART.width) * 100}%`,
-    top: `${(spot.y / ART.height) * 100}%`,
-    "--pin-max": spot.maxWidth / ART.width,
-    "--hit-x": (x - spot.x) / ART.width,
-    "--hit-y": (y - spot.y) / ART.width,
-    "--hit-w": width / ART.width,
-    "--hit-h": height / ART.width,
-  } as CSSProperties;
 }
 
 function useStatusLabel() {
@@ -112,57 +158,31 @@ function StatusMark({ status }: { readonly status: StudioDesk["status"] }) {
   );
 }
 
-function ScenePin({
-  id,
-  spot,
-  kind,
-  label,
+function Nameplate({
+  mark,
   name,
   detail,
-  mark,
-  selected,
-  onPress,
-  children,
 }: {
-  readonly id: string;
-  readonly spot: Spot;
-  readonly kind: "desk" | "prop";
-  readonly label: string;
+  readonly mark: ReactNode;
   readonly name: string;
   readonly detail: string | undefined;
-  readonly mark: ReactNode;
-  readonly selected: boolean;
-  readonly onPress: (id: string, event: React.MouseEvent) => void;
-  readonly children?: ReactNode;
 }) {
   return (
-    <span data-studio-anchor="" style={spotStyle(spot)}>
-      <button
-        type="button"
-        data-studio-pin={kind}
-        data-studio-id={id}
-        aria-label={label}
-        aria-pressed={selected}
-        onClick={(event) => onPress(id, event)}
-      >
-        <span data-studio-label="">
-          {mark}
-          <span data-studio-name="" dir="auto">
-            {name}
-          </span>
-          {detail ? (
-            <span data-studio-detail="" dir="auto">
-              {detail}
-            </span>
-          ) : null}
+    <span data-studio-label="">
+      {mark}
+      <span data-studio-name="" dir="auto">
+        {name}
+      </span>
+      {detail ? (
+        <span data-studio-detail="" dir="auto">
+          {detail}
         </span>
-        {children}
-      </button>
+      ) : null}
     </span>
   );
 }
 
-/** The project's team at their desks. Fills its parent, or sizes itself when the parent has no height. */
+/** The project's team at their desks, in one wide room or, on a phone, two storeys. */
 export function StudioScene({
   roles,
   selected,
@@ -202,23 +222,20 @@ export function StudioScene({
   const [pets, setPets] = useState(0);
   if (pets > 0 && !canMove) setPets(0);
 
-  const seated = roles.slice(0, DESKS.length);
-  const standing = roles.slice(DESKS.length);
-
-  const placeOf = (id: string | undefined) => {
-    if (id === ":swarm") return BOARD;
-    if (id === ":knowledge") return SHELF;
-    if (id === ":cat") return NORI;
-    return DESKS[seated.findIndex((desk) => desk.role.id === id)] ?? DOORWAY;
+  const seats = Math.max(DESKS, roles.length);
+  const stacked = stackedRoom(seats);
+  const place = (id: string) => {
+    const desk = roles.findIndex(({ role }) => role.id === id);
+    return desk >= 0 || id.startsWith(":") ? placeOf(id, desk, seats) : null;
   };
-  const receives = (id: string) => arrival.playing && delivery?.to === id;
-  const arc =
-    arrival.playing && delivery && delivery.from !== delivery.to
-      ? arcPath(placeOf(delivery.from), placeOf(delivery.to))
+  const target = arrival.playing && delivery ? place(delivery.to) : null;
+  const flight =
+    target && delivery && delivery.from !== delivery.to
+      ? flightStyle(delivery.from ? place(delivery.from) : null, target, seats)
       : null;
 
   const pulse = (id: string) =>
-    receives(id) ? (
+    arrival.playing && delivery?.to === id ? (
       <span
         key={arrival.key}
         data-studio-pulse=""
@@ -248,20 +265,22 @@ export function StudioScene({
     }
   }, [canRestore, restoreDesk]);
 
-  const swarmName = gt({ context: "corkboard in the studio room, opens the task board" })`Swarm`;
-  const knowledgeName = gt({
-    context: "bookshelf in the studio room, opens project notes",
-  })`Knowledge`;
   const props = [
-    { id: ":swarm", spot: BOARD, name: swarmName, detail: boardLabel, icon: <PinIcon /> },
     {
       id: ":knowledge",
-      spot: SHELF,
-      name: knowledgeName,
+      prop: "shelf",
+      name: gt({ context: "bookshelf in the studio room, opens project notes" })`Knowledge`,
       detail: knowledgeLabel,
       icon: <BookOpenIcon />,
     },
-    { id: ":cat", spot: NORI, name: "Nori", detail: headroomLabel, icon: <CatIcon /> },
+    {
+      id: ":swarm",
+      prop: "board",
+      name: gt({ context: "corkboard in the studio room, opens the task board" })`Swarm`,
+      detail: boardLabel,
+      icon: <PinIcon />,
+    },
+    { id: ":cat", prop: "lounge", name: "Nori", detail: headroomLabel, icon: <CatIcon /> },
   ];
 
   return (
@@ -277,99 +296,127 @@ export function StudioScene({
         if (pressed && event.timeStamp - pressed.at < DOUBLE_CLICK_WINDOW_MS) onOpen(pressed.id);
       }}
     >
-      <div data-studio-frame="">
-        <div data-studio-stage="">
-          <div data-studio-art="" aria-hidden="true" />
-          {arc ? (
-            <svg
-              key={arrival.key}
-              data-studio-arc=""
-              viewBox={`0 0 ${ART.width} ${ART.height}`}
-              aria-hidden="true"
+      {/* The picture is not mirrored in right-to-left languages. Its names follow their own text. */}
+      <div
+        data-studio-stage=""
+        dir="ltr"
+        data-sofa={stacked.shared ? "shared" : undefined}
+        style={
+          {
+            "--desks": seats,
+            "--stacked-desks": stacked.half,
+            "--stacked-width": stacked.width,
+          } as CSSProperties
+        }
+      >
+        <div data-studio-storey="upper" aria-hidden="true">
+          <RoomShell />
+        </div>
+        <div data-studio-storey="lower" aria-hidden="true">
+          <RoomShell />
+        </div>
+        <div data-studio-decor="window" aria-hidden="true">
+          <RoomWindow />
+        </div>
+        <div data-studio-decor="clock" aria-hidden="true">
+          <RoomClock />
+        </div>
+        <div data-studio-decor="shelf" aria-hidden="true">
+          <RoomShelf />
+        </div>
+        <div data-studio-decor="board" aria-hidden="true">
+          <RoomBoard />
+        </div>
+        <div data-studio-decor="plant" aria-hidden="true">
+          <RoomPlant />
+        </div>
+        {roles.map(({ role, status, badge }, seat) => {
+          const state = statusLabel(status);
+          return (
+            <button
+              key={role.id}
+              type="button"
+              data-studio-pin="desk"
+              data-studio-id={role.id}
+              aria-label={[role.name, state, badge].filter(Boolean).join(", ")}
+              aria-pressed={selected === role.id}
+              style={seatStyle(seat, seats)}
+              onClick={(event) => press(role.id, event)}
             >
-              <path d={arc} pathLength={100} />
-            </svg>
-          ) : null}
-          {seated.map(({ role, status, badge }, index) => {
-            const spot = DESKS[index];
-            if (!spot) return null;
-            const state = statusLabel(status);
-            return (
-              <ScenePin
-                key={role.id}
-                id={role.id}
-                spot={spot}
-                kind="desk"
-                label={[role.name, state, badge].filter(Boolean).join(", ")}
+              <StudioStation role={role} status={status} seat={seat} />
+              <Nameplate
+                mark={<StatusMark status={status} />}
                 name={role.name}
                 detail={badge ?? state}
-                mark={<StatusMark status={status} />}
-                selected={selected === role.id}
-                onPress={press}
-              >
-                {pulse(role.id)}
-              </ScenePin>
-            );
-          })}
-          {props.map(({ id, spot, name, detail, icon }) => (
-            <ScenePin
-              key={id}
-              id={id}
-              spot={spot}
-              kind="prop"
-              label={[name, detail].filter(Boolean).join(", ")}
-              name={name}
-              detail={detail}
-              mark={icon}
-              selected={selected === id}
-              onPress={press}
-            >
-              {pulse(id)}
-              {id === ":cat" && pets > 0 ? (
-                <span
-                  key={pets}
-                  data-studio-heart=""
-                  aria-hidden="true"
-                  onAnimationEnd={() => setPets(0)}
-                >
-                  <HeartIcon />
-                </span>
-              ) : null}
-            </ScenePin>
-          ))}
-        </div>
+              />
+              {pulse(role.id)}
+            </button>
+          );
+        })}
+        {Array.from({ length: seats - roles.length }, (_, index) => {
+          const seat = roles.length + index;
+          return (
+            <div key={seat} data-studio-pin="empty" style={seatStyle(seat, seats)}>
+              <StudioStation role={null} status={null} seat={seat} />
+            </div>
+          );
+        })}
+        {props.map(({ id, prop, name, detail, icon }) => (
+          <button
+            key={id}
+            type="button"
+            data-studio-pin={prop}
+            data-studio-id={id}
+            aria-label={[name, detail].filter(Boolean).join(", ")}
+            aria-pressed={selected === id}
+            onClick={(event) => press(id, event)}
+          >
+            {id === ":cat" ? <Lounge pets={pets} onPetted={() => setPets(0)} /> : null}
+            <Nameplate mark={icon} name={name} detail={detail} />
+            {pulse(id)}
+          </button>
+        ))}
+        {flight ? (
+          <div key={arrival.key} data-studio-flight="" style={flight} aria-hidden="true">
+            {FLIGHT.map((part) => (
+              <span key={part} data-studio-flyer={part === 0 ? "note" : "spark"}>
+                <span>{part === 0 ? <MailIcon /> : null}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
       </div>
-      {standing.length > 0 ? (
-        <ul
-          data-studio-standing=""
-          aria-label={gt({ context: "agent roles without a desk in the studio room" })`More roles`}
-        >
-          {standing.map(({ role, status, badge }) => {
-            const state = statusLabel(status);
-            const active = selected === role.id;
-            return (
-              <li key={role.id}>
-                <Button
-                  variant="outline"
-                  size="sm-pill"
-                  data-studio-id={role.id}
-                  data-pressed={active ? "" : undefined}
-                  aria-pressed={active}
-                  aria-label={[role.name, state, badge].filter(Boolean).join(", ")}
-                  onClick={(event) => press(role.id, event)}
-                >
-                  <RoleAvatar role={role} size="xs" />
-                  <span data-studio-name="" dir="auto">
-                    {role.name}
-                  </span>
-                  <StatusMark status={status} />
-                </Button>
-                {pulse(role.id)}
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
     </section>
+  );
+}
+
+/** The note, then the sparks that trace its arc. */
+const FLIGHT = [0, 1, 2, 3, 4, 5];
+
+function Lounge({ pets, onPetted }: { readonly pets: number; readonly onPetted: () => void }) {
+  const petted = pets > 0;
+  return (
+    <span data-studio-lounge="" data-petted={petted || undefined} aria-hidden="true">
+      <RoomLounge />
+      <span data-studio-tail="" key={`tail-${pets}`}>
+        <NoriTail />
+      </span>
+      <span data-studio-nori="">
+        <NoriBody awake={petted} />
+      </span>
+      {petted ? (
+        <span key={pets} data-studio-hearts="">
+          <HeartIcon />
+          <HeartIcon />
+          {/* The last heart ends after the tail, so its end is the end of the moment. */}
+          <HeartIcon
+            onAnimationEnd={(event) => {
+              event.stopPropagation();
+              onPetted();
+            }}
+          />
+        </span>
+      ) : null}
+    </span>
   );
 }

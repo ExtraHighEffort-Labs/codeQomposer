@@ -27,11 +27,14 @@ import * as Stream from "effect/Stream";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { draft, layerStore } from "../../testkit/RoleFixtures.ts";
+import { DispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -693,6 +696,46 @@ it.layer(makeLinkedProbeServer())("linked tool access", (it) => {
     call(tool, scope, args).pipe(Effect.map((outcome) => expect(outcome).toBe(expected))),
   );
 });
+
+it.effect("a stale role chat may write to itself, but not copy its stored access elsewhere", () =>
+  Effect.gen(function* () {
+    const roles = yield* RoleStore;
+    yield* roles.save({
+      projectId,
+      role: { ...draft("builder"), permissionMode: "approval-required" },
+      expectedRevision: null,
+    });
+    yield* roles.bind({ projectId, threadId: fullAccessThreadId, roleId: "builder" });
+    const limit = Effect.map(DispatchModeLimit, (value) => ({ ran: `${value?.runtimeMode}` }));
+    const StaleToolkit = Toolkit.make(Tool.make("writes", probe), Tool.make("reads", probe));
+    const built = yield* StaleToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(
+          McpToolAccess.toLayer(StaleToolkit, {
+            writes: McpToolAccess.writesThreads(
+              () => [undefined],
+              () => limit,
+            ),
+            // As `t3_thread_transfer` names a fork of the calling thread.
+            reads: McpToolAccess.writesThreads(
+              () => [undefined, undefined],
+              () => limit,
+            ),
+          }),
+        ),
+      ),
+    );
+    const run = (tool: "writes" | "reads") =>
+      built
+        .handle(tool, {})
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+    expect((yield* run("writes")).result).toEqual({ ran: "full-access" });
+    expect((yield* run("reads")).result).toEqual({ ran: "approval-required" });
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccess),
+    Effect.provide(layerStore.pipe(Layer.provideMerge(makeSeededThreadsLayer()))),
+  ),
+);
 
 it.effect("refuses to build a thread-bound tool that outside clients would be offered", () =>
   Effect.gen(function* () {

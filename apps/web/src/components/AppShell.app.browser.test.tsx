@@ -20,6 +20,7 @@ import {
   type ReviewDiffPreviewInput,
   type VcsSetStagedInput,
   type VcsStatusStreamEvent,
+  type TicketCloseInput,
   type TicketState,
   type TicketWalkthrough,
   type TicketWalkthroughInput,
@@ -1221,6 +1222,74 @@ it("steps to a walkthrough criterion, jumps to its hunk and opens the file there
     expect.objectContaining({ kind: "file", relativePath: "src/save.ts", revealLine: 42 }),
   );
   expect(swarm.requests).toHaveLength(1);
+});
+
+it("closes the Swarm on screen only once confirmed, then keeps it to read", async () => {
+  const task = (id: string, title: string, status: "verified" | "blocked" | "cancelled") => ({
+    id,
+    title,
+    task: title,
+    status,
+    checklist: [],
+    dependsOn: [],
+    mode: "code",
+    isolation: "worktree",
+    specVersion: 1,
+    fixes: 0,
+    ...(status === "verified" && { evidence: "Checked." }),
+    ...(status === "blocked" && { issue: "Which format?" }),
+  });
+  const open = {
+    threadId: ThreadId.make("home"),
+    projectId: PROJECT_ID,
+    runId: RunId.make("swarm-to-close"),
+    revision: 1,
+    autoDispatch: true,
+    paused: false,
+    spec: { version: 1, content: "Export invoices." },
+    tickets: [task("T-1", "Save drafts", "verified"), task("T-2", "Export rows", "blocked")],
+    messages: [],
+    createdAt: "2026-01-02T00:00:00.000Z",
+    updatedAt: "2026-01-02T00:00:00.000Z",
+  } as unknown as TicketState;
+  const closed = {
+    ...open,
+    revision: 2,
+    closedAt: "2026-01-02T01:00:00.000Z",
+    tickets: [task("T-1", "Save drafts", "verified"), task("T-2", "Export rows", "cancelled")],
+  } as unknown as TicketState;
+  const ended = Deferred.makeUnsafe<TicketState>();
+  const requests: TicketCloseInput[] = [];
+  using _board = answerRpc(WS_METHODS.ticketSubscribe, () =>
+    Stream.make(open).pipe(
+      Stream.concat(Stream.fromEffect(Deferred.await(ended))),
+      Stream.concat(Stream.never),
+    ),
+  );
+  using _close = answerRpc(WS_METHODS.ticketClose, (input: TicketCloseInput) => {
+    requests.push(input);
+    Deferred.doneUnsafe(ended, Effect.succeed(closed));
+    return Effect.succeed(closed);
+  });
+  await using _app = await openApp(1280);
+  await openSwarm();
+
+  const panel = page.getByRole("region", { name: "Swarm", exact: true });
+  const close = panel.getByRole("button", { name: "Close Swarm", exact: true });
+  const dialog = page.getByRole("alertdialog");
+  await userEvent.click(close);
+  await expect.element(dialog.getByText(/1 unfinished task will be cancelled/)).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: "Keep open", exact: true }));
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(requests).toEqual([]);
+
+  await userEvent.click(close);
+  await userEvent.click(dialog.getByRole("button", { name: "Close Swarm", exact: true }));
+  await expect.element(panel.getByText("This Swarm is closed.")).toBeVisible();
+  expect(requests).toEqual([{ threadId: open.threadId, runId: open.runId }]);
+  await expect.element(close).not.toBeInTheDocument();
+  await expect.element(panel.getByText("Export rows")).toBeVisible();
+  await expect.element(panel.getByText("Needs you", { exact: true })).not.toBeInTheDocument();
 });
 
 it("keeps the old walkthrough on a newer spec until a refresh is asked for", async () => {

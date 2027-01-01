@@ -19,11 +19,14 @@ export function DesignDockTools({
   canAsk,
   onCompare,
   tokens,
+  approves,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly reference: DesignReference;
   readonly canAsk: boolean;
   readonly onCompare: () => void;
+  /** False where Approve is on screen already. */
+  readonly approves: boolean;
   /** The panel that changes the project's own CSS variables. */
   readonly tokens: { readonly id: string; readonly open: boolean; readonly toggle: () => void };
 }) {
@@ -67,7 +70,7 @@ export function DesignDockTools({
           <span>{gt`Back to Design`}</span>
         </StudioTool>
       ) : null}
-      {canApprove ? (
+      {approves && canApprove ? (
         <ApproveButton
           render={<button type="button" className="cq-studio-ink" />}
           moreRender={<button type="button" />}

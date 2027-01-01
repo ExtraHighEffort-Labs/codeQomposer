@@ -28,6 +28,8 @@ export interface Versions extends ReturnType<typeof indexPreviewVersions> {
    * a tab, which is saved first. Without either, the page saved last.
    */
   compareDesign?: (snapshotId: string, page?: ComparedPage) => void;
+  /** Leaves any comparison, for something else opened outside it. */
+  endCompare?: () => void;
   loading: boolean;
   error: string | null;
   refresh: () => void;

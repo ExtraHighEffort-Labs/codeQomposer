@@ -5435,6 +5435,7 @@ const SidebarContents = memo(function SidebarContents({
                                   memberKeys.includes(openTeamProject)) ||
                                 activeRow !== null
                               }
+                              showStudio={showTeams && group.memberProjects.some(hasTeam)}
                               teams={
                                 teamMembers.length > 0
                                   ? teamMembers.map((member, index) => {

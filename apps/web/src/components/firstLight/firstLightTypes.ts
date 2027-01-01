@@ -17,6 +17,7 @@ export type SetupInfo = {
   installedBytes: number;
   sha256: string;
   verified: boolean;
+  checksumsPresent: boolean;
   startMenu: boolean;
   desktop: boolean;
 };

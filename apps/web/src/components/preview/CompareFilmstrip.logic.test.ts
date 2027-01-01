@@ -1,6 +1,9 @@
+import { filmFrames } from "@t3tools/client-runtime/state/preview-version-selectors";
+import { RunId, ThreadId, type PreviewVersion } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   edgeSpeed,
+  filmPair,
   nearerHandle,
   nearestSlot,
   placeHandle,
@@ -8,7 +11,34 @@ import {
   stepHandle,
 } from "./CompareFilmstrip.logic";
 
+const saved = (number: number): PreviewVersion => ({
+  id: `v${number}`,
+  threadId: ThreadId.make("inn"),
+  runId: RunId.make(`run-${number}`),
+  tabId: "page",
+  runtime: "server",
+  profileId: null,
+  root: "",
+  route: "/",
+  port: 5173,
+  siteKey: "inn-main",
+  version: number,
+  branch: "main",
+  checkpoint: null,
+  width: 754,
+  height: 734,
+  scrollX: 0,
+  scrollY: 0,
+  createdAt: "2026-12-17T15:00:00.000Z",
+});
+
 describe("compare filmstrip", () => {
+  it("keeps the compared pair on the film while its versions are folded or filtered away", () => {
+    const versions = [5, 4, 3, 2, 1].map(saved);
+    const film = filmFrames(versions, ({ version }) => version === 3, ["v1", "v5", null]);
+    expect(filmPair(film, { id: "v1" }, { id: "v5" })).toEqual({ before: 0, after: 2 });
+  });
+
   it("moves one handle, swapping the two only when it lands on the other", () => {
     const pair = { before: 1, after: 2 };
     expect(placeHandle(pair, "before", 0)).toEqual({ before: 0, after: 2 });

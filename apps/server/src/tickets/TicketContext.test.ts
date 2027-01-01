@@ -26,7 +26,12 @@ import { makeMessage, makeRun, makeThread } from "../../testkit/PersistenceFixtu
 import * as TicketStore from "../workflows/TicketStore.ts";
 import { dispatchPrompt, type NoteReader, reworkPrompt } from "./TicketContext.ts";
 import { readTicketView, specDiff } from "./TicketHistory.ts";
-import { prepareTicketPrompt, repliesIncludedOnSteer } from "./TicketPrompt.ts";
+import {
+  heldBefore,
+  prepareTicketPrompt,
+  repliesIncludedOnSteer,
+  ticketRequest,
+} from "./TicketPrompt.ts";
 
 const stamp = "2026-12-27T00:00:00.000Z";
 const now = DateTime.makeUnsafe(stamp);
@@ -380,16 +385,20 @@ it.effect("gives a worker the notes its spec cites within the spec's budget", ()
     assert.include(crowded, '"omittedCitedNotes":2');
     assert.isAtMost(crowded.length, (yield* prepare(manyLinks)).length + 200);
 
-    // A Lead writes the spec, so no name or ID in it may carry a role's memory to a worker.
-    const later = note("cq-internal/roles/reviewer.memory.md", "Reviewer memory");
-    const memory = { ...later, roleMemory: "reviewer" };
-    const listed = vault([memory], "Private quince");
-    for (const reader of [listed, { ...listed, lookup: vault([later], "").lookup }]) {
-      const cites = "[[cq-internal/roles/reviewer.memory]] [[reviewer.memory]] [[Reviewer memory]]";
-      const refused = yield* prepare(cites, reader);
-      assert.include(refused, '"status":"unavailable or ambiguous"');
-      assert.notInclude(refused, "quince");
-      assert.notInclude(refused, `"noteId":"${memory.id}"`);
+    // A Lead writes the spec, so no name or ID in it may carry a role's own notes to a worker.
+    for (const [name, owner] of [
+      ["reviewer.memory", { roleMemory: "reviewer" }],
+      ["reviewer", { roleGuidance: true }],
+    ] as const) {
+      const later = note(`cq-internal/roles/${name}.md`, "Reviewer notes");
+      const listed = vault([{ ...later, ...owner }], "Private quince");
+      for (const reader of [listed, { ...listed, lookup: vault([later], "").lookup }]) {
+        const cites = `[[cq-internal/roles/${name}]] [[${name}]] [[Reviewer notes]]`;
+        const refused = yield* prepare(cites, reader);
+        assert.include(refused, '"status":"unavailable or ambiguous"');
+        assert.notInclude(refused, "quince");
+        assert.notInclude(refused, `"noteId":"${later.id}"`);
+      }
     }
 
     const failing: NoteReader = {
@@ -557,7 +566,7 @@ it.effect("a person's request to pause binds a Lead's board until its spec exist
     const from = (context: Omit<OrchestrationMessageContext, "version" | "records">) => ({
       context: { version: 1 as const, records: [], ...context },
     });
-    const handedOff = (summary: string) =>
+    const handedOff = (summary: string, autoApproved = false) =>
       from({
         roleHandoff: {
           handoffId: "handoff",
@@ -566,6 +575,7 @@ it.effect("a person's request to pause binds a Lead's board until its spec exist
           sourceThreadId: ThreadId.make("product"),
           summary,
           notes: [],
+          ...(autoApproved && { autoApproved: true as const }),
         },
       });
     const reply = Effect.fn("test.reply")(
@@ -573,6 +583,7 @@ it.effect("a person's request to pause binds a Lead's board until its spec exist
         message: Partial<ReturnType<typeof makeMessage>>,
         thread: Partial<typeof lead> = {},
         written = false,
+        pausedBefore = false,
       ) {
         const store = yield* TicketStore.TicketStore;
         const run = makeRun(threadId, RunId.make("follow-up"), now);
@@ -589,6 +600,7 @@ it.effect("a person's request to pause binds a Lead's board until its spec exist
           thread: { ...lead, ...thread },
           run,
           message: makeMessage(threadId, run.userMessageId, now, { role: "user", ...message }),
+          heldBefore: pausedBefore,
         });
         const after = yield* store.read(threadId);
         assert.equal(after?.runId, before.runId);
@@ -631,6 +643,7 @@ it.effect("a person's request to pause binds a Lead's board until its spec exist
       ],
       // Only the approved summary counts, not what the server wrote around it.
       [{ text: pause, ...handedOff("Import the rows.") }],
+      [{ text: pause, ...handedOff(pause, true) }],
       [{ text: pause, ...from({ guest }) }],
       [{ text: pause, createdBy: "agent" }],
       [{ text: pause, creationSource: "mcp" }],
@@ -645,6 +658,44 @@ it.effect("a person's request to pause binds a Lead's board until its spec exist
 
     const working = yield* reply({ text: pause }, {}, true);
     assert.deepEqual(working.after, working.before);
+
+    const run = makeRun(threadId, RunId.make("follow-up"), now);
+    const sent = (text: string, autoApproved: boolean) =>
+      makeMessage(threadId, run.userMessageId, now, {
+        role: "user",
+        text,
+        context: {
+          ...handedOff(text, autoApproved).context,
+          tickets: { autoDispatch: true },
+        },
+      });
+    const typed = makeMessage(threadId, run.userMessageId, now, { role: "user", text: pause });
+    // A handoff a person approved can start a Swarm or lift a hold. An automatic one can do neither.
+    for (const automatic of [false, true]) {
+      const release = sent("Start now.", automatic);
+      assert.equal(ticketRequest({ thread: lead, run, message: release }) === undefined, automatic);
+      assert.equal(heldBefore([typed, release], false), automatic);
+      assert.equal(heldBefore([release], true), automatic);
+      assert.equal(heldBefore([sent(pause, automatic)], false), !automatic);
+    }
+
+    const relayed = yield* prepareTicketPrompt(
+      {
+        ...unshared,
+        read: () => Effect.succeed(null),
+        start: () => Effect.die("An automatic handoff started a Swarm"),
+      },
+      { thread: lead, run, message: sent("Swarm this: import the rows.", true) },
+    );
+    assert.equal(relayed.text, "");
+
+    const held = yield* reply(
+      { text: "Start now.", ...handedOff("Start now.", true) },
+      {},
+      false,
+      true,
+    );
+    assert.isTrue(held.after?.paused);
   }),
 );
 

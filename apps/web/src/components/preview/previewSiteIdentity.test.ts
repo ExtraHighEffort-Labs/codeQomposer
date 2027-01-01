@@ -9,6 +9,7 @@ import {
   previewRouteAt,
   sameBaselinePage,
   showInPreviewTab,
+  unsavedLocalPage,
 } from "./previewSiteIdentity";
 
 const bridge = vi.hoisted(() => ({ refresh: vi.fn(), navigate: vi.fn() }));
@@ -211,6 +212,17 @@ describe("findPreviewTab", () => {
 });
 
 describe("sameBaselinePage", () => {
+  it("names a local page for a teammate without the secrets its address can hold", () => {
+    expect(unsavedLocalPage("http://localhost:5173/shop?token=secret#key")).toEqual({
+      version: null,
+      root: "",
+      route: "/shop",
+      port: 5173,
+    });
+    expect(unsavedLocalPage("https://example.com/shop")).toBeNull();
+    expect(unsavedLocalPage(fileUrl("", "index.html"))).toBeNull();
+  });
+
   it("keeps a manual frame across file signature renewal without crossing pages", () => {
     const saved = fileUrl("site", "voxel.html");
     const renewed = fileUrl("site", "voxel.html", "new");

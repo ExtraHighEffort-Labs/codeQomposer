@@ -131,13 +131,16 @@ function MessageDialog({ threadRef, projectId, inHeader }: RoleMessageButtonProp
     setDraft((current) => (current === written ? EMPTY_HANDOFF_DRAFT : current));
     if (!again) show(false);
     const { targetRoleId, targetThreadId } = sent;
-    toastManager.add({
+    const toastId = toastManager.add({
       type: "success",
       title: gt`Sent to @${{ role: roleName(team, targetRoleId) }}`,
       ...(targetThreadId && {
         actionProps: {
           children: gt`Open chat`,
-          onClick: () => void roles.visit(targetRoleId, targetThreadId),
+          onClick: () => {
+            toastManager.close(toastId);
+            void roles.visit(targetRoleId, targetThreadId);
+          },
         },
       }),
     });
@@ -634,7 +637,11 @@ function PastMessages({
                 <span className="block font-medium wrap-anywhere" dir="auto">
                   @{name} ·{" "}
                   {handoff.status === "sent"
-                    ? gt({ context: "handoff was delivered" })`Sent`
+                    ? handoff.autoApproved
+                      ? gt({
+                          context: "handoff was delivered without approval",
+                        })`Sent automatically`
+                      : gt({ context: "handoff was delivered" })`Sent`
                     : gt({ context: "handoff was declined" })`Dismissed`}
                 </span>
                 <span className="block truncate text-muted-foreground" dir="auto">

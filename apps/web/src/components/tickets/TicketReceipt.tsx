@@ -100,6 +100,7 @@ function ReviewResult({
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Icon aria-hidden="true" className={`size-4 shrink-0 ${tone}`} />
         <span className="font-medium">{label}</span>
+        {review.role && <bdi className="font-medium">@{review.role.name}</bdi>}
         {review.model && <bdi className="text-muted-foreground">{review.model}</bdi>}
         {!current && (
           <span className="rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground">

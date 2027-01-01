@@ -49,6 +49,7 @@ import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
+  ProjectRole,
   PreviewAnnotationPayload,
   ThreadContextRecord,
   EnvironmentContextRecord,
@@ -459,6 +460,9 @@ import {
 import type { ComposerPermissionDetails } from "./ComposerFooterControls";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
+import { isRoleProviderBlocked } from "@t3tools/client-runtime/state/roles";
+import { RoleProtectionNotice, useRoleProtectionText } from "../roles/RoleProtectionNotice";
+import type { GetProviderNotice } from "../roles/roleProtection.logic";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -560,6 +564,8 @@ export interface ChatComposerHandle {
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
     providerAvailable: boolean;
+    /** Why this chat's read-only role can't use the selected agent. */
+    roleBlockReason: string | null;
     selectedProvider: ProviderDriverKind;
     selectedModel: string;
     selectedProviderModels: ReadonlyArray<ServerProvider["models"][number]>;
@@ -602,6 +608,11 @@ export interface ChatComposerProps {
   canResume: boolean;
   /** Set while a role's chat has no messages yet. */
   emptyRoleName?: string | undefined;
+  /** The role this chat belongs to. Its saved permission replaces the chat's own. */
+  role?: ProjectRole | undefined;
+  roleLockedReason?: string | undefined;
+  /** It isn't known yet whether this chat has a role, so its permissions can't change. */
+  roleLoading?: boolean;
   stoppedDock?: boolean;
   compactionBlocksSteer?: boolean;
   isRevertingCheckpoint?: boolean;
@@ -1429,6 +1440,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId: EnvironmentId;
   } | null>(null);
   const openAddProvider = useStableCallback(() => setAddProviderRequest({ environmentId }));
+  const describeProtection = useRoleProtectionText();
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
   const managedPolicy = useManagedPolicy(environmentId);
@@ -1469,7 +1481,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     runtimeModeDenial(managedPolicy, runtimeMode, m) ??
     runtimeModeDenial(managedPolicy, compatibleRuntimeMode, m);
   const runtimeModeCeilingFallback =
-    runtimeModeCeilingDenial === undefined
+    // A role's permission is saved on the role, so its chat gets no switch of its own.
+    runtimeModeCeilingDenial === undefined || props.role
       ? undefined
       : clampManagedRuntimeMode(managedPolicy, compatibleRuntimeMode, compatibleRuntimeModes);
 
@@ -1511,6 +1524,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelComparisonEnvironment.base.permissionAtom(environmentId),
   );
   const studio = use(DesignStudioContext);
+  const roleReadOnly = props.role?.permissionMode === "read-only";
+  const getProviderNotice: GetProviderNotice | undefined = roleReadOnly
+    ? (instanceId) => {
+        const entry = providerInstanceEntries.find(
+          (candidate) => candidate.instanceId === instanceId,
+        );
+        return entry ? describeProtection(entry.snapshot, "read-only", entry.displayName) : null;
+      }
+    : undefined;
+  const getRoleModelDisabledReason: typeof getModelDisabledReason = (instanceId, model) => {
+    const notice = getProviderNotice?.(instanceId);
+    return notice?.blocked ? notice.message : getModelDisabledReason(instanceId, model);
+  };
+  const roleBlockReason =
+    selectedProviderEntry &&
+    isRoleProviderBlocked(props.role?.permissionMode, selectedProviderEntry.snapshot)
+      ? (getProviderNotice?.(selectedProviderEntry.instanceId)?.message ?? null)
+      : null;
   const sendDisabledReason =
     (studio?.startingCode ? studio.locked : null) ??
     externalSendDisabledReason ??
@@ -1520,8 +1551,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null) ??
     (activePendingProgress
       ? attachmentBlockReason
-      : (attachmentBlockReason ?? runtimeModeCeilingDenial ?? providerSendBlockReason));
+      : (roleBlockReason ??
+        attachmentBlockReason ??
+        runtimeModeCeilingDenial ??
+        providerSendBlockReason));
   const isSendDisabled = sendDisabledReason !== null;
+  const roleBlocksSend = roleBlockReason !== null && sendDisabledReason === roleBlockReason;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
@@ -1939,11 +1974,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (!hasMessageToSend && !showResumeAction);
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt`Sending when ready`
-    : showResumeAction
-      ? gt`Resume thread`
-      : compactionTokens !== null && !props.keepFullHistory
-        ? gt`Open composer to compact and send`
-        : gt`Send message`;
+    : roleBlocksSend
+      ? roleBlockReason
+      : showResumeAction
+        ? gt`Resume thread`
+        : compactionTokens !== null && !props.keepFullHistory
+          ? gt`Open composer to compact and send`
+          : gt`Send message`;
 
   const setPrompt = (nextPrompt: string) => {
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
@@ -3748,6 +3785,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         promptUltrathink={promptUltrathink}
         onPromptEdit={editPromptFromTraitsStable}
         permission={props.permission}
+        role={props.role}
+        roleLockedReason={props.roleLockedReason}
+        roleLoading={props.roleLoading === true}
         compatibleRuntimeMode={compatibleRuntimeMode}
         defaultRuntimeMode={props.defaultRuntimeMode}
         compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
@@ -3788,7 +3828,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           if (!open) setComparePicker(false);
         }}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
-        getModelDisabledReason={getModelDisabledReason}
+        getModelDisabledReason={roleReadOnly ? getRoleModelDisabledReason : getModelDisabledReason}
+        getProviderNotice={getProviderNotice}
         agentReportsOff={
           compactionBlocksSteer
             ? { supportsActiveSteering: gt`Paused while this conversation compacts.` }
@@ -5161,7 +5202,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   : selection,
               )
             : null,
-        providerAvailable: !noProviderAvailable && providerSendBlockReason === null,
+        providerAvailable:
+          !noProviderAvailable && providerSendBlockReason === null && roleBlockReason === null,
+        roleBlockReason,
         selectedProvider,
         selectedModel,
         selectedProviderModels,
@@ -5256,6 +5299,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       routeKind,
       noProviderAvailable,
       providerSendBlockReason,
+      roleBlockReason,
       selectedPromptEffort,
       selectedProvider,
       selectedProviderModels,
@@ -5386,12 +5430,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingUserInputs.length === 0;
   const inlineDelivery = deliveryBlocked != null;
   const sendDetails =
-    !canOperateThread || !showDelivery || (comparing && !deliveryBlocked) ? null : (
+    // The role's own notice under the card already says why nothing can go out.
+    !canOperateThread ||
+    !showDelivery ||
+    roleBlocksSend ||
+    (comparing && !deliveryBlocked) ? null : (
       <ComposerNextAction
         agent={selectedProviderEntry?.displayName ?? null}
         model={nextActionModelName}
         runtimeMode={nextActionRuntimeMode}
-        permissions={providerRuntimeModeDescription(runtimeModeDescriptions, nextActionRuntimeMode)}
+        permissions={
+          props.role?.permissionMode === "read-only"
+            ? gt`It can look at the project but not change it.`
+            : providerRuntimeModeDescription(runtimeModeDescriptions, nextActionRuntimeMode)
+        }
         working={(phase === "running" || phase === "connecting") && !draftRunsLocally}
         // A running turn that cannot take steering input queues the message instead.
         followUp={canSteer ? followUpBehavior : "queue"}
@@ -6190,18 +6242,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           </div>
         </div>
       </div>
+      {roleReadOnly && canOperateThread && selectedProviderEntry && !showProviderUnavailable ? (
+        <div className="px-3 pt-1.5 empty:hidden">
+          <RoleProtectionNotice provider={selectedProviderEntry.snapshot} />
+        </div>
+      ) : null}
       {!props.draftHome && delivery}
     </form>
   );
   return (
     <>
       {routeKind === "server" && activeThread && activeProjectId === activeThread.projectId ? (
-        <ComposerRunUpdates
-          key={followUpThread}
-          threadRef={routeThreadRef}
-          thread={activeThread}
-          ticketLead={ticketLead}
-        />
+        <div data-composer-updates="">
+          <ComposerRunUpdates
+            key={followUpThread}
+            threadRef={routeThreadRef}
+            thread={activeThread}
+            ticketLead={ticketLead}
+          />
+        </div>
       ) : null}
       {showSettledBar && activeThread ? (
         <>

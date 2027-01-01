@@ -95,10 +95,10 @@ export function edgeSpeed(x: number, left: number, right: number): number {
   return Math.max(-EDGE_SPEED_LIMIT, Math.min(EDGE_SPEED_LIMIT, depth)) * EDGE_SPEED_PX_PER_MS;
 }
 
-/** The marks on the film's edge: the newest version and the one before it. */
-export function filmMark(slot: number, count: number): "latest" | "previous" | null {
-  if (slot === count - 1) return "latest";
-  return slot === count - 2 ? "previous" : null;
+/** The marks on the film's edge, by how many versions are newer: the newest and the one before it. */
+export function filmMark(newer: number): "latest" | "previous" | null {
+  if (newer === 0) return "latest";
+  return newer === 1 ? "previous" : null;
 }
 
 /** "Previous and latest" restores the opening pair, so it has nothing to do while that shows. */

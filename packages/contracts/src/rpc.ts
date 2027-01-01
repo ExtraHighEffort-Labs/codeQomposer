@@ -477,6 +477,7 @@ import {
 import {
   TicketBoards,
   TicketBoardsInput,
+  TicketCloseInput,
   TicketDiff,
   TicketDiffInput,
   TicketEditInput,
@@ -517,6 +518,7 @@ import {
   StudioRoomInput,
   StudioRoomState,
   StudioSendInput,
+  StudioStopInput,
 } from "./roles.ts";
 import {
   DeviceActionInput,
@@ -855,6 +857,7 @@ export const WS_METHODS = {
   ticketShare: "ticket.share",
   ticketSpecAccess: "ticket.specAccess",
   ticketTransfer: "ticket.transfer",
+  ticketClose: "ticket.close",
   roleSubscribe: "role.subscribe",
   roleSave: "role.save",
   roleArchive: "role.archive",
@@ -870,6 +873,7 @@ export const WS_METHODS = {
   roleMemoryRefresh: "role.memory.refresh",
   studioSubscribe: "studio.subscribe",
   studioSend: "studio.send",
+  studioStop: "studio.stop",
 
   deviceConfigure: "device.configure",
   deviceList: "device.list",
@@ -2822,6 +2826,12 @@ const WsTicketSpecAccessRpc = Rpc.make(WS_METHODS.ticketSpecAccess, {
   error: TicketRpcError,
 });
 
+const WsTicketCloseRpc = Rpc.make(WS_METHODS.ticketClose, {
+  payload: TicketCloseInput,
+  success: TicketState,
+  error: TicketRpcError,
+});
+
 const WsTicketTransferRpc = Rpc.make(WS_METHODS.ticketTransfer, {
   payload: TicketTransferInput,
   success: TicketState,
@@ -2920,6 +2930,12 @@ const WsStudioSubscribeRpc = Rpc.make(WS_METHODS.studioSubscribe, {
 const WsStudioSendRpc = Rpc.make(WS_METHODS.studioSend, {
   payload: StudioSendInput,
   success: ThreadId,
+  error: RoleRpcError,
+});
+
+const WsStudioStopRpc = Rpc.make(WS_METHODS.studioStop, {
+  payload: StudioStopInput,
+  success: Schema.Void,
   error: RoleRpcError,
 });
 
@@ -3885,6 +3901,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTicketShareRpc,
   WsTicketSpecAccessRpc,
   WsTicketTransferRpc,
+  WsTicketCloseRpc,
   WsRoleSubscribeRpc,
   WsRoleSaveRpc,
   WsRoleArchiveRpc,
@@ -3900,6 +3917,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsRoleMemoryRefreshRpc,
   WsStudioSubscribeRpc,
   WsStudioSendRpc,
+  WsStudioStopRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,

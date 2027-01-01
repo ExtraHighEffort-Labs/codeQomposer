@@ -1,12 +1,9 @@
 import { useRouter } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
-import type {
-  ThreadStructure,
-  ThreadStructureTurnItem,
-} from "@t3tools/client-runtime/state/models";
-import type { PreviewVersion, ScopedThreadRef, RunId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
+import { versionPage } from "@t3tools/client-runtime/state/preview-version-selectors";
+import type { PreviewVersion, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   createContext,
@@ -42,16 +39,15 @@ import { VersionFeedback, FeedbackTurns, useFeedbackTurn } from "./VersionFeedba
 import type { FeedbackSubmit } from "./feedbackSession";
 import { PreviewVersionCard, PreviewVersionStatus } from "./PreviewVersionCard";
 import { PreviewVersionHistory, PreviewVersionsButton } from "./PreviewVersionHistory";
-import { historyPrompt } from "./PreviewVersionHistory.logic";
 import { DesignCompareSetup } from "./DesignCompareSetup";
 import { versionsWithDesign } from "./designReference.logic";
 import { backToDesign } from "./openDesign";
 import { indexPreviewVersions } from "./previewVersionIndex";
-import { versionPage } from "./PreviewVersionViewer.logic";
 import { useDesignFeedbackMode } from "./useDesignFeedbackMode";
 import { useDesignReference } from "./useDesignReference";
 import { usePreviewVersionProgress } from "./previewVersionState";
 import { usePreviewVersions } from "./usePreviewVersions";
+import { useVersionRequests } from "./useVersionRequests";
 import "./PreviewVersions.css";
 import {
   type ComparedPage,
@@ -81,6 +77,7 @@ export function PreviewVersionsProvider({
   agentLabel,
   onFeedback,
   onSubmitFeedback,
+  compareHost,
   children,
 }: {
   threadRef: ScopedThreadRef | null;
@@ -91,6 +88,8 @@ export function PreviewVersionsProvider({
   agentLabel: string | null;
   onFeedback: ((feedback: CompareFeedback, sendNow: boolean) => Promise<boolean>) | null;
   onSubmitFeedback: FeedbackSubmit | null;
+  /** Holds Compare, which otherwise takes the whole window. Null until it is mounted. */
+  compareHost?: HTMLElement | null;
   children: ReactNode;
 }) {
   const key = threadRef && scopedThreadKey(threadRef);
@@ -268,6 +267,10 @@ export function PreviewVersionsProvider({
           setDesignCompare({ snapshotId, page: from ?? null });
           refresh();
         },
+        endCompare: () => {
+          setCompareId(null);
+          setDesignCompare(null);
+        },
         loading,
         error,
         refresh,
@@ -296,9 +299,10 @@ export function PreviewVersionsProvider({
         >
           {children}
         </PreviewTimelineContext>
-        {comparing && compare && site ? (
+        {comparing && compare && site && compareHost !== null ? (
           <Suspense fallback={null}>
             <PreviewCompare
+              host={compareHost}
               key={designCompare?.snapshotId ?? compare.id}
               threadRef={threadRef}
               versions={site}
@@ -527,22 +531,12 @@ function SiteHistory({
   machine: string | null;
 }) {
   const gt = useGT();
+  const { promptFor, earlier } = useVersionRequests(scope.threadRef, projection);
   const latest = versions[0];
   const history = scope.history;
   if (!latest || !history) return null;
   const live = scope.liveTabs.get(latest.tabId)?.id === latest.id ? latest : null;
   const selected = scope.selected?.siteKey === latest.siteKey ? scope.selected : null;
-  const requests = new Map<RunId, Extract<ThreadStructureTurnItem, { type: "user_message" }>>();
-  for (const { item } of projection?.visibleTurnItems ?? []) {
-    if (
-      item.type === "user_message" &&
-      item.threadId === latest.threadId &&
-      item.runId &&
-      !requests.has(item.runId)
-    ) {
-      requests.set(item.runId, item);
-    }
-  }
   return (
     <PreviewVersionHistory
       key={latest.siteKey}
@@ -551,20 +545,8 @@ function SiteHistory({
       selectedId={selected?.id ?? null}
       liveId={live?.id ?? null}
       machineLabel={machine ?? gt`Unknown machine`}
-      promptFor={(version) => {
-        const user = requests.get(version.runId);
-        return user?.text.trim()
-          ? {
-              text: historyPrompt(user.text, (id) => {
-                const record = user.context?.records.find((entry) => entry.contextId === id);
-                return record && !("payload" in record) && record.kind === "preview-annotation"
-                  ? record.comment
-                  : undefined;
-              }),
-              at: user.startedAt ? DateTime.formatIso(user.startedAt) : null,
-            }
-          : null;
-      }}
+      promptFor={promptFor}
+      earlier={earlier}
       onClose={() => scope.showHistory(null)}
       onBackToChat={history.backToChat}
       onJump={(version) => {

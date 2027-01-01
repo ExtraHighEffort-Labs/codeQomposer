@@ -150,6 +150,25 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "path", attrs: { d: "M12 17v4" } },
     { tag: "path", attrs: { d: "M8 21h8" } },
   ],
+  ellipsis: [
+    { tag: "circle", attrs: { cx: "12", cy: "12", r: "1" } },
+    { tag: "circle", attrs: { cx: "19", cy: "12", r: "1" } },
+    { tag: "circle", attrs: { cx: "5", cy: "12", r: "1" } },
+  ],
+  forward: [
+    { tag: "path", attrs: { d: "m15 17 5-5-5-5" } },
+    { tag: "path", attrs: { d: "M4 18v-2a4 4 0 0 1 4-4h12" } },
+  ],
+  "square-arrow-down-left": [
+    { tag: "rect", attrs: { width: "18", height: "18", x: "3", y: "3", rx: "2" } },
+    { tag: "path", attrs: { d: "m16 8-8 8" } },
+    { tag: "path", attrs: { d: "M16 16H8V8" } },
+  ],
+  "square-arrow-out-up-right": [
+    { tag: "path", attrs: { d: "M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6" } },
+    { tag: "path", attrs: { d: "m21 3-9 9" } },
+    { tag: "path", attrs: { d: "M15 3h6v6" } },
+  ],
   "folder-plus": [
     { tag: "path", attrs: { d: "M12 10v6" } },
     { tag: "path", attrs: { d: "M9 13h6" } },
@@ -285,6 +304,7 @@ export function showContextMenuFallback<T extends string>(
   source?: ContextMenuSource,
   m: M = mSource,
   minWidth?: number,
+  minRowHeight?: number,
 ): Promise<T | null> {
   dismissContextMenu();
   return new Promise<T | null>((resolve) => {
@@ -527,6 +547,9 @@ export function showContextMenuFallback<T extends string>(
             : `${rowBase} text-foreground hover:bg-accent hover:text-accent-foreground`;
         button.style.cssText =
           "display:flex;width:100%;min-height:1.75rem;align-items:center;gap:0.5rem;border:0;border-radius:var(--radius-sm);background:transparent;padding:0.25rem 0.5rem;color:var(--contrast-foreground);font-family:var(--font-sans,system-ui,sans-serif);font-size:0.875rem;line-height:1.25rem;text-align:left;cursor:default;";
+        if (minRowHeight !== undefined) {
+          button.style.minHeight = `max(1.75rem, ${minRowHeight}px)`;
+        }
         if (isLeafDestructive) {
           button.style.color = "var(--destructive-foreground)";
         }

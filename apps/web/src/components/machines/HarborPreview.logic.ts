@@ -1,3 +1,4 @@
+import { versionPage } from "@t3tools/client-runtime/state/preview-version-selectors";
 import {
   INCOGNITO_BROWSER_PROFILE_ID,
   PREVIEW_VERSION_FRAME_MAX_LENGTH,
@@ -7,7 +8,6 @@ import {
 import type { ThreadPreviewState } from "~/previewStateStore";
 import { previewPage } from "../preview/previewSiteIdentity";
 import { versionTabMatches } from "../preview/previewVersionIndex";
-import { versionPage } from "../preview/PreviewVersionViewer.logic";
 import type { MachineWorkspaceProps } from "./types";
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;

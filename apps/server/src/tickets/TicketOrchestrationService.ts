@@ -25,6 +25,7 @@ import { isActiveRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
+import { swarmClosed } from "../workflows/ticketState.ts";
 import { cleanTicketHead } from "./TicketCommandCapture.ts";
 import {
   assertNotLaunched,
@@ -484,6 +485,7 @@ const make = Effect.gen(function* () {
     action: TicketAction,
   ) {
     const { shell, runId, ...opened } = yield* open(context, leadId);
+    if (opened.board.closedAt !== undefined) return yield* swarmClosed();
     if (opened.lead) return yield* editSpec(context, opened.board, opened.lead, action);
     if (isWorkerAction(action)) {
       if (!opened.ticket) return yield* denied();

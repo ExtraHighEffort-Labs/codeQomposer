@@ -5,7 +5,9 @@ import {
   OrchestrationV2AppThread,
   ProjectId,
   type ProjectRole,
+  providerRuntimeMode,
   ProviderInstanceId,
+  roleReadOnlyProtection,
   type RunDesign,
   RuntimeMode,
   ThreadId,
@@ -118,16 +120,7 @@ export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePol
   "t3/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
 ) {}
 
-export function providerRuntimeMode(
-  runtimeMode: RuntimeMode,
-  supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined,
-): RuntimeMode {
-  return supportedRuntimeModes === undefined ||
-    supportedRuntimeModes.length === 0 ||
-    supportedRuntimeModes.includes(runtimeMode)
-    ? runtimeMode
-    : "approval-required";
-}
+export { providerRuntimeMode };
 
 /**
  * Planning is Supervised and read-only in every mode. Only whether reading asks first follows the
@@ -151,6 +144,9 @@ export const resolvePlanning = Effect.fn("RuntimePolicyV2.resolvePlanning")(func
         : ("ask" as const),
   };
 });
+
+const READ_ONLY_ROLE_REFUSAL =
+  "This agent can't keep the project read-only, which this role needs. Choose another agent or change the role's access.";
 
 const refuseAboveCeiling = (
   managedPolicy: ServerSettings.ServerSettingsService["Service"]["managedPolicy"],
@@ -220,22 +216,24 @@ export const layerFromProjectStore: Layer.Layer<
         const readOnlyRole = input.role?.permissionMode === "read-only";
         // A Design turn already holds the project read-only and needs T3's design tools.
         const restricted = reviewing || (readOnlyRole && !designing);
+        const checked = snapshot?.design?.protection === "checked";
+        // Reviews and read-only roles need a lock, not an agent that asks first.
+        const protection = roleReadOnlyProtection(
+          instance && snapshot && { ...snapshot, driver: instance.driverKind },
+        );
         if (
           (designing || restricted) &&
           (snapshot?.design?.available !== true ||
-            ((reviewing || readOnlyRole) && snapshot.design.protection === "checked") ||
+            ((reviewing || readOnlyRole) && protection !== "enforced") ||
             // A provider that promises to hold the project needs the mode that does it.
-            (snapshot.design.protection !== "checked" &&
-              supportedRuntimeModes?.includes("approval-required") === false))
+            (!checked && supportedRuntimeModes?.includes("approval-required") === false))
         ) {
           return yield* new RuntimePolicyDesignUnsupportedError({
             threadId: input.thread.id,
             providerInstanceId: input.modelSelection.instanceId,
-            detail:
-              snapshot?.design?.detail ??
-              (readOnlyRole
-                ? "This agent can't keep the project read-only, which this role needs. Choose another agent or change the role's access."
-                : undefined),
+            detail: readOnlyRole
+              ? [READ_ONLY_ROLE_REFUSAL, snapshot?.design?.detail].filter(Boolean).join(" ")
+              : snapshot?.design?.detail,
           });
         }
         const cwd =
@@ -263,18 +261,19 @@ export const layerFromProjectStore: Layer.Layer<
               }),
             ),
           ));
+        const { role, thread } = input;
+        const activeRole =
+          (designing || restricted) &&
+          !reviewing &&
+          role?.id !== undefined &&
+          role.projectId === thread.projectId &&
+          role.archived === false &&
+          (yield* serverSettings.getSettings.pipe(
+            Effect.map(({ features }) => features.roles),
+            Effect.orElseSucceed(() => false),
+          ));
         if (restricted) {
-          const { role, thread } = input;
-          const roleHandoff =
-            !reviewing &&
-            role?.id !== undefined &&
-            role.projectId === thread.projectId &&
-            role.archived === false &&
-            canProposeHandoff({ archived: role.archived }, thread) &&
-            (yield* serverSettings.getSettings.pipe(
-              Effect.map(({ features }) => features.roles),
-              Effect.orElseSucceed(() => false),
-            ));
+          const roleHandoff = activeRole && canProposeHandoff({ archived: false }, thread);
           return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             ...DESIGN_ACCESS,
             cwd,
@@ -283,14 +282,21 @@ export const layerFromProjectStore: Layer.Layer<
             ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           });
         }
+        // An old client, draft or restored chat can carry more access than the current card.
+        const chatMode = providerRuntimeMode(thread.runtimeMode, supportedRuntimeModes);
+        const roleMode =
+          role && role.permissionMode !== "read-only"
+            ? providerRuntimeMode(role.permissionMode, supportedRuntimeModes)
+            : chatMode;
         const policy = {
           ...(designing
             ? DESIGN_ACCESS
             : {
-                runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
-                interactionMode: input.thread.interactionMode,
+                runtimeMode: isRuntimeModeAbove(chatMode, roleMode) ? roleMode : chatMode,
+                interactionMode: thread.interactionMode,
               }),
           cwd,
+          ...(designing && activeRole ? { teamReads: true as const } : {}),
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
         };
         if (input.includeWorkspace === false)

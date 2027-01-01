@@ -26,7 +26,10 @@ export function swarmStart(chat: {
   readonly leads: boolean;
   readonly sequential: boolean;
   /** Null while loading, which never counts as finished. */
-  readonly board: Pick<TicketState, "runId" | "spec" | "tickets" | "reconciliation"> | null;
+  readonly board: Pick<
+    TicketState,
+    "runId" | "spec" | "tickets" | "reconciliation" | "closedAt"
+  > | null;
 }): SwarmStart | null {
   if (!chat.leads) return {};
   if (!chat.sequential || !chat.board || isSwarmOpen(chat.board)) return null;
@@ -145,6 +148,12 @@ export function createTicketAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentReg
     transfer: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:tickets:transfer",
       tag: WS_METHODS.ticketTransfer,
+      scheduler,
+      concurrency,
+    }),
+    close: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:tickets:close",
+      tag: WS_METHODS.ticketClose,
       scheduler,
       concurrency,
     }),

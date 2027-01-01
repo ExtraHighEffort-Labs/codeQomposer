@@ -11,6 +11,7 @@ import {
   RunId,
   RuntimeRequestId,
   WORKSPACE_MISSING_ERROR_CODE,
+  type OrchestrationV2Run,
   type OrchestrationV2RunStatus,
   type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts";
@@ -255,6 +256,17 @@ describe("thread execution presentation", () => {
       lastErrorClass: null,
     });
     expect(deriveResumableRunId(providerError, deriveThreadRuntime(providerError))).toBeNull();
+    const design = {
+      mode: "code" as const,
+      referenceSnapshotId: "00000000-0000-4000-8000-0000000000d2",
+    };
+    const resumesUnstarted = (changes: Pick<OrchestrationV2Run, "design">) => {
+      const unstarted = { ...providerError, runs: [{ ...failed, startedAt: null, ...changes }] };
+      return deriveResumableRunId(unstarted, deriveThreadRuntime(unstarted)) === failed.id;
+    };
+    expect(resumesUnstarted({ design: { ...design, swarm: true } })).toBe(true);
+    expect(resumesUnstarted({ design })).toBe(false);
+    expect(resumesUnstarted({})).toBe(false);
     const workspaceMissing = {
       ...projection,
       turnItems: [

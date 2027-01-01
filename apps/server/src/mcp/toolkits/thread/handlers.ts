@@ -19,6 +19,7 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as TeamReads from "../../teamReads.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -181,16 +182,31 @@ const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
   ),
 );
 
-export const layer = McpToolAccess.toLayer(ThreadToolkit, {
+/** A teammate's queue and questions can hold what its chat keeps private, so neither is shared. */
+const refuseTeammate = Effect.fn("mcp.refuseTeammate")(function* (
+  teamReads: TeamReads.TeamReads["Service"],
+  threadId: ThreadId | undefined,
+) {
+  if (threadId === undefined) return;
+  const { scope, threads } = yield* readCaller();
+  yield* teamReads.refuseTeammate(scope, threads, threadId);
+});
+
+const makeHandlers = (
+  teamReads: TeamReads.TeamReads["Service"],
+): McpToolAccess.Handlers<typeof ThreadToolkit.tools> => ({
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-      if (!tasks.some((task) => task.id === input.taskId))
+      const saved = tasks.find((task) => task.id === input.taskId);
+      if (saved === undefined)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "The scheduled task was not found.",
         });
+      const caller = yield* readCaller();
+      yield* teamReads.refuseScheduledTask(caller.scope, caller.threads, saved);
       const { task, threadId } = yield* scheduler
         .runNow({ id: input.taskId })
         .pipe(
@@ -221,12 +237,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ),
   t3_thread_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
-      const { caller } = yield* readCaller();
+      const { caller, threads } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
-      const { matches } = yield* threadSearch
+      const found = yield* threadSearch
         .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
         .pipe(Effect.mapError(unavailable));
+      const matches = yield* teamReads.searchable(scope, threads, found.matches);
       return {
         currentThreadId: scope.thread?.threadId ?? null,
         matches: matches.map((match) => ({
@@ -340,6 +357,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     (input) => input.action !== "respond",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
+        yield* refuseTeammate(teamReads, input.threadId);
         if (input.action === "list") {
           const { projection } = yield* readThread(input.threadId, ["runtimeRequests"]);
           return {
@@ -408,6 +426,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     (input) => input.action === "list" || input.action === "read",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
+        yield* refuseTeammate(teamReads, input.threadId);
         const { threads, projection: queued } = yield* readThread(input.threadId, ["runs"], {
           runStatuses: ["queued"],
         });
@@ -572,3 +591,5 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     }),
   ),
 });
+
+export const layer = McpToolAccess.toLayer(ThreadToolkit, Effect.map(TeamReads.make, makeHandlers));

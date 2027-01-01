@@ -368,6 +368,11 @@ describe("acpRegistrySnapshotReadiness", () => {
 
     expect(snapshot.auth).toEqual({ status: "unknown", canLogout: false });
     expect(snapshot.supportsTextGeneration).toBeUndefined();
+    expect(snapshot.supportedRuntimeModes).toEqual([
+      "approval-required",
+      "auto-accept-edits",
+      "full-access",
+    ]);
     expect(
       snapshot.models.map(({ slug, name, isCustom, isDefault }) => ({
         slug,
@@ -701,6 +706,8 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       expect(yield* instance.snapshot.getSnapshot).toMatchObject({
         installed: false,
         message: "Checking ACP Registry agent readiness...",
+        // A thread can start before the first check, and Auto must already fall back by then.
+        supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
       });
     }),
   );

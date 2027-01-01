@@ -9,6 +9,7 @@ import {
   type ProviderInteractionMode,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2ThreadReference,
+  type RunId,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -36,6 +37,8 @@ const ALL_MCP_CAPABILITIES = [
   "tickets",
   "ticket-spec",
   "ticket-child",
+  /** Lists the Lead's tools from launch in a Code or Swarm role's chat. Calls still need `tickets`. */
+  "swarm-role",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
@@ -176,6 +179,11 @@ export interface McpInvocationScope {
   /** Only these tools are listed or callable; unset allows every tool. */
   readonly toolNames?: ReadonlyArray<string>;
   readonly thread: McpThreadCaller | undefined;
+  /**
+   * The calling thread's run when `/mcp` admitted this request; null when it had none, unset when
+   * unread. A late call can execute after another run starts, so a later read names the wrong run.
+   */
+  readonly activeRunId?: RunId | null;
   readonly client: McpClientCaller | undefined;
   /** False while a managed policy turns links off here. */
   readonly linkedEnvironments?: boolean;
@@ -198,6 +206,8 @@ export interface McpInvocationScope {
   readonly ticketDesignChild?: boolean;
   /** Set while Agent Team is on and the calling thread is bound to a role; read per request. */
   readonly roles?: "read" | "propose" | undefined;
+  /** Limits `t3_thread_read` to the caller's own thread and its team's shared chats (`teamReads.ts`). */
+  readonly teamReadsOnly?: boolean;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -303,7 +313,11 @@ export const hiddenWithoutRoleHandoff = (): boolean => {
 export const hiddenWithoutTickets = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope?.thread !== undefined && !scope.thread.subagent && scope.capabilities.has("tickets");
+  return (
+    scope?.thread !== undefined &&
+    !scope.thread.subagent &&
+    (scope.capabilities.has("tickets") || scope.capabilities.has("swarm-role"))
+  );
 };
 
 export const hiddenWithoutTicketChild = (): boolean => {

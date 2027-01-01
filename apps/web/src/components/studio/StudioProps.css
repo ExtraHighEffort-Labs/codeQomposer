@@ -1,5 +1,6 @@
 [data-studio-prop-peek] {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 0.625rem;
   min-inline-size: 0;
@@ -11,12 +12,14 @@
 
 [data-studio-prop-peek] > header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   min-inline-size: 0;
 }
 
 [data-studio-prop-peek] > header > div {
+  flex: 1 1 12rem;
   min-inline-size: 0;
 }
 
@@ -179,5 +182,18 @@
   [data-studio-prop-wait] {
     flex: 1;
     min-inline-size: 0;
+  }
+}
+
+/* Across the room the card reads left to right: what it is, how it stands, then the list. */
+@container studio-prop (width >= 44rem) {
+  [data-studio-prop-list] {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+  }
+
+  [data-studio-prop-list] > li {
+    margin-block-start: -1px;
+    border-block-start: 1px solid var(--border);
   }
 }

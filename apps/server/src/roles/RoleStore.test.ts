@@ -5,8 +5,10 @@ import {
   RoleCardDraft,
   RoleError,
   type RoleHandoff,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -14,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { draft, noteKey, seedRoleThreads, setup, type Notes } from "../../testkit/RoleFixtures.ts";
 import * as RoleStore from "./RoleStore.ts";
+import { isSharedAt } from "./sharedChat.ts";
 
 const projectId = ProjectId.make("project");
 const otherProject = ProjectId.make("other-project");
@@ -415,60 +418,78 @@ it.effect(
     }).pipe(Effect.provide(setup())),
 );
 
-it.effect("keeps a role's Studio Room thread apart from its own chats", () =>
+it.effect("keeps every chat a role worked in on the team timeline, and no other", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const store = yield* openTeam;
     const room = ThreadId.make("room-thread");
-    yield* seedRoleThreads(projectId, [room]);
-    yield* sql`UPDATE orchestration_v2_projection_threads SET updated_at = '2026-02-01' WHERE thread_id = ${room}`;
-    const inRoom = { projectId, threadId: room, roleId: "reviewer", studio: true } as const;
-    const next = yield* Stream.toPull(store.changes({ projectId }));
-    yield* next;
-
-    yield* store.bind(inRoom);
-    const [announced] = yield* next;
-    expect(announced.roles[1]?.primaryThreadId).toBe(reviewThread);
-    expect(announced.bindings.filter(({ studio }) => studio)).toEqual([
-      {
-        roleId: "reviewer",
-        threadId: room,
-        title: "Role",
-        updatedAt: "2026-02-01",
-        archived: false,
-        studio: true,
-      },
-    ]);
+    const own = ThreadId.make("private-thread");
+    yield* seedRoleThreads(projectId, [room, own]);
+    // What an upgrade leaves of a role's second chat, from the room and from before it.
+    yield* sql`
+      INSERT INTO cq_role_threads (thread_id, project_id, role_id, studio)
+      VALUES (${room}, ${projectId}, 'reviewer', 1), (${own}, ${projectId}, 'reviewer', 0)
+    `;
+    const asked = DateTime.makeUnsafe("2026-01-01");
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_messages (
+        message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+      ) VALUES ('private', ${own}, 'user', 0, ${DateTime.formatIso(asked)}, '', '{}')
+    `;
+    const bindingOf = (threadId: ThreadId) =>
+      Effect.map(store.team({ projectId }), ({ bindings }) =>
+        bindings.find((binding) => binding.threadId === threadId)!,
+      );
+    expect(isSharedAt(yield* bindingOf(own), asked)).toBe(false);
+    expect(isSharedAt(yield* bindingOf(room), asked)).toBe(true);
+    const reviewer = Effect.map(store.team({ projectId }), ({ roles, bindings }) => ({
+      primary: roles[1]?.primaryThreadId,
+      timeline: bindings
+        .filter((binding) => binding.roleId === "reviewer" && binding.studio)
+        .map(({ threadId }) => threadId)
+        .toSorted(),
+    }));
+    expect(yield* reviewer).toEqual({
+      primary: reviewThread,
+      timeline: [reviewThread, room].toSorted(),
+    });
     expect(yield* store.forThread({ projectId, threadId: room })).toMatchObject({
       id: "reviewer",
       primaryThreadId: reviewThread,
     });
 
-    // Repeating the binding is fine. Turning either kind into the other is not.
-    yield* store.bind(inRoom);
-    const { studio: _, ...asChat } = inRoom;
-    expect(yield* message(store.bind(asChat))).toContain("belongs to the Studio Room");
-    expect(yield* message(store.bind({ ...inRoom, threadId: reviewThread }))).toContain(
-      "own chats",
+    const pending = yield* store.propose(handoff, "human");
+    yield* store.decide(
+      { projectId, threadId: leadThread, handoffId: pending.id, decision: "approve" },
+      room,
     );
-    expect(yield* message(store.bind({ ...inRoom, roleId: "lead" }))).toContain("another role");
+    expect((yield* store.team({ projectId })).bindings).toContainEqual(
+      expect.objectContaining({ threadId: room, studio: true, unread: 1 }),
+    );
 
-    // The room never stands in for a missing chat, even as the most recent and only one left.
-    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-02-02' WHERE thread_id = ${reviewThread}`;
-    const alone = yield* store.team({ projectId });
-    expect(alone.roles[1]).toMatchObject({ primaryThreadId: null, unread: 0 });
-    expect(alone.bindings.map(({ threadId }) => threadId)).toContain(room);
+    const next = yield* Stream.toPull(store.changes({ projectId }));
+    yield* next;
+    yield* store.bind({ projectId, threadId: own, roleId: "reviewer" });
+    expect((yield* next)[0].roles[1]?.primaryThreadId).toBe(own);
+    const all = [own, reviewThread, room].toSorted();
+    expect(yield* reviewer).toEqual({ primary: own, timeline: all });
+    // What the chat held while it was private stays so, whatever happens to it later.
+    const { sharedFrom } = yield* bindingOf(own);
+    expect(isSharedAt(yield* bindingOf(own), asked)).toBe(false);
+    expect(isSharedAt(yield* bindingOf(own), DateTime.makeUnsafe(sharedFrom!))).toBe(true);
+    yield* store.bind({ projectId, threadId: room, roleId: "reviewer" });
+    expect(yield* reviewer).toEqual({ primary: room, timeline: all });
+    expect((yield* bindingOf(room)).sharedFrom).toBeUndefined();
+    expect((yield* bindingOf(own)).sharedFrom).toBe(sharedFrom);
+    expect(yield* message(store.bind({ projectId, threadId: room, roleId: "lead" }))).toContain(
+      "another role",
+    );
 
-    const { revision } = alone.roles[1]!;
-    const role = { projectId, roleId: "reviewer" };
-    yield* store.archive({ ...role, expectedRevision: revision, archived: true });
-    expect(yield* message(store.bind(inRoom))).toContain("archived");
-    expect(yield* store.forThread({ projectId, threadId: room })).toMatchObject({ archived: true });
-    yield* store.archive({ ...role, expectedRevision: revision + 1, archived: false });
-
-    yield* sql`UPDATE orchestration_v2_projection_threads SET project_id = ${otherProject} WHERE thread_id = ${room}`;
-    expect((yield* store.team({ projectId })).bindings.some(({ studio }) => studio)).toBe(false);
-    expect(yield* store.forThread({ projectId: otherProject, threadId: room })).toBeNull();
+    // The chat that stands in for a missing one joins the timeline too.
+    yield* sql`UPDATE cq_role_threads SET studio = 0 WHERE thread_id = ${own}`;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET updated_at = '2026-02-01' WHERE thread_id = ${own}`;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-02-02' WHERE thread_id = ${room}`;
+    expect(yield* reviewer).toEqual({ primary: own, timeline: [own, reviewThread].toSorted() });
   }).pipe(Effect.provide(setup())),
 );
 
@@ -530,6 +551,40 @@ it.effect("sends an approved handoff once and clears its unread mark", () =>
         null,
       ),
     ).toMatchObject({ status: "dismissed", summary: handoff.summary, targetThreadId: null });
+  }).pipe(Effect.scoped, Effect.provide(setup())),
+);
+
+it.effect("finishes an unsent automatic handoff, but never takes one that waits for a person", () =>
+  Effect.gen(function* () {
+    const store = yield* openTeam;
+    const run = { runId: RunId.make("run:lead"), automatic: true, progressAt: null, askedAt: null };
+    const ref = { projectId, threadId: leadThread };
+
+    // The server can stop after saving this and before sending it. The retry picks it up.
+    const first = yield* store.proposeFromRun(handoff, run);
+    expect(first).toMatchObject({ claimed: true, handoff: { status: "pending" } });
+    expect(yield* store.proposeFromRun(handoff, run)).toEqual(first);
+    yield* store.decide({ ...ref, handoffId: first.handoff.id, decision: "approve" }, reviewThread);
+    expect(yield* store.proposeFromRun(handoff, run)).toMatchObject({
+      claimed: false,
+      handoff: { id: first.handoff.id, status: "sent", autoApproved: true },
+    });
+
+    const asked = { ...handoff, summary: "Review the exporter." };
+    const held = yield* store.proposeFromRun(asked, { ...run, automatic: false });
+    expect(held.claimed).toBe(false);
+    expect(yield* store.proposeFromRun(asked, run)).toEqual(held);
+
+    const other = { ...handoff, summary: "Review the parser." };
+    const refused = yield* store.proposeFromRun(other, run);
+    expect(refused.claimed).toBe(true);
+    const released = yield* store.releaseAutomatic(refused.handoff);
+    expect(yield* store.proposeFromRun(other, run)).toEqual({ handoff: released, claimed: false });
+    const approved = yield* store.decide(
+      { ...ref, handoffId: released.id, decision: "approve" },
+      reviewThread,
+    );
+    expect(approved.autoApproved).toBeUndefined();
   }).pipe(Effect.scoped, Effect.provide(setup())),
 );
 

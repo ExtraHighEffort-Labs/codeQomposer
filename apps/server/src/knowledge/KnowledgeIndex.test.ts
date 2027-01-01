@@ -200,18 +200,21 @@ it.effect(
       const path = yield* Path.Path;
       const memoryPath = path.join(internal, "roles", "reviewer.memory.md");
       yield* fs.makeDirectory(path.dirname(memoryPath));
+      const guidancePath = path.join(internal, "roles", "reviewer.md");
       yield* fs.writeFileString(memoryPath, "Quince ships Friday.");
-      yield* Effect.promise(() => NodeFSP.utimes(memoryPath, 1, 1));
+      yield* fs.writeFileString(guidancePath, "Quince needs a review.");
+      for (const old of [memoryPath, guidancePath])
+        yield* Effect.promise(() => NodeFSP.utimes(old, 1, 1));
       yield* configure({ ...config, internal: true });
       yield* index.invalidate({ projectId });
       const input = { projectId, includeLinkTargets: true };
       const page = yield* index.state(input);
       const listed = page.notes.map(({ id }) => id);
-      const memoryId = "cq-internal/roles/reviewer.memory.md";
-      expect(listed).toHaveLength(301);
+      const roleNotes = ["cq-internal/roles/reviewer.md", "cq-internal/roles/reviewer.memory.md"];
+      expect(listed).toHaveLength(302);
       expect(listed).toContain(pin);
       expect(listed).not.toContain("vault/Client/Inbox/Rules.md");
-      expect(listed.at(-1)).toBe(memoryId);
+      expect(listed.slice(-2).toSorted()).toEqual(roleNotes);
       const all = [...listed, ...page.moreLinkTargets!.map(({ id }) => id)];
       expect(new Set(all).size).toBe(all.length);
       for (const mode of [{}, { mode: "picker" }] as const) {
@@ -219,9 +222,10 @@ it.effect(
           projectId,
           query: "Quince",
           ...mode,
-          selection: { include: [memoryId], exclude: [] },
+          selection: { include: roleNotes, exclude: [] },
         });
-        expect([...pins, ...matches].map(({ note }) => note.id)).not.toContain(memoryId);
+        const sent = [...pins, ...matches].map(({ note }) => note.id);
+        expect(sent.filter((id) => roleNotes.includes(id))).toEqual([]);
       }
       expect(page.moreLinkTargets).toContainEqual({
         id: "vault/Client/Inbox/Rules.md",
@@ -281,7 +285,7 @@ it.effect("applies role scope only for a role and trusts only managed Swarm meta
     expect(ordinary.mapTokens).toBe(mapTokens);
     expect(yield* ids({ selection: { include: [guidance], exclude: [] } })).toEqual({
       pins: [pin],
-      matches: [guidance, deploy],
+      matches: [deploy],
     });
     expect(yield* ids({ roleId: "Reviewer" })).toEqual({ pins: [pin, guidance], matches: [] });
     expect(yield* ids({ roleId: "implementer" })).toEqual({
@@ -305,6 +309,55 @@ it.effect("applies role scope only for a role and trusts only managed Swarm meta
     expect((yield* index.read({ projectId, noteId: meeting })).note).not.toHaveProperty(
       "roleGuidance",
     );
+
+    // Instructions reach only their own role. A pin, a pick or the picker never sends them elsewhere.
+    const copies = (input: Partial<KnowledgeLookupInput>) =>
+      index
+        .lookup({
+          projectId,
+          query: "canary",
+          selection: { include: [guidance], exclude: [] },
+          ...input,
+        })
+        .pipe(
+          Effect.map(({ pins, matches, map }) => {
+            expect(map).not.toContain("[[reviewer]]");
+            return [...pins, ...matches].filter(({ note }) => note.id === guidance).length;
+          }),
+        );
+    for (const pins of [[pin], [pin, guidance]]) {
+      yield* configure({ ...config, internal: true, pins });
+      expect(yield* copies({})).toBe(0);
+      expect(yield* copies({ roleId: "implementer" })).toBe(0);
+      expect(yield* copies({ roleId: "reviewer" })).toBe(1);
+      expect(yield* copies({ mode: "picker", query: "reviewer" })).toBe(0);
+      expect(yield* copies({ mode: "picker", query: "reviewer", roleId: "reviewer" })).toBe(0);
+    }
+    const found = (roleId?: string | null) =>
+      Effect.forEach(["canary", ""], (query) =>
+        index
+          .search({ projectId, query, ...(roleId === undefined ? {} : { reader: { roleId } }) })
+          .pipe(Effect.map((matches) => matches.some(({ note }) => note.id === guidance))),
+      );
+    expect(yield* found()).toEqual([true, true]);
+    expect(yield* found("reviewer")).toEqual([true, true]);
+    const theirs = yield* Effect.promise(() => internalDirectory(stateDir, other));
+    yield* fs.makeDirectory(path.join(theirs, "roles"));
+    yield* fs.writeFileString(path.join(theirs, "roles", "meeting.md"), "Their own rules.");
+    for (const roleId of ["implementer", "meeting", null]) {
+      expect(yield* found(roleId)).toEqual([false, false]);
+      yield* Effect.flip(index.read({ projectId, noteId: guidance }, { roleId }));
+      // Only the other project has a role by this name, so here the note belongs to nobody.
+      const open = yield* index.read({ projectId, noteId: meeting }, { roleId });
+      expect(open.content).toBe("Orchard minutes.");
+    }
+    yield* Effect.flip(index.read({ projectId: other, noteId: meeting }, { roleId: "reviewer" }));
+    for (const [id, noteId, roleId, content] of [
+      [projectId, guidance, "reviewer", "Check the canary."],
+      [other, meeting, "meeting", "Their own rules."],
+    ] as const)
+      expect((yield* index.read({ projectId: id, noteId }, { roleId })).content).toBe(content);
+    yield* configure({ ...config, internal: true });
     yield* store.save({ projectId, role: draft("meeting"), expectedRevision: null });
     expect((yield* index.lookup({ projectId, query: "Orchard" })).matches).toEqual([]);
   }).pipe(Effect.provide(roleLayer())),

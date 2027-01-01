@@ -37,7 +37,7 @@ Expect **two passes and one failure**. If you get something else, tell us which 
 
 ## 3. Ask for one change
 
-Add the Setlist folder to codeQomposer and start a **New chat**. Pick your signed-in agent. Check the permission selector **before sending anything**. It may start at **Full access**. Choose **Supervised**. If your agent doesn't offer it, stop here and tell us which agent you picked.
+Add the Setlist folder to codeQomposer and start a **New chat**. Pick your signed-in agent. Check the permission selector **before sending anything**. It may start at **Auto**, or at **Full access** in older versions. Choose **Supervised**. If your agent doesn't offer it, stop here and tell us which agent you picked.
 
 > The countdown can go below zero. Show me why and wait for my approval. Then fix only timer.js so the timer stops at zero. Leave the tests unchanged.
 

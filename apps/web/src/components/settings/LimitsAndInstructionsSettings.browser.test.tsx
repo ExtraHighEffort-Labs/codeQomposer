@@ -75,6 +75,7 @@ const config = Schema.decodeSync(ServerConfig)({
     otlpMetricsEnabled: false,
   },
   headroom: true,
+  headroomControls: true,
   settings: {
     autoResumeLimitedThreads: false,
     snoozeLimitedThreads: false,
@@ -307,11 +308,13 @@ it("shows manual resource limits only on Custom and saves each one alone", async
   );
   await userEvent.click(screen.getByRole("switch", { name: "Prioritize the active project" }));
   expect(state.update).toHaveBeenLastCalledWith({ headroom: { prioritizeActiveProject: false } });
+  await userEvent.click(screen.getByRole("switch", { name: "Wait for free resources" }));
+  expect(state.update).toHaveBeenLastCalledWith({ headroom: { enabled: false } });
   const agents = screen.getByRole("slider", { name: "Agents at once" });
   agents.element().focus();
   await userEvent.keyboard("{ArrowRight}");
   expect(state.update).toHaveBeenLastCalledWith({ headroom: { maxAgents: 7 } }, expect.anything());
-  expect(state.update).toHaveBeenCalledTimes(4);
+  expect(state.update).toHaveBeenCalledTimes(5);
 });
 
 it("hides resource limits while Swarm is off, and offers Swarm to a link that needs them", async () => {

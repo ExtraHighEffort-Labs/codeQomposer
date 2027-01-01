@@ -67,6 +67,7 @@ describe("resolveInstallReadiness", () => {
   const base = {
     directory: "C:\\Users\\Alex\\AppData\\Local\\Programs\\codeqomposer",
     verified: true,
+    checksumsPresent: true,
     sha256: VALID_SHA256,
     freeBytes: 46 * GIB,
     installedBytes: 812 * MIB,
@@ -82,6 +83,13 @@ describe("resolveInstallReadiness", () => {
       true,
     ],
     ["unverified with valid hash", { ...base, verified: false }, "unverified", "enough", false],
+    [
+      "no checksum file beside the installer",
+      { ...base, verified: false, checksumsPresent: false },
+      "no-file",
+      "enough",
+      false,
+    ],
     ["verified flag without valid hash", { ...base, sha256: "" }, "missing", "enough", false],
     [
       "insufficient free space",

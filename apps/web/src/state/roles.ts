@@ -30,7 +30,7 @@ export const sidebarTeamsAtom = Atom.family((keys: string) =>
       available.add(key);
       const result = get(roleEnvironment.state({ environmentId, input: { projectId } }));
       if (result._tag === "Success" && result.value.projectId === projectId) {
-        teams.push({ environmentId, team: result.value, studioRoom: features.studioRoom });
+        teams.push({ environmentId, team: result.value });
       }
     }
     return { available, byThread: roleThreadIndex(teams) };

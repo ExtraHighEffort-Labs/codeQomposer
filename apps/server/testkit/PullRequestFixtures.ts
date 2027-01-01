@@ -125,7 +125,6 @@ export function pullRequestServiceTestLayer(
     mergeLandsStack: () => Effect.succeed(false),
     stack: () => Effect.succeed(null),
     linkStack: () => Effect.succeed(null),
-    subscribeMerges: Effect.succeed(Stream.empty),
     subscribeStateChanges: Effect.succeed(Stream.empty),
     reportState: () => Effect.void,
     subscribeRefreshes: Stream.empty,

@@ -16,10 +16,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   type CapturedTurn,
@@ -160,6 +162,7 @@ const layerWith = (designs: boolean) =>
           ? {
               design: DesignFixtures.makeLayer({
                 isSavedCopy: ({ path }) => Effect.succeed(path === "DESIGN.md"),
+                snapshotIndex: () => Effect.succeed(null),
                 forRun: ({ design }) => Effect.succeed(`[context for ${design?.mode}]`),
                 setReference: (input) =>
                   input.snapshotId === snapshotId
@@ -471,15 +474,30 @@ it.effect("refuses Design where the provider can't keep the project read-only", 
   }).pipe(Effect.provide(layerWith(false))),
 );
 
-it.effect.each([{ mode: "design" }, { mode: "code" }] as const)(
-  "resuming a stopped $mode turn continues it without sending the design again",
-  ({ mode }) =>
+it.effect.each([
+  { mode: "design", swarm: false },
+  { mode: "code", swarm: false },
+  { mode: "code", swarm: true },
+] as const)(
+  "resuming a stopped $mode turn (Swarm: $swarm) continues it without sending the design again",
+  ({ mode, swarm }) =>
     Effect.gen(function* () {
       const bench = yield* makeWorkbench;
       yield* bench.create(mode);
-      yield* bench.send("first", mode === "code" ? { implementDesign: snapshotId } : {});
+      yield* bench.send("first", {
+        ...(mode === "code" && { implementDesign: snapshotId }),
+        ...(swarm && {
+          context: { version: 1, records: [], tickets: { autoDispatch: true } } as const,
+        }),
+      });
       yield* bench.awaitTurn(1);
       const first = yield* bench.run("first");
+      assert.deepEqual(
+        first.design,
+        mode === "design"
+          ? { mode }
+          : { mode, referenceSnapshotId: snapshotId, ...(swarm && { swarm }) },
+      );
       yield* bench.orchestrator.dispatch({
         type: "run.interrupt",
         commandId: CommandId.make("stop"),
@@ -574,5 +592,60 @@ it.effect("a role's Code turn is told about its design teammate and its Design t
       turns.map(({ text }) => text.includes(DESIGN_HANDOFF_INSTRUCTIONS)),
       [true, false],
     );
+  }).pipe(Effect.provide(layerWith(true).pipe(Layer.provideMerge(roles))));
+});
+
+it.effect("a role's turn starts with what its team said since its last completed turn", () => {
+  const projectId = ProjectId.make("project:design");
+  const designer = ThreadId.make("thread:designer");
+  const roles = RoleFixtures.setup(new Map(), { projectId, threadIds: [threadId, designer] });
+  return Effect.gen(function* () {
+    const store = yield* RoleStore;
+    const bench = yield* makeWorkbench;
+    yield* bench.create("code");
+    yield* bench.orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:designer"),
+      threadId: designer,
+      projectId,
+      title: "Designer",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    for (const [slug, chat] of [
+      ["lead-dev", threadId],
+      ["ui-designer", designer],
+    ] as const) {
+      const role = { ...RoleFixtures.draft(slug), permissionMode: "auto" } as const;
+      yield* store.save({ projectId, expectedRevision: null, role });
+      yield* store.bind({ projectId, threadId: chat, roleId: slug });
+    }
+    const say = Effect.fn(function* (name: string, chat: ThreadId) {
+      yield* TestClock.adjust("1 second");
+      yield* bench.send(name, { threadId: chat });
+      yield* bench.finishTurn;
+      const done = yield* bench.awaitEvent(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.userMessageId === `message:${name}` &&
+          event.payload.completedAt !== null,
+      );
+      assert.isTrue(Option.isSome(done));
+      return (yield* Ref.get(bench.captured)).at(-1)!.text;
+    });
+    yield* say("Draw the settings page", designer);
+    const first = yield* say("first", threadId);
+    assert.include(first, '"text":"Draw the settings page"');
+    assert.include(first, '"text":"Done."');
+    assert.include(yield* say("second", threadId), "No new team messages.");
+    yield* say("Now the billing page", designer);
+    const third = yield* say("third", threadId);
+    assert.include(third, '"text":"Now the billing page"');
+    assert.notInclude(third, "Draw the settings page");
   }).pipe(Effect.provide(layerWith(true).pipe(Layer.provideMerge(roles))));
 });

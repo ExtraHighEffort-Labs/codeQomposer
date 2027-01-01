@@ -166,16 +166,18 @@ const layerEnvironment = (
   );
 };
 
-it.effect("never lets an agent choose connectors or Knowledge access through preferences", () =>
+it.effect("never lets an agent grant itself access or automatic handoffs by preference", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const settings = yield* Settings.ServerSettingsService;
     const patch = {
       newWorktreesStartFromOrigin: true,
       newProjectsAllowConnectors: true,
+      autoApproveRoleHandoffs: true,
       knowledgeRoots: [{ id: "docs", name: "Docs", path: "/private" }],
       projectSettingsOverrides: {
         [projectId]: {
+          autoApproveRoleHandoffs: true,
           workflow: { allowExternalConnectors: true },
           knowledge: {
             mappings: [{ rootId: "docs", folder: ".", writable: true }],
@@ -192,6 +194,7 @@ it.effect("never lets an agent choose connectors or Knowledge access through pre
     const saved = yield* settings.getSettings;
     expect(saved.newWorktreesStartFromOrigin).toBe(true);
     expect(saved.newProjectsAllowConnectors).toBe(false);
+    expect(saved.autoApproveRoleHandoffs).toBe(false);
     expect(saved.knowledgeRoots).toBeUndefined();
     expect(saved.projectSettingsOverrides).toEqual({});
   }).pipe(

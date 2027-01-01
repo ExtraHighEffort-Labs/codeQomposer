@@ -1,4 +1,13 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  postDesigns,
+  postSpecs,
+  postWork,
+  type PostWork,
+  reviewerOf,
+  studioEntries,
+  type StudioPullRequest,
+} from "@t3tools/client-runtime/state/studio-timeline";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import {
   type EnvironmentId,
@@ -15,8 +24,8 @@ import {
   ArrowUpRightIcon,
   BotIcon,
   ChevronDownIcon,
+  CornerUpLeftIcon,
   FileDiffIcon,
-  UserIcon,
 } from "lucide-react";
 import {
   memo,
@@ -33,13 +42,19 @@ import {
 import { useDiffPanelStore } from "~/diffPanelStore";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
-import { rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
+import {
+  rightPanelHostRef,
+  selectActiveRightPanelSurface,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import type { TimelineEntry } from "~/session-logic";
 import { useProject, useQuietThreadShellSelector, useThreadWorkspace } from "~/state/entities";
 import { useFeatures } from "~/state/features";
 import ChatMarkdown from "../ChatMarkdown";
 import { DiffStatLabel } from "../chat/DiffStatLabel";
+import { markdownPlainText } from "../chat/timelineMinimapItems";
 import { MESSAGE_HEADING_LEVEL, TimelineRowTimestamp } from "../chat/TimelineRowParts";
+import { RoomCompletionActions } from "../completion/CompletionActions";
 import { KnowledgeRepliesProvider } from "../knowledge/KnowledgeReplies";
 import { openDesignVersion } from "../preview/openDesign";
 import { RoleAvatar } from "../roles/RoleIdentity";
@@ -47,8 +62,23 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { followLatest } from "./followLatest";
 import { StudioDesign, StudioSuggestion } from "./StudioActions";
-import { linkedDesign, postDesigns, StudioDesignsContext, useStudioText } from "./studioLinks";
-import { type OpenStudioThread, StudioReferences, type StudioSource } from "./StudioReferences";
+import { type BesideKind, isBeside } from "./studioCards.logic";
+import { StudioPreviewCard, StudioPullRequestCard } from "./StudioCards";
+import { StudioHandoffCard } from "./StudioHandoffCard";
+import {
+  linkedDesign,
+  linkedSpec,
+  StudioDesignsContext,
+  StudioSpecsContext,
+  useStudioText,
+} from "./studioLinks";
+import {
+  type OpenStudioThread,
+  type StudioCompose,
+  StudioReferences,
+  type StudioSource,
+} from "./StudioReferences";
+import { StudioStop } from "./StudioStop";
 import "./StudioTimeline.css";
 
 export interface StudioTimelineProps {
@@ -56,11 +86,15 @@ export interface StudioTimelineProps {
   readonly projectId: ProjectId;
   readonly roles: readonly ProjectRole[];
   readonly posts: readonly StudioPost[];
+  readonly pullRequests?: readonly StudioPullRequest[];
+  readonly onCompose?: StudioCompose | undefined;
   /** Selects a role by its id. */
   readonly onSelect: (id: string) => void;
   readonly onOpenThread: OpenStudioThread;
   /** Blocks sending and deciding. Reading and opening chats stay available. */
   readonly disabled: boolean;
+  /** What teammates wait for, after the messages. */
+  readonly requests?: ReactNode;
 }
 
 /** The project's group chat: what was asked, who answered, and what waits for the person. */
@@ -68,14 +102,43 @@ export function StudioTimeline(props: StudioTimelineProps) {
   return <Timeline key={JSON.stringify([props.environmentId, props.projectId])} {...props} />;
 }
 
-function Timeline({ posts, ...shared }: StudioTimelineProps) {
+const NO_PULL_REQUESTS: readonly StudioPullRequest[] = [];
+/** The space left above a message that a later reply scrolled to. */
+const PROMPT_MARGIN = 12;
+
+function Timeline({
+  posts,
+  pullRequests = NO_PULL_REQUESTS,
+  requests,
+  ...shared
+}: StudioTimelineProps) {
   const gt = useGT();
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [away, setAway] = useState(false);
   const ownPost = posts.findLast((post) => post.author !== "agent" && !post.handoffId)?.id;
   const designs = postDesigns(posts);
-  const answered = posts.findLast(({ status }) => status === "completed" || status === "failed");
+  const specs = postSpecs(posts);
+  const work = postWork(posts);
+  const entries = studioEntries(posts, pullRequests);
+  const answered = entries.findLast(
+    (entry) =>
+      entry.kind !== "pull-request" &&
+      !(entry.kind === "post" && entry.answeredLater) &&
+      (entry.post.status === "completed" || entry.post.status === "failed"),
+  );
+  const answer = answered && "post" in answered ? answered.post : undefined;
+
+  function showPrompt(id: string) {
+    const node = scroller.current;
+    const prompt = Array.from(
+      node?.querySelectorAll<HTMLElement>("[data-studio-prompt]") ?? [],
+    ).find((row) => row.dataset.studioPrompt === id);
+    if (!node || !prompt) return;
+    prompt.focus({ preventScroll: true });
+    const offset = prompt.getBoundingClientRect().top - node.getBoundingClientRect().top;
+    node.scrollTo({ top: node.scrollTop + offset - PROMPT_MARGIN, behavior: "instant" });
+  }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the DOM scroll position and content size, which change without a render
   useLayoutEffect(() => {
@@ -97,28 +160,57 @@ function Timeline({ posts, ...shared }: StudioTimelineProps) {
         aria-label={gt`Messages`}
         className="relative h-full overflow-y-auto overscroll-contain scrollbar-gutter-stable focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       >
-        <div ref={content} className="px-3 py-3">
-          {posts.length === 0 ? (
-            <p className="py-6 text-center text-sm text-balance text-muted-foreground">
-              {gt`No team messages yet. Mention a role, or just ask and the Lead answers.`}
-            </p>
+        <div ref={content} className="flex flex-col gap-5 px-3 py-3">
+          {entries.length === 0 ? (
+            !requests && (
+              <p className="py-6 text-center text-sm text-balance text-muted-foreground">
+                {gt`No team messages yet. Mention a role, or just ask and the Lead answers.`}
+              </p>
+            )
           ) : (
             <StudioDesignsContext value={designs}>
-              <ol role="list" className="flex min-w-0 flex-col gap-5">
-                {posts.map((post) => (
-                  <PostRow key={post.id} post={post} current={isCurrent(post, posts)} {...shared} />
-                ))}
-              </ol>
+              <StudioSpecsContext value={specs}>
+                <ol role="list" className="flex min-w-0 flex-col gap-5">
+                  {entries.map((entry) =>
+                    entry.kind === "post" ? (
+                      <PostRow
+                        key={entry.post.id}
+                        post={entry.post}
+                        work={work.get(entry.post.id)}
+                        current={isCurrent(entry.post, posts)}
+                        answeredLater={entry.answeredLater}
+                        {...shared}
+                      />
+                    ) : entry.kind === "reply" ? (
+                      <LateReplyRow
+                        key={`${entry.post.id}:reply`}
+                        post={entry.post}
+                        work={work.get(entry.post.id)}
+                        current={isCurrent(entry.post, posts)}
+                        onShowPrompt={showPrompt}
+                        {...shared}
+                      />
+                    ) : (
+                      <PullRequestRow
+                        key={entry.pullRequest.key}
+                        pullRequest={entry.pullRequest}
+                        {...shared}
+                      />
+                    ),
+                  )}
+                </ol>
+              </StudioSpecsContext>
             </StudioDesignsContext>
           )}
+          {requests}
         </div>
       </div>
       {/* The list itself is not live, or a streamed reply would be read out piece by piece. */}
       <p role="status" className="sr-only">
-        {answered &&
-          (answered.status === "failed"
-            ? gt`${{ role: answered.roleName }} could not finish`
-            : gt`${{ role: answered.roleName }} answered`)}
+        {answer &&
+          (answer.status === "failed"
+            ? gt`${{ role: answer.roleName }} could not finish`
+            : gt`${{ role: answer.roleName }} answered`)}
       </p>
       {away && (
         <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
@@ -147,106 +239,297 @@ function isCurrent(post: StudioPost, posts: readonly StudioPost[]) {
   return (same.findLast(({ status }) => status === "working") ?? same.at(-1)) === post;
 }
 
-type RowProps = Omit<StudioTimelineProps, "posts"> & {
+type SharedProps = Omit<StudioTimelineProps, "posts" | "pullRequests" | "requests">;
+
+function PullRequestRow({
+  pullRequest,
+  environmentId,
+  projectId,
+  roles,
+  onOpenThread,
+  onCompose,
+  disabled,
+}: SharedProps & { readonly pullRequest: StudioPullRequest }) {
+  return (
+    <li className="min-w-0">
+      <StudioPullRequestCard
+        source={{
+          environmentId,
+          projectId,
+          threadId: pullRequest.threadId,
+          onOpenThread,
+          compose: onCompose,
+        }}
+        pullRequest={pullRequest}
+        reviewer={reviewerOf(roles)}
+        disabled={disabled}
+      />
+    </li>
+  );
+}
+
+type RowProps = SharedProps & {
   readonly post: StudioPost;
+  readonly work: PostWork | undefined;
   readonly current: boolean;
 };
 
+// An archived or deleted role has no desk to show.
+const canSelect = (roles: readonly ProjectRole[], roleId: string) =>
+  roles.some((role) => role.id === roleId && !role.archived);
+
 const PostRow = memo(function PostRow({
   post,
+  work,
+  current,
+  answeredLater,
+  environmentId,
+  projectId,
+  roles,
+  onSelect,
+  onOpenThread,
+  onCompose,
+  disabled,
+}: RowProps & { readonly answeredLater: boolean }) {
+  const gt = useGT();
+  const source: StudioSource = {
+    environmentId,
+    projectId,
+    threadId: post.threadId,
+    onOpenThread,
+    compose: onCompose,
+  };
+  const sender = post.sourceRoleId;
+  const senderName = roles.find((role) => role.id === sender)?.name ?? sender;
+  const selectOf = (roleId: string) => (canSelect(roles, roleId) ? onSelect : undefined);
+  const target = (
+    <RoleName roleId={post.roleId} name={post.roleName} onSelect={selectOf(post.roleId)} />
+  );
+  const byAgent = post.author === "agent";
+  const time = <PostTime createdAt={post.createdAt} />;
+  const arrow = (
+    <>
+      <span aria-hidden className="text-muted-foreground rtl:-scale-x-100">
+        →
+      </span>
+      <span className="sr-only">{gt({ context: "between sender and recipient" })`to`}</span>
+    </>
+  );
+  const { sourceThreadId } = post;
+  const text =
+    byAgent && sourceThreadId !== undefined ? (
+      <PostMarkdown
+        source={{ ...source, threadId: sourceThreadId }}
+        text={post.text}
+        memoryPath={roles.find((role) => role.id === sender)?.memoryPath}
+        lineBreaks={false}
+        namesOwnChat
+      />
+    ) : (
+      <PostMarkdown source={source} text={post.text} lineBreaks={!byAgent} />
+    );
+  const senderTitle = sender && (
+    <RoleName roleId={sender} name={senderName ?? sender} onSelect={selectOf(sender)} />
+  );
+  const senderAvatar = sender && (
+    <PostAvatar roles={roles} roleId={sender} name={senderName ?? sender} />
+  );
+  return (
+    <li
+      data-studio-post={post.status}
+      data-studio-prompt={post.id}
+      // Its reply further down moves focus here.
+      tabIndex={answeredLater ? -1 : undefined}
+      className="flex min-w-0 flex-col gap-3 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+    >
+      {!byAgent ? (
+        <article data-studio-message="human">
+          <header className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-sm">
+            <h3 className="flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 font-medium">
+              {gt({ context: "author of the user's own message" })`You`}
+              {arrow}
+              <span className="flex min-w-0 text-muted-foreground">{target}</span>
+            </h3>
+            {senderName && (
+              <span className="text-xs text-muted-foreground wrap-anywhere">
+                {gt`from @${{ role: senderName }}'s work`}
+              </span>
+            )}
+            {time}
+          </header>
+          <div
+            data-studio-message-body=""
+            data-studio-bubble=""
+            className="flex flex-col gap-1.5 text-message-foreground"
+          >
+            {text}
+            <StudioReferences source={source} noteIds={post.noteIds} />
+          </div>
+        </article>
+      ) : post.handoffId && sender ? (
+        <StudioHandoffCard
+          post={post}
+          source={source}
+          avatar={senderAvatar}
+          sender={senderTitle}
+          target={target}
+          time={time}
+        >
+          {text}
+        </StudioHandoffCard>
+      ) : (
+        <article data-studio-message="">
+          {senderAvatar ?? (
+            <span
+              aria-hidden
+              className="grid size-6 place-items-center rounded-md bg-message text-message-foreground"
+            >
+              <BotIcon className="size-3.5" />
+            </span>
+          )}
+          <header className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
+            <h3 className="flex min-w-0 flex-wrap items-center gap-x-1.5 font-medium">
+              {senderTitle ?? gt({ context: "author of a message in the conversation" })`Agent`}
+              {arrow}
+              {target}
+            </h3>
+            {time}
+          </header>
+          <div data-studio-message-body="" className="flex flex-col gap-1.5">
+            {text}
+            <StudioReferences source={source} noteIds={post.noteIds} />
+          </div>
+        </article>
+      )}
+      {!answeredLater && (
+        <ReplyRow
+          post={post}
+          work={work}
+          current={current}
+          source={source}
+          roles={roles}
+          disabled={disabled}
+          name={target}
+        />
+      )}
+    </li>
+  );
+});
+
+/** A reply that came after other messages, where it came, with a way back to what it answers. */
+const LateReplyRow = memo(function LateReplyRow({
+  post,
+  work,
   current,
   environmentId,
   projectId,
   roles,
   onSelect,
   onOpenThread,
+  onCompose,
   disabled,
-}: RowProps) {
-  const gt = useGT();
-  const source: StudioSource = { environmentId, projectId, threadId: post.threadId, onOpenThread };
-  const sender = post.sourceRoleId;
-  const senderName = roles.find((role) => role.id === sender)?.name ?? sender;
-  // An archived or deleted role has no desk to show.
-  const selectOf = (roleId: string) =>
-    roles.some((role) => role.id === roleId && !role.archived) ? onSelect : undefined;
-  const target = (
-    <RoleName roleId={post.roleId} name={post.roleName} onSelect={selectOf(post.roleId)} />
-  );
-  const byAgent = post.author === "agent";
+  onShowPrompt,
+}: RowProps & { readonly onShowPrompt: (id: string) => void }) {
   return (
-    <li data-studio-post={post.status} className="flex min-w-0 flex-col gap-3">
-      <article data-studio-message="">
-        {byAgent && sender ? (
-          <PostAvatar roles={roles} roleId={sender} name={senderName ?? sender} />
-        ) : (
-          <span
-            aria-hidden
-            className="grid size-6 place-items-center rounded-md bg-message text-message-foreground"
-          >
-            {byAgent ? <BotIcon className="size-3.5" /> : <UserIcon className="size-3.5" />}
-          </span>
-        )}
-        <header className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
-          <h3 className="flex min-w-0 flex-wrap items-center gap-x-1.5 font-medium">
-            {byAgent && sender ? (
-              <RoleName roleId={sender} name={senderName ?? sender} onSelect={selectOf(sender)} />
-            ) : byAgent ? (
-              gt({ context: "author of a message in the conversation" })`Agent`
-            ) : (
-              gt({ context: "author of the user's own message" })`You`
-            )}
-            <span aria-hidden className="text-muted-foreground rtl:-scale-x-100">
-              →
-            </span>
-            <span className="sr-only">{gt({ context: "between sender and recipient" })`to`}</span>
-            {target}
-          </h3>
-          {!byAgent && senderName && (
-            <span className="text-xs text-muted-foreground wrap-anywhere">
-              {gt`from @${{ role: senderName }}'s work`}
-            </span>
-          )}
-          <PostTime createdAt={post.createdAt} />
-        </header>
-        <div data-studio-message-body="" className="flex flex-col gap-1.5">
-          <PostMarkdown source={source} text={post.text} lineBreaks={!byAgent} />
-          <StudioReferences source={source} noteIds={post.noteIds} />
-        </div>
-      </article>
+    <li data-studio-post={post.status} className="min-w-0">
       <ReplyRow
         post={post}
+        work={work}
         current={current}
-        source={source}
+        source={{
+          environmentId,
+          projectId,
+          threadId: post.threadId,
+          onOpenThread,
+          compose: onCompose,
+        }}
         roles={roles}
         disabled={disabled}
-        name={target}
+        name={
+          <RoleName
+            roleId={post.roleId}
+            name={post.roleName}
+            onSelect={canSelect(roles, post.roleId) ? onSelect : undefined}
+          />
+        }
+        time={post.replyAt && <PostTime createdAt={post.replyAt} />}
+        prompt={<PromptLink post={post} roles={roles} onShow={onShowPrompt} />}
       />
     </li>
   );
 });
 
+function PromptLink({
+  post,
+  roles,
+  onShow,
+}: {
+  readonly post: StudioPost;
+  readonly roles: readonly ProjectRole[];
+  readonly onShow: (id: string) => void;
+}) {
+  const gt = useGT();
+  const designs = use(StudioDesignsContext);
+  const sender = roles.find((role) => role.id === post.sourceRoleId);
+  const { plain } = useStudioText(sender?.memoryPath);
+  const senderName = sender?.name ?? post.sourceRoleId;
+  return (
+    <button
+      type="button"
+      onClick={() => onShow(post.id)}
+      className="flex w-fit min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11"
+    >
+      <CornerUpLeftIcon aria-hidden className="size-3.5 shrink-0 rtl:-scale-x-100" />
+      <span className="max-w-1/2 shrink-0 truncate font-medium">
+        {post.author !== "agent"
+          ? gt`In reply to you`
+          : senderName === undefined
+            ? gt`In reply to an agent`
+            : gt`In reply to @${{ role: senderName }}`}
+      </span>{" "}
+      <span dir="auto" className="min-w-0 truncate">
+        {markdownPlainText(plain(post.text, designs).slice(0, 300))}
+      </span>
+    </button>
+  );
+}
+
 function ReplyRow({
   post,
+  work,
   current,
   source,
   roles,
   disabled,
   name,
+  time,
+  prompt,
 }: {
   readonly post: StudioPost;
+  readonly work: PostWork | undefined;
   readonly current: boolean;
   readonly source: StudioSource;
   readonly roles: readonly ProjectRole[];
   readonly disabled: boolean;
   readonly name: ReactNode;
+  readonly time?: ReactNode;
+  /** What this answers, when that is further up. */
+  readonly prompt?: ReactNode;
 }) {
   const gt = useGT();
   const asks = useQuietThreadShellSelector(
     scopeThreadRef(source.environmentId, post.threadId),
-    (shell) => shell !== null && resolveThreadRequest(shell) !== null,
+    (shell) => shell && resolveThreadRequest(shell),
   );
-  const needsYou = current && asks;
+  const needsYou = current && asks !== null;
+  // Active teammates' permissions and questions are answered at the end of this chat.
+  const answeredHere =
+    (asks === "approval" || asks === "input") &&
+    roles.some((role) => role.id === post.roleId && !role.archived);
   const designs = post.designs ?? [];
+  const author = roles.find((role) => role.id === post.roleId);
+  const { compose } = source;
+  const designer = author?.workspaceMode === "design" && !author.archived ? author : undefined;
   const suggestions = post.suggestions ?? [];
   const others = suggestions.filter(
     ({ designSnapshotId }) => !designs.some((design) => design.id === designSnapshotId),
@@ -256,22 +539,34 @@ function ReplyRow({
       <PostAvatar roles={roles} roleId={post.roleId} name={post.roleName} />
       <header className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
         <h3 className="min-w-0 font-medium">{name}</h3>
+        {time}
         <PostStatus status={needsYou ? "needs-you" : post.status} />
+        {(post.status === "working" || post.runId !== undefined) && (
+          <StudioStop
+            environmentId={source.environmentId}
+            threadId={post.threadId}
+            name={post.roleName}
+            finishedRunId={post.status === "working" ? undefined : post.runId}
+          />
+        )}
         <div data-studio-open-chat="" className="ms-auto shrink-0">
           <Button
             size="xs"
-            variant={needsYou ? "default" : "ghost-muted"}
+            variant={needsYou && !answeredHere ? "default" : "ghost-muted"}
             onClick={() => source.onOpenThread(post.threadId)}
           >
-            {needsYou ? gt`Review in chat` : gt`Open chat`}
+            {needsYou && !answeredHere ? gt`Review in chat` : gt`Open chat`}
             <ArrowUpRightIcon aria-hidden />
           </Button>
         </div>
       </header>
       <div data-studio-message-body="" className="flex flex-col gap-2 empty:hidden">
+        {prompt}
         {needsYou && (
           <p className="text-xs text-muted-foreground">
-            {gt`Something in this chat waits for your answer.`}
+            {answeredHere
+              ? gt`Waiting for your answer below.`
+              : gt`Something in this chat waits for your answer.`}
           </p>
         )}
         {post.reply && (
@@ -281,7 +576,7 @@ function ReplyRow({
             memoryPath={roles.find((role) => role.id === post.roleId)?.memoryPath}
             lineBreaks={shouldPreserveAssistantLineBreaks(post.reply)}
             streamingId={post.id}
-            isReply
+            namesOwnChat
             isStreaming={post.status === "working"}
           />
         )}
@@ -299,9 +594,31 @@ function ReplyRow({
             roles={roles}
             disabled={disabled}
             design={design}
+            reviser={designer}
             suggestions={suggestions}
           />
         ))}
+        {work && post.status === "completed" && author?.workspaceMode !== "design" && (
+          <StudioPreviewCard source={source} post={post} work={work}>
+            {(version) => (
+              <RoomCompletionActions
+                threadRef={scopeThreadRef(source.environmentId, post.threadId)}
+                projectId={source.projectId}
+                since={post.createdAt}
+                files={post.files}
+                design={work.design ?? null}
+                version={version}
+                disabled={disabled}
+                onRequestChanges={
+                  compose ? (text) => compose({ ...(author && { role: author }), text }) : null
+                }
+                onReview={() => source.onOpenThread(post.threadId, "diff")}
+                onOpenThread={(threadId) => source.onOpenThread(threadId)}
+                onOpenPullRequest={() => source.onOpenThread(post.threadId, "pull-request")}
+              />
+            )}
+          </StudioPreviewCard>
+        )}
         {others.map((handoff) => (
           <StudioSuggestion
             key={handoff.id}
@@ -405,6 +722,8 @@ function PostStatus({ status }: { readonly status: StudioPost["status"] | "needs
   }
 }
 
+const besideSurface = (kind: BesideKind) => (kind === "snapshot" ? "preview" : kind);
+
 const panelRevision = (environmentId: EnvironmentId, threadId: ThreadId) =>
   useRightPanelStore
     .getState()
@@ -434,11 +753,11 @@ function PostMarkdown({
   memoryPath,
   lineBreaks,
   streamingId,
-  isReply = false,
+  namesOwnChat = false,
   isStreaming = false,
 }: {
-  /** Links names from the chat's own notes. A sender's "Spec v1" can be another chat's. */
-  readonly isReply?: boolean;
+  /** `source` is the chat that wrote the text, so its "Spec v1" and note names link there. */
+  readonly namesOwnChat?: boolean;
   readonly memoryPath?: string | undefined;
   readonly source: StudioSource;
   readonly text: string;
@@ -451,19 +770,31 @@ function PostMarkdown({
   const project = useProject(scopeProjectRef(environmentId, projectId));
   const features = useFeatures(environmentId);
   const designs = use(StudioDesignsContext);
-  const notes = isReply && features.knowledge;
+  const specs = use(StudioSpecsContext);
+  const notes = namesOwnChat && features.knowledge;
   const linked = useStudioText(memoryPath).linked(text, designs, {
-    threadId: isReply ? threadId : undefined,
+    threadId: namesOwnChat ? threadId : undefined,
     notes,
     openDesigns: features.design,
+    specs: namesOwnChat && features.swarm ? specs : undefined,
   });
   const noteLinks = notes && linked.includes("[[");
   const pressedAt = useRef<number | null>(null);
   function press(event: MouseEvent) {
-    const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
-    const design = linkedDesign(link?.getAttribute("href"), designs);
+    const pressed =
+      event.target instanceof Element ? event.target.closest("a[href], button") : null;
+    const href = pressed?.getAttribute("href");
+    const spec = linkedSpec(href, specs);
+    if (spec) {
+      event.preventDefault();
+      event.stopPropagation();
+      onOpenThread(spec, "swarm");
+      return;
+    }
+    const design = linkedDesign(href, designs);
     if (!design) {
-      pressedAt.current = panelRevision(environmentId, threadId);
+      // Plain text opens nothing, and a card's button may open the same panel next.
+      pressedAt.current = pressed ? panelRevision(environmentId, threadId) : null;
       return;
     }
     event.preventDefault();
@@ -471,7 +802,7 @@ function PostMarkdown({
     openDesignVersion(scopeThreadRef(environmentId, design.threadId), design.id);
     onOpenThread(design.threadId, "design");
   }
-  // Files and pages open in their chat's side panel, which the room does not show, so go there too.
+  // The Room shows pages, designs and pull requests itself. Files need their chat's side panel.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the panel store, which a pressed link can change after an async lookup
   useEffect(
     () =>
@@ -483,7 +814,12 @@ function PostMarkdown({
           return;
         }
         pressedAt.current = null;
-        onOpenThread(threadId);
+        const { kind } =
+          selectActiveRightPanelSurface(
+            useRightPanelStore.getState().byThreadKey,
+            scopeThreadRef(environmentId, threadId),
+          ) ?? {};
+        onOpenThread(threadId, isBeside(kind) ? besideSurface(kind) : undefined);
       }),
     [environmentId, threadId, onOpenThread],
   );
@@ -494,6 +830,7 @@ function PostMarkdown({
         environmentId={environmentId}
         threadRef={noteLinks ? threadRef : null}
         entries={LINK_ENTRIES}
+        unresolvedAsLabel
       >
         <ChatMarkdown
           text={linked}

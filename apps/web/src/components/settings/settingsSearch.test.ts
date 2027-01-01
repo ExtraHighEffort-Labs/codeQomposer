@@ -166,19 +166,11 @@ describe("searchSettings", () => {
       to: "/settings/general",
     });
     expect(searchSettings("open fresh").map((item) => item.id)).toContain("reopen-last-workspace");
-    for (const query of [
-      "settle",
-      "merge",
-      "merged",
-      "auto settle",
-      "pull request merged",
-      "done",
-      "finish",
-    ]) {
+    for (const query of ["settle", "auto settle", "inactive"]) {
       expect(
         searchSettings(query).map((item) => item.id),
         query,
-      ).toContain("auto-settle-merged-threads");
+      ).toContain("auto-settle-inactive-threads");
     }
   });
 
@@ -210,10 +202,10 @@ describe("searchSettings", () => {
       "tailscale-https",
       "wsl-backend",
       "auto-settle-inactive-threads",
-      "auto-settle-merged-threads",
       "days-before-auto-settle",
       "linked-environments",
       "agent-feedback",
+      "auto-collaborate",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
@@ -332,6 +324,7 @@ describe("optional features", () => {
     for (const [path, anchor, feature] of [
       ["/settings/knowledge", "", "knowledge"],
       ["/settings/instructions", "resource-management", "swarm"],
+      ["/settings/instructions", "auto-collaborate", "roles"],
       ["/settings/instructions", "", null],
       ["/settings/labs", "workflows-beta", "workflows"],
       ["/settings/labs", "thread-groups", null],

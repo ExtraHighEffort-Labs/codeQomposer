@@ -7,6 +7,7 @@ import {
   type ModelSelection,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
@@ -85,14 +86,28 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
 ]);
 const askLessInstanceId = ProviderInstanceId.make("ask-less");
 const unreadyInstanceId = ProviderInstanceId.make("codex-unready");
+const codexGapInstanceId = ProviderInstanceId.make("codex-gap");
+const museInstanceId = ProviderInstanceId.make("muse");
+const enforcedInstanceId = ProviderInstanceId.make("claudeAgent");
 const designByInstance = new Map<ProviderInstanceId, NonNullable<ServerProvider["design"]>>([
+  // An older host sends no protection and means "enforced".
   [providerInstanceId, { available: true }],
+  [enforcedInstanceId, { available: true, protection: "enforced" }],
   [lockedInstanceId, { available: true }],
   [unreadyInstanceId, { available: false, detail: "Set up the sandbox first." }],
   [askLessInstanceId, { available: true, protection: "checked" }],
+  [
+    antigravityInstanceId,
+    { available: true, protection: "checked", detail: "Asks before it changes files." },
+  ],
+  [museInstanceId, { available: true, protection: "checked" }],
+  [codexGapInstanceId, { available: true, protection: "checked", detail: "Saved rules can run." }],
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: ProviderDriverKind.make(
+      instanceId.startsWith("codex") ? "codex" : String(instanceId),
+    ),
     snapshot: {
       getSnapshot: Effect.succeed({
         ...(designByInstance.has(instanceId) ? { design: designByInstance.get(instanceId) } : {}),
@@ -307,6 +322,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
 
       assert.equal(yield* modeFor(grokInstanceId, "auto-accept-edits"), "approval-required");
       assert.equal(yield* modeFor(grokInstanceId, "auto"), "auto");
+      assert.equal(yield* modeFor(antigravityInstanceId, "auto"), "approval-required");
       assert.equal(yield* modeFor(grokInstanceId, "full-access"), "full-access");
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
     }),
@@ -381,13 +397,23 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
           allowExternalConnectors: false,
           cwd: "/work",
         });
-        const soft = yield* policy
-          .resolve({
-            thread: reviewer,
-            modelSelection: { instanceId: askLessInstanceId, model: "test-model" },
-          })
-          .pipe(Effect.flip);
-        assert.equal(soft._tag, "RuntimePolicyDesignUnsupportedError");
+        for (const input of [
+          {},
+          { role: { permissionMode: "read-only" } },
+          { role: { permissionMode: "full-access" } },
+          { role: { permissionMode: "read-only" }, design: { mode: "design" } },
+        ] as const) {
+          for (const instanceId of [antigravityInstanceId, museInstanceId]) {
+            const soft = yield* policy
+              .resolve({
+                ...input,
+                thread: reviewer,
+                modelSelection: { instanceId, model: "test-model" },
+              })
+              .pipe(Effect.flip);
+            assert.equal(soft._tag, "RuntimePolicyDesignUnsupportedError");
+          }
+        }
       }),
   );
 
@@ -400,32 +426,50 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         runtimeMode: "full-access",
       });
       const role = { permissionMode: "read-only" } as const;
-      assert.deepEqual(yield* policy.resolve({ thread, modelSelection, role }), {
-        ...RuntimePolicy.DESIGN_ACCESS,
-        allowExternalConnectors: false,
-        cwd: "/work",
-      });
-      // Design is already read-only and keeps the design tools.
-      const designing = yield* policy.resolve({
+      for (const instanceId of [providerInstanceId, enforcedInstanceId]) {
+        const selection = { instanceId, model: "test-model" };
+        assert.deepEqual(yield* policy.resolve({ thread, modelSelection: selection, role }), {
+          ...RuntimePolicy.DESIGN_ACCESS,
+          allowExternalConnectors: false,
+          cwd: "/work",
+        });
+        // Design is already read-only and keeps the design tools.
+        const designing = yield* policy.resolve({
+          thread,
+          modelSelection: selection,
+          role,
+          design: { mode: "design" },
+        });
+        assert.deepEqual(designing.sandboxPolicy, { type: "readOnly", networkAccess: false });
+        assert.isUndefined(designing.allowExternalConnectors);
+      }
+      for (const design of [undefined, { mode: "design" }] as const) {
+        for (const instanceId of [
+          grokInstanceId,
+          antigravityInstanceId,
+          museInstanceId,
+          codexGapInstanceId,
+          askLessInstanceId,
+          lockedInstanceId,
+          unreadyInstanceId,
+        ]) {
+          const refused = yield* policy
+            .resolve({ thread, modelSelection: { instanceId, model: "test-model" }, role, design })
+            .pipe(Effect.flip);
+          assert.equal(refused._tag, "RuntimePolicyDesignUnsupportedError", instanceId);
+          // The agent's own words alone would not say why the role can't run.
+          assert.include(refused.message, "which this role needs", instanceId);
+          const detail = designByInstance.get(instanceId)?.detail;
+          if (detail) assert.include(refused.message, detail);
+        }
+      }
+      // Stricter permissions win in either direction for a stale thread.
+      const staleChat = yield* policy.resolve({
         thread,
         modelSelection,
-        role,
-        design: { mode: "design" },
+        role: { permissionMode: "approval-required" },
       });
-      assert.deepEqual(designing.sandboxPolicy, { type: "readOnly", networkAccess: false });
-      assert.isUndefined(designing.allowExternalConnectors);
-      for (const instanceId of [
-        grokInstanceId,
-        askLessInstanceId,
-        lockedInstanceId,
-        unreadyInstanceId,
-      ]) {
-        const refused = yield* policy
-          .resolve({ thread, modelSelection: { instanceId, model: "test-model" }, role })
-          .pipe(Effect.flip);
-        assert.equal(refused._tag, "RuntimePolicyDesignUnsupportedError");
-      }
-      // The user's stricter choice on the thread wins over a role with more access.
+      assert.equal(staleChat.runtimeMode, "approval-required");
       const supervised = yield* policy.resolve({
         thread: { ...thread, runtimeMode: "approval-required" },
         modelSelection,
@@ -470,6 +514,20 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         },
       } satisfies Record<string, Partial<Parameters<typeof policy.resolve>[0]>>)) {
         assert.notProperty(yield* resolve(input), "roleHandoff", name);
+      }
+      // A Design turn is read-only too, and an active role may read its teammates in one.
+      const design = { mode: "design" } as const;
+      assert.isTrue((yield* resolve({ design })).teamReads);
+      for (const [name, input] of Object.entries({
+        "no role": { design, role: null },
+        archived: { design, role: { ...role, archived: true } },
+        "a Code turn": { role: { ...role, permissionMode: "full-access" } },
+        "a Swarm reviewer": {
+          design,
+          thread: { ...thread, lineage: { ...thread.lineage, swarmReview: true } },
+        },
+      } satisfies Record<string, Partial<Parameters<typeof policy.resolve>[0]>>)) {
+        assert.notProperty(yield* resolve(input), "teamReads", name);
       }
     }).pipe(
       // Built apart from the suite's shared layer, which would keep its own settings.
@@ -521,12 +579,17 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         assert.isUndefined(implementing.sandboxPolicy);
       }
       // An agent whose project is checked afterwards needs no asking mode to design.
-      const checked = yield* policy.resolve({
-        thread,
-        modelSelection: { instanceId: askLessInstanceId, model: "test-model" },
-        design: { mode: "design" },
-      });
-      assert.deepEqual(checked.sandboxPolicy, { type: "readOnly", networkAccess: false });
+      for (const instanceId of [askLessInstanceId, antigravityInstanceId]) {
+        for (const role of [null, { permissionMode: "full-access" }] as const) {
+          const checked = yield* policy.resolve({
+            thread,
+            modelSelection: { instanceId, model: "test-model" },
+            role,
+            design: { mode: "design" },
+          });
+          assert.deepEqual(checked.sandboxPolicy, { type: "readOnly", networkAccess: false });
+        }
+      }
     }),
   );
 
@@ -619,6 +682,17 @@ it.layer(
         })
         .pipe(Effect.flip);
       assert.equal(designing._tag, "RuntimePolicyAboveCeilingError");
+      const readOnly = (runtimeMode: RuntimeMode) =>
+        policy.resolve({
+          thread: makeThread({ now, worktreePath: "/work", runtimeMode }),
+          modelSelection: { instanceId: enforcedInstanceId, model: "test-model" },
+          role: { permissionMode: "read-only" },
+        });
+      assert.equal(
+        (yield* readOnly("full-access").pipe(Effect.flip))._tag,
+        "RuntimePolicyAboveCeilingError",
+      );
+      assert.equal((yield* readOnly("approval-required")).maxRuntimeMode, "auto-accept-edits");
       const refused = yield* resolve("full-access").pipe(Effect.flip);
       assert.equal(refused._tag, "RuntimePolicyAboveCeilingError");
       assert.equal(

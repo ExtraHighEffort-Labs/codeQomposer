@@ -1,6 +1,15 @@
-import { EnvironmentId, ProjectId, RunId, type KnowledgeNote } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  knowledgeRoleMemoryNoteId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  type KnowledgeNote,
+  type KnowledgeReceiptInfo,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  announceKnowledgeSaves,
   changeKnowledge,
   composerNotes,
   scopedKnowledge,
@@ -81,4 +90,45 @@ it("loads older Sources in shared pages without dropping or duplicating a run", 
   expect(sourceExcerpt("Setup", "# Setup\n\nSee [[Auth/Rules|the login guide]].")).toBe(
     "See the login guide.",
   );
+});
+
+it("announces each note's latest save once, including one the user just approved", () => {
+  const receipt = (
+    id: string,
+    noteId: string,
+    status: KnowledgeReceiptInfo["status"] = "applied",
+  ): KnowledgeReceiptInfo => ({
+    id,
+    noteId,
+    status,
+    projectId: ProjectId.make("a"),
+    threadId: ThreadId.make("chat"),
+    title: id,
+    createdAt: `2026-12-30T00:00:0${id}.000Z`,
+    additions: 1,
+    deletions: 0,
+  });
+  const memory = knowledgeRoleMemoryNoteId("lead-developer");
+  const rules = "docs/Rules.md";
+  const history = [receipt("1", rules), receipt("2", "docs/Setup.md", "pending")];
+  const opened = announceKnowledgeSaves(history, null);
+  expect(opened.saves).toEqual([]);
+
+  const saved = announceKnowledgeSaves(
+    [
+      receipt("7", "docs/Draft.md", "pending"),
+      receipt("6", "docs/Old.md", "undone"),
+      receipt("5", rules),
+      receipt("4", rules),
+      receipt("3", memory),
+      ...history,
+    ],
+    opened.announced,
+  );
+  expect(saved.saves.map(({ id }) => id)).toEqual(["5", "3"]);
+
+  const approved = [receipt("5", rules), receipt("2", "docs/Setup.md"), receipt("1", rules)];
+  const later = announceKnowledgeSaves(approved, saved.announced);
+  expect(later.saves.map(({ id }) => id)).toEqual(["2"]);
+  expect(announceKnowledgeSaves(approved, later.announced).saves).toEqual([]);
 });

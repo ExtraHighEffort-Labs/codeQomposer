@@ -15,6 +15,8 @@ Run [Muse Code](https://dev.meta.ai/docs/muse-code) on your codeQomposer server.
 
 ## Models, permissions, and limitations
 
+Muse can't enforce read-only access because its preapproved connectors can make changes without asking. Choose another agent for Read-only roles and independent Swarm reviews. You can still use Muse in Design mode on a chat that allows edits.
+
 - **Models**: Reported by Muse on the host (refresh provider status after config changes). If a listed model fails with an access error, pick another or add an allowed ID with **Add custom model** under **Models**.
 - **Permission modes**: **Supervised** asks before commands and edits; **Auto** uses Muse's own reviewer; **Full access** runs without approval prompts. **Auto-accept edits** is unavailable.
 - **Skills**: Muse loads its own skills (`muse skills` on the host); they do not appear in the composer's `$` menu.

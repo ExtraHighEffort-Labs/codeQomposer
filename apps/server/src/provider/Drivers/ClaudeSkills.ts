@@ -916,6 +916,37 @@ export function claudeLaunchArgPluginDirectories(launchArgs?: string): ReadonlyA
   return directories;
 }
 
+/** The `enabledPlugins` ids of plugins that settings files or skills folders add to a session. */
+export const claudePluginIds = Effect.fn("claudePluginIds")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  cwd: string | undefined,
+  environment: NodeJS.ProcessEnv,
+): Effect.fn.Return<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
+  const { enabledPlugins } = yield* readSkillSettings(configDirPath, cwd, environment);
+  const ids = new Set(enabledPlugins.keys());
+  const repositoryRoot = cwd === undefined ? undefined : yield* findRepositoryRoot(cwd);
+  const skillsDirectories = new Set([
+    path.join(configDirPath, "skills"),
+    ...[cwd, repositoryRoot].flatMap((directory) =>
+      directory === undefined ? [] : [path.join(directory, ".claude", "skills")],
+    ),
+  ]);
+  for (const directory of skillsDirectories) {
+    const entries = yield* fileSystem.readDirectoryEntries(directory).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
+    for (const entry of entries) {
+      const manifest = yield* readPluginManifest(path.join(directory, entry));
+      if (manifest?.name !== undefined) ids.add(`${manifest.name}@skills-dir`);
+    }
+  }
+  return [...ids];
+});
+
 /** First name wins: managed skills, then user skills, then project skills. */
 export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* (
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,

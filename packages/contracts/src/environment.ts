@@ -138,9 +138,15 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   agentRoles: Schema.optionalKey(Schema.Boolean),
   /** Keeps the `studioRoom` feature choice and serves the room; hide it where absent. */
   studioRoom: Schema.optionalKey(Schema.Boolean),
+  /** Honors `autoApproveRoleHandoffs` and serves `studio.stop`; hide both where absent. */
+  studioCollaboration: Schema.optionalKey(Schema.Boolean),
   /** Serves `ticket.boards` and its controls; each chat sees only its own Swarm where absent. */
   sharedSwarms: Schema.optionalKey(Schema.Boolean),
   sequentialSwarms: Schema.optionalKey(Schema.Boolean),
+  /** Takes a role as the Swarm reviewer, also before the spec. Older servers drop the role. */
+  swarmReviewerRoles: Schema.optionalKey(Schema.Boolean),
+  /** Serves `ticket.close`; hide Close Swarm where it is absent. */
+  swarmClose: Schema.optionalKey(Schema.Boolean),
   /** Honors the deleteOldToolCalls setting. */
   deleteOldToolCalls: Schema.optionalKey(Schema.Boolean),
   databaseStorage: Schema.optionalKey(Schema.Boolean),

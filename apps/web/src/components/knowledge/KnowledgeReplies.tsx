@@ -54,6 +54,7 @@ interface Receipts {
 // Kept apart so a receipt does not render every reply, nor a note edit every Sources line.
 const RepliesEnabledContext = createContext(false);
 const NoteLinksContext = createContext<NoteLinks | null>(null);
+const UnresolvedAsLabelContext = createContext(false);
 const ReceiptsContext = createContext<Receipts | null>(null);
 
 function replyPages(entries: ReadonlyArray<TimelineEntry>) {
@@ -76,12 +77,15 @@ export function KnowledgeRepliesProvider({
   environmentId,
   threadRef,
   entries,
+  unresolvedAsLabel = false,
   children,
 }: {
   readonly environmentId: EnvironmentId;
   /** Null where the reader has no vault of their own, as on a guest page. */
   readonly threadRef: ScopedThreadRef | null;
   readonly entries: ReadonlyArray<TimelineEntry>;
+  /** Shows a link that names no note as its label, not as it was written. */
+  readonly unresolvedAsLabel?: boolean;
   readonly children: ReactNode;
 }) {
   const { knowledge, roles } = useFeatures(environmentId);
@@ -143,7 +147,9 @@ export function KnowledgeRepliesProvider({
   return (
     <RepliesEnabledContext value={target !== null}>
       <NoteLinksContext value={links}>
-        <ReceiptsContext value={receipts}>{children}</ReceiptsContext>
+        <UnresolvedAsLabelContext value={unresolvedAsLabel}>
+          <ReceiptsContext value={receipts}>{children}</ReceiptsContext>
+        </UnresolvedAsLabelContext>
       </NoteLinksContext>
     </RepliesEnabledContext>
   );
@@ -172,8 +178,9 @@ export function KnowledgeNoteLink({
 }) {
   const gt = useGT();
   const links = use(NoteLinksContext);
+  const unresolvedAsLabel = use(UnresolvedAsLabelContext);
   const noteId = links && !unsettled ? resolveNoteLink(links.index, target) : undefined;
-  if (!links || !noteId) return <>{children}</>;
+  if (!links || !noteId) return <>{unresolvedAsLabel ? label : children}</>;
   return (
     <SharedTooltipTrigger
       label={pathOf(noteId)}

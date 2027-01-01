@@ -5,6 +5,7 @@ import { useId, useState } from "react";
 
 import type { AgentRun } from "../chat/AgentRuns";
 import { Button } from "../ui/button";
+import { HeadroomAdjust } from "./HeadroomAdjust";
 import { RunNowButton } from "./HeadroomRunNow";
 import { useHeadroomRunNow } from "./useHeadroom";
 
@@ -47,7 +48,10 @@ export function ThreadHeadroom({
   if (entries.length === 1) {
     return (
       <div data-live-waits="">
-        <div data-live-wait="">{wait(first)}</div>
+        <div data-live-wait="">
+          {wait(first)}
+          <HeadroomAdjust environmentId={threadRef.environmentId} />
+        </div>
       </div>
     );
   }
@@ -87,6 +91,7 @@ export function ThreadHeadroom({
             {runNow.startingAll ? gt`Starting…` : gt`Run all`}
           </Button>
         )}
+        <HeadroomAdjust environmentId={threadRef.environmentId} />
       </div>
       <ul id={listId} hidden={!open}>
         {entries.map((entry) => (

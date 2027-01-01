@@ -7,6 +7,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  type TicketState,
 } from "@t3tools/contracts";
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/models";
 import { expect, it } from "vite-plus/test";
@@ -97,6 +98,45 @@ it("keeps review and the built marker on hold only for the implementation's awai
     build: { finished: false, stopped: true },
     builtSnapshotId: "d1",
   });
+});
+
+it("reports a Swarm's design as built only once its own board is done", () => {
+  const swarm = {
+    ...implement,
+    design: { mode: "code", referenceSnapshotId: "d2", swarm: true },
+  } as OrchestrationV2Run;
+  const spec = { version: 1 } as TicketState["spec"];
+  const task = (status: string) =>
+    ({ id: status, status, specVersion: 1 }) as TicketState["tickets"][number];
+  const done = { runId, spec, tickets: [task("verified"), task("cancelled")] };
+  const state = (
+    board: Parameters<typeof designBuildState>[3],
+    runs: OrchestrationV2Run[] = [built, swarm],
+  ) => designBuildState({ runs, messages: [], turnItems: [] }, [], null, board);
+
+  for (const board of [
+    null,
+    { ...done, spec: null, tickets: [] },
+    { ...done, tickets: [task("verified"), task("queued")] },
+    { ...done, reconciliation: { fromVersion: 1 } },
+    { ...done, tickets: [task("cancelled")] },
+    { ...done, closedAt: "2026-12-30T00:00:00.000Z" },
+  ]) {
+    expect(state(board)).toMatchObject({
+      build: { finished: false, stopped: false },
+      builtSnapshotId: "d1",
+    });
+  }
+  expect(state(done)).toMatchObject({ build: { finished: true }, builtSnapshotId: "d2" });
+  // The Lead's later turns can carry the design too.
+  expect(state(done, [swarm, { ...swarm, id: wake.id }])?.build).toMatchObject({
+    runId: wake.id,
+    finished: true,
+  });
+  // A finished board from a later Swarm says nothing about this one.
+  expect(state({ ...done, runId: later.id }, [swarm, later])?.build.finished).toBe(false);
+  // A direct build never waits for a Swarm.
+  expect(state({ ...done, spec: null, tickets: [] }, [implement])?.build.finished).toBe(true);
 });
 
 it("follows the provider wake and protects the previous build if the wake fails", () => {

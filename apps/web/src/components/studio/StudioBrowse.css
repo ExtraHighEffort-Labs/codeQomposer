@@ -1,0 +1,43 @@
+[data-studio-browse] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem;
+}
+/* The list is in a portal, so its size follows the window and not the Room. */
+[data-studio-browse-list] {
+  max-inline-size: min(26rem, calc(100vw - 3rem));
+}
+[data-studio-browse-list] > p {
+  padding: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+[data-studio-browse-from] {
+  overflow: hidden;
+  flex: none;
+  max-inline-size: 9rem;
+  margin-inline-start: auto;
+  padding-inline-start: 0.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Its own line on a phone, under the title in the chat and under the name in the panel. */
+[data-studio-beside-bar] > [data-studio-browse] {
+  order: 1;
+  flex-basis: 100%;
+}
+@container studio-pane (width < 46rem) {
+  [data-studio-talk-title] > [data-studio-browse] {
+    order: 2;
+    flex-basis: 100%;
+  }
+}
+@media (pointer: coarse) {
+  [data-studio-browse] {
+    gap: 0.5rem;
+    min-block-size: 44px;
+  }
+}

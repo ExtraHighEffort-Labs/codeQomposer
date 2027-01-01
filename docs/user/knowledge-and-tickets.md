@@ -30,45 +30,77 @@ Agents are offered the newest version in each chat and the one you approved to b
 | Balanced (default) | Save with Undo       | Review the diff before saving |
 | Auto               | Save with Undo       | Save with Undo                |
 
+When an agent saves a note, a short notice appears and fades. Choose **View changes** to open the note, or find its diff and **Undo write** later in Knowledge under **Changes in this chat**. Only changes waiting for your review stay above the composer.
+
 In Design, agents can capture new notes in the built-in vault only. If a note changed after a proposal, review the latest copy before trying again. Use **Save to Knowledge** to record decisions after a Swarm run, settlement or a linked merge.
 
 ## Give a project its own team
 
-Turn on **Agent Team** in **Settings → Features**, open a project and choose **+ Role** in the sidebar. Start from a template or write your own instructions, and pick an avatar or keep the role's initials. Each project keeps its own roles. **New chat** still starts an ordinary conversation.
+Turn on **Agent Team** in **Settings → Features**, open a project and choose **+ Role** in the sidebar. Start from a template or write your own instructions, and pick an avatar or keep the role's initials. New roles, including the **Reviewer** template, start in **Auto**. Choose another permission in the Role Card, such as **Read-only** for a role that should never change files. Each project keeps its own roles. **New chat** still starts an ordinary conversation.
 
-Each role has one current one-on-one chat. Choose the role in Team to return to it. Its chats stay out of the project's chat list and appear in search. Model and workspace defaults apply when a role starts a new chat. Read-only roles require a provider that can enforce read-only access. The tool server list limits the project's configured connections.
+Each role has one current one-on-one chat. Choose the role in Team to return to it. Its chats stay out of the project's chat list and appear in search. Model and workspace defaults apply when a role starts a new chat. The tool server list limits the project's configured connections.
+
+Change access in the role's chat or beside its name in Team chat. This saves the choice on the Role Card. If the agent lacks Auto, it runs as Supervised.
+
+Read-only roles require an agent that can enforce read-only access, including in Design mode. The model picker flags unsupported agents. If an existing role uses one, choose a compatible agent before sending. The role keeps its permission and chat history. Swarm's independent reviews also require enforced read-only access.
 
 For a clean start, open the role's **···** menu and choose **Archive & reset chat**. The role gets a new chat and keeps its instructions and memory. The old chat moves to **Earlier chats** in the Role panel. Choose **Undo** right away, or **Use as this role's chat** later, to bring it back.
 
-Each role has a Markdown note under `cq-internal/roles/` in the project's internal vault. Edit it in the Role Card. If the file goes missing or exceeds 4,000 characters, the role uses its last saved instructions and shows a warning. Other notes in the same folder remain ordinary project notes.
+Each role has a Markdown note with its instructions under `cq-internal/roles/` in the project's internal vault. Edit it in the Role Card. You can read it in Knowledge, but among agents only that role can. It can't be pinned, attached or sent in a handoff. If the file goes missing or exceeds 4,000 characters, the role uses its last saved instructions and shows a warning. Other notes in the same folder remain ordinary project notes.
 
-A role also keeps a short **Memory** of decisions, active work and gotchas, and brings it to each new chat. Only that role reads its memory. It can't be pinned or attached for other chats. You can read or edit it in the Role panel or in Knowledge. With **Update memory automatically** on, codeQomposer adds to it after handoffs and before a long chat is compacted, using the project's text generation model. **Refresh now** does the same on request. If the project's write policy is **Strict**, automatic updates stop and only **Refresh now** or your own edits change it.
+A role also keeps a short **Memory** of decisions, active work and gotchas, and brings it to each new chat. Only that role reads its memory. It can't be pinned or attached for other chats. You can read or edit it in the Role panel or in Knowledge. With **Update memory automatically** on, codeQomposer adds to it after handoffs and before a long chat is compacted, using the project's text generation model. **Refresh now** does the same on request. If the project's write policy is **Strict**, automatic updates stop and only **Refresh now** or your own edits change it. When a chat saves to memory through Knowledge, a short notice appears and fades. Its diff and **Undo write** stay under **Memory** in that chat's Role panel.
 
-To pass work to another role, choose **Hand off**, pick a teammate and write a short message. Type `[[` or choose **Reference** to link a Spec, a saved design, a note, a verified Swarm task or a commit. **Draft from chat** starts the message from the agent's latest reply. **Send** delivers it straight away, and it appears in the teammate's chat with your role's name. When an agent suggests a message, it waits above the composer. You can edit it, choose another teammate or dismiss it, and only **Approve & send** sends it.
+To pass work to another role, choose **Hand off**, pick a teammate and write a short message. Type `[[` or choose **Reference** to link a Spec, a saved design, a note, a verified Swarm task or a commit. **Draft from chat** starts the message from the agent's latest reply. **Send** delivers it straight away, and it appears in the teammate's chat with your role's name. When an agent suggests a message, it waits above the composer by default. Edit it, choose another teammate, then **Approve & send** or dismiss it. To let teammates send these themselves, turn on [Auto-collaborate](#let-teammates-work-together).
 
-Read-only teammates can suggest a handoff when they find a defect. Review the proposed fix and recipient before you approve it. If the spec changes, a task reopens or the lead starts another Swarm, dismiss the outdated draft and attach current evidence.
+Read-only teammates can suggest a handoff when they find a defect. If it waits for you, review the proposed fix and recipient before you approve it. If the spec changes, a task reopens or the lead starts another Swarm, dismiss the outdated draft and attach current evidence.
 
 Archive a role to take it off the roster. Its memory and waiting handoffs stay as they are until you restore it from the archived roles list. Hiding Agent Team keeps the roles, notes and conversations on the machine.
 
 ### Talk to the team in Studio Room
 
-Turn on **Studio Room** in **Settings → Features** or find it with **Ctrl+K**. This also enables Agent Team. Open the project and choose **Room**. Switch to **Overview** to get back to the project's threads, worktrees and settings. **Focus** folds the sidebar away.
+Turn on **Studio Room** in **Settings → Features** or find it with **Ctrl+K**. This also enables Agent Team. Then choose **Studio · Team chat** under the project in the sidebar. It shows when a teammate needs you or has unread handoffs. For a project with several checkouts, it opens the team that needs you first. Switch to **Overview** to get back to the project's threads, worktrees and settings. **Focus** folds the sidebar away.
 
-Send a message to the team or type **@** to choose one role. Without a mention, Lead Dev answers if available, followed in priority by the first role that can write. Mention read-only roles explicitly. Each role uses its own model, instructions, permissions and memory. Teammates can see recent room messages. Their one-on-one conversations stay separate.
+Choose who answers in the **To** list under the message. Your choice stays until you change it. Until you choose, Lead Dev answers if available, followed in priority by the first role that can write. A role called a reviewer answers only if no other role can write. To send one message to someone else, start it with their name, such as “@designer make the header smaller”. A short name works if it fits only one teammate. A name later in the message only mentions that teammate, so “tell @designer to change it” still goes to the role in **To**. Read-only roles have to be chosen or named. Each role uses its own model, instructions, permissions and memory. When a role replies, it also gets what its teammates said since its last finished turn. Answers you stopped are marked as interrupted.
 
-If a role proposes a handoff, check the message and recipient. Change the recipient if needed, then choose **Approve & send** or **Dismiss**. Open a saved design to inspect it before choosing **Implement** and a teammate who can build it.
+You can write to a teammate who is still working. **Queue** holds the message until the turn ends and **Steer** adds it to the turn. The first choice follows **Settings → Chat → Follow-ups**. A turn the room doesn't show can't be steered from it, so the message waits. **Stop** ends the turn from the message, the teammate's desk or the composer. If you lowered the role's access while it works, stop it or let it finish before you send more.
 
-Select a desk to see what the role is doing. **Message** addresses it in the room. **Open chat** or a double-click opens its one-on-one conversation. Use the desk beside the chat title to return, or press **Esc** outside the editor and any open menus. The board shows Swarm progress, the shelf opens project notes, and Nori shows machine headroom.
+Each role has one chat in the project. Messages from the room, handoffs and the role's own page all go to it, so you can start in one place and continue in another. If you used both a room chat and a one-on-one chat before 0.2.2, the room chat is now the role's chat. The other one is under **Earlier chats** in the Role panel and stays private. If you bring back a private chat, teammates see only what's written from then on. The role itself still remembers the rest. Teammates can read the messages in each other's chats and see which files changed. They can't message or change each other's chats. Work passes between them only through handoffs, which wait for your approval unless you turn on **Auto-collaborate**. Commands, tool output, instructions and memory stay private to the role.
+
+If a handoff is waiting for you, check the message and recipient. Change the recipient if needed, then choose **Approve & send** or **Dismiss**. Sent handoffs appear as cards in the team chat. Select **Handoff notes** to fold or reopen the message, and **Show more** to read a long one in full.
+
+If your team has a role that works in Design, only that role changes designs. When you ask another role for a design change, it hands the request to that role instead. That also applies when you choose Design in the other role's chat, and to tasks its Swarm runs.
+
+Designs, finished pages and the project's linked pull requests appear as cards in the team chat. **Open D1**, **Open Preview**, **Compare vs D1** and **Open PR** show them beside the chat, or over it on a narrow window. **Designs**, **Preview** and **PRs** above the messages open the same things without scrolling back, including work older than the messages shown. **Revise D1** and **Send to @Reviewer** only write a message for you to finish and send. **Implement** sends the design to a teammate who can build it. To pin notes on a design or page, choose **Open chat** first.
+
+When a teammate needs a permission, has a question or waits for resources, it shows at the end of the team chat with the teammate's name. Answer it there and the reply goes to the chat that asked. Private values and machine links still open that chat.
+
+Select a desk to see what the role is doing. **Message** addresses it in the room. **Open chat** or a double-click opens the role's chat. Use the desk beside the chat title to return, or press **Esc** outside the editor and any open menus. The board shows Swarm progress, the shelf opens project notes, and Nori shows machine headroom.
+
+### Let teammates work together
+
+Turn on **Auto-collaborate** above the team chat to let roles hand work to each other without asking you each time. Then send one message, such as “@lead work with @designer to improve the settings page”. It's off by default. Turn it off again and new handoffs wait for your approval.
+
+The switch in the team chat applies to that project. To set a default for the machine, use **Settings → Agents → Agent Team handoffs**. A project's own choice wins over that default. To follow the machine again, find **Use the machine's Auto-collaborate setting** with **Ctrl+K**.
+
+Each role works with its own permissions, whoever sent the handoff. A read-only role can pass a fix to a role that can write, but gains no access itself. Only work shown in the team chat is sent automatically. Handoffs from a private chat still wait for you. So do repeated handoffs that add nothing new. Choose **Approve & send** if you want a paused one to continue.
+
+There's no limit on the number of handoffs, and long exchanges use more of your provider's quota. **Stop team** ends the team's current work in the team chat and removes automatic handoffs still in the queue. **Stop** on a reply or desk does this for one role. If a stopped turn still tries to hand off, that handoff waits for you. Private chats keep running after **Stop team**, and messages you queued stay in the queue. Auto-collaborate stays on until you turn it off.
+
+An automatic handoff can't start a Swarm or approve a merge. Those stay your decision, as does choosing a saved design to build.
 
 ## Split work with Swarm
 
 Turn on **Swarm** in **Settings → Features**. Choose **Swarm** in the composer and describe the outcome, constraints and checks. You can also start a message in Code with “swarm this” or “split this across three subagents” and describe the work in the same message.
 
-Once the tasks are verified or cancelled, you can start another Swarm in the same chat. Choose **Swarm** again or begin with “Swarm this”. In Studio Room or a handoff, address a teammate who works in Swarm mode and start the brief with “Swarm this”. Include “pause after spec” to review the plan first. Send a small follow-up directly to the lead without that opening to keep it in the chat.
+Once the tasks are verified or cancelled, you can start another Swarm in the same chat. Choose **Swarm** again or begin with “Swarm this”. In Studio Room or a handoff, address a teammate who works in Swarm mode and start the brief with “Swarm this”. The handoff must be one you send or approve. Include “pause after spec” to review the plan first. Send a small follow-up directly to the lead without that opening to keep it in the chat.
 
 The panel shows the latest Swarm for that chat. Task numbers and spec versions continue where the previous Swarm left off. Earlier specs remain in Knowledge and the commits stay in Git. Grant spec editing access again for each new Swarm.
 
 **Auto-dispatch** starts the first available tasks when the lead writes the spec. These agents use your configured providers and can consume additional quota. To review the plan before workers start, select **Pause after spec** or write “Swarm this, pause after spec.” The lead can still draft the plan. Choose **Dispatch tasks** when you’re ready for workers to start.
+
+### Close a Swarm early
+
+To end a Swarm before its work is done, choose **Close Swarm** at the top of the Swarm panel or on the board card in Studio Room. Unfinished tasks are cancelled and their workers and reviewers stop. The spec, messages and changes stay available to read, and you can start another Swarm right away. Commits and worktrees aren't removed. A closed Swarm can't be reopened.
 
 ### Change a task or the spec
 
@@ -100,15 +132,17 @@ When a worktree task is submitted without conflicts, open it and choose **Merge 
 
 Otherwise, integrate worktree commits into the lead branch, then commit any remaining changes. A squash or cherry-pick can leave the original commit outside the branch history. Ask the lead to run checks on the clean, integrated commit after the worker submits. A failed check, a different commit or a new submission requires fresh evidence.
 
-Open the task’s **Checklist** to inspect the verification receipt. It shows the commit, commands and output. Providers must report a completed command and its exit code. For a documentation-only change, the lead can record a reason for waiving checks. A waiver is shown separately from a passing test. You can also ask for an independent read-only review.
+Open the task’s **Checklist** to inspect the verification receipt. It shows the commit, commands and output. Providers must report a completed command and its exit code. For a documentation-only change, the lead can record a reason for waiving checks. A waiver is shown separately from a passing test.
+
+For a second opinion on every task, use the **Reviewer** row in the Swarm panel. If your Agent Team has an active role called a reviewer, or a read-only role that reviews or audits, each new Swarm starts with that role as its reviewer, unless its provider is off or can't keep the project read-only. Reviews never change files, whatever the role's own permission. Roles that work in Design or Swarm mode aren't used, unless a Swarm role is read-only. The row says why. Its model and instructions apply, but its memory and chats stay out of the review. Switch it off, choose another role or pick a different model at any time. The chat's next Swarm keeps your choice. If a role you chose leaves the team and no other can review, tasks wait until you pick another reviewer. With a reviewer on, every task needs its pass before the lead can verify it. Reviews use your provider's quota.
 
 Once all remaining tasks are verified against the current spec, review the integrated changes. Choose the branch’s push or pull request action when ready. Verification by itself does not publish anything.
 
 ### Share machine resources
 
-Under **Settings → Agents → Resource management**, choose a preset for the connected machine. **Adaptive** follows the memory that is free right now. It keeps 2–4 GB for other apps (less on small machines), runs more and larger heavy jobs when there’s room, and drops to one small job when memory is tight. **Custom** lets you reserve memory for other apps, give the active project priority and set separate limits for delegated agents and heavy commands. Switching presets keeps your custom values.
+Under **Settings → Agents → Resource management**, choose a preset for the connected machine. **Adaptive** follows the memory that is free right now. It keeps 2–4 GB for other apps (less on small machines), runs more and larger heavy jobs when there’s room, and drops to one small job when memory is tight. **Lightweight** starts its one job with about 5.5 GB free, **Balanced** its first with 4.5 GB and **Performance** its first with 3.5 GB. A heavy job’s memory cap stops a runaway command. It doesn’t have to be free before the job starts. Running jobs side by side needs more free memory. **Custom** lets you reserve memory for other apps, give the active project priority and set separate limits for delegated agents and heavy commands. Switching presets keeps your custom values.
 
-Builds, tests, lint and browsers that use Headroom share one queue. Work starts automatically when there’s room. **Run now** asks to start one waiting job early and can still be refused when memory is low. **Run all** asks for each waiting job in turn. Stop the task to cancel its wait.
+Builds, tests, lint and browsers that use Headroom share one queue. Work starts automatically when there’s room. **Run now** asks to start one waiting job early and can still be refused when memory is low. **Run all** asks for each waiting job in turn. Choose **Adjust** beside a wait to switch presets or **Pause resource limits**, which starts all work at once until you turn **Wait for free resources** back on. Stop the task to cancel its wait.
 
 codeQomposer can wrap supported commands in Claude Code and terminals it runs for ACP agents. For other shells, an agent can prefix a permitted command with `"$T3_HEAVY_RUN" --` or `& $env:T3_HEAVY_RUN --` in PowerShell when the variable is available. External provider servers and commands run outside the helper may fall outside these limits. Windows caps memory for the whole command tree. Linux needs a usable systemd user scope for a hard memory cap.
 

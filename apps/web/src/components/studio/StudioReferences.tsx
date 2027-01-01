@@ -4,6 +4,7 @@ import type {
   EnvironmentId,
   KnowledgeNoteId,
   ProjectId,
+  ProjectRole,
   RoleHandoff,
   ThreadId,
 } from "@t3tools/contracts";
@@ -25,8 +26,15 @@ import { Badge } from "../ui/badge";
 
 export type OpenStudioThread = (
   threadId: ThreadId,
-  surface?: "swarm" | "design" | "knowledge" | "diff",
+  /** The Room shows Design, Preview and pull requests beside its chat. Others open in `threadId`. */
+  surface?: "swarm" | "design" | "knowledge" | "diff" | "preview" | "pull-request",
 ) => void;
+
+/** Writes to the Team chat's composer, for the person to read and send. */
+export type StudioCompose = (message: {
+  readonly role?: ProjectRole;
+  readonly text: string;
+}) => void;
 
 /** The group chat a post or suggestion belongs to, and how to show it. */
 export interface StudioSource {
@@ -34,9 +42,10 @@ export interface StudioSource {
   readonly projectId: ProjectId;
   readonly threadId: ThreadId;
   readonly onOpenThread: OpenStudioThread;
+  readonly compose?: StudioCompose | undefined;
 }
 
-export function ReferenceChip({
+function ReferenceChip({
   label,
   onOpen,
   children,

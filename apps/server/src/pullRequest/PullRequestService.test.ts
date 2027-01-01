@@ -1328,7 +1328,7 @@ it.effect("does not repeat a review or reply after a lost acknowledgement", () =
   }),
 );
 
-it.effect("publishes a merge for immediate settlement only after host confirmation", () =>
+it.effect("replies with a merge only after the host confirms it", () =>
   Effect.gen(function* () {
     const mergedAt = "2026-09-03T02:00:00.000Z";
     let state: "open" | "merged" = "open";
@@ -1353,24 +1353,24 @@ it.effect("publishes a merge for immediate settlement only after host confirmati
         }),
       ],
     });
-    const merges = yield* service.subscribeMerges;
-    const observedMerge = yield* Stream.runHead(merges).pipe(
-      Effect.forkChild({ startImmediately: true }),
-    );
-
     assert.isUndefined(
       yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "abc123" }),
     );
     const queuedRefresh = Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshes));
     confirmationFails = true;
-    yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "abc123" });
+    yield* service.runAction({
+      ...reference,
+      action: "merge",
+      expectedHeadSha: "abc123",
+      replyWithSummary: true,
+    });
     assert.isAbove(
       Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshes)),
       queuedRefresh,
     );
     confirmationFails = false;
     state = "merged";
-    // The event carries the host's merge time, not the moment the confirmation ran.
+    // The reply carries the host's merge time, not the moment the confirmation ran.
     yield* TestClock.setTime(Date.parse(mergedAt) + 60_000);
     const confirmed = yield* service.runAction({
       ...reference,
@@ -1382,11 +1382,6 @@ it.effect("publishes a merge for immediate settlement only after host confirmati
     });
     assert.equal(confirmed?.state, "merged");
     assert.equal(confirmed?.mergedAt, mergedAt);
-
-    assert.deepStrictEqual(Option.getOrThrow(yield* Fiber.join(observedMerge)), {
-      ...reference,
-      mergedAt,
-    });
   }),
 );
 
@@ -1748,7 +1743,12 @@ it.effect("routes Azure reads and writes through the requested organization's ch
       number: 7,
     };
     yield* service.summary(reference, { recoverTransientFailure: false });
-    yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "abc123" });
+    yield* service.runAction({
+      ...reference,
+      action: "merge",
+      expectedHeadSha: "abc123",
+      replyWithSummary: true,
+    });
     assert.deepStrictEqual(seen, ["read /org-b web", "write /org-b web", "read /org-b web"]);
   }),
 );

@@ -90,6 +90,28 @@ export function historyDays(
   return days;
 }
 
+/** This many recent versions stay unfolded, and a longer list can be searched. */
+export const RECENT_VERSIONS = 5;
+
+/** The days unfolded at first: the newest, others within the recent versions, and any holding `shownIds`. */
+export function openDayKeys(
+  days: readonly HistoryDay[],
+  shownIds: readonly (string | null)[],
+): ReadonlySet<string> {
+  const open = new Set<string>();
+  let count = 0;
+  days.forEach((day, index) => {
+    count += day.entries.length;
+    if (
+      index === 0 ||
+      count <= RECENT_VERSIONS ||
+      day.entries.some(({ version }) => shownIds.includes(version.id))
+    )
+      open.add(day.key);
+  });
+  return open;
+}
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function formatDate(date: Date, locale: string | undefined, options: Intl.DateTimeFormatOptions) {

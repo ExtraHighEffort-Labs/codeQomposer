@@ -223,8 +223,7 @@ export function ConversationDetails({
                 <dd>
                   {thread.autoSettleDisabledAt
                     ? gt`Never for this thread`
-                    : settings.sidebarAutoSettleAfterDays !== null ||
-                        settings.sidebarAutoSettleOnMerge
+                    : settings.sidebarAutoSettleAfterDays !== null
                       ? gt`Follows project defaults`
                       : gt`Off`}
                 </dd>

@@ -5,6 +5,7 @@ import {
   AcpRegistryOperationError,
   type AcpRegistryProbeModel,
   type CustomModelSetting,
+  type RuntimeMode,
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
@@ -71,6 +72,12 @@ import {
 
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
+// ACP has no standard automatic review, and the shared policy would approve everything in Auto.
+const SUPPORTED_RUNTIME_MODES = [
+  "approval-required",
+  "auto-accept-edits",
+  "full-access",
+] as const satisfies ReadonlyArray<RuntimeMode>;
 // Cache only successful authenticated probes so sign-in changes remain visible.
 const PROBE_SUCCESS_TTL_MS = 15 * 60 * 1_000;
 const PROBE_PROVISIONAL_TTL_MS = 30 * 1_000;
@@ -370,6 +377,7 @@ function baseSnapshot(
         }),
     slashCommands: input.probe?.slashCommands ?? [],
     skills: input.probe?.skills ?? [],
+    supportedRuntimeModes: SUPPORTED_RUNTIME_MODES,
     design: {
       available: true,
       protection: "checked",

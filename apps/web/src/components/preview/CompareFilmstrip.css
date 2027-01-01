@@ -103,6 +103,75 @@
   background: #3a4d54;
 }
 
+/* The search and the days, above the film. The days scroll sideways when there are many. */
+[data-film="find"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-block: 4px 9px;
+  font-size: 13px;
+}
+[data-film="strip"] [data-film="search"] {
+  flex: 0 1 15rem;
+  min-inline-size: 9rem;
+  block-size: 30px;
+  padding-inline: 10px;
+  border: 1px solid #34474e;
+  border-radius: 8px;
+  background: #10191d;
+  color: var(--film-ink);
+  font-size: inherit;
+}
+[data-film="search"]::placeholder {
+  color: var(--film-sub);
+  opacity: 1;
+}
+[data-film="search"]::-webkit-search-cancel-button {
+  appearance: none;
+}
+[data-film="found"] {
+  color: var(--film-sub);
+}
+[data-film="found"]:empty {
+  display: contents;
+}
+[data-film="days"] {
+  display: flex;
+  flex: 1 1 12rem;
+  gap: 5px;
+  min-inline-size: 0;
+  padding: 3px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+[data-film="strip"] [data-film="day"] {
+  flex: none;
+  block-size: 28px;
+  padding-inline: 9px;
+  border: 1px solid #34474e;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--film-sub);
+  font-size: 12.5px;
+  font-weight: 580;
+  white-space: nowrap;
+  cursor: pointer;
+}
+[data-film="strip"] [data-film="day"]:is(:hover, [aria-pressed="true"]) {
+  background: #223238;
+  color: var(--film-ink);
+}
+[data-film="strip"] [data-film="day"][aria-disabled] {
+  opacity: 0.6;
+  cursor: default;
+}
+[data-film="strip"] :is([data-film="search"], [data-film="day"]):focus-visible {
+  outline: 2px solid var(--film-cream);
+  outline-offset: 1px;
+}
+
 /* A narrow room stacks the pair over the film; a phone keeps only the tools and the film. */
 [data-film="deck"] {
   display: grid;
@@ -884,6 +953,14 @@
   [data-film="strip"] > [data-film="grip"] {
     block-size: 24px;
   }
+  /* 16px text keeps iOS from zooming in on focus. */
+  [data-film="strip"] [data-film="search"] {
+    block-size: 44px;
+    font-size: 16px;
+  }
+  [data-film="strip"] [data-film="day"] {
+    block-size: 44px;
+  }
   [data-film="strip"] [data-film="retry"] {
     min-block-size: 44px;
   }
@@ -909,6 +986,9 @@
   }
   [data-film="reel"]::before {
     border: 1px solid CanvasText;
+  }
+  [data-film="strip"] [data-film="day"][aria-pressed="true"] {
+    border-color: Highlight;
   }
   [data-film="strip"] > [data-film="grip"]::before {
     block-size: 0;

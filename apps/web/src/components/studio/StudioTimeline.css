@@ -24,3 +24,69 @@
     grid-column: 1 / -1;
   }
 }
+
+/* The person's own messages sit at the end side, so they stand out from the team's. */
+[data-studio-message="human"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+[data-studio-bubble] {
+  max-inline-size: min(85%, 40rem);
+  padding: 0.5rem 0.75rem;
+  /* Invisible until forced colors drop the tint. */
+  border: 1px solid transparent;
+  border-radius: 0.875rem;
+  border-start-end-radius: 0.25rem;
+  background: color-mix(in srgb, var(--brand) 12%, var(--message-surface));
+}
+
+[data-studio-handoff-notes] > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  inline-size: fit-content;
+  min-block-size: 1.75rem;
+  margin: 0.125rem 0.5rem 0.25rem;
+  padding-inline: 0.25rem;
+  border-radius: 0.25rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+[data-studio-handoff-notes] > summary::-webkit-details-marker {
+  display: none;
+}
+[data-studio-handoff-notes] > summary:hover {
+  color: var(--foreground);
+}
+[data-studio-handoff-notes] > summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+[data-studio-handoff-notes]:not([open]) > summary > svg {
+  transform: rotate(-90deg);
+}
+[data-studio-fold="folded"] {
+  max-block-size: 7.5rem;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black calc(100% - 1.75rem), transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-studio-handoff-notes] > summary > svg {
+    transition: transform 150ms ease-out;
+  }
+}
+@media (pointer: coarse) {
+  [data-studio-handoff-notes] > summary {
+    min-block-size: 2.75rem;
+  }
+}
+@container studio-timeline (width < 28rem) {
+  [data-studio-bubble] {
+    max-inline-size: 92%;
+  }
+}

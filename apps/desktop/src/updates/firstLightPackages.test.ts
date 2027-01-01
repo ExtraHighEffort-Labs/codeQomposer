@@ -155,6 +155,7 @@ describe("firstLightPackages", () => {
         });
         const result = await inspectPackage(fixture.filePath);
         expect(result.verified, entry.name).toBe(false);
+        expect(result.checksumsPresent, entry.name).toBe(entry.sums !== null);
         expect(result.sha256, entry.name).toBe(digest);
         expect(result.size, entry.name).toBe(fixture.size);
       }

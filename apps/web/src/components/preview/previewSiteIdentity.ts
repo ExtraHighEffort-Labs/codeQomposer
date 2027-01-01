@@ -132,6 +132,14 @@ export function previewPage(url: string): PreviewPage | null {
   };
 }
 
+/** A page of a server on this machine, without the query and hash, which can hold a secret. */
+export function unsavedLocalPage(url: string) {
+  const page = previewPage(url);
+  return page?.kind === "web" && page.loopback
+    ? { version: null, root: "", route: page.pathname, port: page.port }
+    : null;
+}
+
 function sameSite(a: PreviewPage, b: PreviewPage): boolean {
   return a.kind === "file"
     ? b.kind === "file" && a.root === b.root && a.folder === b.folder

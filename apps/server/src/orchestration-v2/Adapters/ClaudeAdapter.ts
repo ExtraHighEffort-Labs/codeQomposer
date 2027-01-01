@@ -223,6 +223,7 @@ import {
   claudeLaunchArgDirectories,
   claudeLaunchArgParseOptions,
   claudeLaunchArgPluginDirectories,
+  claudePluginIds,
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
   readClaudeSettingsEnv,
@@ -2997,6 +2998,8 @@ export function makeClaudeQueryOptions(input: {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
   readonly disableExternalConnectors?: boolean;
+  /** Plugins to keep out of the session when `disableExternalConnectors` is set. */
+  readonly pluginIds?: ReadonlyArray<string>;
   /** `mcpServers` holds only T3's server, limited to a read-only role's handoff tools. */
   readonly roleHandoff?: boolean;
   /** Nothing in the launch arguments, the user's MCP configuration or Chrome can widen the session. */
@@ -3130,10 +3133,24 @@ export function makeClaudeQueryOptions(input: {
       ? compactQuerySettings
       : ({
           ...compactQuerySettings,
+          // Strict MCP config skips a plugin's configured servers, but its code can still register
+          // one at run time. These flag settings turn plugins off without touching the user's files.
+          ...(input.disableExternalConnectors
+            ? {
+                enabledPlugins: Object.fromEntries(
+                  [
+                    ...Object.keys(compactQuerySettings?.enabledPlugins ?? {}),
+                    ...(input.pluginIds ?? []),
+                  ].map((id) => [id, false]),
+                ),
+                syncClaudeAiPlugins: false,
+              }
+            : {}),
           env: {
             ...compactQuerySettings?.env,
             ...aliasOverrideEnv,
             ...(withoutUserMcp ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}),
+            ...(input.disableExternalConnectors ? { CLAUDE_CODE_PLUGIN_DIRS: "" } : {}),
             // Claude Code ranks this env var above the autoCompactWindow setting.
             ...(autoCompactWindow === undefined
               ? {}
@@ -3413,6 +3430,8 @@ const CLAUDE_CONNECTOR_ACCESS = /^no-connectors:(?:role-handoff:)?/;
 export function claudeMcpQueryOverrides(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly readOnlySandbox: boolean;
+  /** An active role's Design turn: T3's server limits these reads to its team's shared chats. */
+  readonly teamReads?: boolean;
   readonly allowedTools?: ReadonlyArray<string>;
 }): {
   readonly allowedTools?: ReadonlyArray<string>;
@@ -3430,6 +3449,7 @@ export function claudeMcpQueryOverrides(input: {
         ({ name }) => !name.includes("__") && !name.endsWith("_"),
       )
     : tools.servers;
+  const teamReads = input.readOnlySandbox && input.teamReads === true;
   const mcpAllowedTools = input.readOnlySandbox
     ? [
         ...CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
@@ -3439,6 +3459,10 @@ export function claudeMcpQueryOverrides(input: {
         // T3's server offers it only to a role that may propose, and a person approves each one.
         ...(!session.subagent && session.capabilities?.has("orchestration")
           ? ["mcp__t3-code__role_propose_handoff"]
+          : []),
+        // role_list is what names the chats the other one opens.
+        ...(teamReads
+          ? ["mcp__t3-code__role_list", `mcp__t3-code__${McpProviderSession.TEAM_READ_TOOL}`]
           : []),
         ...(session.subagent && session.capabilities?.has("ticket-child")
           ? McpProviderSession.TICKET_CHILD_TOOLS.map((name) => `mcp__t3-code__${name}`)
@@ -3455,6 +3479,7 @@ export function claudeMcpQueryOverrides(input: {
         url: session.endpoint,
         headers: {
           Authorization: session.authorizationHeader,
+          ...(teamReads ? { [McpProviderSession.MCP_TEAM_READS_HEADER]: "1" } : {}),
         },
         timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
       },
@@ -16482,6 +16507,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : claudeMcpQueryOverrides({
                   mcpSession: restricted ? undefined : mcpSession,
                   readOnlySandbox,
+                  teamReads: turnInput.runtimePolicy.teamReads === true,
                   ...(queryPolicy.allowedTools === undefined
                     ? {}
                     : { allowedTools: queryPolicy.allowedTools }),
@@ -16709,7 +16735,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           // Read before closing the live process so a bad path leaves it running.
-          const [appendSystemPromptFileText, startupEnvSettings, claudeInChrome] =
+          const [appendSystemPromptFileText, startupEnvSettings, claudeInChrome, pluginIds] =
             yield* Effect.all(
               [
                 readClaudeAppendSystemPromptFile({
@@ -16725,6 +16751,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     mcpSession?.capabilities?.has("preview") === true,
                   turnInput.runtimePolicy.cwd,
                 ),
+                restricted
+                  ? claudePluginIds(
+                      adapterOptions.settings,
+                      turnInput.runtimePolicy.cwd ?? undefined,
+                      adapterOptions.environment,
+                    ).pipe(
+                      Effect.provideService(FileSystem.FileSystem, fileSystem),
+                      Effect.provideService(Path.Path, path),
+                    )
+                  : Effect.succeed([]),
               ],
               { concurrency: "unbounded" },
             );
@@ -16741,6 +16777,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             return yield* checkedClaudeQueryOptions({
               disableExternalConnectors: restricted,
+              pluginIds,
               roleHandoff: roleSession !== undefined,
               readOnlySandbox,
               agentFeedback: turnInput.agentFeedback ?? "off",
@@ -17425,18 +17462,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const roleHandoff = querySession.queryPolicyKey.startsWith(
                 "no-connectors:role-handoff:",
               );
-              if (
-                servers.some(
-                  (server) =>
-                    !roleHandoff ||
-                    server.name !== CLAUDE_T3_MCP_SERVER ||
-                    !McpProviderSession.onlyRoleHandoffTools(server.tools ?? []),
-                )
-              )
+              const unexpected = servers.filter(
+                (server) =>
+                  !roleHandoff ||
+                  server.name !== CLAUDE_T3_MCP_SERVER ||
+                  !McpProviderSession.onlyRoleHandoffTools(server.tools ?? []),
+              );
+              if (unexpected.length > 0) {
+                yield* Effect.logWarning("orchestration-v2.claude-restricted-mcp-servers", {
+                  threadId: turnInput.threadId,
+                  servers: unexpected.map(({ name, status, source, tools }) => ({
+                    name,
+                    status,
+                    source,
+                    tools: tools?.length ?? 0,
+                  })),
+                });
                 return yield* queryRunnerError(
                   new PlannedConnectorPolicyError({ reason: "claude_inventory" }),
                   "mcpServerStatus",
                 );
+              }
             }
             yield* applySessionTitle(
               querySession.query,
@@ -19082,6 +19128,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             if (live === undefined) return;
             yield* applySessionTitle(live.query, live.nativeThreadId, title);
+          }),
+          reloadMcpTools: Effect.fn("ClaudeAdapter.reloadMcpTools")(function* ({ providerThread }) {
+            // Without a live query, the next turn starts one that lists the tools itself.
+            const live = Option.getOrUndefined(
+              yield* liveQueryForThread(providerThread).pipe(Effect.option),
+            );
+            if (live === undefined) return;
+            yield* live.query.reconnectMcpServer(CLAUDE_T3_MCP_SERVER).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CLAUDE_PROVIDER,
+                    detail: "Failed to reconnect codeQomposer's MCP server.",
+                    cause,
+                  }),
+              ),
+            );
           }),
           mcpSignIn: {
             start: Effect.fn("ClaudeAdapter.mcpSignIn.start")(function* ({

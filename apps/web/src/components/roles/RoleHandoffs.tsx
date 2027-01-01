@@ -6,17 +6,20 @@ import {
 } from "@t3tools/client-runtime/state/role-handoffs";
 import type { ProjectId, RoleHandoff, RoleTeam, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { ArrowUpRightIcon, CheckIcon, ChevronDownIcon, SendIcon, XIcon } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { ArrowUpRightIcon, CheckIcon, ChevronDownIcon, CirclePauseIcon, XIcon } from "lucide-react";
+import { Fragment, type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { create } from "zustand";
 
 import { cn } from "~/lib/utils";
 import { useFeatures } from "~/state/features";
+import { DesignSwarmNote } from "../design/DesignSwarmChoice";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { ApproveHandoffButton, HandoffProtectionNotice } from "./HandoffApproval";
 import { useIsSendingRoleMessage } from "./roleMessages";
+import { RoleMessageReceipt } from "./RoleMessageReceipt";
 import { RoleRecipient, RoleRecipientSelect } from "./RoleRecipientSelect";
 import { RoleReferences, useNoteReferences } from "./RoleReferences";
 import { useProjectShells } from "./useRoleChats";
@@ -55,11 +58,33 @@ export function roleName(team: RoleTeam, roleId: string) {
   return team.roles.find((role) => role.id === roleId)?.name ?? roleId;
 }
 
+/** Says that Auto-collaborate held this message as a repeat, and how to go on. */
+export function HandoffPausedNote({ id }: { readonly id: string }) {
+  const gt = useGT();
+  return (
+    <p id={id} className="flex min-w-0 items-start gap-1.5 text-xs text-warning-foreground">
+      <CirclePauseIcon aria-hidden className="mt-px size-3.5 shrink-0" />
+      <span className="min-w-0 wrap-anywhere">
+        {gt`Auto-collaborate paused on a repeated handoff. Approve to continue.`}
+      </span>
+    </p>
+  );
+}
+
 /** Messages to teammates that wait for the person's answer, and those they just approved. */
-export function RoleHandoffs(props: RoleChatProps) {
+export function RoleHandoffs({
+  covered,
+  ...props
+}: RoleChatProps & {
+  /** Something else fills the chat's space, so nobody can see its messages. */
+  readonly covered: boolean;
+}) {
   const features = useFeatures(props.threadRef.environmentId);
   return features.roles ? (
-    <ThreadHandoffs key={`${props.projectId}:${threadKeyOf(props.threadRef)}`} {...props} />
+    <Fragment key={`${props.projectId}:${threadKeyOf(props.threadRef)}`}>
+      <RoleMessageReceipt {...props} covered={covered} />
+      <ThreadHandoffs {...props} />
+    </Fragment>
   ) : null;
 }
 
@@ -152,7 +177,9 @@ function SuggestionCard({
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <CheckIcon aria-hidden className="size-4 shrink-0 text-success-foreground" />
           <h3 id={`${id}-title`} role="status" className="min-w-0 flex-auto basis-32 wrap-anywhere">
-            {gt`Sent to @${{ role: name }}`}
+            {handoff.autoApproved
+              ? gt`Sent automatically to @${{ role: name }}`
+              : gt`Sent to @${{ role: name }}`}
           </h3>
           <OpenRoleChat
             roles={roles}
@@ -177,6 +204,7 @@ function SuggestionCard({
 
   const targetRoleId = edit?.targetRoleId ?? handoff.targetRoleId;
   const target = team.roles.find((role) => role.id === targetRoleId);
+  const recipient = { environmentId: threadRef.environmentId, handoff, target };
   const targetName = roleName(team, targetRoleId);
   const targets = team.roles.filter((role) => role.id !== handoff.sourceRoleId && !role.archived);
   const inactiveRoleId = inactiveHandoffRole({ ...handoff, targetRoleId }, team.roles);
@@ -254,16 +282,13 @@ function SuggestionCard({
             : gt({ context: "a message that waits to be sent" })`Not sent yet`}
         </Badge>
         <div className="ms-auto flex shrink-0 items-center gap-1 pointer-coarse:gap-3">
-          <Button
-            size="xs"
+          <ApproveHandoffButton
+            {...recipient}
             disabled={disabled || inactiveRoleId !== null || summary.trim() === ""}
-            onClick={() => void decide("approve")}
-          >
-            <SendIcon aria-hidden />
-            {handoff.origin === "agent"
-              ? gt`Approve & send`
-              : gt({ context: "button, sends a message" })`Send`}
-          </Button>
+            noticeId={`${id}-protection`}
+            describedBy={handoff.autoPaused ? `${id}-paused` : undefined}
+            onApprove={() => void decide("approve")}
+          />
           <Button
             size="xs"
             variant="ghost-muted"
@@ -275,6 +300,8 @@ function SuggestionCard({
         </div>
       </div>
 
+      <HandoffProtectionNotice {...recipient} id={`${id}-protection`} />
+      {handoff.autoPaused && <HandoffPausedNote id={`${id}-paused`} />}
       {!editing && (
         <button
           type="button"
@@ -334,6 +361,7 @@ function SuggestionCard({
         </div>
       </div>
 
+      <DesignSwarmNote handoff={handoff} />
       {inactiveRoleId !== null && (
         <p className="text-xs text-warning-foreground">
           {gt`@${{ role: roleName(team, inactiveRoleId) }} is not on this project's active team. Restore the role to send this.`}

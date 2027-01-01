@@ -3712,23 +3712,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         threadId,
       );
       assert.isDefined(thread);
-      // A merge settles a reopened thread only if it came after the reopen.
+      // Inactivity waits out a snooze; a person can still settle the thread.
       yield* TestClock.adjust("1 second");
-      const mergedAt = yield* DateTime.now;
-      const settledAt = resolveAutoSettlementAt({
-        thread,
-        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(mergedAt) },
-        nowMs: DateTime.toEpochMillis(mergedAt),
-        autoSettleOnMerge: true,
-        autoSettleAfterDays: null,
-      });
-      assert.isNotNull(settledAt);
+      assert.isNull(
+        resolveAutoSettlementAt({
+          thread,
+          nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+          autoSettleAfterDays: 0,
+        }),
+      );
       yield* orchestrator.dispatch({
-        type: "thread.auto-settle",
+        type: "thread.settle",
         commandId: CommandId.make("runtime-layer-lifecycle-settle"),
         threadId,
-        snapshotAt: thread.updatedAt,
-        settledAt,
       });
       const settledProjection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(settledProjection.thread.settledOverride, "settled");

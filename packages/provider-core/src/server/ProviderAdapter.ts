@@ -74,6 +74,8 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    * a thread bound to a read-only role that may propose a handoff.
    */
   roleHandoff: Schema.optionalKey(Schema.Boolean),
+  /** An active role's Design turn, which may read its teammates' shared chats through T3. */
+  teamReads: Schema.optionalKey(Schema.Literal(true)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   cwd: Schema.NullOr(Schema.String),
@@ -1137,6 +1139,13 @@ export interface ProviderAdapterSessionRuntime {
   }) => Effect.Effect<{ readonly feedbackId: string }, ProviderAdapterError>;
   /** Absent means non-interactive apps with plain tool rows. */
   readonly mcpApps?: ProviderAdapterMcpApps;
+  /**
+   * Lists codeQomposer's own MCP tools again for this thread only, without ending the process or
+   * its background work. Codex leaves it out: its reload keeps an unchanged connection's tool list.
+   */
+  readonly reloadMcpTools?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+  }) => Effect.Effect<void, ProviderAdapterError>;
   /** Absent when the agent has no way to sign an MCP server in. */
   readonly mcpSignIn?: ProviderAdapterMcpSignIn;
   readonly rollbackThread: (

@@ -619,6 +619,9 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
             }),
           ),
         ].toSorted();
+        // Retired: the fixtures still load it, but `t3 policy settings` must not offer it.
+        assert.property(settings, "sidebarAutoSettleOnMerge");
+        assert.notInclude(manageableTopLevelKeys, "sidebarAutoSettleOnMerge");
         const missingSettings = manageableTopLevelKeys.filter((key) => !(key in settings));
         assert.deepEqual(
           missingSettings,

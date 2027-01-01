@@ -1,12 +1,20 @@
 import type { ProjectRole } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
+import type { ComponentProps } from "react";
 
 import { Badge } from "../ui/badge";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WORKSPACE_LABELS } from "./RoleFields";
 import { RoleAvatar } from "./RoleIdentity";
 
-export function RoleRecipient({ role }: { readonly role: ProjectRole }) {
+export function RoleRecipient({
+  role,
+  permissionShown = false,
+}: {
+  readonly role: ProjectRole;
+  /** True where a control beside this already says the role is read-only. */
+  readonly permissionShown?: boolean;
+}) {
   const gt = useGT();
   const m = useMessages();
   return (
@@ -15,11 +23,13 @@ export function RoleRecipient({ role }: { readonly role: ProjectRole }) {
       <span dir="auto" className="min-w-0 truncate">
         @{role.name}
       </span>
-      <Badge variant="chip" size="sm">
-        {role.permissionMode === "read-only"
-          ? gt({ context: "permission mode, agent cannot change files" })`Read-only`
-          : m(WORKSPACE_LABELS[role.workspaceMode])}
-      </Badge>
+      {!(permissionShown && role.permissionMode === "read-only") && (
+        <Badge variant="chip" size="sm">
+          {role.permissionMode === "read-only"
+            ? gt({ context: "permission mode, agent cannot change files" })`Read-only`
+            : m(WORKSPACE_LABELS[role.workspaceMode])}
+        </Badge>
+      )}
     </span>
   );
 }
@@ -32,7 +42,9 @@ export function RoleRecipientSelect({
   target,
   disabled,
   compact = false,
+  permissionShown = false,
   error,
+  finalFocus,
   onChange,
 }: {
   readonly id?: string;
@@ -42,8 +54,12 @@ export function RoleRecipientSelect({
   readonly target: ProjectRole | undefined;
   readonly disabled: boolean;
   readonly compact?: boolean;
+  /** Leaves Read-only off the closed control, where one beside it already says so. */
+  readonly permissionShown?: boolean;
   /** The id of the message that explains what is wrong with the choice. */
   readonly error?: string | undefined;
+  /** What takes focus once the list closes. The trigger when absent. */
+  readonly finalFocus?: ComponentProps<typeof SelectPopup>["finalFocus"];
   readonly onChange: (roleId: string) => void;
 }) {
   const gt = useGT();
@@ -62,9 +78,15 @@ export function RoleRecipientSelect({
         aria-describedby={error}
         {...(compact && { size: "compact", variant: "ghost" })}
       >
-        <SelectValue>{target ? <RoleRecipient role={target} /> : gt`Choose a role`}</SelectValue>
+        <SelectValue>
+          {target ? (
+            <RoleRecipient role={target} permissionShown={permissionShown} />
+          ) : (
+            gt`Choose a role`
+          )}
+        </SelectValue>
       </SelectTrigger>
-      <SelectPopup alignItemWithTrigger={false}>
+      <SelectPopup alignItemWithTrigger={false} finalFocus={finalFocus}>
         {targets.map((role) => (
           <SelectItem key={role.id} value={role.id}>
             <RoleRecipient role={role} />

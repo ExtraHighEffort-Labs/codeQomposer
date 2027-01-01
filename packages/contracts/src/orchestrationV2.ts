@@ -673,8 +673,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   ),
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /**
-   * When a person last brought the thread back from Settled. A pull request merged by then does not
-   * settle it again. `unsettledAt` only places the thread in lists, and Undo rewrites it.
+   * When a person last brought the thread back from Settled. `unsettledAt` only places the thread
+   * in lists, and Undo rewrites it.
    */
   reopenedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),

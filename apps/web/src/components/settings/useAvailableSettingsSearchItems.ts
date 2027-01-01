@@ -1,4 +1,5 @@
 import { useMessages } from "gt-react";
+import { supportsAutoCollaborate } from "@t3tools/client-runtime/state/auto-collaborate";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
 
@@ -67,6 +68,11 @@ export function useAvailableSettingsSearchItems() {
         environment.connection.phase === "connected" &&
         environment.serverConfig?.environment.capabilities.agentFeedback === true,
     ) === true;
+  const hasAutoCollaborateEnvironment =
+    environments.some(
+      ({ connection, serverConfig }) =>
+        connection.phase === "connected" && supportsAutoCollaborate(serverConfig),
+    ) === true;
   const hasTelemetryReceiver = useHasTelemetryReceiver();
   const hasTextGeneratorsEnvironment =
     environments.some(
@@ -116,6 +122,7 @@ export function useAvailableSettingsSearchItems() {
     hasFastWorktreeCheckoutEnvironment,
     hasDeleteOldToolCallsEnvironment,
     hasAgentFeedbackEnvironment,
+    hasAutoCollaborateEnvironment,
     hasTelemetryReceiver,
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,

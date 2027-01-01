@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
+import { resolveComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import { isShareableNote } from "@t3tools/client-runtime/state/role-cards";
 import {
   HANDOFF_NOTE_LIMIT,
@@ -7,6 +8,7 @@ import {
   noteReferenceLabel,
   referenceNotes,
 } from "@t3tools/client-runtime/state/role-handoffs";
+import { isRoleProviderBlocked } from "@t3tools/client-runtime/state/roles";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
@@ -19,6 +21,8 @@ import {
   resolveStudioRecipient,
   type StudioSendInput,
   studioMentionName,
+  studioMessageBody,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { ArrowUpIcon, AtSignIcon, FileTextIcon, LinkIcon, XIcon } from "lucide-react";
@@ -45,20 +49,46 @@ import { ComposerCommandMenuLayer } from "../chat/ComposerCommandMenuLayer";
 import { useNoteOptions } from "../chat/KnowledgeComposer";
 import { runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { RoleAvatar } from "../roles/RoleIdentity";
+import { RolePermissionControl } from "../roles/RolePermissionControl";
+import { RoleProtectionNotice } from "../roles/RoleProtectionNotice";
+import { RoleRecipientSelect } from "../roles/RoleRecipientSelect";
+import { useRoleModel } from "../roles/useRoleModel";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import {
   editStudioDraft,
+  keepStudioRecipient,
+  prefillStudioDraft,
   readStudioDraft,
   sendStudioDraft,
   studioDraftKey,
   useStudioDraft,
 } from "./studioComposerDraft";
+import { StudioStop } from "./StudioStop";
 import "./StudioComposer.css";
+
+export interface StudioRunningTurn {
+  readonly threadId: ThreadId;
+  /** False on a host that can't steer posts, and for a turn the room doesn't show. */
+  readonly canSteer: boolean;
+  /** The turn is in the role's own chat, outside Team Chat. */
+  readonly privateChat: boolean;
+  /** Only work the turn delegated still runs, so a message starts a new turn at once. */
+  readonly delegated: boolean;
+}
+
+export interface StudioPrefill {
+  readonly key: number;
+  readonly role?: ProjectRole;
+  readonly note?: KnowledgeNote;
+  /** Goes in front of what is already written. Nothing is sent. */
+  readonly text?: string;
+}
 
 export interface StudioComposerProps {
   readonly environmentId: EnvironmentId;
@@ -68,10 +98,10 @@ export interface StudioComposerProps {
   readonly host?: string | undefined;
   readonly branch?: string | undefined;
   readonly disabled: boolean;
-  /** Addresses a role or attaches a note, once for each object. */
-  readonly prefill?:
-    | { readonly key: number; readonly role?: ProjectRole; readonly note?: KnowledgeNote }
-    | undefined;
+  /** The turns teammates are running, by role ID. */
+  readonly running?: ReadonlyMap<string, StudioRunningTurn> | undefined;
+  /** Chooses who answers, starts the message or attaches a note, once for each object. */
+  readonly prefill?: StudioPrefill | undefined;
   /**
    * False keeps the draft. The same draft sent again carries the same `requestId`. The caller shows
    * why it failed. This composer only says so once it has mounted again.
@@ -105,13 +135,6 @@ function mentionOptions(roles: readonly ProjectRole[], query: string) {
     : options;
 }
 
-/** Moves a message to `role`, replacing whoever it was addressed to. */
-function addressTo(roles: readonly ProjectRole[], text: string, role: ProjectRole) {
-  const sent = resolveStudioRecipient(roles, text);
-  const body = "role" in sent ? sent.text : sent.error === "empty" ? "" : text.trimStart();
-  return `@${studioMentionName(roles, role)} ${body}`;
-}
-
 function attach(notes: readonly KnowledgeNote[], note: KnowledgeNote) {
   return notes.length >= HANDOFF_NOTE_LIMIT ||
     !isShareableNote(note) ||
@@ -120,7 +143,7 @@ function attach(notes: readonly KnowledgeNote[], note: KnowledgeNote) {
     : [...notes, note];
 }
 
-/** Writes to the whole team. An `@` mention picks who answers. Without one the lead does. */
+/** Writes to the team. The chosen teammate answers, unless the message opens with another's name. */
 export function StudioComposer(props: StudioComposerProps) {
   const draftKey = studioDraftKey(props.environmentId, props.projectId);
   return <Composer key={draftKey} draftKey={draftKey} {...props} />;
@@ -135,6 +158,7 @@ function Composer({
   host,
   branch,
   disabled,
+  running,
   prefill,
   onSend,
 }: StudioComposerProps & { readonly draftKey: string }) {
@@ -142,6 +166,7 @@ function Composer({
   const m = useMessages();
   const id = useId();
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
+  const followUpBehavior = useClientSettings((settings) => settings.followUpBehavior);
   const hasSoftwareKeyboard = useHasSoftwareKeyboard();
   const draft = useStudioDraft(draftKey);
   const sending = draft.sending === true;
@@ -150,6 +175,8 @@ function Composer({
   const [caret, setCaret] = useState<number | null>(null);
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+  // Overrides the setting for one message.
+  const [followUp, setFollowUp] = useState<"queue" | "steer" | null>(null);
   const [pill, setPill] = useState<HTMLDivElement | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
 
@@ -157,11 +184,15 @@ function Composer({
   useEffect(() => {
     if (!prefill || sending || appliedPrefills.has(prefill)) return;
     appliedPrefills.add(prefill);
-    const { role, note } = prefill;
+    const { role, note, text: opening } = prefill;
+    const target = role?.projectId === projectId ? role : undefined;
+    const withoutMention = (text: string) => (target ? studioMessageBody(roles, text) : text);
+    if (opening) prefillStudioDraft(draftKey, opening, withoutMention);
     const { text, notes } = readStudioDraft(draftKey);
     editStudioDraft(draftKey, {
-      text: role?.projectId === projectId ? addressTo(roles, text, role) : text,
+      text: opening ? text : withoutMention(text),
       notes: note ? attach(notes, note) : notes,
+      ...(target && { targetRoleId: target.id }),
     });
     // Setting the new value leaves the caret at its end.
     field.current?.focus();
@@ -179,12 +210,33 @@ function Composer({
       ? gt({ context: "permission mode, agent cannot change files" })`Read-only`
       : m(runtimeModeConfig[role.permissionMode].label);
 
+  const teammates = roles.filter((role) => !role.archived);
+  // Someone archived since they were chosen can't answer, so the lead does again.
+  const chosen = teammates.find((role) => role.id === draft.targetRoleId)?.id;
   // A body stands in for one not written yet, so a bare mention already shows who it reaches.
-  const target = resolveStudioRecipient(roles, `${draft.text}\n.`);
+  const target = resolveStudioRecipient(roles, `${draft.text}\n.`, chosen);
   const recipient = "role" in target ? target.role : null;
+  const stoppable = recipient ? running?.get(recipient.id) : undefined;
+  const turn = stoppable?.delegated ? undefined : stoppable;
+  const delivery = turn?.canSteer ? (followUp ?? followUpBehavior) : "queue";
   const tooLong = draft.text.trim().length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+  // A post runs on the card's model, or the project's default, whatever the role's chat used last.
+  const provider = useRoleModel(environmentId, projectId, recipient?.modelSelection ?? null).entry
+    ?.snapshot;
+  const blocked = isRoleProviderBlocked(recipient?.permissionMode, provider);
   const canSend =
-    !disabled && !sending && !tooLong && "role" in resolveStudioRecipient(roles, draft.text);
+    !disabled &&
+    !sending &&
+    !tooLong &&
+    !blocked &&
+    "role" in resolveStudioRecipient(roles, draft.text, chosen);
+  const sendLabel = !recipient
+    ? gt`Send`
+    : !turn
+      ? gt`Send to ${{ role: recipient.name }}`
+      : delivery === "steer"
+        ? gt`Steer ${{ name: recipient.name }}`
+        : gt`Queue for ${{ role: recipient.name }}`;
 
   const problem = () => {
     if (tooLong) return gt`This message is too long to send.`;
@@ -193,9 +245,7 @@ function Composer({
       case "unknown":
         return gt`No teammate has that name. Type @ to choose one.`;
       case "ambiguous":
-        return gt`Two teammates share that name. Type @ to choose one.`;
-      case "multiple":
-        return gt`Mention one teammate at a time.`;
+        return gt`That name fits more than one teammate. Type @ to choose one.`;
       default:
         return gt`No active teammate can take this. Type @ to choose one.`;
     }
@@ -229,10 +279,39 @@ function Composer({
     write(start + (/^\S/.test(after) ? " " : "") + after, start.length);
   };
 
-  const send = () => {
-    if (!canSend) return;
+  const choose = (roleId: string) =>
+    editStudioDraft(draftKey, {
+      text: studioMessageBody(roles, draft.text),
+      targetRoleId: roleId,
+    });
+
+  // A read-only role is never the default, so saving could otherwise move the message to someone else.
+  const keepDefaultRecipient = () => {
+    if (chosen !== undefined || !recipient) return;
+    const fallback = resolveStudioRecipient(roles, ".");
+    if ("role" in fallback && fallback.role.id === recipient.id) {
+      keepStudioRecipient(draftKey, recipient.id);
+    }
+  };
+
+  const send = (alternate = false) => {
+    if (!canSend || !recipient) return;
     if (!hasSoftwareKeyboard) field.current?.focus();
-    void sendStudioDraft(draftKey, { projectId, composer, onSend });
+    const mode = resolveComposerDispatchMode({
+      running: turn !== undefined,
+      alternateModifier: alternate,
+      activeTurnDefault: delivery,
+      canSteer: turn?.canSteer === true,
+    });
+    void sendStudioDraft(draftKey, {
+      projectId,
+      composer,
+      targetRoleId: recipient.id,
+      ...(mode === "steer" || mode === "queue" ? { delivery: mode } : {}),
+      onSend,
+    }).then((sent) => {
+      if (sent) setFollowUp(null);
+    });
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -259,13 +338,17 @@ function Composer({
         return;
       }
     }
-    if (key !== "Enter" || event.shiftKey || event.altKey) return;
+    if (key !== "Enter" || event.altKey) return;
     const modified = event.metaKey || event.ctrlKey;
+    const needsModifier = composerRequiresModifier(sendShortcut, draft.text);
+    // As in a role's own chat, one more modifier than a send needs does the opposite of the setting.
+    const alternate = turn !== undefined && modified && event.shiftKey === needsModifier;
+    if (event.shiftKey && !alternate) return;
     // A software keyboard's Enter has no physical key behind it and starts a new line.
     if (!modified && hasSoftwareKeyboard && nativeEvent.code === "") return;
-    if (!modified && composerRequiresModifier(sendShortcut, draft.text)) return;
+    if (!modified && needsModifier) return;
     event.preventDefault();
-    if (!event.repeat) send();
+    if (!event.repeat) send(alternate);
   };
 
   const followCaret = ({ currentTarget: input }: SyntheticEvent<HTMLTextAreaElement>) =>
@@ -335,7 +418,7 @@ function Composer({
               rows={1}
               className="flex min-w-0 flex-1"
               aria-label={gt`Message the team`}
-              aria-describedby={`${id}-recipient`}
+              aria-describedby={blocked ? `${id}-recipient ${id}-protection` : `${id}-recipient`}
               aria-autocomplete="list"
               aria-haspopup="listbox"
               aria-controls={active ? menuId : undefined}
@@ -363,15 +446,27 @@ function Composer({
             finalFocus={hasSoftwareKeyboard ? true : field}
             onNote={(note) => editStudioDraft(draftKey, { notes: attach(draft.notes, note) })}
           />
+          {recipient && stoppable && (
+            <StudioStop
+              key={stoppable.threadId}
+              environmentId={environmentId}
+              threadId={stoppable.threadId}
+              name={recipient.name}
+              privateChat={stoppable.privateChat}
+              size="sm-pill"
+              variant="ghost-muted"
+            />
+          )}
           <SharedTooltipTrigger
-            label={recipient ? gt`Send to ${{ role: recipient.name }}` : gt`Send`}
+            label={sendLabel}
             render={
               <Button
                 type="submit"
                 size="icon-sm-pill"
                 variant="you"
                 disabled={!canSend}
-                aria-label={recipient ? gt`Send to ${{ role: recipient.name }}` : gt`Send`}
+                aria-label={sendLabel}
+                aria-describedby={blocked ? `${id}-protection` : undefined}
               />
             }
           >
@@ -381,31 +476,66 @@ function Composer({
       </div>
 
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-0.5 px-3 text-xs text-secondary-label">
-        <p
-          id={`${id}-recipient`}
-          role="status"
-          className="flex min-w-0 max-w-full items-center gap-1.5"
-        >
-          {sending ? (
-            gt`Sending…`
-          ) : failed ? (
-            <span className="text-destructive-foreground">
-              {gt`Not sent. Your message is still here, so you can try again.`}
-            </span>
-          ) : warning ? (
-            <span className="text-foreground">{warning}</span>
-          ) : (
-            recipient && (
-              <>
-                <RoleAvatar role={recipient} size="xs" />
-                <span dir="auto" className="min-w-0 truncate">
-                  {gt`To ${{ role: recipient.name }}`}
-                </span>
-                <span className="shrink-0">· {permission(recipient)}</span>
-              </>
-            )
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          {teammates.length > 0 && (
+            <>
+              <span aria-hidden>{gt({
+                context: "before the name of who gets a message",
+              })`To`}</span>
+              <div className="grid min-w-0 max-w-full grid-cols-1">
+                <RoleRecipientSelect
+                  compact
+                  permissionShown
+                  label={gt`Send to`}
+                  targets={teammates}
+                  target={recipient ?? undefined}
+                  disabled={disabled || sending}
+                  finalFocus={hasSoftwareKeyboard ? undefined : field}
+                  onChange={choose}
+                />
+              </div>
+            </>
           )}
-        </p>
+          {recipient && (
+            <RolePermissionControl
+              environmentId={environmentId}
+              role={recipient}
+              size="xs"
+              onBeforeSave={keepDefaultRecipient}
+            />
+          )}
+          {turn?.canSteer && !sending && (
+            <ToggleGroup
+              aria-label={gt`While the teammate works`}
+              size="segmented-sm"
+              disabled={disabled}
+              value={[delivery]}
+              onValueChange={([next]) => {
+                if (next === "queue" || next === "steer") setFollowUp(next);
+              }}
+            >
+              <ToggleGroupItem value="queue" title={gt`Waits until the agent finishes its run.`}>
+                {gt`Queue`}
+              </ToggleGroupItem>
+              <ToggleGroupItem value="steer" title={gt`Goes into the run in progress.`}>
+                {gt`Steer`}
+              </ToggleGroupItem>
+            </ToggleGroup>
+          )}
+          <p id={`${id}-recipient`} role="status" className="min-w-0">
+            {sending ? (
+              gt`Sending…`
+            ) : failed ? (
+              <span className="text-destructive-foreground">
+                {gt`Not sent. Your message is still here, so you can try again.`}
+              </span>
+            ) : warning ? (
+              <span className="text-foreground">{warning}</span>
+            ) : (
+              recipient && <span className="sr-only">{gt`To ${{ role: recipient.name }}`}</span>
+            )}
+          </p>
+        </div>
         <p className="flex min-w-0 max-w-full items-center gap-1.5">
           <span dir="auto" className="min-w-0 truncate">
             {projectTitle}
@@ -422,6 +552,12 @@ function Composer({
           )}
         </p>
       </div>
+
+      {blocked && (
+        <div id={`${id}-protection`} className="min-w-0 px-3">
+          <RoleProtectionNotice provider={provider} />
+        </div>
+      )}
 
       {active && (
         <ComposerCommandMenuLayer anchor={pill}>

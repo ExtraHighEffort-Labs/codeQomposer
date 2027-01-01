@@ -861,6 +861,29 @@ export function PrivatePairing({ environmentId }: { readonly environmentId: Envi
   return <EnvironmentAccess key={environmentId} accessEnvironmentId={environmentId} pairingOnly />;
 }
 
+function TailscaleReclaimButton({
+  problem: { port, reclaimablePort },
+  disabled,
+  onReclaim,
+}: {
+  readonly problem: DesktopTailscaleServeProblem;
+  readonly disabled: boolean;
+  readonly onReclaim: (port: number, reclaimPort: number) => void;
+}) {
+  const gt = useGT();
+  if (reclaimablePort === undefined) return null;
+  return (
+    <Button
+      size="xs"
+      variant="outline"
+      disabled={disabled}
+      onClick={() => onReclaim(port, reclaimablePort)}
+    >
+      {gt`Reclaim port ${{ port: String(port) }}`}
+    </Button>
+  );
+}
+
 /** This machine, or the one chosen: its ways in, who uses them, and what this connection may do. */
 function EnvironmentAccess({
   accessEnvironmentId,
@@ -920,6 +943,12 @@ function EnvironmentAccess({
   const [tailscaleProblem, setTailscaleProblem] = useState<DesktopTailscaleServeProblem | null>(
     null,
   );
+  const [reclaimDialogOpen, setReclaimDialogOpen] = useState(false);
+  // Kept while the dialog closes, and sent back as the route the user approved replacing.
+  const [reclaimRequest, setReclaimRequest] = useState<{
+    readonly port: number;
+    readonly reclaimPort: number;
+  } | null>(null);
   const tailscalePortId = useId();
   const [pendingDesktopServerExposureMode, setPendingDesktopServerExposureMode] = useState<
     DesktopServerExposureState["mode"] | null
@@ -1105,6 +1134,45 @@ function EnvironmentAccess({
     const saved = desktopServerExposureState?.tailscaleServeProblem;
     setTailscaleProblem(saved && saved.reason !== "unreadable" ? saved : null);
     setPendingTailscaleServeEndpoint(endpoint);
+  };
+
+  const handleStartTailscaleReclaim = (port: number, reclaimPort: number) => {
+    setPendingTailscaleServeEndpoint(null);
+    setReclaimRequest({ port, reclaimPort });
+    setReclaimDialogOpen(true);
+  };
+
+  const handleConfirmTailscaleReclaim = async () => {
+    if (
+      !desktopBridge ||
+      reclaimRequest === null ||
+      primaryEnvironmentId === null ||
+      !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
+    )
+      return;
+    const { port, reclaimPort } = reclaimRequest;
+    setIsUpdatingTailscaleServe(true);
+    setDesktopServerExposureMutationError(null);
+    const settled = await settlePromise(() =>
+      desktopBridge.setTailscaleServeEnabled({ enabled: true, port, reclaimPort }),
+    );
+    refreshDesktopNetworkAccessState();
+    setReclaimDialogOpen(false);
+    const problem = settled._tag === "Success" ? settled.value.tailscaleServeProblem : undefined;
+    if (settled._tag === "Failure" || problem) {
+      const error = settled._tag === "Failure" ? Cause.squash(settled.cause) : undefined;
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not reclaim port ${{ port: String(port) }}`,
+          description: problem
+            ? tailscaleServeProblemText(problem, m)
+            : (thrownErrorMessage(error, m) ??
+              gt`Check that Tailscale is running on this machine, then try again.`),
+        }),
+      );
+    }
+    setIsUpdatingTailscaleServe(false);
   };
 
   const handleConfirmTailscaleServeDisable = async () => {
@@ -1601,6 +1669,11 @@ function EnvironmentAccess({
             <span className="mh-set-machine-word" data-tone="bad">
               {tailscaleServeProblemText(shownTailscaleProblem, m)}
             </span>
+            <TailscaleReclaimButton
+              problem={shownTailscaleProblem}
+              disabled={isUpdatingTailscaleServe}
+              onReclaim={handleStartTailscaleReclaim}
+            />
             {tailscaleHttpsEndpoint && shownTailscaleProblem.reason !== "unreadable" ? (
               <Button
                 size="xs"
@@ -2287,6 +2360,45 @@ function EnvironmentAccess({
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
+      <AlertDialog
+        open={reclaimDialogOpen && canManageLocalBackend}
+        onOpenChange={(open) => {
+          if (isUpdatingTailscaleServe) return;
+          setReclaimDialogOpen(open);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {gt`Reclaim port ${{ port: String(reclaimRequest?.port ?? "") }}?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {gt`Tailscale port ${{ port: String(reclaimRequest?.port ?? "") }} points to local port ${{ localPort: String(reclaimRequest?.reclaimPort ?? "") }}, where nothing is running. codeQomposer will point it here instead and restart, so saved links on this port work again. If another app uses that local port, cancel and choose another port.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose
+              disabled={isUpdatingTailscaleServe}
+              render={<Button variant="outline" disabled={isUpdatingTailscaleServe} />}
+            >
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              onClick={() => void handleConfirmTailscaleReclaim()}
+              disabled={isUpdatingTailscaleServe || !canManageLocalBackend}
+            >
+              {isUpdatingTailscaleServe ? (
+                <>
+                  <Spinner size="sm" />
+                  <T>Restarting…</T>
+                </>
+              ) : (
+                gt`Restart and reclaim`
+              )}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
       <Dialog
         open={pendingTailscaleServeEndpoint !== null}
         onOpenChange={(open) => {
@@ -2354,6 +2466,16 @@ function EnvironmentAccess({
                       ? gt`Nothing was changed. Try again.`
                       : gt`Choose a different port, such as ${{ suggestion: setupTailscaleProblem.port === 8443 ? "10000" : "8443" }}.`}
                   </p>
+                ) : null}
+                {!tailscalePortProblemShown &&
+                setupTailscaleProblem?.reclaimablePort !== undefined ? (
+                  <div>
+                    <TailscaleReclaimButton
+                      problem={setupTailscaleProblem}
+                      disabled={isUpdatingTailscaleServe}
+                      onReclaim={handleStartTailscaleReclaim}
+                    />
+                  </div>
                 ) : null}
               </div>
               <dl className="mh-set-facts">

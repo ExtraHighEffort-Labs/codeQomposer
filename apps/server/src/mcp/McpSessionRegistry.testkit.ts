@@ -21,6 +21,7 @@ export const layer = Layer.succeed(
       }),
     resolve: () => Effect.undefined,
     touch: () => Effect.void,
+    setTicketAccess: () => Effect.undefined,
     revokeProviderSession: () => Effect.void,
     revokeThread: () => Effect.void,
     revokeAll: Effect.void,

@@ -51,7 +51,7 @@ export function useDesignChat(input: {
       );
     if (!inDraft && held === undefined) return;
     const uncertain = held !== undefined && held.status !== "refused";
-    toastManager.add(
+    const toastId = toastManager.add(
       stackedThreadToast({
         type: "error",
         title: uncertain ? gt`Message may not have been sent` : gt`Your message was not sent`,
@@ -61,7 +61,9 @@ export function useDesignChat(input: {
         actionProps: {
           children: gt`Return to chat`,
           onClick: () => {
-            if (readCovered() === threadKey) returnToChat();
+            if (readCovered() !== threadKey) return;
+            toastManager.close(toastId);
+            returnToChat();
           },
         },
       }),

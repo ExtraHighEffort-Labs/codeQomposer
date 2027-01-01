@@ -12,6 +12,7 @@ import {
   type ProjectId,
   type ProviderInstanceId,
   type ProviderInteractionMode,
+  providerRuntimeMode,
   type RuntimeMode,
   ThreadId,
   type OrchestrationV2ThreadShell,
@@ -32,6 +33,8 @@ import * as Option from "effect/Option";
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { RoleStore } from "../roles/RoleStore.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -156,6 +159,19 @@ export const unavailable = () =>
     message: "The operation could not be completed.",
   });
 
+export const teamReadDenied = () =>
+  new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message:
+      "This role can read only the shared chats of active teammates in this project. role_list gives their threadId.",
+  });
+
+export const teammateThreadRefused = (roleName: string, what = "This thread") =>
+  new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message: `${what} belongs to another role, ${roleName}. Read its shared chat with t3_thread_read. To send it work, use role_propose_handoff.`,
+  });
+
 export const dispatchFailure = (
   error: OrchestratorV2Error | ThreadManagement.ThreadManagementProviderInstanceDisabledError,
 ) =>
@@ -194,6 +210,55 @@ export interface Caller {
   readonly limits: CallerLimits;
 }
 
+type RoleLimited = Pick<
+  OrchestrationV2ThreadShell,
+  "id" | "projectId" | "lineage" | "modelSelection" | "runtimeMode"
+>;
+
+/**
+ * The mode a calling thread may hand on. Its role's card caps it as `RuntimePolicy` caps the turn,
+ * because an old client can leave the chat with more. Delegated work keeps that cap, not the role.
+ */
+export const makeRoleLimit = Effect.gen(function* () {
+  const roles = yield* Effect.serviceOption(RoleStore);
+  const registry = yield* Effect.serviceOption(ProviderRegistry);
+  return Effect.fn("mcp.roleLimit")(function* (
+    threads: Pick<ThreadManagement.ThreadManagementService["Service"], "getThreadShell">,
+    thread: RoleLimited,
+  ): Effect.fn.Return<RuntimeMode, OrchestratorMcpFailure> {
+    if (Option.isNone(roles)) return thread.runtimeMode;
+    let chat: RoleLimited | null = thread;
+    // Damaged lineage can loop. Once every thread in the loop was checked, none has a role.
+    const seen = new Set<ThreadId>();
+    while (chat !== null && !seen.has(chat.id)) {
+      seen.add(chat.id);
+      const role = yield* roles.value
+        .forThread({ projectId: chat.projectId, threadId: chat.id })
+        .pipe(Effect.mapError(unavailable));
+      if (role !== null) {
+        const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
+        const { instanceId } = chat.modelSelection;
+        const offered = providers.find(
+          (provider) => provider.instanceId === instanceId,
+        )?.supportedRuntimeModes;
+        const ceiling =
+          role.permissionMode === "read-only"
+            ? "approval-required"
+            : providerRuntimeMode(role.permissionMode, offered);
+        const own =
+          chat === thread ? providerRuntimeMode(thread.runtimeMode, offered) : thread.runtimeMode;
+        return isRuntimeModeAbove(own, ceiling) ? ceiling : own;
+      }
+      const { parentThreadId, relationshipToParent }: RoleLimited["lineage"] = chat.lineage;
+      chat =
+        relationshipToParent === "subagent" && parentThreadId !== null
+          ? yield* threads.getThreadShell(parentThreadId).pipe(Effect.mapError(unavailable))
+          : null;
+    }
+    return thread.runtimeMode;
+  });
+});
+
 export const readCaller = Effect.fn("mcp.readCaller")(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   if (!scope.capabilities.has("orchestration")) {
@@ -225,11 +290,15 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
       message: "The calling thread was not found.",
     });
   }
+  const limitToRole = yield* makeRoleLimit;
   return {
     scope,
     threads,
     caller,
-    limits: { runtimeMode: caller.runtimeMode, interactionMode: caller.interactionMode },
+    limits: {
+      runtimeMode: yield* limitToRole(threads, caller),
+      interactionMode: caller.interactionMode,
+    },
   } satisfies Caller;
 });
 

@@ -58,6 +58,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.roleMemorySave]: AuthOrchestrationOperateScope,
   [WS_METHODS.roleMemoryRefresh]: AuthOrchestrationOperateScope,
   [WS_METHODS.studioSend]: AuthOrchestrationOperateScope,
+  [WS_METHODS.studioStop]: AuthOrchestrationOperateScope,
   [WS_METHODS.knowledgeImport]: AuthSettingsWriteScope,
   [WS_METHODS.knowledgeWrite]: AuthOrchestrationOperateScope,
   [WS_METHODS.knowledgeDecide]: AuthOrchestrationOperateScope,
@@ -73,6 +74,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.ticketShare]: AuthOrchestrationOperateScope,
   [WS_METHODS.ticketSpecAccess]: AuthOrchestrationOperateScope,
   [WS_METHODS.ticketTransfer]: AuthOrchestrationOperateScope,
+  [WS_METHODS.ticketClose]: AuthOrchestrationOperateScope,
   [WS_METHODS.ticketIntegrate]: AuthSourceControlWriteScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
@@ -256,7 +258,8 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.roleMemoryRefresh ||
     method === WS_METHODS.rolePropose ||
     method === WS_METHODS.roleDecide ||
-    method === WS_METHODS.studioSend
+    method === WS_METHODS.studioSend ||
+    method === WS_METHODS.studioStop
   ) {
     return [AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthFilesystemReadScope];
   }
@@ -311,6 +314,7 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.ticketShare ||
     method === WS_METHODS.ticketSpecAccess ||
     method === WS_METHODS.ticketTransfer ||
+    method === WS_METHODS.ticketClose ||
     method === WS_METHODS.modelComparisonApply ||
     method === WS_METHODS.modelComparisonReview ||
     method === WS_METHODS.toolGuideApply ||

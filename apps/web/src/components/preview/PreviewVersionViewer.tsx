@@ -1,3 +1,4 @@
+import { versionPage } from "@t3tools/client-runtime/state/preview-version-selectors";
 import type { PreviewVersion, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
@@ -21,7 +22,6 @@ import { Button } from "~/components/ui/button";
 import { useClientSettings } from "~/hooks/useSettings";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
 import { frameSize } from "./FrameReview";
-import { versionPage } from "./PreviewVersionViewer.logic";
 import { usePreviewVersionImage } from "./usePreviewVersions";
 import { useVersionNames } from "./versionNames";
 import { usePreviewVersionProgress } from "./previewVersionState";

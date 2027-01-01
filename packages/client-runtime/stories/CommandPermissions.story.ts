@@ -400,6 +400,7 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
             WS_METHODS.ticketShare,
             WS_METHODS.ticketSpecAccess,
             WS_METHODS.ticketTransfer,
+            WS_METHODS.ticketClose,
           ] as const
         ).map((method) => ({
           method,
@@ -426,6 +427,7 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
             WS_METHODS.roleChatRestore,
             WS_METHODS.roleMemoryRefresh,
             WS_METHODS.studioSend,
+            WS_METHODS.studioStop,
           ] as const
         ).map((method) => ({
           method,

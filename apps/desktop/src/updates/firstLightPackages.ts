@@ -15,6 +15,8 @@ export type FirstLightPackage = {
   size: number;
   timestamp: number;
   verified: boolean;
+  /** Whether `SHA256SUMS.txt` is beside the installer, whatever it says. */
+  checksumsPresent: boolean;
 };
 
 const INSTALLER_PREFIX = "codeQomposer-Setup-";
@@ -215,15 +217,15 @@ function parseExactChecksum(rawBytes: Buffer, expectedFileName: string): string 
 async function readExpectedChecksum(
   checksumsPath: string,
   expectedFileName: string,
-): Promise<string | null> {
+): Promise<{ present: boolean; digest: string | null }> {
   const opened = await openRegularFileForRead(checksumsPath, SHA256SUMS_FILENAME);
   if (opened === null) {
-    return null;
+    return { present: false, digest: null };
   }
   const { handle, stat } = opened;
   try {
     if (stat.size > BigInt(MAX_CHECKSUMS_BYTES)) {
-      return null;
+      return { present: true, digest: null };
     }
     const buffer = Buffer.allocUnsafe(MAX_CHECKSUMS_BYTES + 1);
     let totalRead = 0;
@@ -240,13 +242,16 @@ async function readExpectedChecksum(
       totalRead += bytesRead;
     }
     if (totalRead > MAX_CHECKSUMS_BYTES) {
-      return null;
+      return { present: true, digest: null };
     }
     const endStat = await handle.stat({ bigint: true });
     if (!sameFileIdentity(stat, endStat) || BigInt(totalRead) !== stat.size) {
       throw new UnsafePackageEntryError(`Checksum file changed while reading: ${checksumsPath}`);
     }
-    return parseExactChecksum(buffer.subarray(0, totalRead), expectedFileName);
+    return {
+      present: true,
+      digest: parseExactChecksum(buffer.subarray(0, totalRead), expectedFileName),
+    };
   } finally {
     await handle.close();
   }
@@ -385,7 +390,7 @@ export async function inspectPackage(file: string): Promise<FirstLightPackage> {
   const { handle, stat, parentDir } = await assertPackagePathReadable(resolved, fileName);
   try {
     const { sha256, size, timestamp } = await streamFileHandle(handle, stat, resolved);
-    const expected = await readExpectedChecksum(
+    const checksums = await readExpectedChecksum(
       NodePath.join(parentDir, SHA256SUMS_FILENAME),
       fileName,
     );
@@ -395,7 +400,8 @@ export async function inspectPackage(file: string): Promise<FirstLightPackage> {
       sha256,
       size,
       timestamp,
-      verified: expected !== null && expected === sha256,
+      verified: checksums.digest !== null && checksums.digest === sha256,
+      checksumsPresent: checksums.present,
     };
   } finally {
     await handle.close();
@@ -601,7 +607,7 @@ export async function retainPackage(
       NodePath.join(sourceDir, SHA256SUMS_FILENAME),
       fileName,
     );
-    if (sourceExpected !== expectedSha256) {
+    if (sourceExpected.digest !== expectedSha256) {
       throw new Error("Installer checksum manifest is missing, malformed, or does not match.");
     }
 

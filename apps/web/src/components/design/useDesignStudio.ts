@@ -39,6 +39,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { cancelHeldComposerSend } from "../chat/preparingComposerImages";
 import { designRetryMessage } from "../chat/implementDesignSend";
+import { useTickets } from "../tickets/useTickets";
 import { toastManager } from "../ui/toast";
 import { designActivity, designAvailable, designBuildState } from "./designDraft.logic";
 import {
@@ -288,6 +289,13 @@ export function useDesignStudio(input: {
       ? projection
       : undefined,
   );
+  const hasSwarmBuild =
+    hasBuild && input.runs?.some((run) => run.design?.mode === "code" && run.design.swarm);
+  const { board } = useTickets(
+    hasSwarmBuild && threadRef && projection
+      ? { threadRef, projectId: projection.thread.projectId }
+      : null,
+  );
   const implementation =
     hasBuild && projection
       ? designBuildState(
@@ -297,6 +305,7 @@ export function useDesignStudio(input: {
             ...(shell?.pendingBackgroundTasks ?? []),
           ],
           activity.running === "code" ? input.activeRunId : null,
+          board,
         )
       : null;
 

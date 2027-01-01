@@ -1,5 +1,7 @@
 import {
   type DecideRoleHandoffInput,
+  type FeatureSettings,
+  isNamedReviewer,
   KNOWLEDGE_INTERNAL_ROOT_ID,
   type KnowledgeNote,
   type KnowledgeNoteId,
@@ -7,6 +9,7 @@ import {
   type ProjectRole,
   type ProposeRoleHandoffInput,
   type RoleHandoff,
+  type RoleTeam,
   type ThreadId,
 } from "@t3tools/contracts";
 import { mSource, msg } from "gt-i18n";
@@ -37,7 +40,7 @@ export const EMPTY_HANDOFF_DRAFT: HandoffDraft = {
   noteIds: [],
 };
 
-export function isIncomingHandoff(handoff: RoleHandoff, threadId: ThreadId) {
+function isIncomingHandoff(handoff: RoleHandoff, threadId: ThreadId) {
   return handoff.status === "sent" && handoff.targetThreadId === threadId;
 }
 
@@ -63,11 +66,6 @@ export function visibleHandoffs(
       .filter((handoff) => handoff.status === "sent")
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
   ];
-}
-
-/** The handoff a chat message delivered. The host names the message after it. */
-export function deliveredHandoffId(messageId: string) {
-  return /^message:role-handoff:(.+):\d+$/.exec(messageId)?.[1] ?? null;
 }
 
 export function pastHandoffs(handoffs: readonly RoleHandoff[], threadId: ThreadId, limit = 5) {
@@ -142,10 +140,14 @@ export function handoffProposal(
 
 /**
  * Who can build this chat's design, best first: whoever last sent work here, then the Lead Dev,
- * then the rest in team order. Empty unless the chat belongs to a Design role.
+ * then the rest in team order. A reviewer that can write comes last, even when it sent the work.
+ * Empty unless the chat belongs to a Design role.
  */
 export function designBuilders<
-  Role extends Pick<ProjectRole, "id" | "archived" | "permissionMode" | "workspaceMode">,
+  Role extends Pick<
+    ProjectRole,
+    "id" | "slug" | "name" | "archived" | "permissionMode" | "workspaceMode"
+  >,
 >(
   source: Role | null,
   {
@@ -155,21 +157,38 @@ export function designBuilders<
   threadId: ThreadId,
 ): readonly Role[] {
   if (source?.workspaceMode !== "design" || source.archived) return [];
-  const builders = roles.filter(
+  const able = roles.filter(
     (role) =>
       role.id !== source.id &&
       !role.archived &&
       role.permissionMode !== "read-only" &&
       role.workspaceMode !== "design",
   );
+  const real = able.filter((role) => !isNamedReviewer(role));
+  const builders = [...real, ...able.filter(isNamedReviewer)];
   const senders = handoffs
     .filter((handoff) => handoff.status === "sent" && handoff.targetThreadId === threadId)
     .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
     .map(({ sourceRoleId }) => sourceRoleId);
   const first =
-    senders.flatMap((id) => builders.find((role) => role.id === id) ?? [])[0] ??
-    builders.find(({ id }) => id === "lead-dev");
+    senders.flatMap((id) => real.find((role) => role.id === id) ?? [])[0] ??
+    real.find(({ id }) => id === "lead-dev");
   return first ? [first, ...builders.filter((role) => role !== first)] : builders;
+}
+
+/** Whether this role can build a design with a Swarm, on a host that honors the choice. */
+export function canBuildWithSwarm(
+  role: Pick<ProjectRole, "archived" | "permissionMode" | "workspaceMode">,
+  team: Pick<RoleTeam, "designSwarm">,
+  features: Pick<FeatureSettings, "swarm">,
+) {
+  return (
+    team.designSwarm === true &&
+    features.swarm &&
+    role.workspaceMode === "swarm" &&
+    role.permissionMode !== "read-only" &&
+    !role.archived
+  );
 }
 
 function handoffNoteLabel(noteId: string) {
@@ -239,10 +258,7 @@ export function changeReferences(
 /** The notes worth sending to a teammate: specs and designs first, and no role files. */
 export function referenceNotes<Note extends KnowledgeNote>(notes: readonly Note[]) {
   const offered = notes.filter(
-    (note) =>
-      isShareableNote(note) &&
-      !note.roleGuidance &&
-      !note.id.startsWith(`${KNOWLEDGE_INTERNAL_ROOT_ID}/roles/`),
+    (note) => isShareableNote(note) && !note.id.startsWith(`${KNOWLEDGE_INTERNAL_ROOT_ID}/roles/`),
   );
   const artifacts = offered
     .filter(isArtifactNote)

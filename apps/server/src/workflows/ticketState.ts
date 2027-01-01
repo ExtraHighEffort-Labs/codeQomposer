@@ -21,6 +21,7 @@ import {
   type TicketVerification,
   type TicketWalkthroughEntry,
   ticketScopePath,
+  unfinishedTickets,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -75,6 +76,8 @@ export type TicketMutation =
       readonly ticketId: string;
       readonly integration: TicketIntegration;
     }
+  /** Ends the Swarm at a person's request. Its unfinished tasks are cancelled together. */
+  | { readonly type: "close"; readonly runId: RunId }
   /** Pauses a board that has no spec yet. Only a person's resume starts it again. */
   | { readonly type: "hold"; readonly runId: RunId }
   | { readonly type: "resume" }
@@ -130,6 +133,11 @@ export type TicketMutation =
       /** Includes the competing briefs even when only one task is shown. */
       readonly tickets: readonly TicketRecord[];
     };
+
+export const swarmClosed = () =>
+  new TicketError({
+    message: "This Swarm was closed, so its board can't change. Stop work on its tasks.",
+  });
 
 const historyLimit = 200;
 const walkthroughLimit = 20;
@@ -499,6 +507,27 @@ export const reduceTicketState = Effect.fn("TicketStore.reduce")(function* (
 ): Effect.fn.Return<TicketState, TicketError> {
   const next: TicketState = { ...state, revision: state.revision + 1, updatedAt: now };
   const spec = state.spec;
+  if (action.type === "close") {
+    if (action.runId !== state.runId) {
+      return yield* new TicketError({
+        message: "This Swarm has changed. Check the current board.",
+      });
+    }
+    if (state.closedAt !== undefined) return state;
+    const { reconciliation: _reconciliation, ...settled } = next;
+    const unfinished = new Set(unfinishedTickets(state));
+    return {
+      ...settled,
+      closedAt: now,
+      tickets: state.tickets.map((item): TicketRecord => {
+        if (!unfinished.has(item)) return item;
+        const { issue: _issue, ...rest } = clearReviewIssue(item);
+        return { ...rest, status: "cancelled" };
+      }),
+    };
+  }
+  // A walkthrough only describes the verified work, so it stays available as history.
+  if (state.closedAt !== undefined && action.type !== "walkthrough") return yield* swarmClosed();
   if (action.type === "spec" || action.type === "artifact") {
     if (action.expectedVersion !== (spec?.version ?? 0)) {
       return yield* new TicketError({
@@ -569,6 +598,35 @@ export const reduceTicketState = Effect.fn("TicketStore.reduce")(function* (
       });
     return spec || state.paused ? state : { ...next, autoDispatch: false, paused: true };
   }
+  if (action.type === "reviewer") {
+    const { reviewer: current, ...rest } = next;
+    if (Equal.equals(current ?? null, action.reviewer)) {
+      // Keeping the team's default is a choice too, so a later team change leaves it alone.
+      return state.reviewerChosen ? state : { ...next, reviewerChosen: true };
+    }
+    if (!action.reviewer) {
+      // Nobody can ask for another review now, so only requested changes still hold a task back.
+      const tickets = state.tickets.map((item) => {
+        const clean = clearReviewIssue(item);
+        const { review, ...unreviewed } = clean;
+        return item.status === "reviewing" && review?.verdict !== "changes_requested"
+          ? unreviewed
+          : clean;
+      });
+      return { ...rest, reviewerChosen: true, tickets };
+    }
+    if (!isLocalTicketTarget(state, action.reviewer.target)) {
+      return yield* new TicketError({
+        message: "Choose a reviewer in the Lead's project and environment.",
+      });
+    }
+    return {
+      ...rest,
+      reviewer: action.reviewer,
+      reviewerChosen: true,
+      tickets: state.tickets.map(clearReviewIssue),
+    };
+  }
   if (!spec) return yield* new TicketError({ message: "Write the spec first." });
   if (action.type === "walkthrough") {
     const { entry, tickets } = action;
@@ -592,27 +650,6 @@ export const reduceTicketState = Effect.fn("TicketStore.reduce")(function* (
   if (action.type === "create") {
     const tickets = yield* addPlans(state, [action.ticket], spec.version);
     return { ...next, tickets };
-  }
-  if (action.type === "reviewer") {
-    const { reviewer: current, ...rest } = next;
-    if (Equal.equals(current ?? null, action.reviewer)) return state;
-    if (!action.reviewer) {
-      // Nobody can ask for another review now, so only requested changes still hold a task back.
-      const tickets = state.tickets.map((item) => {
-        const clean = clearReviewIssue(item);
-        const { review, ...unreviewed } = clean;
-        return item.status === "reviewing" && review?.verdict !== "changes_requested"
-          ? unreviewed
-          : clean;
-      });
-      return { ...rest, tickets };
-    }
-    if (!isLocalTicketTarget(state, action.reviewer.target)) {
-      return yield* new TicketError({
-        message: "Choose a reviewer in the Lead's project and environment.",
-      });
-    }
-    return { ...rest, reviewer: action.reviewer, tickets: state.tickets.map(clearReviewIssue) };
   }
   if (action.type === "reconcile") {
     const { version } = spec;

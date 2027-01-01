@@ -130,6 +130,7 @@ const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
     );
   });
 const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
+const RELOAD_TOOLS_TIMEOUT_MS = 30 * 1000;
 // Providers can announce a retry and never resume. Longer than any adapter's own stall handling.
 const PROVIDER_RETRY_STALL_TIMEOUT = Duration.minutes(15);
 type ProviderErrorItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }>;
@@ -283,8 +284,11 @@ export interface ProviderSessionManagerV2Shape {
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly expectedDriver?: ProviderDriverKind;
+    /** Omit both outside an ordinary turn, which leaves the session's Swarm tools as they are. */
     readonly ticketLead?: boolean;
     readonly ticketEditor?: boolean;
+    /** The conversation this turn runs on, so its tools can be reloaded in place. */
+    readonly providerThread?: OrchestrationV2ProviderThread;
     readonly initialTurnAllowsPromptSuggestions?: boolean;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
@@ -895,6 +899,27 @@ export const layerWithOptions = (
           return capabilities.designMode === true;
         },
       );
+      /**
+       * Whether the thread is a role's chat that leads Swarms, or can once its Code role is switched
+       * to Swarm while a dev server keeps this process open.
+       */
+      const canLeadSwarms = Effect.fn("ProviderSessionManagerV2.canLeadSwarms")(
+        function* (threadId: ThreadId) {
+          if (Option.isNone(tickets) || Option.isNone(roles) || Option.isNone(serverSettings))
+            return false;
+          const { features } = yield* serverSettings.value.getSettings;
+          if (!features.roles || !features.swarm) return false;
+          const { projectId } = yield* projectionStore.getThread(threadId);
+          const role = yield* roles.value.forThread({ projectId, threadId });
+          return (
+            role !== null &&
+            !role.archived &&
+            role.workspaceMode !== "design" &&
+            role.permissionMode !== "read-only"
+          );
+        },
+        Effect.orElseSucceed(() => false),
+      );
       /** Whether the thread's process was given a server its role has since lost. */
       const holdsServerRoleLost = Effect.fn("ProviderSessionManagerV2.holdsServerRoleLost")(
         function* (threadId: ThreadId) {
@@ -1011,6 +1036,8 @@ export const layerWithOptions = (
               Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
               Effect.orElseSucceed(() => false),
             );
+            const swarmRole = !subagent && (yield* canLeadSwarms(threadId));
+            if (swarmRole) capabilities.add("swarm-role");
             if (Option.isSome(tickets)) {
               const role = yield* ticketAccess(
                 projectionStore,
@@ -1059,6 +1086,7 @@ export const layerWithOptions = (
                 // Losing Design needs no new credential, which would restart the provider: a
                 // Design turn checks the provider itself.
                 (!designTools || resolved.capabilities.has("design")) &&
+                resolved.capabilities.has("swarm-role") === swarmRole &&
                 // A credential issued while the lineage read failed is replaced once it works.
                 (resolved.thread.subagent === true) === subagent
               ) {
@@ -1129,6 +1157,20 @@ export const layerWithOptions = (
             return { mcpCredentialId: credential.config.providerSessionId, issued: true };
           }),
         );
+      const setTicketAccess = Effect.fn("ProviderSessionManagerV2.setTicketAccess")(function* (
+        threadId: ThreadId,
+        access: "tickets" | "ticket-spec" | undefined,
+      ) {
+        const session = yield* mcpSessions.read(threadId);
+        if (session === undefined) return false;
+        const capabilities = yield* mcpSessionRegistry.setTicketAccess(
+          session.providerSessionId,
+          access,
+        );
+        if (capabilities === undefined) return false;
+        yield* mcpSessions.set({ ...session, capabilities });
+        return true;
+      }, Effect.uninterruptible);
       const clearMcpSession = (threadId: ThreadId, mcpCredentialId?: string) =>
         mcpCredentialId === undefined
           ? mcpSessionRegistry.revokeThread(threadId).pipe(
@@ -2657,6 +2699,70 @@ export const layerWithOptions = (
         return false;
       };
 
+      /**
+       * Gives a live process Swarm access without ending the dev server or background work that
+       * keeps it open. A Code or Swarm role's process lists the tools, so only its credential changes.
+       * A running turn still refuses.
+       */
+      const reloadTicketTools = Effect.fn("ProviderSessionManager.reloadTicketTools")(function* (
+        entry: LiveSessionEntry,
+        threadId: ThreadId,
+        providerThread: OrchestrationV2ProviderThread | undefined,
+        access: "tickets" | "ticket-spec",
+      ): Effect.fn.Return<"loaded" | "blocked" | "failed"> {
+        const { reloadMcpTools, instanceId, providerSessionId } = entry.runtime;
+        const busy = entry.supportsMultipleProviderThreads
+          ? [...entry.idleThreadUnloads].some(
+              ([id, pending]) => pending.threadId === threadId && hasBusyTurn(entry, id),
+            ) ||
+            (providerThread !== undefined && hasBusyTurn(entry, providerThread.id))
+          : entry.busyTurns.size > 0;
+        const before = (yield* mcpSessions.read(threadId))?.capabilities;
+        const reload = before?.has("swarm-role")
+          ? Effect.void
+          : reloadMcpTools && providerThread && reloadMcpTools({ providerThread });
+        if (busy || !reload || Option.isNone(tickets)) return "blocked";
+        return yield* mcpPrepareLock
+          .withLock(
+            threadId,
+            Effect.gen(function* () {
+              const allowed = yield* ticketAccess(
+                projectionStore,
+                tickets.value,
+                threadId,
+                instanceId,
+                true,
+              );
+              if (allowed !== access || !(yield* setTicketAccess(threadId, access)))
+                return "failed";
+              yield* reload.pipe(
+                Effect.timeout(RELOAD_TOOLS_TIMEOUT_MS),
+                // The credential must not claim tools the agent never listed.
+                Effect.onError(() =>
+                  setTicketAccess(
+                    threadId,
+                    before?.has("tickets")
+                      ? "tickets"
+                      : before?.has("ticket-spec")
+                        ? "ticket-spec"
+                        : undefined,
+                  ),
+                ),
+              );
+              return "loaded";
+            }),
+          )
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("orchestration-v2.driver-session.swarm-tools-reload-failed", {
+                providerSessionId,
+                threadId,
+                cause,
+              }).pipe(Effect.as("failed" as const)),
+            ),
+          );
+      });
+
       const updateIdleThreadUnload = (
         providerSessionId: ProviderSessionId,
         providerThreadId: ProviderThreadId,
@@ -3980,27 +4086,56 @@ export const layerWithOptions = (
                 // A session that is kept waits this once, then has a new connection.
                 existing?.internetAddressByThread.set(input.threadId, dead ? now : last);
               }
-              // Providers cache the tool list at launch. Reattach only the promoted thread so
-              // prepareMcpSession can reauthorize it and rotate the credential before resume.
+              // Providers cache the tool list at launch, so a chat that wasn't given Swarm's tools
+              // then is reattached, and prepareMcpSession rotates its credential before resume. A
+              // dev server or background work can hold the thread open, so then reload in place.
               const ticketTools = input.ticketLead
                 ? "tickets"
                 : input.ticketEditor
                   ? "ticket-spec"
                   : undefined;
+              const granted = (yield* mcpSessions.read(input.threadId))?.capabilities;
+              const listsTicketTools = granted?.has("swarm-role") === true;
               if (
                 ticketTools &&
                 existing?.attachedThreadIds.has(input.threadId) &&
-                !(yield* mcpSessions.read(input.threadId))?.capabilities?.has(ticketTools)
+                !granted?.has(ticketTools)
               ) {
-                yield* dropIdleConnection(existing, input.threadId);
+                if (!listsTicketTools) yield* dropIdleConnection(existing, input.threadId);
                 existing = (yield* Ref.get(sessions)).get(key);
                 if (existing?.attachedThreadIds.has(input.threadId)) {
-                  return yield* new ProviderSessionOpenError({
-                    instanceId: target.instanceId,
-                    providerSessionId: target.providerSessionId,
-                    cause: "Retry Swarm after the session's background work finishes.",
-                  });
+                  const reloaded = yield* reloadTicketTools(
+                    existing,
+                    input.threadId,
+                    input.providerThread,
+                    ticketTools,
+                  );
+                  if (reloaded !== "loaded") {
+                    return yield* new ProviderSessionOpenError({
+                      instanceId: target.instanceId,
+                      providerSessionId: target.providerSessionId,
+                      cause:
+                        reloaded === "blocked"
+                          ? "This agent can't load the Swarm tools while it has work or a dev server running. Stop that, then send your message again."
+                          : "Couldn't load the Swarm tools for this agent. Send your message again.",
+                    });
+                  }
+                  existing = (yield* Ref.get(sessions)).get(key);
                 }
+              }
+              // An ordinary turn gives up Swarm access. It can also list the tools again without
+              // Swarm's, so the next Swarm turn must reload them. Agents that can't reload keep both.
+              if (
+                input.ticketLead === false &&
+                input.ticketEditor === false &&
+                (listsTicketTools || existing?.runtime.reloadMcpTools) &&
+                existing?.attachedThreadIds.has(input.threadId) &&
+                (granted?.has("tickets") || granted?.has("ticket-spec"))
+              ) {
+                yield* mcpPrepareLock.withLock(
+                  input.threadId,
+                  setTicketAccess(input.threadId, undefined),
+                );
               }
               // Command servers and ones T3 isn't signed in to never pass the gateway, so only a
               // reattach takes them from a live process.

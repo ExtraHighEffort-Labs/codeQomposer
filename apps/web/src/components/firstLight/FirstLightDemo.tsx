@@ -68,6 +68,7 @@ export default function FirstLightDemo({
             installedBytes: 812 * 1024 ** 2,
             sha256: "3f9a0c41d87e22b691c05ae37f14b9d206e8c37a4d51f0b98a2e61dc95b7e40c",
             verified: true,
+            checksumsPresent: true,
             startMenu: true,
             desktop: false,
           }}

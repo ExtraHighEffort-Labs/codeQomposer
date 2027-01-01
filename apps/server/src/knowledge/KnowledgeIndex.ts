@@ -312,10 +312,6 @@ const searchable = Effect.fn("KnowledgeIndex.searchable")(function* (entries: re
   });
 });
 
-// One role's guidance must not steer other threads unless the user pinned that note.
-const shared = ({ note }: Entry) =>
-  !Scope.isRoleMemory(note) && (note.pinned || !note.roleGuidance);
-
 const MONTH = 30 * 24 * 60 * 60 * 1000;
 
 function mapOrder(
@@ -512,7 +508,7 @@ async function scan(
   const pageSize = Math.max(KNOWLEDGE_NOTE_PAGE_SIZE, project.pins.length);
   const { mapTokens } = compactMap(
     mapOrder(
-      entries.filter((entry) => shared(entry) && !superseded.has(entry.note.id)),
+      entries.filter(({ note }) => !Scope.isRoleNote(note) && !superseded.has(note.id)),
       incoming,
     ),
     project.budget,
@@ -528,9 +524,9 @@ async function scan(
       policy: project.policy,
       budget: project.budget,
       mapTokens,
-      // Lookup never returns role memory, so the note browser can only find it here.
+      // Lookup never offers a role's own notes, so the note browser can only find them here.
       notes: entries
-        .filter(({ note }, index) => index < pageSize || Scope.isRoleMemory(note))
+        .filter(({ note }, index) => index < pageSize || Scope.isRoleNote(note))
         .map(({ note }) => note),
       receipts: [],
       warnings: [...warnings],
@@ -765,20 +761,26 @@ const make = Effect.gen(function* () {
       return yield* new KnowledgeError({ message: "The knowledge scope changed." });
     }
     if (!Scope.inInternalFolder(target.noteId, Scope.ROLES_FOLDER)) return target;
-    return { ...target, ...owned(yield* roleNotes(input), target.noteId) };
+    const notes = yield* roleNotes(input);
+    const roleOwner = notes.ownerOf(target.noteId);
+    return {
+      ...target,
+      ...owned(notes, target.noteId),
+      ...(roleOwner !== undefined && { roleOwner }),
+    };
   });
 
   const read = Effect.fn("KnowledgeIndex.read")(function* (
     input: KnowledgeReadInput,
     reader?: Scope.AgentReader,
   ) {
-    const { path, pinned, roleGuidance, roleMemory, roleName } = yield* resolve({
+    const { path, pinned, roleGuidance, roleMemory, roleName, roleOwner } = yield* resolve({
       ...input,
       mode: "read",
     });
     const unreadable = () =>
       new KnowledgeError({ message: "The knowledge note could not be read." });
-    if (!Scope.canRead(reader, roleMemory)) return yield* unreadable();
+    if (!Scope.canRead(reader, roleOwner)) return yield* unreadable();
     const file = yield* Effect.tryPromise({
       try: () => Scope.readFile(path, Scope.KNOWLEDGE_MAX_READ_BYTES),
       catch: unreadable,
@@ -811,7 +813,8 @@ const make = Effect.gen(function* () {
     reader,
   }: SearchInput) {
     const snapshot = yield* get(projectId);
-    const entries = snapshot.entries.filter(({ note }) => Scope.canRead(reader, note.roleMemory));
+    const { ownerOf } = snapshot.receiptScopes.roleNotes;
+    const entries = snapshot.entries.filter(({ note }) => Scope.canRead(reader, ownerOf(note.id)));
     const size = Math.max(1, Math.min(100, limit));
     if (!query.trim()) return entries.slice(0, size).map((entry) => excerpt(entry));
     const ranked = yield* rank(entries, query, false);
@@ -884,15 +887,13 @@ const make = Effect.gen(function* () {
   }: KnowledgeLookupInput) {
     const snapshot = yield* get(projectId);
     const { incoming, state, superseded } = snapshot;
-    const indexed = snapshot.entries.filter(({ note }) => !Scope.isRoleMemory(note));
+    const indexed = snapshot.entries.filter(({ note }) => !Scope.isRoleNote(note));
     // Role metadata means nothing until a role is active, and never hides a note the user picks.
     const role = mode === "picker" ? undefined : roleId?.toLowerCase();
     const picked = new Set(selection?.include);
     const guidance = role ? yield* readGuidance(projectId, role, snapshot) : undefined;
     const memory = role ? yield* readMemory(projectId, role, snapshot) : undefined;
-    const own = (entry: Entry) => entry.note.id === guidance?.note.id;
-    const suits = (entry: Entry) =>
-      !own(entry) && shared(entry) && (!role || !entry.roles.length || entry.roles.includes(role));
+    const suits = ({ roles }: Entry) => !role || !roles.length || roles.includes(role);
     const offered = indexed.filter((entry) => suits(entry) && !superseded.has(entry.note.id));
     const offeredIds = new Set(offered.map(({ note }) => note.id));
     const entries = indexed.filter(
@@ -900,7 +901,7 @@ const make = Effect.gen(function* () {
         mode === "picker" ||
         offeredIds.has(entry.note.id) ||
         (entry.note.pinned && suits(entry)) ||
-        (picked.has(entry.note.id) && !own(entry)),
+        picked.has(entry.note.id),
     );
     const excluded = new Set(selection?.exclude);
     const included = ({ note }: Entry) => !excluded.has(note.id);

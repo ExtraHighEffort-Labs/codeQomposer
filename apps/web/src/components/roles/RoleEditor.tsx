@@ -8,6 +8,7 @@ import {
   roleSlug,
   type RoleTemplate,
 } from "@t3tools/client-runtime/state/role-cards";
+import { isRoleEditBlocked } from "@t3tools/client-runtime/state/roles";
 import type { EnvironmentId, ProjectId, ProjectRole } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
@@ -28,6 +29,7 @@ import {
 import { toastManager } from "../ui/toast";
 import { RoleFields, RoleGuidanceStatus } from "./RoleFields";
 import { RoleTemplates } from "./RoleTemplates";
+import { useRoleModel } from "./useRoleModel";
 import type { useRoles } from "./useRoles";
 
 export type RolesControl = ReturnType<typeof useRoles>;
@@ -137,6 +139,11 @@ function RoleEditor({
       };
   const problems = roleDraftProblems(role);
   const readOnly = saving || !roles.canManage;
+  const { entry } = useRoleModel(environmentId, projectId, role.modelSelection);
+  const blockedAgent =
+    entry && isRoleEditBlocked(current ? latest : null, role, entry.snapshot)
+      ? entry.displayName
+      : null;
 
   function change(patch: RolePatch) {
     setFailed(false);
@@ -189,6 +196,11 @@ function RoleEditor({
       form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
       return;
     }
+    if (blockedAgent !== null) {
+      flushSync(() => setChecked(true));
+      form.querySelector<HTMLElement>("[data-chat-provider-model-picker]")?.focus();
+      return;
+    }
     if (current && !dirty && !current.guidanceStatus) {
       onClose();
       return;
@@ -207,7 +219,7 @@ function RoleEditor({
       setFailed(true);
       return;
     }
-    toastManager.add({
+    const toastId = toastManager.add({
       type: "success",
       title: current
         ? gt`${{ role: saved.name }} saved`
@@ -217,7 +229,11 @@ function RoleEditor({
         : {
             actionProps: {
               children: gt`Start chat`,
-              onClick: () => void roles.open(saved.id, saved),
+              onClick: () => {
+                void roles.open(saved.id, saved).then((opened) => {
+                  if (opened) toastManager.close(toastId);
+                });
+              },
             },
           }),
     });
@@ -293,6 +309,14 @@ function RoleEditor({
             />
           </DialogPanel>
           <DialogFooter>
+            {checked && blockedAgent !== null && (
+              <p
+                role="alert"
+                className="me-auto min-w-0 flex-1 self-center text-xs text-destructive-foreground wrap-anywhere"
+              >
+                {gt`${{ agent: blockedAgent }} can't keep the project read-only. Choose another model or permission to save this role.`}
+              </p>
+            )}
             {failed && !edit.landed && (
               <p
                 role="alert"

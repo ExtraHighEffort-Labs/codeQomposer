@@ -12,6 +12,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ROLE_HANDOFF_PAGE_SIZE,
   type DesignSnapshot,
@@ -21,6 +22,8 @@ import {
   type RuntimeMode,
   RunId,
   RuntimeRequestId,
+  type ServerProvider,
+  type StudioSendInput,
   ThreadId,
   type TicketState,
 } from "@t3tools/contracts";
@@ -37,7 +40,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
-import { makeProviderThread } from "../../testkit/PersistenceFixtures.ts";
+import { makeProviderSession, makeProviderThread } from "../../testkit/PersistenceFixtures.ts";
 import { gatewayLayer, layerMemory } from "../../testkit/RoleFixtures.ts";
 import { ServerConfig } from "../config.ts";
 import * as KnowledgeIndex from "../knowledge/KnowledgeIndex.ts";
@@ -67,6 +70,8 @@ const projectId = ProjectId.make("project:roles");
 const knownNote = "cq-internal/Rules.md";
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.1-codex" };
 const providerDefault = { ...modelSelection, model: "catalog-default" };
+/** On an agent that asks before it changes files, but can't be locked out of them. */
+const checkedSelection = { ...modelSelection, instanceId: ProviderInstanceId.make("checked") };
 
 const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
   instanceId: modelSelection.instanceId,
@@ -74,6 +79,27 @@ const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
   getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("provider execution is disabled in role tests"),
+};
+
+const provider: ServerProvider = {
+  instanceId: adapter.instanceId,
+  driver: adapter.driver,
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-06-01T00:00:00.000Z",
+  design: { available: true, protection: "enforced" },
+  models: [modelSelection.model, providerDefault.model].map((slug) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    isDefault: slug === providerDefault.model,
+    capabilities: null,
+  })),
+  slashCommands: [],
+  skills: [],
 };
 
 /** What a test changes in the services around the one under test. */
@@ -96,6 +122,10 @@ interface World {
   onlyChat?: ThreadId;
   onMemoryPass?: (pass: MemoryPass) => void;
   design?: typeof DesignFixtures.layerUnused;
+  /** What the provider offers. Every mode when absent. */
+  supportedRuntimeModes?: readonly RuntimeMode[];
+  /** Adds the agent of `checkedSelection`. */
+  checkedProvider?: boolean;
   /** Keeps the database in this file, so a second service lifetime can reopen it. */
   databasePath?: string;
 }
@@ -122,9 +152,13 @@ const layerFor = (world: World, maxRuntimeMode?: RuntimeMode) => {
                 : Effect.fail(new RoleError({ message: "Could not save the team." })),
             ),
           ),
-        propose: (input, origin) =>
+        propose: (input, ...rest) =>
           (world.beforePropose?.(input.threadId) ?? Effect.void).pipe(
-            Effect.andThen(store.propose(input, origin)),
+            Effect.andThen(store.propose(input, ...rest)),
+          ),
+        proposeFromRun: (input, ...rest) =>
+          (world.beforePropose?.(input.threadId) ?? Effect.void).pipe(
+            Effect.andThen(store.proposeFromRun(input, ...rest)),
           ),
         saveApproval: (handoff, edits) =>
           (world.beforeApprovalSave?.() ?? Effect.void).pipe(
@@ -223,27 +257,28 @@ const layerFor = (world: World, maxRuntimeMode?: RuntimeMode) => {
                 Layer.provide(NodeServices.layer),
               ),
             }),
-        adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([adapter]),
+        adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
+          adapter,
+          ...(world.checkedProvider
+            ? [{ ...adapter, instanceId: checkedSelection.instanceId }]
+            : []),
+        ]),
         providerRegistry: ProviderRegistryMock.layer([
           {
-            instanceId: adapter.instanceId,
-            driver: adapter.driver,
-            enabled: true,
-            installed: true,
-            version: null,
-            status: "ready",
-            auth: { status: "authenticated" },
-            checkedAt: "2026-06-01T00:00:00.000Z",
-            models: [modelSelection.model, providerDefault.model].map((slug) => ({
-              slug,
-              name: slug,
-              isCustom: false,
-              isDefault: slug === providerDefault.model,
-              capabilities: null,
-            })),
-            slashCommands: [],
-            skills: [],
+            ...provider,
+            ...(world.supportedRuntimeModes && {
+              supportedRuntimeModes: world.supportedRuntimeModes,
+            }),
           },
+          ...(world.checkedProvider
+            ? [
+                {
+                  ...provider,
+                  instanceId: checkedSelection.instanceId,
+                  design: { available: true, protection: "checked" as const },
+                },
+              ]
+            : []),
         ]),
       }),
     ),
@@ -743,7 +778,7 @@ it.live("holds an archived role's drafts until it is restored", () => {
   }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
 });
 
-it.live("keeps every role's working memory out of handoffs", () =>
+it.live("keeps every role's instructions and working memory out of handoffs", () =>
   Effect.gen(function* () {
     const { chat, home, role, service, store } = yield* setup();
     const fs = yield* FileSystem.FileSystem;
@@ -753,22 +788,39 @@ it.live("keeps every role's working memory out of handoffs", () =>
     for (const slug of ["lead", "reviewer"]) {
       yield* fs.writeFileString(`${home}/roles/${slug}.memory.md`, "Private.");
     }
+    const minutes = "cq-internal/roles/Meeting.md";
+    yield* fs.writeFileString(`${home}/roles/Meeting.md`, "Minutes");
     const threadId = yield* service.open({ projectId, roleId: "lead" });
     const base = { projectId, threadId, targetRoleId: "reviewer", summary: "Review it." };
     for (const [noteId, origin] of [
       ["cq-internal/roles/lead.memory.md", "agent"],
       ["cq-internal/roles/reviewer.memory.md", "human"],
       ["cq-internal/Roles/Reviewer.MEMORY.md", "agent"],
+      ["cq-internal/roles/lead.md", "agent"],
+      ["cq-internal/roles/reviewer.md", "agent"],
+      ["cq-internal/roles/reviewer.md", "human"],
     ] as const) {
       expect(
         yield* message(service.propose({ ...base, noteIds: [knownNote, noteId] }, origin)),
-      ).toContain("stays with that role");
+      ).toContain("with that role");
     }
 
+    // A draft saved by an earlier version can still cite them.
     const saved = yield* store.propose(
-      { ...base, noteIds: ["cq-internal/roles/lead.memory.md", knownNote] },
+      {
+        ...base,
+        noteIds: [
+          "cq-internal/roles/lead.memory.md",
+          "cq-internal/roles/lead.md",
+          "cq-internal/Roles/Reviewer.md",
+          minutes,
+          knownNote,
+        ],
+      },
       "agent",
     );
+    const waiting = (yield* store.team({ projectId, threadId })).handoffs;
+    expect(waiting.map(({ noteIds }) => noteIds)).toEqual([[minutes, knownNote]]);
     const sent = yield* service.decide({
       projectId,
       threadId,
@@ -776,10 +828,14 @@ it.live("keeps every role's working memory out of handoffs", () =>
       decision: "approve",
       expectedSummary: base.summary,
     });
-    expect(sent).toMatchObject({ status: "sent", noteIds: [knownNote] });
+    expect(sent).toMatchObject({ status: "sent", noteIds: [minutes, knownNote] });
     const [delivered] = (yield* chat(sent.targetThreadId!)).messages;
     expect(delivered?.text).toContain(knownNote);
-    expect(delivered?.text).not.toContain("memory");
+    expect(delivered?.text).not.toMatch(/memory|roles\/(?:lead|reviewer)/i);
+    expect(delivered?.context?.roleHandoff?.notes.map(({ id }) => id)).toEqual([
+      minutes,
+      knownNote,
+    ]);
   }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
 );
 
@@ -822,6 +878,218 @@ it.live("opens one chat per role with the role's defaults, within the managed li
     yield* Effect.flip(service.refreshMemory({ projectId, threadId: first }));
     expect(yield* service.open({ projectId, roleId: "lead" })).not.toBe(first);
   }).pipe(Effect.provide(layerFor(world, "auto-accept-edits")), Effect.scoped);
+});
+
+/** Saves an edit the way a client does, with the whole role and the revision it was shown. */
+const editRole = Effect.fn("RoleServiceTest.editRole")(function* (
+  roleId: string,
+  card: Partial<RoleCardDraft>,
+) {
+  const service = yield* RoleService.RoleService;
+  const store = yield* RoleStore.RoleStore;
+  const saved = (yield* store.team({ projectId })).roles.find(({ id }) => id === roleId)!;
+  return yield* service.save({
+    projectId,
+    expectedRevision: saved.revision,
+    role: { ...saved, ...card },
+  });
+});
+
+it.live("moves the role's chat to a chosen permission, and leaves it alone on other edits", () =>
+  Effect.gen(function* () {
+    const { chat, role, service, threads } = yield* setup();
+    const first = yield* role("builder", { permissionMode: "read-only" });
+    const threadId = yield* service.open({ projectId, roleId: "builder" });
+    const mode = Effect.map(chat(threadId), ({ thread }) => thread.runtimeMode);
+    const edit = (card: Partial<RoleCardDraft>) => editRole("builder", card);
+    const choose = (runtimeMode: RuntimeMode) =>
+      threads.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make(`command:roles:choose:${runtimeMode}`),
+        threadId,
+        runtimeMode,
+      });
+    expect(yield* mode).toBe("approval-required");
+
+    yield* edit({ permissionMode: "full-access" });
+    expect(yield* mode).toBe("full-access");
+    yield* edit({ permissionMode: "auto" });
+    expect(yield* mode).toBe("auto");
+
+    yield* choose("approval-required");
+    yield* edit({ name: "Builder" });
+    expect(yield* mode).toBe("approval-required");
+    // Choosing the permission the role already has still applies it to the chat.
+    yield* edit({});
+    expect(yield* mode).toBe("auto");
+
+    const stale = { ...first, permissionMode: "full-access" } as const;
+    expect(
+      yield* message(service.save({ projectId, expectedRevision: first.revision, role: stale })),
+    ).toContain("This role changed");
+    expect(yield* mode).toBe("auto");
+
+    yield* edit({ permissionMode: "full-access" });
+    expect(yield* mode).toBe("full-access");
+    yield* edit({ permissionMode: "read-only" });
+    expect(yield* mode).toBe("approval-required");
+  }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
+);
+
+it.live("changes neither the role nor its chat when a permission can't reach both", () =>
+  Effect.gen(function* () {
+    const { chat, finish, role, service, sink, store } = yield* setup();
+    const sql = yield* SqlClient.SqlClient;
+    yield* role("builder", { permissionMode: "auto" });
+    const threadId = yield* service.studioSend({ projectId, requestId: "a", text: "Build it" });
+    const modes = Effect.gen(function* () {
+      const { roles } = yield* store.team({ projectId });
+      return [roles[0]!.permissionMode, (yield* chat(threadId)).thread.runtimeMode];
+    });
+
+    // A provider that opens each session in one mode can't change it under a running turn.
+    const now = yield* DateTime.now;
+    const run = (yield* chat(threadId)).runs[0]!;
+    const { capabilities, ...session } = makeProviderSession(
+      ProviderSessionId.make("session:builder"),
+      now,
+      { providerInstanceId: modelSelection.instanceId },
+    );
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:session"),
+          type: "provider-session.attached",
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...session,
+            capabilities: {
+              ...capabilities,
+              sessions: { ...capabilities.sessions, supportsRuntimeModeSwitchInSession: false },
+            },
+          },
+        },
+        {
+          id: EventId.make("event:working"),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...run, status: "running", startedAt: now },
+        },
+      ],
+    });
+    for (const permissionMode of ["full-access", "approval-required"] as const) {
+      expect(yield* message(editRole("builder", { permissionMode }))).toContain("still working");
+      expect(yield* modes).toEqual(["auto", "auto"]);
+    }
+    yield* editRole("builder", { name: "Builder" });
+    // Every turn start enforces read-only, so locking a role never waits for its chat.
+    yield* editRole("builder", { permissionMode: "read-only" });
+    expect(yield* modes).toEqual(["read-only", "auto"]);
+
+    yield* finish(threadId);
+    yield* editRole("builder", { permissionMode: "approval-required" });
+    expect(yield* modes).toEqual(["approval-required", "approval-required"]);
+    yield* editRole("builder", { permissionMode: "auto" });
+    expect(yield* modes).toEqual(["auto", "auto"]);
+    yield* sql`
+      CREATE TRIGGER reject_edit BEFORE UPDATE OF card_json ON cq_roles
+      BEGIN SELECT RAISE(ABORT, 'update failed'); END
+    `;
+    for (const permissionMode of ["full-access", "approval-required"] as const) {
+      expect(yield* message(editRole("builder", { permissionMode }))).toContain("Could not save");
+      expect(yield* modes).toEqual(["auto", "auto"]);
+    }
+    yield* sql`DROP TRIGGER reject_edit`;
+    yield* editRole("builder", { permissionMode: "full-access" });
+    expect(yield* modes).toEqual(["full-access", "full-access"]);
+  }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
+);
+
+it.live("never brings a chat or role back with more access than the role has now", () =>
+  Effect.gen(function* () {
+    const { chat, finish, role, service, store, threads } = yield* setup();
+    const ref = { projectId, roleId: "builder" };
+    yield* role("builder");
+    const earlier = yield* service.open(ref);
+    const mode = Effect.map(chat(earlier), ({ thread }) => thread.runtimeMode);
+    const dispatch = (
+      name: string,
+      command:
+        | { readonly type: "thread.archive" | "thread.unarchive" }
+        | { readonly type: "thread.runtime-mode.set"; readonly runtimeMode: RuntimeMode },
+    ) =>
+      threads.dispatch({
+        ...command,
+        commandId: CommandId.make(`command:roles:${name}`),
+        threadId: earlier,
+      });
+    const raise = (name: string) =>
+      dispatch(name, { type: "thread.runtime-mode.set", runtimeMode: "full-access" });
+    // The chat needs a message, or replacing it would discard it.
+    yield* service.studioSend({ projectId, requestId: "a", text: "Build it" });
+    yield* finish(earlier);
+    yield* dispatch("archive", { type: "thread.archive" });
+    const current = yield* service.open(ref);
+    expect(current).not.toBe(earlier);
+    yield* editRole("builder", { permissionMode: "approval-required" });
+    expect(yield* mode).toBe("full-access");
+
+    yield* service.restoreChat({ ...ref, threadId: earlier, expectedThreadId: current });
+    expect(yield* mode).toBe("approval-required");
+
+    // The chat list can restore a chat too, without going through its role.
+    yield* dispatch("archive-again", { type: "thread.archive" });
+    yield* raise("raise-archived");
+    yield* dispatch("unarchive", { type: "thread.unarchive" });
+    expect(yield* service.open(ref)).toBe(earlier);
+    expect(yield* mode).toBe("approval-required");
+
+    const setArchived = Effect.fnUntraced(function* (archived: boolean) {
+      const { revision } = (yield* store.team({ projectId })).roles[0]!;
+      return yield* service.archive({ ...ref, expectedRevision: revision, archived });
+    });
+    yield* setArchived(true);
+    yield* raise("raise-role-archived");
+    yield* setArchived(false);
+    expect(yield* mode).toBe("approval-required");
+  }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
+);
+
+it.live("starts and updates a role in a mode its provider and the managed limit both allow", () => {
+  const world: World = {
+    board: null,
+    loseNextRecord: false,
+    supportedRuntimeModes: ["approval-required", "full-access"],
+  };
+  const use = Effect.gen(function* () {
+    const { chat, role, service } = yield* setup();
+    yield* role("builder", { permissionMode: "auto" });
+    const threadId = yield* service.open({ projectId, roleId: "builder" });
+    const mode = Effect.map(chat(threadId), ({ thread }) => thread.runtimeMode);
+    const opened = yield* mode;
+    yield* editRole("builder", { permissionMode: "full-access" });
+    const raised = yield* mode;
+    yield* editRole("builder", { permissionMode: "auto" });
+    const lowered = yield* mode;
+    yield* service.studioSend({ projectId, requestId: "a", text: "Build it" });
+    return [opened, raised, lowered, yield* mode];
+  }).pipe(Effect.scoped);
+  return Effect.gen(function* () {
+    const asks = "approval-required";
+    expect(yield* use.pipe(Effect.provide(layerFor(world)))).toEqual([
+      asks,
+      "full-access",
+      asks,
+      asks,
+    ]);
+    // The limit alone would leave Auto, which this provider doesn't have either.
+    expect(yield* use.pipe(Effect.provide(layerFor(world, "auto")))).toEqual(
+      Array.from({ length: 4 }, () => asks),
+    );
+  });
 });
 
 it.live("sends an approved handoff once and nothing before approval", () => {
@@ -1346,18 +1614,76 @@ it.live("starts a Swarm with the dispatch choice in the approved handoff", () =>
   }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
 );
 
-it.live("a settled Lead can receive another Swarm without replacing either of its chats", () =>
+it.live("the first message after a Swarm that never began starts one", () =>
+  Effect.gen(function* () {
+    const { chat, handOff, role, service, sink } = yield* setup();
+    const tickets = yield* TicketStore.TicketStore;
+    yield* role("product");
+    const sender = yield* service.open({ projectId, roleId: "product" });
+    for (const [target, studio, text] of [
+      ["builder", true, "Implement the importer."],
+      ["architect", false, "Swarm this: plan the importer."],
+    ] as const) {
+      yield* role(target, { workspaceMode: "swarm" });
+      const deliver = (requestId: string, body: string) =>
+        studio
+          ? service.studioSend({ projectId, requestId, text: `@${target} ${body}` })
+          : handOff(sender, target, body).pipe(Effect.map((h) => h.targetThreadId!));
+      const lead = yield* deliver(`${target}-one`, "Swarm this: build the importer.");
+      const settle = Effect.fn("test.settle")(function* (startedAt: DateTime.Utc | null) {
+        const run = (yield* chat(lead)).runs.at(-1)!;
+        const occurredAt = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`event:settle:${run.id}`),
+              type: "run.updated",
+              threadId: lead,
+              runId: run.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt,
+              payload: { ...run, status: "failed", startedAt, completedAt: occurredAt },
+            },
+          ],
+        });
+        return run;
+      });
+      const requested = Effect.map(chat(lead), ({ messages }) => messages.at(-1)?.context?.tickets);
+      const stuck = yield* settle(null);
+      yield* tickets.start({ threadId: lead, projectId, runId: stuck.id, autoDispatch: true });
+      expect(yield* deliver(`${target}-two`, text)).toBe(lead);
+      expect(yield* requested).toEqual({ autoDispatch: true });
+      expect(yield* tickets.read(lead)).toBeNull();
+
+      // A Lead that began and still has questions keeps its board and takes the reply.
+      const asked = yield* settle(yield* DateTime.now);
+      const board = yield* tickets.start({
+        threadId: lead,
+        projectId,
+        runId: asked.id,
+        autoDispatch: true,
+      });
+      yield* deliver(`${target}-three`, "Use CSV.");
+      expect(yield* requested).toBeUndefined();
+      expect(yield* tickets.read(lead)).toEqual(board);
+      yield* tickets.abandon({ threadId: lead, runId: asked.id });
+    }
+  }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
+);
+
+it.live("a settled Lead can receive another Swarm in the same chat", () =>
   Effect.gen(function* () {
     const { chat, finish, handOff, primary, role, service } = yield* setup();
     const tickets = yield* TicketStore.TicketStore;
     yield* role("product");
-    yield* role("architect", { workspaceMode: "swarm" });
     const sender = yield* service.open({ projectId, roleId: "product" });
     for (const studio of [false, true]) {
+      const target = studio ? "builder" : "architect";
+      yield* role(target, { workspaceMode: "swarm" });
       const deliver = (requestId: string, text: string) =>
         studio
-          ? service.studioSend({ projectId, requestId, text: `@architect ${text}` })
-          : handOff(sender, "architect", text).pipe(Effect.map((h) => h.targetThreadId!));
+          ? service.studioSend({ projectId, requestId, text: `@${target} ${text}` })
+          : handOff(sender, target, text).pipe(Effect.map((h) => h.targetThreadId!));
       const lead = yield* deliver("one", "Swarm this: build the importer.");
       expect(yield* deliver("follow-up", "Also fix the title.")).toBe(lead);
       const first = yield* chat(lead);
@@ -1401,8 +1727,7 @@ it.live("a settled Lead can receive another Swarm without replacing either of it
         content: second,
         tickets: [],
       });
-      if (studio) expect(yield* primary("architect")).not.toBe(lead);
-      else expect(yield* primary("architect")).toBe(lead);
+      expect(yield* primary(target)).toBe(lead);
     }
   }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
 );
@@ -1673,10 +1998,58 @@ it.live("hands a saved design to a role that can build it, only for a person", (
     expect(runs.at(-1)?.design).toEqual({ mode: "code", referenceSnapshotId: snapshot.id });
     expect(thread.design).toEqual({ mode: "code" });
     expect((yield* threads.getThreadShell(source))?.design).toEqual({ mode: "design" });
+
+    // A Swarm is a person's choice. It is refused, never sent as a direct build instead.
+    yield* finish(target);
+    yield* role("coder");
+    const swarmInput = { ...input, designSwarm: "pause-after-spec" } as const;
+    expect(
+      yield* message(service.propose({ ...swarmInput, targetRoleId: "coder" }, "human")),
+    ).toContain("can't lead a Swarm");
+    const swarmDraft = yield* service.propose(swarmInput, "human");
+    expect(swarmDraft.designSwarm).toBe("pause-after-spec");
+    const approveSwarm = { ...approve, handoffId: swarmDraft.id };
+    expect(yield* message(service.decide({ ...approveSwarm, targetRoleId: "coder" }))).toContain(
+      "can't lead a Swarm",
+    );
+    world.board = {
+      projectId,
+      threadId: target,
+      spec: { version: 1, content: "Spec" },
+      tickets: [{ id: "T-1", status: "queued" }],
+    } as unknown as TicketState;
+    expect(yield* message(service.decide(approveSwarm))).toContain("unfinished Swarm");
+    world.board = null;
+    expect(steps).toHaveLength(5);
+    expect((yield* chat(target)).messages).toHaveLength(3);
+
+    yield* service.decide(approveSwarm);
+    const led = yield* chat(target);
+    const request = led.messages.at(-1)!;
+    const run = led.runs.at(-1)!;
+    expect(request.context).toMatchObject({
+      tickets: { autoDispatch: false },
+      roleHandoff: { designSnapshotId: snapshot.id },
+    });
+    expect(run.design).toEqual({
+      mode: "code",
+      referenceSnapshotId: snapshot.id,
+      swarm: true,
+    });
+    const tickets = yield* TicketStore.TicketStore;
+    const turn = { thread: led.thread, run, message: request };
+    expect((yield* prepareTicketPrompt(tickets, turn)).text).toContain("Pause after spec");
+    expect(yield* tickets.read(target)).toMatchObject({ runId: run.id, paused: true });
+    // A resumed turn keeps the design and leads on. A direct build beside the board does not.
+    const { context: _, ...resume } = request;
+    const later = (design: typeof run.design) =>
+      prepareTicketPrompt(tickets, { ...turn, run: { ...run, design }, message: resume });
+    expect((yield* later(run.design)).text).toContain("Pause after spec");
+    expect((yield* later({ mode: "code", referenceSnapshotId: snapshot.id })).text).toBe("");
   }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
 });
 
-it.live("runs a Studio Room post once, in a chat apart from the role's own", () => {
+it.live("runs a Studio Room post once, in the role's one chat", () => {
   const world: World = { board: null, loseNextRecord: false };
   return Effect.gen(function* () {
     const { chat, finish, primary, role, service, store, threads } = yield* setup();
@@ -1691,7 +2064,6 @@ it.live("runs a Studio Room post once, in a chat apart from the role's own", () 
     for (const [text, noteIds, reason] of [
       ["@nobody check this", undefined, "No role"],
       ["@lead", undefined, "Write a message"],
-      ["@lead and @reviewer check this", undefined, "one role at a time"],
       ["@lead check", ["cq-internal/Missing.md"], "not in this project"],
       ["@lead check", ["cq-internal/roles/reviewer.memory.md"], "can't be attached"],
       ["@lead check", ["cq-internal/Roles/reviewer.md"], "can't be attached"],
@@ -1707,12 +2079,10 @@ it.live("runs a Studio Room post once, in a chat apart from the role's own", () 
       [post("a", "@Code Reviewer check the tests", [knownNote]), post("a", "@lead other text")],
       { concurrency: "unbounded" },
     );
-    const room = sent[0];
-    expect(sent).toEqual([room, room]);
-    expect(room).not.toBe(own);
-    const first = yield* chat(room);
+    expect(sent).toEqual([own, own]);
+    const first = yield* chat(own);
     expect(first.thread).toMatchObject({
-      title: "Studio · Code Reviewer",
+      title: "Code Reviewer",
       modelSelection,
       runtimeMode: "approval-required",
     });
@@ -1727,19 +2097,14 @@ it.live("runs a Studio Room post once, in a chat apart from the role's own", () 
       },
     ]);
     expect(first.messages[0]?.context?.tickets).toBeUndefined();
-    expect(yield* primary("reviewer")).toBe(own);
-    expect((yield* chat(own)).messages).toEqual([]);
-    expect(yield* post("b", "@reviewer and the types")).toBe(room);
-
-    // The room's chat never becomes the role's own.
-    const restore = { projectId, roleId: "reviewer", threadId: room, expectedThreadId: own };
-    expect(yield* message(service.restoreChat(restore))).toContain("Studio Room");
-    expect(yield* primary("reviewer")).toBe(own);
+    expect(yield* post("b", "@reviewer and the types")).toBe(own);
+    expect(yield* service.open({ projectId, roleId: "reviewer" })).toBe(own);
 
     // An unaddressed post goes to the first role that can write, and a Swarm role starts one.
     const swarm = yield* post("c", "Build the importer, pause after spec");
     expect((yield* chat(swarm)).messages[0]?.context?.tickets).toEqual({ autoDispatch: false });
-    expect(yield* primary("lead")).toBeNull();
+    expect(yield* primary("lead")).toBe(swarm);
+    expect(yield* service.open({ projectId, roleId: "lead" })).toBe(swarm);
 
     // The next post follows an edited card, once nothing runs under the earlier one.
     const { slug, name, shortLabel, instructions } = lead;
@@ -1768,16 +2133,78 @@ it.live("runs a Studio Room post once, in a chat apart from the role's own", () 
       design: { mode: "design" },
     });
 
-    // An archived room chat is history. A retry still finds it, and new work starts clean.
-    yield* finish(room);
+    // An archived chat is history. A retry still finds it, and new work starts clean.
+    yield* finish(own);
     yield* threads.dispatch({
       type: "thread.archive",
       commandId: CommandId.make("command:roles:archive-room"),
-      threadId: room,
+      threadId: own,
     });
-    expect(yield* post("a", "@Code Reviewer check the tests")).toBe(room);
-    expect(yield* post("e", "@reviewer again")).not.toBe(room);
-    expect(yield* primary("reviewer")).toBe(own);
+    expect(yield* post("a", "@Code Reviewer check the tests")).toBe(own);
+    const clean = yield* post("e", "@reviewer again");
+    expect(clean).not.toBe(own);
+    expect(yield* primary("reviewer")).toBe(clean);
+    expect(yield* bindings).toHaveLength(3);
+  }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
+});
+
+it.live("queues or steers a Studio post while its role works, whatever its card says since", () => {
+  const world: World = { board: null, loseNextRecord: false };
+  return Effect.gen(function* () {
+    const { chat, role, service, sink, store } = yield* setup();
+    const lead = yield* role("lead", { permissionMode: "auto" });
+    const post = (requestId: string, text: string, more: Partial<StudioSendInput> = {}) =>
+      service.studioSend({ projectId, requestId, text, ...more });
+    const room = yield* post("a", "Build the importer");
+    const now = yield* DateTime.now;
+    const run = (yield* chat(room)).runs[0]!;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:busy"),
+          type: "run.updated",
+          threadId: room,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...run, status: "running", startedAt: now },
+        },
+      ],
+    });
+
+    // More access and another mode wait for the work under way. The message does not.
+    const { revision } = yield* store.save({
+      projectId,
+      expectedRevision: lead.revision,
+      role: { ...lead, permissionMode: "full-access", workspaceMode: "design" },
+    });
+    expect(yield* post("b", "Then draw it")).toBe(room);
+    const queued = yield* chat(room);
+    expect(queued.runs.map(({ status }) => status)).toEqual(["running", "queued"]);
+    expect(queued.runs.at(-1)?.design).toEqual({ mode: "design" });
+    expect(queued.thread.runtimeMode).toBe("auto");
+
+    const code = { ...lead, permissionMode: "full-access", workspaceMode: "code" } as const;
+    const back = yield* store.save({ projectId, expectedRevision: revision, role: code });
+    expect(yield* post("c", "Use the new parser", { delivery: "steer" })).toBe(room);
+    // No provider runs here, so the running turn takes nothing. Only a post that asked for its own
+    // turn is marked as queued on purpose.
+    const askedToQueue = Effect.map(chat(room), ({ runs }) => runs.at(-1)?.explicitQueue === true);
+    expect(queued.runs.at(-1)?.explicitQueue).toBe(true);
+    expect(yield* askedToQueue).toBe(false);
+
+    // Joining a turn from before the chat was shared would hide the post from the team.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE cq_role_threads SET shared_from = '2999-01-01T00:00:00.000Z' WHERE thread_id = ${room}`;
+    expect(yield* post("private", "And the old one", { delivery: "steer" })).toBe(room);
+    expect(yield* askedToQueue).toBe(true);
+
+    // A card that now allows less never lets new work run with the old access.
+    yield* store.save({
+      projectId,
+      expectedRevision: back.revision,
+      role: { ...lead, permissionMode: "approval-required" },
+    });
+    expect(yield* message(post("d", "And test it"))).toContain("still working");
   }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
 });
 
@@ -1804,13 +2231,13 @@ it.live("sends a Studio post again under a new command after a refused one", () 
   }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
 });
 
-it.live("keeps a handoff drafted in the Studio Room in the room", () => {
+it.live("delivers every handoff to the role's one chat, with no more access than its card", () => {
   const world: World = { board: null, loseNextRecord: false };
   return Effect.gen(function* () {
-    const { chat, finish, handOff, primary, role, service, store } = yield* setup();
+    const { chat, finish, handOff, role, service, store, threads } = yield* setup();
     const settings = yield* ServerSettings.ServerSettingsService;
     yield* role("lead");
-    yield* role("builder");
+    const builder = yield* role("builder");
     const own = yield* service.open({ projectId, roleId: "builder" });
     const source = yield* service.studioSend({ projectId, requestId: "a", text: "@lead plan it" });
     yield* finish(source);
@@ -1826,29 +2253,38 @@ it.live("keeps a handoff drafted in the Studio Room in the room", () => {
       decision: "approve",
       expectedSummary: summary,
     } as const;
-    const team = store.team({ projectId });
-    expect((yield* team).bindings.filter(({ studio }) => studio)).toHaveLength(1);
+    // The chat is the role's own too, so its draft does not depend on the room.
     yield* settings.updateSettings({ features: { studioRoom: false } });
-    expect(yield* message(service.decide(approve))).toContain("Studio Room is off");
-    yield* settings.updateSettings({ features: { studioRoom: true } });
-
     const sent = yield* service.decide(approve);
-    const room = sent.targetThreadId!;
+    expect(sent.targetThreadId).toBe(own);
     expect(yield* service.decide(approve)).toEqual(sent);
-    expect((yield* team).bindings).toContainEqual(
-      expect.objectContaining({ roleId: "builder", threadId: room, studio: true }),
-    );
-    expect((yield* chat(room)).messages).toMatchObject([
+    expect((yield* chat(own)).messages).toMatchObject([
       { context: { roleHandoff: { handoffId: draft.id, sourceThreadId: source } } },
     ]);
-    expect(yield* primary("builder")).toBe(own);
-    expect((yield* chat(own)).messages).toEqual([]);
+    expect(yield* service.open({ projectId, roleId: "lead" })).toBe(source);
 
-    // The same two roles still hand work over privately from their own chats.
-    const lead = yield* service.open({ projectId, roleId: "lead" });
-    expect(lead).not.toBe(source);
-    expect((yield* handOff(lead, "builder", summary)).targetThreadId).toBe(own);
-    expect((yield* chat(room)).messages).toHaveLength(1);
+    // A person's choices in the chat stay, except access its card no longer allows.
+    const plan = { type: "thread.interaction-mode.set", interactionMode: "plan" } as const;
+    yield* threads.dispatch({
+      ...plan,
+      commandId: CommandId.make("command:roles:plan"),
+      threadId: own,
+    });
+    yield* store.save({
+      projectId,
+      expectedRevision: builder.revision,
+      role: { ...builder, permissionMode: "approval-required" },
+    });
+    expect((yield* chat(own)).thread.runtimeMode).toBe("full-access");
+    expect(yield* message(handOff(source, "builder", "Then test it."))).toMatch(
+      /still working|queued message/,
+    );
+    yield* finish(own);
+    expect((yield* handOff(source, "builder", "Then document it.")).targetThreadId).toBe(own);
+    expect((yield* chat(own)).thread).toMatchObject({
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+    });
   }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
 });
 
@@ -2014,3 +2450,490 @@ it.live(
       });
     }),
 );
+
+/** A lead at work on a person's post, with a teammate it can hand work to. */
+const collaborate = Effect.fn("RoleServiceTest.collaborate")(function* (
+  reviewerCard: Partial<RoleCardDraft> = {},
+) {
+  const base = yield* setup();
+  const { chat, role, service } = base;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  yield* role("lead");
+  yield* role("reviewer", reviewerCard);
+  const reviewer = yield* service.open({ projectId, roleId: "reviewer" });
+  const lead = yield* service.studioSend({
+    projectId,
+    requestId: "start",
+    text: "@lead work with @reviewer to improve the importer",
+  });
+  const activeRun = Effect.fn("RoleServiceTest.activeRun")(function* (threadId: ThreadId) {
+    const { runs } = yield* chat(threadId);
+    const run = runs.find(ThreadManagementService.isActiveRun);
+    if (!run) return yield* Effect.die(`${threadId} has no active turn.`);
+    return run.id;
+  });
+  return {
+    ...base,
+    lead,
+    reviewer,
+    activeRun,
+    auto: (enabled: boolean) =>
+      settings.updateProjectSettingsOverrides(projectId, () => ({
+        autoApproveRoleHandoffs: enabled,
+      })),
+    /** What the sending role's own turn proposes. */
+    hop: Effect.fn("RoleServiceTest.hop")(function* (
+      from: ThreadId,
+      summary: string,
+      evidence: { readonly commitSha?: string; readonly noteIds?: string[] } = {},
+    ) {
+      const targetRoleId = from === lead ? "reviewer" : "lead";
+      return yield* service.propose(
+        { projectId, threadId: from, targetRoleId, summary, ...evidence },
+        "agent",
+        yield* activeRun(from),
+      );
+    }),
+    received: (threadId: ThreadId) =>
+      Effect.map(chat(threadId), ({ messages }) =>
+        messages.flatMap(({ context }) => context?.roleHandoff?.summary ?? []),
+      ),
+    approve: (handoff: RoleHandoff) =>
+      service.decide({
+        projectId,
+        threadId: handoff.threadId,
+        handoffId: handoff.id,
+        decision: "approve",
+        expectedSummary: handoff.summary,
+      }),
+  };
+});
+
+it.live("delivers teammates' handoffs live only while Auto-collaborate is on, with no cap", () =>
+  Effect.gen(function* () {
+    const { approve, auto, commitSha, finish, hop, lead, received, reviewer, service } =
+      yield* collaborate();
+
+    const asked = yield* hop(lead, "Agree on the file split.");
+    expect(asked.status).toBe("pending");
+    expect(asked.autoApproved).toBeUndefined();
+    expect(yield* received(reviewer)).toEqual([]);
+    const approved = yield* approve(asked);
+    expect(approved).toMatchObject({ status: "sent", targetThreadId: reviewer });
+    expect(approved.autoApproved).toBeUndefined();
+    yield* finish(reviewer);
+
+    yield* auto(true);
+    const steps: ReadonlyArray<readonly [string, { commitSha?: string; noteIds?: string[] }?]> = [
+      ["I take the parser and you take the preview table.", { noteIds: [knownNote] }],
+      ["Preview table is ready for real rows.", { commitSha }],
+      ["Rows are connected. Check a file with 5,000 of them."],
+      ["Scrolling stutters after row 2,000."],
+      ["The table now renders only visible rows. Measure it again."],
+      ["Scrolling is smooth. The empty state has no message."],
+      ["Added an empty state with an Import button."],
+      ["That button can't be reached by keyboard."],
+      ["It takes focus after the file picker closes."],
+      ["Keyboard and screen reader both pass. Ready for a person."],
+    ];
+    for (const [index, [summary, evidence]] of steps.entries()) {
+      const [from, to] = index % 2 === 0 ? [lead, reviewer] : [reviewer, lead];
+      const sent = yield* hop(from, summary, evidence);
+      expect(sent).toMatchObject({ status: "sent", autoApproved: true, targetThreadId: to });
+      expect((yield* received(to)).at(-1)).toBe(summary);
+      yield* finish(from);
+    }
+    expect(yield* received(reviewer)).toHaveLength(6);
+    expect(yield* received(lead)).toHaveLength(5);
+
+    // The switch frees agents only, and turning it off holds the next handoff again.
+    const drafted = yield* service.propose(
+      { projectId, threadId: lead, targetRoleId: "reviewer", summary: "Review the release." },
+      "human",
+    );
+    expect(drafted.status).toBe("pending");
+    yield* auto(false);
+    const held = yield* hop(lead, "Write the release note.");
+    expect(held.status).toBe("pending");
+    // Turning it on again must not send what a person was asked to decide.
+    yield* auto(true);
+    expect(yield* hop(lead, held.summary)).toEqual(held);
+    expect(yield* received(reviewer)).toHaveLength(6);
+  }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
+);
+
+it.live("delivers an automatic handoff once when its record is lost before a restart", () =>
+  withDatabaseFile((databasePath) => {
+    const world: World = { board: null, loseNextRecord: false, databasePath };
+    const summary = "Check the importer with an empty file.";
+    return Effect.gen(function* () {
+      const { reviewer, request, runId } = yield* Effect.gen(function* () {
+        const team = yield* collaborate();
+        yield* team.auto(true);
+        const runId = yield* team.activeRun(team.lead);
+        const request = {
+          projectId,
+          threadId: team.lead,
+          targetRoleId: "reviewer",
+          summary,
+        };
+        world.loseNextRecord = true;
+        // The message is out whether or not this attempt can say so.
+        yield* Effect.exit(team.service.propose(request, "agent", runId));
+        expect(world.loseNextRecord).toBe(false);
+        expect(yield* team.received(team.reviewer)).toEqual([summary]);
+        return { reviewer: team.reviewer, request, runId };
+      }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
+
+      yield* Effect.gen(function* () {
+        const service = yield* RoleService.RoleService;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const sql = yield* SqlClient.SqlClient;
+        yield* settings.updateProjectSettingsOverrides(projectId, () => ({
+          autoApproveRoleHandoffs: true,
+        }));
+        const propose = service.propose(request, "agent", runId);
+        const [first, second] = yield* Effect.all([propose, propose], {
+          concurrency: "unbounded",
+        });
+        const third = yield* propose;
+        expect(first).toMatchObject({
+          status: "sent",
+          autoApproved: true,
+          targetThreadId: reviewer,
+        });
+        expect([second.id, third.id]).toEqual([first.id, first.id]);
+        expect([second.status, third.status]).toEqual(["sent", "sent"]);
+        expect(yield* sql`SELECT id, status FROM cq_role_handoffs`).toEqual([
+          { id: first.id, status: "sent" },
+        ]);
+        expect((yield* threads.getThreadProjection(reviewer)).messages).toMatchObject([
+          { id: `message:role-handoff:${first.id}:1` },
+        ]);
+      }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
+    });
+  }),
+);
+
+it.live("pauses a repeated or empty handoff until a person continues it", () =>
+  Effect.gen(function* () {
+    const { approve, auto, commitSha, finish, hop, lead, received, reviewer } =
+      yield* collaborate();
+    yield* auto(true);
+    const review = "Check the importer.";
+    expect((yield* hop(lead, review)).status).toBe("sent");
+    yield* finish(lead);
+    expect((yield* hop(reviewer, "Thanks, looks good.")).status).toBe("sent");
+    yield* finish(reviewer);
+
+    const repeated = yield* hop(lead, "check  the importer");
+    expect(repeated).toMatchObject({ status: "pending", autoPaused: true });
+    expect(yield* received(reviewer)).toEqual([review]);
+    const resumed = yield* approve(repeated);
+    expect(resumed).toMatchObject({ status: "sent", targetThreadId: reviewer });
+    expect(resumed.autoApproved).toBeUndefined();
+    yield* finish(lead);
+
+    // Neither side adds anything, so this ends however the thanks are worded.
+    const thanks = ["Glad to help, thank you.", "Thanks again, great work."];
+    let from = reviewer;
+    let last: RoleHandoff | undefined;
+    for (let index = 0; index < 8 && last?.status !== "pending"; index++) {
+      if (last) {
+        yield* finish(from);
+        from = from === lead ? reviewer : lead;
+      }
+      last = yield* hop(from, thanks[index % 2]!);
+    }
+    expect(last).toMatchObject({ status: "pending", autoPaused: true });
+
+    const progress = yield* hop(from, "Fixed the empty file crash.", { commitSha });
+    expect(progress).toMatchObject({ status: "sent", autoApproved: true });
+  }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
+);
+
+it.live.each(["one role", "the team"] as const)(
+  "never delivers a late handoff from a turn stopped with %s",
+  (scope) => {
+    const world: World = { board: null, loseNextRecord: false };
+    return Effect.gen(function* () {
+      const team = yield* collaborate();
+      const { activeRun, auto, chat, hop, lead, received, reviewer, service } = team;
+      yield* auto(true);
+      const delivered = ["Check the parser.", "Check the preview table."];
+      for (const summary of delivered) expect((yield* hop(lead, summary)).status).toBe("sent");
+      expect((yield* chat(reviewer)).runs.map(({ status }) => status)).toContain("queued");
+      const stoppedRun = yield* activeRun(lead);
+      const late = (summary: string) =>
+        service.propose(
+          { projectId, threadId: lead, targetRoleId: "reviewer", summary },
+          "agent",
+          stoppedRun,
+        );
+
+      // One handoff has passed its checks when the person clicks Stop.
+      const reached = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      world.beforePropose = () =>
+        Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(resume)));
+      const racing = yield* Effect.forkChild(late("Check the export too."));
+      yield* Deferred.await(reached);
+      const stopping = yield* service
+        .studioStop({ projectId, ...(scope === "one role" ? { threadId: lead } : {}) })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(resume, undefined);
+      expect((yield* Fiber.join(racing)).status).toBe("pending");
+      yield* Fiber.join(stopping);
+      delete world.beforePropose;
+
+      expect((yield* late("Check the settings as well.")).status).toBe("pending");
+      expect(yield* received(reviewer)).toEqual(delivered);
+      if (scope === "the team") {
+        const { runs } = yield* chat(reviewer);
+        expect(runs.filter(({ status }) => status === "queued")).toEqual([]);
+      }
+
+      // Stop ends those turns, not the collaboration. A person's next post starts it again.
+      yield* service.studioSend({ projectId, requestId: "again", text: "@lead carry on" });
+      expect((yield* late("Check the old turn.")).status).toBe("pending");
+      expect(yield* hop(lead, "Check the new importer.")).toMatchObject({
+        status: "sent",
+        autoApproved: true,
+      });
+    }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
+  },
+);
+
+it.live("never releases a teammate's held queue with an automatic handoff", () =>
+  Effect.gen(function* () {
+    const { activeRun, approve, auto, chat, hop, received, lead, reviewer, service, threads } =
+      yield* collaborate();
+    yield* auto(true);
+    for (const text of ["Check the parser.", "Then rewrite it."]) {
+      yield* service.studioSend({ projectId, requestId: text, text: `@reviewer ${text}` });
+    }
+    // Stopping a chat holds what a person queued there until they send something again.
+    yield* threads.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("command:roles:hold"),
+      threadId: reviewer,
+      expectedLatestRunId: yield* activeRun(reviewer),
+      reason: "Stopped by a person.",
+    });
+    const queue = Effect.map(chat(reviewer), ({ runs }) =>
+      runs.flatMap(({ id, status, queueHeld }) => (status === "queued" ? [{ id, queueHeld }] : [])),
+    );
+    const held = yield* queue;
+    expect(held).toEqual([{ id: expect.anything(), queueHeld: true }]);
+
+    const waiting = yield* hop(lead, "Check the preview table.");
+    expect(waiting.status).toBe("pending");
+    expect(waiting.autoApproved).toBeUndefined();
+    expect(yield* queue).toEqual(held);
+    expect(yield* received(reviewer)).toEqual([]);
+
+    expect(yield* approve(waiting)).toMatchObject({ status: "sent", targetThreadId: reviewer });
+    expect(yield* received(reviewer)).toEqual([waiting.summary]);
+  }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
+);
+
+it.live("starts a Swarm from an agent's handoff only once a person approves it", () =>
+  Effect.gen(function* () {
+    const { activeRun, approve, auto, chat, finish, lead, role, service } = yield* collaborate();
+    yield* role("builder", { workspaceMode: "swarm" });
+    const builder = yield* service.open({ projectId, roleId: "builder" });
+    const runId = yield* activeRun(lead);
+    const propose = (summary: string) =>
+      service.propose(
+        { projectId, threadId: lead, targetRoleId: "builder", summary },
+        "agent",
+        runId,
+      );
+    const latest = Effect.map(chat(builder), ({ messages }) => messages.at(-1)?.context);
+
+    yield* auto(true);
+    const sent = yield* propose("Swarm this: build the importer.");
+    expect(sent).toMatchObject({ status: "sent", autoApproved: true, targetThreadId: builder });
+    const automatic = yield* latest;
+    expect(automatic?.roleHandoff?.handoffId).toBe(sent.id);
+    expect(automatic?.tickets).toBeUndefined();
+    yield* finish(builder);
+
+    yield* auto(false);
+    const asked = yield* propose("Swarm this: build the exporter.");
+    expect(asked.status).toBe("pending");
+    expect((yield* approve(asked)).status).toBe("sent");
+    const approved = yield* latest;
+    expect(approved?.roleHandoff?.handoffId).toBe(asked.id);
+    expect(approved?.tickets).toEqual({ autoDispatch: true });
+  }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
+);
+
+it.live("keeps every handoff check while Auto-collaborate is on", () =>
+  Effect.gen(function* () {
+    const team = yield* collaborate({ permissionMode: "read-only" });
+    const { activeRun, approve, auto, chat, finish, hop, lead, received, reviewer } = team;
+    const { role, root, service, store } = team;
+    const projects = yield* ProjectService.ProjectService;
+    const fs = yield* FileSystem.FileSystem;
+    const elsewhere = ProjectId.make("project:elsewhere");
+    yield* fs.makeDirectory(`${root}/elsewhere`);
+    yield* projects.create({
+      commandId: CommandId.make("command:roles:elsewhere"),
+      projectId: elsewhere,
+      title: "Elsewhere",
+      workspaceRoot: yield* fs.realPath(`${root}/elsewhere`),
+    });
+    yield* store.save({
+      projectId: elsewhere,
+      expectedRevision: null,
+      role: {
+        slug: "outsider",
+        name: "outsider",
+        shortLabel: "O",
+        modelSelection,
+        permissionMode: "full-access",
+        workspaceMode: "code",
+        sessionCadence: "continuous",
+        autoRefreshMemory: false,
+        instructions: "Act as outsider.",
+      },
+    });
+    yield* auto(true);
+    const runId = yield* activeRun(lead);
+    const base = { projectId, threadId: lead, targetRoleId: "reviewer", summary: "Check it." };
+    const designSnapshotId = "00000000-0000-4000-8000-0000000000d2";
+    for (const [change, reason] of [
+      [{ noteIds: ["cq-internal/roles/lead.memory.md"] }, "with that role"],
+      [{ noteIds: ["cq-internal/roles/reviewer.md"] }, "with that role"],
+      [{ designSnapshotId }, "Only a person"],
+      [{ designSnapshotId, designSwarm: "auto-dispatch" as const }, "Only a person"],
+      [{ designSwarm: "auto-dispatch" as const }, "Choose a saved design"],
+      [{ commitSha: "0".repeat(40) }, "not in the project"],
+      [{ receiptId: "T-1" }, "verified task"],
+      [{ targetRoleId: "outsider" }, "not in this project"],
+      [{ targetRoleId: "lead" }, "to itself"],
+      [{ projectId: elsewhere, targetRoleId: "outsider" }, "open thread in this project"],
+    ] as const) {
+      expect(yield* message(service.propose({ ...base, ...change }, "agent", runId))).toContain(
+        reason,
+      );
+    }
+    expect((yield* store.team({ projectId, threadId: lead })).handoffs).toEqual([]);
+    expect(yield* received(reviewer)).toEqual([]);
+
+    expect((yield* hop(lead, "Read the importer.")).status).toBe("sent");
+    expect((yield* chat(reviewer)).thread.runtimeMode).toBe("approval-required");
+    expect((yield* store.forThread({ projectId, threadId: reviewer }))?.permissionMode).toBe(
+      "read-only",
+    );
+
+    // A builder at work with more access than its card now allows can't take this yet.
+    const builder = yield* role("builder");
+    const own = yield* service.studioSend({ projectId, requestId: "b", text: "@builder build it" });
+    yield* store.save({
+      projectId,
+      expectedRevision: builder.revision,
+      role: { ...builder, permissionMode: "approval-required" },
+    });
+    const refused = yield* service.propose(
+      { ...base, targetRoleId: "builder", summary: "Fix the importer." },
+      "agent",
+      runId,
+    );
+    expect(refused.status).toBe("pending");
+    expect(yield* received(own)).toEqual([]);
+    yield* finish(own);
+    expect(yield* approve(refused)).toMatchObject({ status: "sent", targetThreadId: own });
+    expect((yield* chat(own)).thread.runtimeMode).toBe("approval-required");
+  }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
+);
+
+it.live("sends a read-only role nothing on an agent that can't keep the project read-only", () => {
+  const world: World = { board: null, loseNextRecord: false, checkedProvider: true };
+  const blocked = "can't keep the project read-only";
+  return Effect.gen(function* () {
+    const { approve, chat, finish, handOff, hop, lead, primary, received, ...team } =
+      yield* collaborate({ permissionMode: "read-only" });
+    const { reviewer, role, service, store, threads } = team;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* settings.updateProjectSettingsOverrides(projectId, () => ({
+      autoApproveRoleHandoffs: true,
+      providerInstances: { [checkedSelection.instanceId]: { enabled: true } },
+    }));
+    const messageCount = Effect.map(chat(reviewer), ({ messages }) => messages.length);
+    const post = (requestId: string, text: string, more: Partial<StudioSendInput> = {}) =>
+      service.studioSend({ projectId, requestId, text, ...more });
+    const unsent = Effect.fnUntraced(function* (commandId: string) {
+      const receipt = yield* receipts.getByCommandId(CommandId.make(commandId));
+      expect(Option.isNone(receipt), commandId).toBe(true);
+    });
+
+    // A role with no chat yet doesn't get one from work it can't take.
+    const locked = { permissionMode: "read-only", modelSelection: checkedSelection } as const;
+    yield* role("auditor", locked);
+    yield* role("critic", { ...locked, workspaceMode: "design" });
+    for (const id of ["auditor", "critic"]) {
+      expect(yield* message(post(id, `@${id} check the importer`))).toContain(blocked);
+      expect(
+        yield* message(post(`${id}-picked`, "Check the importer", { targetRoleId: id })),
+      ).toContain(blocked);
+      yield* unsent(`studio:${projectId}:${id}`);
+      yield* unsent(`studio:${projectId}:${id}-picked`);
+      expect(yield* message(handOff(lead, id, `Check the importer, ${id}.`))).toContain(blocked);
+      expect(yield* primary(id)).toBeNull();
+    }
+    const auditor = yield* service.open({ projectId, roleId: "auditor" });
+    expect(yield* message(post("opened", "@auditor check the importer"))).toContain(blocked);
+    expect((yield* chat(auditor)).messages).toEqual([]);
+
+    // A Design role that may write keeps working there.
+    yield* role("designer", {
+      permissionMode: "approval-required",
+      workspaceMode: "design",
+      modelSelection: checkedSelection,
+    });
+    const designer = yield* post("draw", "@designer draw the importer");
+    expect((yield* chat(designer)).runs).toMatchObject([
+      { modelSelection: checkedSelection, design: { mode: "design" } },
+    ]);
+
+    // A handoff runs on the chat's model, and a post on the card's.
+    yield* editRole("reviewer", { modelSelection: checkedSelection });
+    expect((yield* hop(lead, "Read the importer.")).status).toBe("sent");
+    const delivered = yield* messageCount;
+    expect(yield* message(post("card", "@reviewer and the exporter"))).toContain(blocked);
+    yield* unsent(`studio:${projectId}:card`);
+    expect(yield* messageCount).toBe(delivered);
+    expect((yield* chat(reviewer)).thread.modelSelection).toEqual(modelSelection);
+
+    yield* finish(reviewer);
+    yield* editRole("reviewer", { modelSelection });
+    const choose = (name: string, selection: typeof modelSelection) =>
+      threads.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(`command:roles:model:${name}`),
+        threadId: reviewer,
+        modelSelection: selection,
+      });
+    yield* choose("checked", checkedSelection);
+    const held = yield* hop(lead, "Check the importer with an empty file.");
+    expect(held.status).toBe("pending");
+    expect(held.autoPaused).toBeUndefined();
+    expect(yield* message(approve(held))).toContain(blocked);
+    yield* unsent(`role-handoff:${held.id}:1`);
+    expect(yield* received(reviewer)).toEqual(["Read the importer."]);
+    const { handoffs } = yield* store.team({ projectId, threadId: lead });
+    expect(handoffs.find(({ id }) => id === held.id)?.status).toBe("pending");
+
+    // The same handoff goes out once the chat is back on an agent that can hold it.
+    yield* choose("enforced", modelSelection);
+    expect(yield* approve(held)).toMatchObject({ status: "sent", targetThreadId: reviewer });
+    yield* finish(reviewer);
+    yield* choose("checked-again", checkedSelection);
+    expect(yield* post("card-wins", "@reviewer and the exporter")).toBe(reviewer);
+    expect((yield* chat(reviewer)).runs.at(-1)?.modelSelection).toEqual(modelSelection);
+  }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
+});

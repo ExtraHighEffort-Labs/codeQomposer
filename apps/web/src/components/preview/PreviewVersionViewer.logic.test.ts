@@ -1,6 +1,6 @@
 import { RunId, ThreadId, type PreviewVersion } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { initialComparison, versionPage } from "./PreviewVersionViewer.logic";
+import { initialComparison } from "./PreviewVersionViewer.logic";
 
 const version = (id: string, number: number, createdAt: string): PreviewVersion => ({
   id,
@@ -24,22 +24,6 @@ const version = (id: string, number: number, createdAt: string): PreviewVersion 
 });
 
 describe("saved preview versions", () => {
-  it("names the page by its dev server port or its project file", () => {
-    expect(versionPage({ root: "", route: "/rooms", port: 5173 })).toEqual({
-      origin: "localhost:5173",
-      path: "/rooms",
-    });
-    expect(versionPage({ root: "", route: "/index.html", port: null })).toEqual({
-      origin: null,
-      path: "index.html",
-    });
-    expect(versionPage({ root: "apps/site", route: "/about.html", port: null })).toEqual({
-      origin: null,
-      path: "apps/site/about.html",
-    });
-    expect(versionPage({ root: "", route: "/", port: null })).toEqual({ origin: null, path: "/" });
-  });
-
   it("starts with the previous capture, a saved reference, or the snapshot chosen in history", () => {
     const first = version("a", 1, "2026-12-17T14:14:00.000Z");
     const second = version("b", 2, "2026-12-17T14:31:00.000Z");

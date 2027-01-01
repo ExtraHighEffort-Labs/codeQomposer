@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 
 import {
   editStudioDraft,
+  prefillStudioDraft,
   readStudioDraft,
   sendStudioDraft,
   studioDraftKey,
@@ -15,10 +16,11 @@ function room(project: string) {
   const projectId = ProjectId.make(project);
   const key = studioDraftKey(environmentId, projectId);
   const inputs: StudioSendInput[] = [];
-  const send = (onSend: () => Promise<boolean>) =>
+  const send = (onSend: () => Promise<boolean>, targetRoleId = "lead-dev") =>
     sendStudioDraft(key, {
       projectId,
       composer,
+      targetRoleId,
       onSend: (input) => {
         inputs.push(input);
         return onSend();
@@ -43,6 +45,37 @@ it("keeps a failed message and its ID until it arrives, and gives an edited one 
   const [first, retry, edited, repeated] = inputs.map(({ requestId }) => requestId);
   expect(retry).toBe(first);
   expect(new Set([first, edited, repeated]).size).toBe(3);
+});
+
+it("keeps the chosen role after a send, and gives a redirected retry a new ID", async () => {
+  const { key, inputs, send } = room("target");
+  editStudioDraft(key, { text: "Ship it", targetRoleId: "reviewer" });
+  await send(async () => false, "reviewer");
+  await send(async () => true, "ui-designer");
+  expect(inputs.map(({ targetRoleId }) => targetRoleId)).toEqual(["reviewer", "ui-designer"]);
+  expect(inputs[1]?.requestId).not.toBe(inputs[0]?.requestId);
+  expect(readStudioDraft(key)).toEqual({ text: "", notes: [], targetRoleId: "reviewer" });
+});
+
+it("replaces a prefill nobody edited, and never what the person wrote or tried to send", async () => {
+  const { key, send } = room("prefill");
+  const text = () => readStudioDraft(key).text;
+  prefillStudioDraft(key, "Revise D1: ");
+  prefillStudioDraft(key, "Change this in Version 2: ");
+  expect(text()).toBe("Change this in Version 2: ");
+
+  editStudioDraft(key, { text: "Smaller header" });
+  prefillStudioDraft(key, "Revise D1: ");
+  prefillStudioDraft(key, "Revise D2: ");
+  expect(text()).toBe("Revise D2: Smaller header");
+
+  editStudioDraft(key, { text: "Revise D2: Smaller header and footer" });
+  prefillStudioDraft(key, "Revise D3: ");
+  expect(text()).toBe("Revise D3: Revise D2: Smaller header and footer");
+
+  await send(async () => false);
+  prefillStudioDraft(key, "Revise D4: ");
+  expect(text()).toBe("Revise D4: Revise D3: Revise D2: Smaller header and footer");
 });
 
 it("clears only the draft that was sent", async () => {

@@ -39,7 +39,7 @@ const MUSE_PRESENTATION = {
     available: true,
     protection: "checked",
     detail:
-      "Muse's file and shell tools are off while designing, but an MCP server you always allow in Muse can still change the project.",
+      "Muse's file and shell tools are off in Design and read-only roles, but an MCP server you always allow in Muse can still change the project.",
   },
 } as const;
 

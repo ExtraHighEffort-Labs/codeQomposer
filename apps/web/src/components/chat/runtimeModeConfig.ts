@@ -3,11 +3,12 @@ import {
   providerRuntimeModeDescription,
   providerRuntimeModeLimitMessage,
 } from "@t3tools/client-runtime/contract-labels";
-import type {
-  ManagedPolicySummary,
-  ProviderRuntimeModeLimit,
-  RuntimeMode,
-  ServerProvider,
+import {
+  type ManagedPolicySummary,
+  providerRuntimeMode,
+  type ProviderRuntimeModeLimit,
+  type RuntimeMode,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { mSource, msg, type Msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
@@ -57,7 +58,7 @@ export function resolveCompatibleRuntimeMode(
     supportedRuntimeModes && supportedRuntimeModes.length > 0
       ? runtimeModeOptions.filter((mode) => supportedRuntimeModes.includes(mode))
       : runtimeModeOptions;
-  return { modes, mode: modes.includes(runtimeMode) ? runtimeMode : (modes[0] ?? runtimeMode) };
+  return { modes, mode: providerRuntimeMode(runtimeMode, modes) };
 }
 
 /**

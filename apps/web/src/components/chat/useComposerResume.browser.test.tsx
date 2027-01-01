@@ -52,8 +52,11 @@ const threadA = ThreadId.make("thread:a");
 const threadAModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
 const threadBModel = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" };
 
-function composerShowing(selectedModelSelection: typeof threadAModel) {
-  return { getSendContext: () => ({ selectedModelSelection }) } as never;
+function composerShowing(
+  selectedModelSelection: typeof threadAModel,
+  roleBlockReason: string | null = null,
+) {
+  return { getSendContext: () => ({ selectedModelSelection, roleBlockReason }) } as never;
 }
 
 function ResumeButton(props: {
@@ -105,6 +108,29 @@ it("continues on the resumed thread's model after the composer moves to another 
     manualContinuationOfRunId: "run:interrupted",
     modelSelection: threadAModel,
   });
+});
+
+it("resumes a read-only role's chat only once its agent can hold the role", async () => {
+  const { startedTurn } = setup();
+  const reason = "Antigravity can't keep the project read-only, which this role needs.";
+  const composerRef: ComposerHandleRef = { current: composerShowing(threadAModel, reason) };
+  const persistSettings = vi.fn(async () => AsyncResult.success(undefined));
+  const setThreadError = vi.fn();
+  await using screen = await render(
+    <ResumeButton
+      composerRef={composerRef}
+      persistSettings={persistSettings}
+      setThreadError={setThreadError}
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Resume" }).click();
+  expect(setThreadError).toHaveBeenLastCalledWith(threadA, reason);
+  expect(persistSettings).not.toHaveBeenCalled();
+
+  composerRef.current = composerShowing(threadBModel);
+  await screen.getByRole("button", { name: "Resume" }).click();
+  expect(await startedTurn.promise).toMatchObject({ modelSelection: threadBModel });
 });
 
 it("starts nothing when the chat is settled while its settings save", async () => {

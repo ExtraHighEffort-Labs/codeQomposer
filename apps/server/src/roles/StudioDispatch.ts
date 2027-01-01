@@ -1,13 +1,14 @@
 import {
   CommandId,
   type KnowledgeNoteId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type ProjectId,
   type RoleBinding,
   RoleError,
   type ServerSettings,
   type StudioSendInput,
-  type ThreadId,
   visibleFeatures,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -16,6 +17,8 @@ import * as Option from "effect/Option";
 import { inInternalFolder, ROLES_FOLDER } from "../knowledge/KnowledgeScope.ts";
 import type { KnowledgeVaultService } from "../knowledge/KnowledgeVaultService.ts";
 import type { CommandReceiptStoreV2 } from "../orchestration-v2/CommandReceiptStore.ts";
+import { isSharedAt } from "./sharedChat.ts";
+import { followedRun } from "./StudioProjection.ts";
 
 const refuse = (message: string) => new RoleError({ message });
 
@@ -23,7 +26,6 @@ export const RECIPIENT_PROBLEMS = {
   unknown: "No role in this project matches that mention. Check the name and retry.",
   ambiguous: "More than one role matches that mention. Use the role's ID and retry.",
   empty: "Write a message for the role.",
-  multiple: "Mention one role at a time.",
   unavailable: "No active role can take this message. Restore or add one, then retry.",
 } as const;
 
@@ -31,14 +33,6 @@ export const requireStudio = ({ features }: Pick<ServerSettings, "features">) =>
   visibleFeatures(features).studioRoom
     ? Effect.void
     : Effect.fail(refuse("Studio Room is off. Turn it on in Settings → Features."));
-
-/** The chat a role works in for the Studio Room. An archived one is history. */
-export const studioThread = (bindings: readonly RoleBinding[], roleId: string) =>
-  bindings.find((binding) => binding.studio && binding.roleId === roleId && !binding.archived)
-    ?.threadId;
-
-export const isStudioThread = (bindings: readonly RoleBinding[], threadId: ThreadId) =>
-  bindings.some((binding) => binding.studio && binding.threadId === threadId);
 
 /** Role instructions and memory reach a chat only as its own role's context, never as a pick. */
 export const checkStudioNotes = Effect.fn("StudioDispatch.checkNotes")(function* (
@@ -78,6 +72,26 @@ export const findStudioDelivery = Effect.fn("StudioDispatch.findDelivery")(funct
     }
   }
 });
+
+/**
+ * Whether the room shows the turn a chat is running. A post that joined a turn begun while the chat
+ * was private, or one that continues it, would stay as private as that turn.
+ */
+export function isRoomTurn(
+  binding: RoleBinding,
+  run: OrchestrationV2Run,
+  messages: readonly OrchestrationV2ConversationMessage[],
+) {
+  if (binding.studio !== true) return false;
+  if (binding.sharedFrom === undefined) return true;
+  const opening = messages.find(({ id }) => id === run.userMessageId);
+  return (
+    opening !== undefined &&
+    followedRun(opening, run) === undefined &&
+    isSharedAt(binding, run.requestedAt) &&
+    messages.every(({ createdAt }) => isSharedAt(binding, createdAt))
+  );
+}
 
 interface StudioDefaults {
   readonly runtimeMode: OrchestrationV2ThreadShell["runtimeMode"];

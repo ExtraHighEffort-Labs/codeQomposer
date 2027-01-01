@@ -21,6 +21,7 @@ import {
   parseTailscaleStatus,
   probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
+  reclaimTailscaleServePort,
   TailscaleCommandExitError,
 } from "./tailscale.ts";
 
@@ -256,7 +257,7 @@ describe("tailscale", () => {
       { ours: false, loopback: { host: "::1", port: 4000 } },
     ]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10000, target), [
-      { ours: false, loopback: { host: "127.0.0.1", port: 4001 } },
+      { ours: false, loopback: { host: "127.0.0.1", port: 4001 }, plain: true },
     ]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10001, target), [{ ours: false }]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10002, target), [{ ours: false }]);
@@ -395,6 +396,80 @@ describe("tailscale", () => {
         yield* Scope.close(scope, Exit.void);
         assert.isNull(currentRoot);
       }),
+  );
+
+  const deadRoute = {
+    TCP: { "8449": { HTTPS: true } },
+    Web: { "box.ts.net:8449": { Handlers: { "/": { Proxy: "http://127.0.0.1:3774" } } } },
+  };
+  it.effect.each([
+    { name: "the approved dead route", status: deadRoute, reclaimed: true },
+    { name: "a listener that came back", status: deadRoute, live: true, reclaimed: false },
+    { name: "a busy listener that missed the probe", status: deadRoute, bound: true },
+    {
+      name: "a route moved to another dead port",
+      status: {
+        Web: { "box.ts.net:8449": { Handlers: { "/": { Proxy: "http://127.0.0.1:9000" } } } },
+      },
+    },
+    {
+      name: "a target codeQomposer does not write",
+      status: {
+        Web: {
+          "box.ts.net:8449": { Handlers: { "/": { Proxy: "https+insecure://127.0.0.1:3774" } } },
+        },
+      },
+    },
+    {
+      name: "a second dead route on the port",
+      status: {
+        Web: {
+          ...deadRoute.Web,
+          "old.ts.net:8449": { Handlers: { "/": { Proxy: "http://127.0.0.1:3775" } } },
+        },
+      },
+    },
+    {
+      name: "a public Funnel route",
+      status: { ...deadRoute, AllowFunnel: { "box.ts.net:8449": true } },
+    },
+    { name: "a route removed since", status: {} },
+    { name: "an unreadable status", status: "not an object" },
+  ] as ReadonlyArray<{
+    readonly name: string;
+    readonly status: unknown;
+    readonly live?: boolean;
+    readonly bound?: boolean;
+    readonly reclaimed?: boolean;
+  }>)("reclaimTailscaleServePort on $name", ({ status, live, bound, reclaimed }) =>
+    Effect.gen(function* () {
+      const writes: Array<ReadonlyArray<string>> = [];
+      const result = yield* reclaimTailscaleServePort({
+        localPort: 3873,
+        servePort: 8449,
+        stoppedPort: 3774,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerMockSpawner((_command, args) => {
+              if (args[0] === "status") return { stdout: tailscaleStatusJson };
+              if (args[1] === "status") return { stdout: JSON.stringify(status) };
+              writes.push(args);
+              return { stdout: "" };
+            }),
+            Layer.mock(NetService.NetService, {
+              hasListenerOnHost: () => Effect.succeed(live === true),
+              canListenOnHost: () => Effect.succeed(live !== true && bound !== true),
+            }),
+          ),
+        ),
+      );
+      assert.equal(result, reclaimed === true);
+      assert.deepEqual(
+        writes,
+        reclaimed === true ? [["serve", "--bg", "--https=8449", "http://127.0.0.1:3873"]] : [],
+      );
+    }),
   );
 
   // regression: #51110 - a clean restart leaves the Serve port empty, so a failed

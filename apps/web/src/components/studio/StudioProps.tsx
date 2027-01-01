@@ -36,6 +36,7 @@ import { useTicketHeadroom } from "../headroom/useHeadroom";
 import { openKnowledge } from "../knowledge/openKnowledge";
 import { openDesignVersion } from "../preview/openDesign";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { CloseSwarm } from "../tickets/CloseSwarm";
 import { type BoardProps, mergeState } from "../tickets/TicketsPanel.logic";
 import { TicketStatus } from "../tickets/TicketSummary";
 import { Button } from "../ui/button";
@@ -71,11 +72,13 @@ function Peek({
   icon,
   title,
   detail,
+  action,
   children,
 }: {
   readonly icon: ReactNode;
   readonly title: string;
   readonly detail?: string | null | undefined;
+  readonly action: ReactNode;
   readonly children: ReactNode;
 }) {
   return (
@@ -88,6 +91,7 @@ function Peek({
           <h3>{title}</h3>
           {detail ? <p dir="auto">{detail}</p> : null}
         </div>
+        {action}
       </header>
       {children}
     </div>
@@ -101,6 +105,7 @@ function SwarmPeek({ data, onOpenThread }: Pick<StudioPropPeekProps, "data" | "o
   const tickets = progress?.tickets ?? [];
   const verified = progress?.verified ?? 0;
   const mergeable = progress?.mergeable ?? 0;
+  const closed = board?.closedAt !== undefined;
   const problem = !enabled
     ? gt`Swarm is turned off in Settings → Features.`
     : !allowed
@@ -109,13 +114,28 @@ function SwarmPeek({ data, onOpenThread }: Pick<StudioPropPeekProps, "data" | "o
         (loading
           ? gt`Loading tasks…`
           : tickets.length === 0
-            ? gt`No Swarm tasks in this project yet.`
+            ? closed
+              ? gt`This Swarm is closed.`
+              : gt`No Swarm tasks in this project yet.`
             : null));
   return (
     <Peek
       icon={<PinIcon />}
       title={gt`Swarm board`}
       detail={[title, version && gt`Spec v${{ version }}`].filter(Boolean).join(" · ")}
+      action={
+        enabled &&
+        allowed &&
+        threadRef &&
+        board && (
+          <>
+            <Button size="compact" onClick={() => onOpenThread(threadRef.threadId, "swarm")}>
+              {gt`Open Swarm`}
+            </Button>
+            <CloseSwarm threadRef={threadRef} board={board} />
+          </>
+        )
+      }
     >
       {problem ? (
         <p role="status">{problem}</p>
@@ -123,7 +143,9 @@ function SwarmPeek({ data, onOpenThread }: Pick<StudioPropPeekProps, "data" | "o
         <p>
           {gt`${{ verified }} of ${{ total: tickets.length }} tasks verified`}
           {mergeable > 0 && ` · ${gt`${{ count: mergeable }} ready to merge`}`}
-          {board?.paused && ` · ${gt({ context: "status of a Swarm" })`Paused`}`}
+          {closed
+            ? ` · ${gt({ context: "status of a Swarm" })`Closed`}`
+            : board?.paused && ` · ${gt({ context: "status of a Swarm" })`Paused`}`}
         </p>
       )}
       {!problem && threadRef && board && (
@@ -139,11 +161,6 @@ function SwarmPeek({ data, onOpenThread }: Pick<StudioPropPeekProps, "data" | "o
             />
           ))}
         </ul>
-      )}
-      {enabled && allowed && threadRef && board && (
-        <Button size="compact" onClick={() => onOpenThread(threadRef.threadId, "swarm")}>
-          {gt`Open Swarm`}
-        </Button>
       )}
     </Peek>
   );
@@ -280,6 +297,16 @@ function KnowledgePeek({
       icon={<BookOpenIcon />}
       title={gt`Project knowledge`}
       detail={problem ? null : data.knowledgeLabel}
+      action={
+        enabled &&
+        allowed &&
+        mapped &&
+        threadId && (
+          <Button size="compact" onClick={() => onOpenThread(threadId, "knowledge")}>
+            {gt`Open Knowledge`}
+          </Button>
+        )
+      }
     >
       {problem || !shelf ? (
         <p role="status">{problem}</p>
@@ -345,11 +372,6 @@ function KnowledgePeek({
             </section>
           )}
         </>
-      )}
-      {enabled && allowed && mapped && threadId && (
-        <Button size="compact" onClick={() => onOpenThread(threadId, "knowledge")}>
-          {gt`Open Knowledge`}
-        </Button>
       )}
     </Peek>
   );
@@ -429,6 +451,23 @@ function NoriPeek({ data }: Pick<StudioPropPeekProps, "data">) {
       icon={<CatIcon />}
       title={gt({ context: "name of the studio cat, who shows free memory" })`Nori · Headroom`}
       detail={total ? gt`${{ total }} of memory on this machine` : null}
+      action={
+        supported &&
+        hasSettings && (
+          <Button
+            size="compact"
+            onClick={() =>
+              void navigate({
+                to: "/settings/instructions",
+                search: { machine: environmentId },
+                hash: "resource-management",
+              })
+            }
+          >
+            {gt`Resource settings`}
+          </Button>
+        )
+      }
     >
       {available ? (
         <p data-studio-prop-figure="">{gt`${{ available }} available`}</p>
@@ -491,20 +530,6 @@ function NoriPeek({ data }: Pick<StudioPropPeekProps, "data">) {
             </li>
           ))}
         </ul>
-      )}
-      {supported && hasSettings && (
-        <Button
-          size="compact"
-          onClick={() =>
-            void navigate({
-              to: "/settings/instructions",
-              search: { machine: environmentId },
-              hash: "resource-management",
-            })
-          }
-        >
-          {gt`Resource settings`}
-        </Button>
       )}
     </Peek>
   );

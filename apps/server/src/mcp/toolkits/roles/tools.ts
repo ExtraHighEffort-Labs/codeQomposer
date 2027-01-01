@@ -3,6 +3,7 @@ import {
   ProposeRoleHandoffInput,
   RoleCardDraft,
   RoleHandoff,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -23,6 +24,7 @@ export const RolesToolkit = Toolkit.make(
     description: "Project roles. current is yours.",
     success: Schema.Struct({
       current: Schema.String,
+      note: Schema.optionalKey(Schema.String),
       roles: Schema.Array(
         Schema.Struct({
           id: Schema.String,
@@ -30,6 +32,23 @@ export const RolesToolkit = Toolkit.make(
           workspaceMode: RoleCardDraft.fields.workspaceMode,
           permissionMode: RoleCardDraft.fields.permissionMode,
           summary: Schema.String,
+          /** The role's shared chat, where it works and what its shared turns changed. */
+          chat: Schema.optionalKey(
+            Schema.Struct({
+              threadId: ThreadId,
+              status: Schema.String,
+              branch: Schema.NullOr(Schema.String),
+              worktreePath: Schema.NullOr(Schema.String),
+              changedFiles: Schema.Array(
+                Schema.Struct({
+                  path: Schema.String,
+                  added: Schema.Number,
+                  removed: Schema.Number,
+                }),
+              ),
+              moreFiles: Schema.optionalKey(Schema.Number),
+            }),
+          ),
         }),
       ),
     }),
@@ -42,9 +61,9 @@ export const RolesToolkit = Toolkit.make(
   Tool.make("role_propose_handoff", {
     ...common,
     description:
-      "Propose a self-contained handoff to another role_list ID. Only user approval sends it. Cite only known commits, verified Swarm tasks and notes.",
+      "Hand self-contained work to another role_list ID. If pending, the user must approve. Cite only known commits, verified Swarm tasks and notes.",
     parameters: ProposeRoleHandoffInput.mapFields(
-      Struct.omit(["projectId", "threadId", "designSnapshotId", "receiptLeadId"]),
+      Struct.omit(["projectId", "threadId", "designSnapshotId", "designSwarm", "receiptLeadId"]),
     ),
     success: Schema.Struct({
       handoffId: Schema.String,

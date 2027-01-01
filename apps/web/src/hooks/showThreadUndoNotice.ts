@@ -214,13 +214,21 @@ function refreshNotice() {
           const reportFailure = async (error: unknown) => {
             const m = await getMessages();
             const message = thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
-            toastManager.add(
+            const toastId = toastManager.add(
               stackedThreadToast({
                 type: "error",
                 title: m(failureTitle),
                 description: failureSubject ? `${failureSubject} · ${message}` : message,
                 ...(openThread
-                  ? { actionProps: { children: m(msg("Open thread")), onClick: openThread } }
+                  ? {
+                      actionProps: {
+                        children: m(msg("Open thread")),
+                        onClick: () => {
+                          toastManager.close(toastId);
+                          openThread();
+                        },
+                      },
+                    }
                   : {}),
               }),
             );

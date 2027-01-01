@@ -37,6 +37,7 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { linkTestDirectory } from "@t3tools/shared/testing/symlinks";
 import {
   compactDynamicToolOutput,
   htmlRenderFromToolItem,
@@ -82,6 +83,17 @@ import {
 } from "./AntigravityAdapter.ts";
 
 const layerSession = AdapterHarness.testLayer();
+
+/** Links to a file and returns the path through the link. Windows file links need elevation. */
+const linkTestFile = Effect.fn("linkTestFile")(function* (target: string, link: string) {
+  const path = yield* Path.Path;
+  if (path.sep === "\\") {
+    linkTestDirectory(path.dirname(target), link);
+    return path.join(link, path.basename(target));
+  }
+  yield* (yield* FileSystem.FileSystem).symlink(target, link);
+  return link;
+});
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const SESSION_ID = "mock-session-1";
 const END_TURN = { stopReason: "end_turn" as const };
@@ -1193,11 +1205,9 @@ describe("AntigravityAdapter client file system", () => {
       }
 
       assert.isTrue(Exit.isFailure(yield* read(outsideFile).pipe(Effect.exit)));
-      const linkPath = path.join(workspace, "linked-secret.txt");
-      yield* fileSystem.symlink(outsideFile, linkPath);
+      const linkPath = yield* linkTestFile(outsideFile, path.join(workspace, "linked-secret.txt"));
       assert.isTrue(Exit.isFailure(yield* read(linkPath).pipe(Effect.exit)));
-      const insideLink = path.join(workspace, "inside-link.ts");
-      yield* fileSystem.symlink(insidePath, insideLink);
+      const insideLink = yield* linkTestFile(insidePath, path.join(workspace, "inside-link.ts"));
       assert.equal((yield* read(insideLink)).content, "inside");
       assert.equal((yield* read(path.join("src", "inside.ts"))).content, "inside");
       const dotDotFile = path.join(workspace, "..notes.txt");
@@ -1302,9 +1312,11 @@ describe("AntigravityAdapter workspace changes", () => {
         yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-links-" }),
         "linked",
       );
-      yield* fileSystem.symlink(linkTarget.folder, linkedFolder);
-      const escapingLink = path.join(added.folder, "escape.txt");
-      yield* fileSystem.symlink(unrelated.file, escapingLink);
+      linkTestDirectory(linkTarget.folder, linkedFolder);
+      const escapingLink = yield* linkTestFile(
+        unrelated.file,
+        path.join(added.folder, "escape.txt"),
+      );
 
       const workspacePolicy = (
         extraRoots: ReadonlyArray<string>,
@@ -3552,6 +3564,84 @@ describe("AntigravityAdapter runtime mode ceiling", () => {
         yield* Queue.offer(done, END_TURN);
         assert.equal((yield* next.awaitTerminal()).status, "completed");
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("refuses changes for a read-only role until a warm session leaves it", () =>
+    Effect.gen(function* () {
+      const done = yield* Queue.unbounded<EffectAcpSchema.PromptResponse>();
+      const agy = yield* openAgyHarness({
+        clientTerminals: true,
+        runtimeMode: "approval-required",
+        runtime: { onPrompt: () => Queue.take(done) },
+      });
+      const ask = (toolCall: Omit<EffectAcpSchema.ToolCallUpdate, "toolCallId">) =>
+        agy.controller().requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: `call-${toolCall.title}`, ...toolCall },
+          options: [
+            { optionId: "yes", name: "Allow", kind: "allow_once" },
+            { optionId: "no", name: "Deny", kind: "reject_once" },
+          ],
+        });
+      const edit = { title: "Edit a.ts", kind: "edit", locations: [{ path: "a.ts" }] } as const;
+      const shell = {
+        title: "npm test",
+        kind: "execute",
+        rawInput: { CommandLine: "npm test" },
+      } as const;
+      const readOnly = {
+        runtimeMode: "approval-required",
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+        allowExternalConnectors: false,
+      } as const;
+      const expectReadOnly = Effect.gen(function* () {
+        for (const [toolCall, optionId] of [
+          [edit, "no"],
+          [shell, "no"],
+          [{ title: "Run mcp_mobbin_search?", kind: "execute", rawInput: {} }, "no"],
+          [{ title: "Read a.ts", kind: "read", locations: [{ path: "a.ts" }] }, "yes"],
+          [{ title: "Run mcp_t3-code_role_list?", kind: "execute", rawInput: {} }, "yes"],
+        ] as const) {
+          assert.deepEqual(
+            (yield* ask(toolCall)).outcome,
+            { outcome: "selected", optionId },
+            toolCall.title,
+          );
+        }
+        const terminal = yield* agy
+          .controller()
+          .createTerminal({ sessionId: SESSION_ID, command: "fixture-terminal" })
+          .pipe(Effect.flip);
+        assert.include(terminal.message, "does not allow terminal/create");
+      });
+      const finish = Effect.fnUntraced(function* (
+        turn: Effect.Success<ReturnType<typeof agy.thread.startTurn>>,
+      ) {
+        yield* Queue.offer(done, END_TURN);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      });
+
+      const reading = yield* agy.thread.startTurn("Review it", { runtimePolicy: readOnly });
+      yield* expectReadOnly;
+      yield* finish(reading);
+
+      const retry = yield* agy.thread.startTurn("Now fix it", {
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      assert.equal(agy.controller().modeWrites().at(-1), "yolo");
+      for (const toolCall of [edit, shell]) {
+        assert.deepEqual((yield* ask(toolCall)).outcome, {
+          outcome: "selected",
+          optionId: "yes",
+        });
+      }
+      yield* finish(retry);
+
+      const again = yield* agy.thread.startTurn("Review again", { runtimePolicy: readOnly });
+      yield* expectReadOnly;
+      yield* finish(again);
+    }).pipe(Effect.provide(layerSession)),
   );
 
   const modesSetFor = Effect.fn("modesSetFor")(function* (

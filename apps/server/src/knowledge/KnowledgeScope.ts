@@ -40,7 +40,7 @@ interface RoleOwner {
 }
 
 export function roleNotes(roles: readonly RoleOwner[], platform: NodeJS.Platform) {
-  const owned = new Set(roles.map(({ id }) => knowledgeRoleNoteId(id)));
+  const guidance = new Map(roles.map(({ id }) => [knowledgeRoleNoteId(id), id]));
   const memories = new Map(roles.map(({ id }) => [knowledgeRoleMemoryNoteId(id), id]));
   const byId = new Map(roles.map((role) => [role.id, role]));
   const insensitive = platform === "win32" || platform === "darwin";
@@ -48,25 +48,30 @@ export function roleNotes(roles: readonly RoleOwner[], platform: NodeJS.Platform
     insensitive && id.startsWith(KNOWLEDGE_INTERNAL_ROOT_ID + "/") ? id.toLowerCase() : id;
   return {
     key: JSON.stringify(roles.map(({ id, name }) => [id, name])),
-    has: (id: string) => owned.has(name(id)),
+    has: (id: string) => guidance.has(name(id)),
     /** The role whose working memory this note is. */
     memoryOf: (id: string) => memories.get(name(id)),
+    /** The role whose instructions or memory this note is. */
+    ownerOf: (id: string) => guidance.get(name(id)) ?? memories.get(name(id)),
     nameOf: (id: string) => byId.get(id)?.name ?? undefined,
     isArchived: (id: string) => byId.get(id)?.archived === true,
   };
 }
 export type RoleNotes = ReturnType<typeof roleNotes>;
 
-/** An agent reads only its own role's memory. A person's request names no reader. */
+/** An agent reads only its own role's instructions and memory. A person's request names no reader. */
 export interface AgentReader {
   readonly roleId: string | null;
 }
-export const canRead = (reader: AgentReader | undefined, roleMemory: string | undefined) =>
-  !reader || roleMemory === undefined || roleMemory === reader.roleId;
+export const canRead = (reader: AgentReader | undefined, roleOwner: string | undefined) =>
+  !reader || roleOwner === undefined || roleOwner === reader.roleId;
 
-/** Memory reaches a chat only as its own role's standing context, never by a pin, link or pick. */
-export const isRoleMemory = ({ roleMemory }: Pick<KnowledgeNote, "roleMemory">) =>
-  roleMemory !== undefined;
+/** These reach a chat only as its own role's standing context, never by a pin, link or pick. */
+export const isRoleNote = ({
+  roleGuidance,
+  roleMemory,
+}: Pick<KnowledgeNote, "roleGuidance" | "roleMemory">) =>
+  roleGuidance === true || roleMemory !== undefined;
 
 export interface ReceiptScopes {
   readonly indexed: ReadonlyMap<string, string>;
@@ -102,6 +107,8 @@ export interface Target {
   readonly roleGuidance?: true;
   readonly roleMemory?: string;
   readonly roleName?: string;
+  /** The role whose instructions or memory this is. */
+  readonly roleOwner?: string;
 }
 
 export interface Mapping {

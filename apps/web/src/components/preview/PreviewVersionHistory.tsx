@@ -1,8 +1,13 @@
+import {
+  versionMatches,
+  versionPage,
+} from "@t3tools/client-runtime/state/preview-version-selectors";
 import type { PreviewVersion, ScopedThreadRef } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import {
   ArrowLeftIcon,
+  ChevronDownIcon,
   CornerDownRightIcon,
   ExternalLinkIcon,
   GitCompareArrowsIcon,
@@ -11,6 +16,7 @@ import {
   XIcon,
 } from "lucide-react";
 import {
+  type KeyboardEvent,
   type ReactNode,
   type Ref,
   useEffect,
@@ -25,11 +31,14 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { formatShortTimestamp } from "~/timestampFormat";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   dayHeading,
   historyDays,
   initialFocusId,
+  openDayKeys,
+  RECENT_VERSIONS,
   revealDelta,
   shortCheckpoint,
   viewportLabel,
@@ -37,6 +46,7 @@ import {
   type HistoryEntry,
 } from "./PreviewVersionHistory.logic";
 import { usePreviewVersionImage } from "./usePreviewVersions";
+import type { EarlierRequests, RequestForVersion } from "./useVersionRequests";
 import { useVersionNames } from "./versionNames";
 import "./PreviewVersionHistory.css";
 
@@ -74,11 +84,6 @@ export function PreviewVersionsButton({
   );
 }
 
-type RequestForVersion = (version: PreviewVersion) => {
-  text: string;
-  at: string | null;
-} | null;
-
 interface HistoryActions {
   readonly onView: (version: PreviewVersion) => void;
   readonly onJump: (version: PreviewVersion) => void;
@@ -93,6 +98,7 @@ export function PreviewVersionHistory({
   liveId,
   machineLabel,
   promptFor,
+  earlier,
   onClose,
   onBackToChat,
   onCompare,
@@ -104,6 +110,8 @@ export function PreviewVersionHistory({
   liveId: string | null;
   machineLabel: string;
   promptFor: RequestForVersion;
+  /** Loads more of the chat, whose requests can't be searched until then. */
+  earlier: EarlierRequests | null;
   onClose: () => void;
   onBackToChat: () => void;
   onCompare: () => void;
@@ -116,7 +124,31 @@ export function PreviewVersionHistory({
   const scrollRef = useRef<HTMLDivElement>(null);
   const focusRef = useRef<HTMLButtonElement>(null);
   const [focusId] = useState(() => initialFocusId(versions, selectedId, liveId));
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  // Folding a group of results lasts as long as the search that found them.
+  const [folds, setFolds] = useState<Readonly<Record<string, boolean>>>({});
+  const [resultFolds, setResultFolds] = useState<Readonly<Record<string, boolean>>>({});
+  const searching = query.trim() !== "";
   const days = historyDays(versions, selectedId, liveId);
+  const openDays = openDayKeys(days, [
+    focusId,
+    days.flatMap((day) => day.entries).find((entry) => entry.current)?.version.id ?? null,
+  ]);
+  const shownDays = searching
+    ? days.flatMap((day) => {
+        const entries = day.entries.filter(({ version }) =>
+          versionMatches(version, promptFor(version)?.text ?? null, query),
+        );
+        return entries.length > 0 ? [{ ...day, entries }] : [];
+      })
+    : days;
+  const found = shownDays.reduce((count, day) => count + day.entries.length, 0);
+  const showRoutes = new Set(versions.map((version) => versionPage(version).path)).size > 1;
+  const search = (next: string) => {
+    setQuery(next);
+    setResultFolds({});
+  };
   const viewing = days.flatMap((day) => day.entries).find((entry) => entry.viewing)?.version;
 
   const focusOnOpen = useEffectEvent(() => {
@@ -135,6 +167,32 @@ export function PreviewVersionHistory({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves focus into history as it opens; the parent puts it back on close
   useEffect(() => focusOnOpen(), []);
 
+  const moveFocus = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const stops = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>(
+        '[data-pvh="search"] input, [data-pvh="day"], [data-pvh="group"][open] [data-pvh="view"]',
+      ),
+    );
+    const index = stops.findIndex((stop) => stop === event.target);
+    const inSearch = event.target === searchRef.current;
+    if (index < 0 || (inSearch && event.key !== "ArrowDown")) return;
+    const target =
+      event.key === "ArrowDown"
+        ? stops[index + 1]
+        : event.key === "ArrowUp"
+          ? stops[index - 1]
+          : event.key === "Home"
+            ? stops.find((stop) => stop !== searchRef.current)
+            : event.key === "End"
+              ? stops.at(-1)
+              : undefined;
+    if (!target) return;
+    event.preventDefault();
+    target.focus();
+  };
+
   return (
     <section
       ref={panelRef}
@@ -142,6 +200,7 @@ export function PreviewVersionHistory({
       aria-labelledby={headingId}
       tabIndex={-1}
       onKeyDown={(event) => {
+        moveFocus(event);
         if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing)
           return;
         event.preventDefault();
@@ -165,11 +224,57 @@ export function PreviewVersionHistory({
           <XIcon aria-hidden />
         </HeaderAction>
       </header>
+      {(versions.length > RECENT_VERSIONS || searching) && (
+        <div data-pvh="search" role="search">
+          <Input
+            ref={searchRef}
+            type="search"
+            value={query}
+            aria-label={gt`Search versions by request, route or URL`}
+            placeholder={gt`Search request, route or URL`}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => search(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing || query === "") return;
+              event.preventDefault();
+              search("");
+            }}
+          />
+          <div data-pvh="results">
+            <span role="status">
+              {searching ? gt`${{ found }} of ${{ total: versions.length }} versions` : null}
+            </span>
+            {searching && (
+              <Button
+                size="compact"
+                variant="ghost"
+                onClick={() => {
+                  search("");
+                  searchRef.current?.focus();
+                }}
+              >
+                {gt`Clear search`}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       <div ref={scrollRef} data-pvh="scroll">
-        {days.map((day) => (
+        {shownDays.map((day) => (
           <HistoryDayGroup
             key={day.key}
             day={day}
+            open={
+              searching ? (resultFolds[day.key] ?? true) : (folds[day.key] ?? openDays.has(day.key))
+            }
+            onOpenChange={(open) =>
+              (searching ? setResultFolds : setFolds)((current) => ({
+                ...current,
+                [day.key]: open,
+              }))
+            }
+            showRoutes={showRoutes}
             nowMs={nowMs}
             threadRef={threadRef}
             machineLabel={machineLabel}
@@ -181,8 +286,27 @@ export function PreviewVersionHistory({
             {...actions}
           />
         ))}
+        {searching &&
+          earlier &&
+          versions.some((version) => !version.source && promptFor(version) === null) && (
+            <div data-pvh="earlier">
+              <p role={earlier.failed ? "alert" : undefined}>
+                {earlier.failed
+                  ? gt`Earlier requests couldn’t be loaded.`
+                  : gt`Some earlier requests aren’t loaded, so this search can’t read them yet.`}
+              </p>
+              <Button
+                size="compact"
+                variant="outline"
+                aria-disabled={earlier.loading || undefined}
+                onClick={earlier.loading ? undefined : earlier.load}
+              >
+                {earlier.loading ? gt`Loading earlier requests…` : gt`Load earlier requests`}
+              </Button>
+            </div>
+          )}
         {/* Versions count up per site and the oldest go first, so a gap means some were removed. */}
-        {versions[0] !== undefined && versions[0].version > versions.length && (
+        {!searching && versions[0] !== undefined && versions[0].version > versions.length && (
           <p data-pvh="removed">
             {gt`Older versions were removed to stay within the storage limit.`}
           </p>
@@ -232,13 +356,22 @@ interface EntryContext extends HistoryActions {
   readonly focusId: string | null;
   readonly focusRef: Ref<HTMLButtonElement>;
   readonly promptFor: RequestForVersion;
+  /** The site has more than one page, so each card says which it shows. */
+  readonly showRoutes: boolean;
 }
 
 function HistoryDayGroup({
   day,
+  open,
+  onOpenChange,
   nowMs,
   ...context
-}: EntryContext & { day: HistoryDay; nowMs: number }) {
+}: EntryContext & {
+  day: HistoryDay;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  nowMs: number;
+}) {
   const gt = useGT();
   const heading = dayHeading(new Date(day.at), nowMs);
   const name =
@@ -247,25 +380,34 @@ function HistoryDayGroup({
       : heading.relative === "yesterday"
         ? gt`Yesterday`
         : heading.name;
+  const count = day.entries.length;
   return (
-    <>
-      <h3 data-pvh="day">
-        {heading.date === null ? (
-          <time dateTime={day.key}>{name}</time>
-        ) : (
-          <>
-            <span>{name}</span>
-            <span data-pvh="rule" aria-hidden />
-            <time dateTime={day.key}>{heading.date}</time>
-          </>
-        )}
-      </h3>
+    <details
+      data-pvh="group"
+      open={open}
+      // Also fires when the browser unfolds a day for its own find in page.
+      onToggle={(event) => {
+        if (event.currentTarget.open !== open) onOpenChange(event.currentTarget.open);
+      }}
+    >
+      <summary data-pvh="day">
+        <h3>{heading.date === null ? <time dateTime={day.key}>{name}</time> : name}</h3>
+        <span data-pvh="rule" aria-hidden />
+        {heading.date !== null && <time dateTime={day.key}>{heading.date}</time>}
+        <span>
+          {gt`${plural(
+            { count },
+            { one: part`${{ count }} version`, other: part`${{ count }} versions` },
+          )}`}
+        </span>
+        <ChevronDownIcon aria-hidden />
+      </summary>
       <ol data-pvh="timeline">
         {day.entries.map((entry) => (
           <HistoryItem key={entry.version.id} entry={entry} {...context} />
         ))}
       </ol>
-    </>
+    </details>
   );
 }
 
@@ -278,6 +420,7 @@ function HistoryItem({
   focusId,
   focusRef,
   promptFor,
+  showRoutes,
   onView,
   onJump,
   onOpenSeparately,
@@ -324,6 +467,11 @@ function HistoryItem({
                 {formatShortTimestamp(version.createdAt, timestampFormat)}
               </time>
             </h4>
+            {showRoutes && (
+              <span data-pvh="route" dir="ltr">
+                {versionPage(version).path}
+              </span>
+            )}
             <span data-pvh="meta">{viewportLabel(version)}</span>
           </div>
         </div>

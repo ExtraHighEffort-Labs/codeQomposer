@@ -46,10 +46,17 @@ describe("resolveProjectSettings", () => {
       defaultAutoPull: true,
       sidebarAutoSettleAfterDays: 3,
       projectSettingsOverrides: {
-        [projectId]: { defaultAutoPull: false, sidebarAutoSettleAfterDays: null },
+        [projectId]: {
+          defaultAutoPull: false,
+          sidebarAutoSettleAfterDays: null,
+          // Retired: saved with the entry, never applied.
+          sidebarAutoSettleOnMerge: false,
+        },
       },
     });
     const resolved = resolveProjectSettings(settings, projectId);
+    expect(resolved.overrides.sidebarAutoSettleOnMerge).toBe(false);
+    expect(resolved.settings.sidebarAutoSettleOnMerge).toBe(settings.sidebarAutoSettleOnMerge);
     expect(resolved.settings.defaultAutoPull).toBe(false);
     expect(resolved.settings.sidebarAutoSettleAfterDays).toBeNull();
     expect(resolved.settings.defaultThreadEnvMode).toBe(settings.defaultThreadEnvMode);
@@ -57,6 +64,31 @@ describe("resolveProjectSettings", () => {
     expect(resolved.sources.sidebarAutoSettleAfterDays).toBe("project");
     expect(resolved.sources.defaultThreadEnvMode).toBe("environment");
     expect(resolveProjectSettings(settings, otherProjectId).settings.defaultAutoPull).toBe(true);
+  });
+
+  it("sends handoffs automatically only where a person turned it on", () => {
+    const resolve = (settings: ServerSettings, id = projectId) =>
+      resolveProjectSettings(settings, id).settings.autoApproveRoleHandoffs;
+    expect(resolve(DEFAULT_SERVER_SETTINGS)).toBe(false);
+
+    const everywhere = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      autoApproveRoleHandoffs: true,
+    });
+    expect(resolve(everywhere)).toBe(true);
+    const choose = (settings: ServerSettings, value: boolean) =>
+      applyServerSettingsPatch(
+        settings,
+        projectEntriesPatch(settings, { [projectId]: { autoApproveRoleHandoffs: value } }, [
+          "autoApproveRoleHandoffs",
+        ]),
+      );
+    const off = choose(everywhere, false);
+    expect(resolve(off)).toBe(false);
+    expect(resolve(off, otherProjectId)).toBe(true);
+    expect(resolve(choose(off, true))).toBe(true);
+    const onlyHere = choose(DEFAULT_SERVER_SETTINGS, true);
+    expect(resolve(onlyHere)).toBe(true);
+    expect(resolve(onlyHere, otherProjectId)).toBe(false);
   });
 
   it("honours the aggregate's own fields only until the server has folded them", () => {

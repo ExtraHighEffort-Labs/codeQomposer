@@ -1,6 +1,24 @@
+/* The dock leaves the conversation some height and scrolls past that. Reversed, so it rests at the
+   message box and anything taller scrolls up from there. */
+[data-chat-dock] {
+  display: flex;
+  flex-direction: column-reverse;
+  max-block-size: calc(100% - min(6rem, 25%));
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+[data-chat-dock] > * {
+  flex: none;
+}
+/* The dictation meter floats above the dock, where a scroll container would cut it off. */
+[data-chat-dock]:has([data-chat-composer-dictation-pill]) {
+  overflow: visible;
+}
+
 /* Fade once into the whole dock so cards can't reappear between the buttons and the composer. */
 [data-chat-composer-overlay]:has([data-dock-actions]:not(:empty)):not(:has([data-draft-hero])) {
-  background: linear-gradient(transparent, var(--background) var(--chat-stack-gap));
+  background-image: linear-gradient(transparent, var(--background) var(--chat-stack-gap));
 }
 
 /* The request link always shares a row, so side answers move above it and scrolling keeps its arrow. */
@@ -92,5 +110,50 @@
   }
   [data-chat-page] [data-chat-safe-inset] {
     height: calc(env(safe-area-inset-bottom) + 0.35rem);
+  }
+}
+
+/* A phone with its keyboard open. Android resizes the page for the keyboard, so height is the signal.
+   The dock becomes the only scroller around the message box. */
+@media (height <= 32rem) {
+  [data-chat-dock] {
+    background-color: var(--background);
+  }
+  /* Room for the whole working strip, so Stop is never cut off. */
+  [data-chat-dock]:has([data-live-dock]) {
+    max-block-size: calc(100% - min(36px, 25%));
+  }
+  [data-chat-dock]:has([data-chat-composer-dictation-pill]) {
+    padding-block-start: 3.5rem;
+    overflow: hidden auto;
+  }
+  [data-chat-dock] [data-composer-dock] {
+    max-block-size: none;
+  }
+  [data-chat-dock] :is([data-composer-dock], [data-live-fold], [data-composer-updates] > div) {
+    overscroll-behavior: auto;
+  }
+  [data-chat-dock] [data-composer-updates] > div {
+    max-block-size: none;
+  }
+  [data-chat-dock] [data-conversation-context] {
+    display: none;
+  }
+  [data-chat-dock] [data-chat-safe-inset] {
+    height: env(safe-area-inset-bottom);
+  }
+  [data-chat-dock] .mh-composer-card:not(.cq-rq-answer) [data-chat-composer-body] {
+    min-height: 0;
+    padding-block: 0.6rem 0.25rem;
+  }
+  [data-chat-dock] .mh-composer-card:not(.cq-rq-answer) .composer-tiptap {
+    max-height: 6rem;
+  }
+  /* About two lines, so the review row and Save stay in view above a long draft. */
+  [data-chat-dock]:has([data-pending-reviews])
+    .mh-composer-card:not(.cq-rq-answer)
+    .composer-tiptap {
+    min-height: 3rem;
+    max-height: 3rem;
   }
 }

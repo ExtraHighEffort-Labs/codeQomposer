@@ -77,7 +77,7 @@ export function sharingSetupState(
 }
 
 export function tailscaleServeProblemText(
-  { reason, port }: DesktopTailscaleServeProblem,
+  { reason, port, reclaimablePort }: DesktopTailscaleServeProblem,
   resolve: MessageResolver = mSource,
 ): string {
   switch (reason) {
@@ -86,12 +86,21 @@ export function tailscaleServeProblemText(
         msg`Another service already uses Tailscale port ${{ port: String(port) }}. It was left unchanged.`,
       );
     case "stopped-route":
+      if (reclaimablePort !== undefined) {
+        return resolve(
+          msg`Tailscale port ${{ port: String(port) }} still points to local port ${{ localPort: String(reclaimablePort) }}, which an earlier codeQomposer session may have used. Nothing is running there now.`,
+        );
+      }
       return resolve(
         msg`Tailscale port ${{ port: String(port) }} points to a server that is not running. It may be left over from an earlier codeQomposer session or belong to another app, so it was left unchanged.`,
       );
     case "unreadable":
       return resolve(
         msg("Could not read which ports Tailscale already uses. Check that Tailscale is running."),
+      );
+    case "reclaim-failed":
+      return resolve(
+        msg`Tailscale did not confirm the change to port ${{ port: String(port) }}. Check that Tailscale is running and that HTTPS certificates are on for your tailnet, then try again.`,
       );
   }
 }

@@ -7,6 +7,8 @@ import {
   useRouter,
 } from "@tanstack/react-router";
 import { use, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { supportsAutoCollaborate } from "@t3tools/client-runtime/state/auto-collaborate";
+import type { ServerConfig } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ArrowLeftIcon, MenuIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
@@ -74,25 +76,27 @@ function SettingsScopeBoundary({ children }: { children: ReactNode }) {
     select: (location) => (location.pathname === pathname ? location.hash : ""),
   });
   const searchTarget = hash ? getSettingsSearchTargetScope(hash) : null;
-  const agentFeedbackAvailability = searchTarget?.agentFeedbackOnly
+  const supportsTarget = searchTarget?.agentFeedbackOnly
+    ? (config: Pick<ServerConfig, "environment"> | null) =>
+        config?.environment.capabilities.agentFeedback === true
+    : searchTarget?.autoCollaborateOnly
+      ? supportsAutoCollaborate
+      : null;
+  const capabilityAvailability = supportsTarget
     ? {
         eligibleEnvironmentIds: environments
           .filter(
-            (environment) =>
-              environment.connection.phase === "connected" &&
-              environment.serverConfig?.environment.capabilities.agentFeedback === true,
+            ({ connection, serverConfig }) =>
+              connection.phase === "connected" && supportsTarget(serverConfig),
           )
           .map((environment) => environment.environmentId),
         isTargetAvailable:
           connectedEnvironments.length > 0 &&
-          connectedEnvironments.every(
-            (environment) =>
-              environment.serverConfig?.environment.capabilities.agentFeedback === true,
-          ),
+          connectedEnvironments.every(({ serverConfig }) => supportsTarget(serverConfig)),
       }
     : null;
   const targetAvailability =
-    agentFeedbackAvailability ??
+    capabilityAvailability ??
     (searchTarget?.requiresThreadAutoSettlement
       ? getThreadAutoSettlementSearchAvailability(environments, scope)
       : null);

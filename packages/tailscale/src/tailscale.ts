@@ -465,6 +465,16 @@ export class TailscaleServeHttpsDisabledError extends Schema.TaggedError<Tailsca
   }
 }
 
+// Without the capability `tailscale serve` prints an enablement notice and exits 0, or blocks on
+// it, having configured nothing either way.
+const requireHttpsServe = Effect.option(readTailscaleStatus).pipe(
+  Effect.flatMap((status) =>
+    Option.isSome(status) && status.value.httpsServeEnabled === false
+      ? Effect.fail(new TailscaleServeHttpsDisabledError())
+      : Effect.void,
+  ),
+);
+
 export const ensureTailscaleServe = Effect.fn("tailscale.ensureTailscaleServe")(function* (input: {
   readonly localPort: number;
   readonly servePort?: number;
@@ -474,12 +484,7 @@ export const ensureTailscaleServe = Effect.fn("tailscale.ensureTailscaleServe")(
   TailscaleCommandError | TailscaleServeHttpsDisabledError,
   ChildProcessSpawner.ChildProcessSpawner
 > {
-  // Without the capability `tailscale serve` prints an enablement notice and exits 0, or blocks on
-  // it, having configured nothing either way.
-  const status = yield* Effect.option(readTailscaleStatus);
-  if (Option.isSome(status) && status.value.httpsServeEnabled === false) {
-    return yield* new TailscaleServeHttpsDisabledError();
-  }
+  yield* requireHttpsServe;
   const servePort = input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT;
   const localHost = input.localHost ?? "127.0.0.1";
   const args = ["serve", "--bg", `--https=${servePort}`, `http://${localHost}:${input.localPort}`];
@@ -551,6 +556,7 @@ const TailscaleServeConfigJson = Schema.Struct({
       }),
     ),
   ),
+  AllowFunnel: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 });
 const TailscaleServeStatusJson = Schema.Struct({
   ...TailscaleServeConfigJson.fields,
@@ -691,7 +697,12 @@ export const readTailscaleServeRoutesTo = (target: {
 /** A handler at the root of a Serve port: this server's, or another with the loopback port it dials. */
 export type TailscaleServeRootHolder =
   | { readonly ours: true }
-  | { readonly ours: false; readonly loopback?: { readonly host: string; readonly port: number } };
+  | {
+      readonly ours: false;
+      readonly loopback?: { readonly host: string; readonly port: number };
+      /** The route is exactly what `ensureTailscaleServe` writes for 127.0.0.1, and not public. */
+      readonly plain?: true;
+    };
 
 /**
  * What answers at the root of `servePort` outside any Tailscale Service, where
@@ -721,6 +732,11 @@ export const parseTailscaleServeRootHolders = (
           ? {
               ours: false,
               loopback: { host: normalizeHostname(dialed.host), port: Number(dialed.port) },
+              // Republishing would also turn Funnel off, and codeQomposer never turns it on.
+              ...(root.Proxy === `http://127.0.0.1:${dialed.port}` &&
+              config?.AllowFunnel?.[hostPort] === undefined
+                ? { plain: true as const }
+                : {}),
             }
           : { ours: false },
       ];
@@ -763,6 +779,21 @@ const readTailscaleServeRootHolders = (
     }),
   );
 
+// Untraced: it runs inside the span of the read that found these holders.
+const classifyRootHolders = Effect.fnUntraced(function* (
+  holders: ReadonlyArray<TailscaleServeRootHolder>,
+) {
+  const net = yield* NetService.NetService;
+  if (holders.length === 0) return "none" as const;
+  if (holders.some((holder) => holder.ours)) return "ours" as const;
+  const live = yield* Effect.forEach(holders, (holder) =>
+    holder.ours || holder.loopback === undefined
+      ? Effect.succeed(true)
+      : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host),
+  );
+  return live.includes(true) ? ("other" as const) : ("dead" as const);
+});
+
 /**
  * Who holds the root of `servePort`: nobody, the server at `target`, only dead loopback ports (an
  * unclean exit leaves one), or another live server or app, whose route must be left alone. A dead
@@ -774,16 +805,57 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
     target: { readonly host: string; readonly port: number },
     timeout?: Duration.Duration,
   ) {
-    const net = yield* NetService.NetService;
-    const holders = yield* readTailscaleServeRootHolders(servePort, target, timeout);
-    if (holders.length === 0) return "none" as const;
-    if (holders.some((holder) => holder.ours)) return "ours" as const;
-    const live = yield* Effect.forEach(holders, (holder) =>
-      holder.ours || holder.loopback === undefined
-        ? Effect.succeed(true)
-        : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host),
+    return yield* classifyRootHolders(
+      yield* readTailscaleServeRootHolders(servePort, target, timeout),
     );
-    return live.includes(true) ? ("other" as const) : ("dead" as const);
+  },
+);
+
+/**
+ * Like `readTailscaleServeRootHolder`, with the 127.0.0.1 port of a dead route when that route is
+ * the only one there and is shaped like ours. The port also has to be free to bind, since a busy
+ * server can miss the connection probe.
+ */
+export const readTailscaleServeRoot = Effect.fn("tailscale.readTailscaleServeRoot")(function* (
+  servePort: number,
+  target: { readonly host: string; readonly port: number },
+  timeout?: Duration.Duration,
+) {
+  const net = yield* NetService.NetService;
+  const holders = yield* readTailscaleServeRootHolders(servePort, target, timeout);
+  const holder = yield* classifyRootHolders(holders);
+  const only = holders.length === 1 ? holders[0] : undefined;
+  const stopped =
+    holder === "dead" && only !== undefined && !only.ours && only.plain ? only.loopback : undefined;
+  const free = stopped !== undefined && (yield* net.canListenOnHost(stopped.port, stopped.host));
+  return { holder, stoppedPort: free ? stopped.port : undefined };
+});
+
+/**
+ * Points the root of `servePort` at `localPort` in place of the dead route to `stoppedPort` that
+ * the user approved replacing. Reads the routes again right before writing and returns false,
+ * changing nothing, when they no longer match that approval or cannot be read.
+ */
+export const reclaimTailscaleServePort = Effect.fn("tailscale.reclaimTailscaleServePort")(
+  function* (input: {
+    readonly localPort: number;
+    readonly servePort: number;
+    readonly stoppedPort: number;
+  }) {
+    yield* requireHttpsServe;
+    const stoppedPort = yield* readTailscaleServeRoot(input.servePort, {
+      host: "127.0.0.1",
+      port: input.localPort,
+    }).pipe(
+      Effect.map((root) => root.stoppedPort),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (stoppedPort !== input.stoppedPort) return false;
+    yield* runTailscaleCommand(
+      ["serve", "--bg", `--https=${input.servePort}`, `http://127.0.0.1:${input.localPort}`],
+      TAILSCALE_SERVE_TIMEOUT,
+    );
+    return true;
   },
 );
 

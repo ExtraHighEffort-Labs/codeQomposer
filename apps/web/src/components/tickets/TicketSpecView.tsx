@@ -54,7 +54,7 @@ export function ResumeTickets(props: BoardProps) {
   const resume = useAtomCommand(ticketEnvironment.resume, { reportFailure: false });
   const [busy, setBusy] = useState(false);
   const draft = useSpecDraft(props);
-  if (!board.paused || !board.spec) return null;
+  if (!board.paused || !board.spec || board.closedAt !== undefined) return null;
   const expectedVersion = board.spec.version;
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-2.5 text-xs">
@@ -96,7 +96,9 @@ export function TicketSpecView(props: BoardProps & { readonly spec: TicketSpec }
   const edit = useAtomCommand(ticketEnvironment.edit, { reportFailure: false });
   const { state } = useKnowledgePanel(props);
   const key = draftKey(props);
-  const draft = useSpecDraft(props);
+  const saved = useSpecDraft(props);
+  const closed = board.closedAt !== undefined;
+  const draft = closed ? undefined : saved;
   const conflict =
     draft && !draft.saving && draft.version !== spec.version && draft.content !== spec.content;
   const change = draft && specEdit(draft, spec);
@@ -126,7 +128,7 @@ export function TicketSpecView(props: BoardProps & { readonly spec: TicketSpec }
         >
           {gt`Tasks (${liveTickets(board.tickets).length})`}
         </Button>
-        {!draft && allowed && (
+        {!draft && allowed && !closed && (
           <Button
             size="compact"
             variant="outline"

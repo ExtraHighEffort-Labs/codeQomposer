@@ -36,6 +36,7 @@ describe("draftSupportedRuntimeModes", () => {
   it("falls back only when no selected provider can run the mode", () => {
     const modes = draftSupportedRuntimeModes(undefined, [supervisedOnly, noAuto], providers);
     expect(resolveCompatibleRuntimeMode("auto", modes).mode).toBe("approval-required");
+    expect(resolveCompatibleRuntimeMode("auto", ["full-access"]).mode).toBe("approval-required");
   });
 });
 

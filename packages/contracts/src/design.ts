@@ -30,9 +30,18 @@ export type ThreadDesign = typeof ThreadDesign.Type;
 /** Absent on an ordinary turn. */
 export const RunDesign = Schema.Union([
   Schema.Struct({ mode: Schema.Literal("design") }),
-  Schema.Struct({ mode: Schema.Literal("code"), referenceSnapshotId: DesignSnapshotId }),
+  Schema.Struct({
+    mode: Schema.Literal("code"),
+    referenceSnapshotId: DesignSnapshotId,
+    /** The build leads a Swarm. Absent when the agent builds the design itself. */
+    swarm: Schema.optionalKey(Schema.Literal(true)),
+  }),
 ]);
 export type RunDesign = typeof RunDesign.Type;
+
+/** Whether a turn can lead or edit a Swarm: an ordinary one, or a design build that asked for it. */
+export const allowsSwarm = (design: RunDesign | undefined) =>
+  design === undefined || (design.mode === "code" && design.swarm === true);
 
 /** Marks pins as made on a design; null is the unsaved draft. */
 export const DesignPinSource = Schema.Struct({ number: Schema.NullOr(PositiveInt) });

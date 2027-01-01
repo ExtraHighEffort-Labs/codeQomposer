@@ -6,6 +6,7 @@ import { useQuietThreadProjection } from "~/state/entities";
 import { DesignBuildsContext } from "../preview/versionNames";
 import { designBuildsByRun, designSnapshotsByRun } from "./Design.logic";
 import {
+  type DesignChat,
   type DesignStudio,
   DesignRetryRunContext,
   DesignStudioContext,
@@ -19,7 +20,7 @@ export function DesignStudioProvider({
   children,
 }: {
   readonly studio: DesignStudio | null;
-  readonly chat: ReturnType<typeof useDesignChat>;
+  readonly chat: ReturnType<typeof useDesignChat> & Pick<DesignChat, "buildHereBlock">;
   readonly children: ReactNode;
 }) {
   const latest = studio?.state?.snapshots;

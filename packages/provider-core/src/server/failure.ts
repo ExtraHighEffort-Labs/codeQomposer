@@ -42,27 +42,27 @@ export class ContextHandoffBackgroundWorkError extends Schema.TaggedError<Contex
   }
 }
 
-const PLANNED_CONNECTORS_OFF_TITLE = "Connectors are off for this project";
+const PLANNED_CONNECTORS_OFF_TITLE = "This agent must run without connectors";
 const connectorFailures = {
   codex_mcp: {
     code: "planned_connectors_codex_mcp",
     message:
-      "Connectors are off for this project, but Codex still reports MCP servers in this conversation. Allow connectors for the project, or plan in a new conversation.",
+      "This agent must run without connectors, but Codex still reports MCP servers in this conversation. Start a new conversation, or use another agent.",
   },
   codex_apps: {
     code: "planned_connectors_codex_apps",
     message:
-      "Connectors are off for this project, but Codex could not confirm that connected apps are off in this conversation. Allow connectors for the project, or plan in a new conversation.",
+      "This agent must run without connectors, but Codex could not confirm that connected apps are off in this conversation. Start a new conversation, or use another agent.",
   },
   claude_config: {
     code: "planned_connectors_claude_config",
     message:
-      "Connectors are off for this project, but this Claude agent's launch arguments conflict with that. Allow connectors for the project, or use an agent without those launch arguments.",
+      "This agent must run without connectors, but its Claude launch arguments conflict with that. Remove those launch arguments, or use another agent.",
   },
   claude_inventory: {
     code: "planned_connectors_claude_inventory",
     message:
-      "Connectors are off for this project, but Claude could not confirm that no MCP servers are loaded. Allow connectors for the project, or use an agent without managed connectors.",
+      "This agent must run without connectors, but Claude could not confirm that no other MCP servers are loaded. Check the MCP servers in Claude Code and start a new conversation, or use another agent.",
   },
 } as const satisfies Record<
   string,

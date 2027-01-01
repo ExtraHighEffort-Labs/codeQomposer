@@ -1,4 +1,5 @@
 import {
+  allowsSwarm,
   isListedThreadLineage,
   isSwarmOpen,
   type OrchestrationV2AppThread,
@@ -16,7 +17,7 @@ import {
 import { requestsDispatchHold } from "@t3tools/shared/swarmDispatch";
 import * as Effect from "effect/Effect";
 
-import type { TicketStore } from "../workflows/TicketStore.ts";
+import type { TeamReviewers, TicketStore } from "../workflows/TicketStore.ts";
 import { type CitedNote, citedNotes, type NoteReader } from "./TicketContext.ts";
 import { clip, quoted, readCall, taskProgress, tasksToSettle } from "./TicketHistory.ts";
 
@@ -219,6 +220,13 @@ type Turn = {
   >;
 };
 
+type LeadTurn = Turn & {
+  /** An earlier message this one delivers asked to pause. */
+  readonly heldBefore?: boolean;
+  /** The undelivered request for the Swarm build this turn carries out. */
+  readonly unsent?: Turn["message"] | undefined;
+};
+
 /** A person wrote this message in one of our apps, not an agent, a guest or a schedule. */
 export const isPersonMessage = (
   message: Pick<
@@ -240,41 +248,65 @@ export const isPersonMessage = (
   !message.linkedSender &&
   !message.scheduledTaskId;
 
+/** Auto-collaborate relays carry a person's authorship, but no person decided to send them. */
+const isAutomaticRelay = ({ context }: Pick<OrchestrationV2ConversationMessage, "context">) =>
+  context?.roleHandoff?.autoApproved === true;
+
+/** A person wrote or approved this message, so it can start, hold or release a Swarm. */
+const isPersonDecision = (message: Parameters<typeof isPersonMessage>[0]) =>
+  isPersonMessage(message) && !isAutomaticRelay(message);
+
 /** A person's own message, in a chat and turn that can lead a Swarm. */
 const directsLead = ({ thread, run, message }: Turn) =>
   message.id === run.userMessageId &&
   message.threadId === thread.id &&
-  isPersonMessage(message) &&
+  isPersonDecision(message) &&
   !thread.delegatedFrom &&
   !thread.linkOrigin &&
   isListedThreadLineage(thread.lineage) &&
   !thread.lineage.ticket &&
   thread.interactionMode !== "plan" &&
-  !run.design;
+  allowsSwarm(run.design);
 
 export const ticketRequest = (turn: Turn) =>
   directsLead(turn) ? turn.message.context?.tickets : undefined;
 
-/** Clients send no Swarm settings with a reply to an open board, so its words carry the pause. */
-function asksToHold(turn: Turn) {
-  if (!directsLead(turn)) return false;
-  const { context, text } = turn.message;
+const holds = ({ context, text }: Pick<Turn["message"], "context" | "text">, held: boolean) => {
   if (context?.tickets?.autoDispatch === false) return true;
   // A handoff's text also holds what the server adds around the summary a person approved.
-  return requestsDispatchHold(context?.roleHandoff?.summary ?? text);
-}
+  const words = context?.roleHandoff?.summary ?? text;
+  // A later "start now" still lifts the earlier hold.
+  return requestsDispatchHold(held ? `Pause after spec.\n${words}` : words);
+};
+
+/**
+ * Whether the person's undelivered messages ask to pause. Their text reaches the agent with the
+ * next one, so their pause must too.
+ */
+export const heldBefore = (messages: readonly Turn["message"][], held: boolean) =>
+  messages.filter(isPersonDecision).reduce((before, message) => holds(message, before), held);
+
+/** Clients send no Swarm settings with a reply to an open board, so its words carry the pause. */
+const asksToHold = (turn: LeadTurn) =>
+  directsLead(turn) ? holds(turn.message, turn.heldBefore === true) : turn.heldBefore === true;
 
 export const prepareTicketPrompt = Effect.fn("TicketPrompt.prepare")(function* (
   store: Pick<TicketStore["Service"], "read" | "start" | "apply" | "activeShared" | "editable">,
-  input: Turn,
+  input: LeadTurn,
   knowledge?: NoteReader,
   readLead?: (
     board: TicketState,
   ) => Effect.Effect<{ readonly live: boolean; readonly busy: boolean }, TicketError>,
+  /** Read only for a new Swarm. An open one keeps the reviewer it has. */
+  readReviewers?: Effect.Effect<TeamReviewers | undefined>,
 ): Effect.fn.Return<TicketTurnContext, TicketError> {
   const { thread, run, message } = input;
   const { projectId, id: threadId, lineage } = thread;
-  const request = ticketRequest(input);
+  const { unsent } = input;
+  const request =
+    ticketRequest(input) ??
+    (unsent &&
+      ticketRequest({ thread, run: { ...run, userMessageId: unsent.id }, message: unsent }));
   const otherShared = store
     .activeShared(projectId)
     .pipe(Effect.map((board) => (board?.threadId === threadId ? null : board)));
@@ -306,16 +338,21 @@ export const prepareTicketPrompt = Effect.fn("TicketPrompt.prepare")(function* (
     }
     // A Swarm that never got a spec holds the project only while its Lead is still working.
     const abandoned = shared && (!lead.live || (!shared.spec && !lead.busy));
+    const reviewers =
+      readReviewers && !(own && isSwarmOpen(own)) ? yield* readReviewers : undefined;
     const board = yield* store.start({
       threadId,
       projectId,
       runId: run.id,
       autoDispatch: request.autoDispatch,
       ...(abandoned && { replaces: shared.threadId }),
+      ...(reviewers && { reviewers }),
     });
-    return yield* leadPrompt(board);
+    // A retried turn finds the Swarm it started, which a person can have closed since.
+    return board.closedAt === undefined ? yield* leadPrompt(board) : { text: "" };
   }
-  if (message.context?.tickets)
+  // A relay can't start a Swarm, but its message still reaches the role as ordinary work.
+  if (message.context?.tickets && !isAutomaticRelay(message))
     return yield* new TicketError({
       message: "Start Swarm from a regular project chat outside Design or Plan mode.",
     });
@@ -328,8 +365,8 @@ export const prepareTicketPrompt = Effect.fn("TicketPrompt.prepare")(function* (
     // Task numbers continue across a chat's Swarms, so a lower one belongs to a finished board.
     if (
       board?.projectId === projectId &&
-      !bound &&
-      Number(ticket.ticketId.slice("T-".length)) <= (board.previousTicketNumber ?? 0)
+      (board.closedAt !== undefined ||
+        (!bound && Number(ticket.ticketId.slice("T-".length)) <= (board.previousTicketNumber ?? 0)))
     )
       return { text: "" };
     if (
@@ -349,7 +386,7 @@ export const prepareTicketPrompt = Effect.fn("TicketPrompt.prepare")(function* (
       knowledge && (yield* citedNotes(knowledge, board, message.context?.knowledge?.exclude));
     return ticketPrompt(board, bound, cited);
   }
-  if (thread.interactionMode === "plan" || run.design) return { text: "" };
+  if (thread.interactionMode === "plan" || !allowsSwarm(run.design)) return { text: "" };
   const board = yield* store.read(threadId);
   if (board && board.projectId !== projectId) return { text: "" };
   if (board && isSwarmOpen(board)) {

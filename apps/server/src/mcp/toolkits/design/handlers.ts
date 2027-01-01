@@ -6,6 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import { DesignPictures } from "../../../design/DesignPictures.ts";
 import { NEW_PAGE_STEPS } from "../../../design/DesignPromptComposer.ts";
@@ -13,6 +14,9 @@ import { DesignSandbox } from "../../../design/DesignSandbox.ts";
 import { isStarterPage, loadDesignScaffold } from "../../../design/designStarters.ts";
 import { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
 import { PreviewVersions } from "../../../preview/PreviewVersions.ts";
+import { designOwners } from "../../../roles/DesignHandoffRouting.ts";
+import { RoleStore } from "../../../roles/RoleStore.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import { readDesignTurn } from "../../designTurn.ts";
 import { redactMcpSecrets } from "../../GuideProviders.ts";
 import {
@@ -21,6 +25,7 @@ import {
   requireThreadScope,
 } from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { roleAccess } from "../../roleAccess.ts";
 import { jsonBytes, MCP_RESULT_MAX_BYTES, textPage } from "../../resultPages.ts";
 import {
   assertLiveCaller,
@@ -59,8 +64,53 @@ const caller = Effect.fn("DesignToolkit.caller")(function* () {
   return { scope, threadId, turn };
 });
 
-const designing = Effect.fn("DesignToolkit.designing")(function* () {
-  const { scope, threadId, turn } = yield* caller();
+type Caller = Effect.Success<ReturnType<typeof caller>>;
+
+/**
+ * Refuses to change a design from another role's chat, or a task it delegated, while the project has
+ * a role that designs. A Design turn is no exception, even one the user chose.
+ */
+const makeOwnership = Effect.gen(function* () {
+  const store = yield* Effect.serviceOption(RoleStore);
+  const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  return Effect.fn("DesignToolkit.ownership")(function* ({ scope, threadId }: Caller) {
+    if (Option.isNone(store)) return;
+    if (Option.isSome(settings)) {
+      const { features } = yield* settings.value.getSettings.pipe(Effect.mapError(unavailable));
+      if (!features.roles) return;
+    }
+    const threads = yield* ThreadManagementService;
+    const thread = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+    if (!thread) return yield* unavailable();
+    const { projectId } = thread;
+    const role = yield* store.value
+      .forThread({ projectId, threadId }, { inheritLimits: true })
+      .pipe(Effect.mapError(unavailable));
+    if (!role) return;
+    const { roles } = yield* store.value.team({ projectId }).pipe(Effect.mapError(unavailable));
+    const owners = designOwners(role, roles);
+    if (owners.length === 0) return;
+    const names = owners.map(({ id, name }) => `${name} (${id})`).join(" or ");
+    const targets = owners.map(({ id }) => `"${id}"`).join(" or ");
+    const access = yield* roleAccess(store.value, thread, scope.thread);
+    const next =
+      access?.access === "propose"
+        ? `Call role_propose_handoff with targetRoleId ${targets}, and put the D# and the user's request in the summary. If a card for it already waits, say so instead.`
+        : scope.thread.subagent
+          ? "Stop this task and report to the agent that gave it to you that it needs a handoff to that role."
+          : "Tell the user to ask that role.";
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `Designs in this project belong to ${names}. ${next} Don't make the design another way.`,
+    });
+  });
+});
+type Ownership = Effect.Success<typeof makeOwnership>;
+
+const designing = Effect.fn("DesignToolkit.designing")(function* (ownership?: Ownership) {
+  const current = yield* caller();
+  const { scope, threadId, turn } = current;
+  if (ownership) yield* ownership(current);
   if (turn.pill !== "design" && turn.run?.design?.mode !== "design") {
     return yield* notDesigning();
   }
@@ -134,10 +184,12 @@ const picture = Effect.fn("DesignToolkit.picture")(
 
 const DESIGN_SELECTOR = /^\[data-od-id="([A-Za-z0-9_-]{1,64})"\]$/u;
 
-const handlers = {
+const handlers = (ownership: Ownership): McpToolAccess.Handlers<typeof DesignToolkit.tools> => ({
   design_open: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      const { threadId, turn } = yield* caller();
+      const current = yield* caller();
+      const { threadId, turn } = current;
+      yield* ownership(current);
       const readOnlyTurn = turn.run?.design?.mode === "design";
       // First, so a refused starter leaves the conversation in Code.
       const sandbox = yield* DesignSandbox;
@@ -247,7 +299,7 @@ const handlers = {
   ),
   design_write_artifact: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      const { threadId } = yield* designing();
+      const { threadId } = yield* designing(ownership);
       const sandbox = yield* DesignSandbox;
       return written(
         yield* sandbox.write({ threadId, ...input }).pipe(Effect.mapError(designError)),
@@ -256,7 +308,7 @@ const handlers = {
   ),
   design_update: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      const { threadId } = yield* designing();
+      const { threadId } = yield* designing(ownership);
       const sandbox = yield* DesignSandbox;
       return written(
         yield* sandbox.replace({ threadId, ...input }).pipe(Effect.mapError(designError)),
@@ -287,7 +339,7 @@ const handlers = {
   ),
   design_snapshot: McpToolAccess.actsAsCaller(({ name }, activeRunId) =>
     Effect.gen(function* () {
-      const { threadId } = yield* designing();
+      const { threadId } = yield* designing(ownership);
       const saved = yield* saveSnapshot(threadId, activeRunId, name);
       const screenshot =
         saved.previewVersionId === null
@@ -302,9 +354,15 @@ const handlers = {
       };
     }),
   ),
-} satisfies McpToolAccess.Handlers<typeof DesignToolkit.tools>;
+});
 
-const { design_snapshot, ...standardHandlers } = handlers;
+const make = Effect.map(makeOwnership, handlers);
 
-export const layerStandard = McpToolAccess.toLayer(DesignStandardToolkit, standardHandlers);
-export const layerSnapshot = McpToolAccess.toLayer(DesignSnapshotToolkit, { design_snapshot });
+export const layerStandard = McpToolAccess.toLayer(
+  DesignStandardToolkit,
+  Effect.map(make, ({ design_snapshot: _snapshot, ...standard }) => standard),
+);
+export const layerSnapshot = McpToolAccess.toLayer(
+  DesignSnapshotToolkit,
+  Effect.map(make, ({ design_snapshot }) => ({ design_snapshot })),
+);

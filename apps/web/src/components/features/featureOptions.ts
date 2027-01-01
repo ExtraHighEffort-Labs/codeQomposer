@@ -35,7 +35,7 @@ export const FEATURE_OPTIONS: Readonly<Record<FeatureKey, FeatureOption>> = {
   },
   roles: {
     label: msg("Agent Team"),
-    description: msg("Named specialists for each project, with handoffs you approve"),
+    description: msg("Named specialists for each project that hand work to each other"),
     icon: UsersRoundIcon,
   },
   studioRoom: {

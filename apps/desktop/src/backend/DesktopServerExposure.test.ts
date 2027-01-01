@@ -42,12 +42,15 @@ const tailnetNetworkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces = {
   ],
 };
 
-function layerMockSpawner(statusJson: string | (() => string) = "{}", onSpawn?: () => void) {
+function layerMockSpawner(
+  statusJson: string | (() => string) = "{}",
+  onSpawn?: (args: ReadonlyArray<string>) => void,
+) {
   return Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make(() =>
+    ChildProcessSpawner.make((command) =>
       Effect.sync(() => {
-        onSpawn?.();
+        onSpawn?.((command as unknown as { readonly args: ReadonlyArray<string> }).args);
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -113,6 +116,7 @@ function layer(input: {
       Layer.succeed(NetService.NetService, {
         ...NetService.make(),
         hasListenerOnHost: () => Effect.succeed(input.otherLive ?? false),
+        canListenOnHost: () => Effect.succeed(!(input.otherLive ?? false)),
       }),
     ),
     Layer.provideMerge(NodeFileSystem.layer),
@@ -435,6 +439,70 @@ describe("DesktopServerExposure", () => {
       );
     },
   );
+
+  it.effect("reclaims an earlier backend's Tailscale port only as the user approved it", () => {
+    const routeTo = (port: number) =>
+      JSON.stringify({
+        TCP: { "8449": { HTTPS: true } },
+        Web: {
+          "desktop.tail.ts.net:8449": {
+            Handlers: { "/": { Proxy: `http://127.0.0.1:${String(port)}` } },
+          },
+        },
+      });
+    let status = routeTo(3774);
+    const writes: Array<ReadonlyArray<string>> = [];
+    return withHarness(
+      emptyNetworkInterfaces,
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* serverExposure.configureFromSettings({ port: 3873 });
+        const enable = (reclaimPort?: number) =>
+          serverExposure.setTailscaleServeEnabled({
+            enabled: true,
+            port: 8449,
+            ...(reclaimPort === undefined ? {} : { reclaimPort }),
+          });
+
+        const found = yield* enable();
+        assert.deepEqual(found.state.tailscaleServeProblem, {
+          reason: "stopped-route",
+          port: 8449,
+          reclaimablePort: 3774,
+        });
+
+        status = routeTo(3775);
+        const changed = yield* enable(3774);
+        assert.equal(changed.requiresRelaunch, false);
+        assert.equal(changed.state.tailscaleServeProblem?.reclaimablePort, 3775);
+
+        // Another app's stopped server is never replaced, even when the request names it.
+        status = routeTo(5000);
+        const unrelated = yield* enable(5000);
+        assert.deepEqual(unrelated.state.tailscaleServeProblem, {
+          reason: "stopped-route",
+          port: 8449,
+        });
+        assert.deepEqual(writes, []);
+        assert.equal((yield* settings.get).tailscaleServeEnabled, false);
+
+        status = routeTo(3774);
+        const reclaimed = yield* enable(3774);
+        assert.deepEqual(writes, [["serve", "--bg", "--https=8449", "http://127.0.0.1:3873"]]);
+        assert.equal(reclaimed.requiresRelaunch, true);
+        assert.isUndefined(reclaimed.state.tailscaleServeProblem);
+        assert.equal((yield* settings.get).tailscaleServePort, 8449);
+      }),
+      {},
+      layerMockSpawner(
+        () => status,
+        (args) => {
+          if (args.includes("--bg")) writes.push(args);
+        },
+      ),
+    );
+  });
 
   it.effect("selects an available port only on the effective startup interface", () =>
     withHarness(

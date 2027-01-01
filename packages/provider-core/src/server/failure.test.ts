@@ -168,7 +168,7 @@ it.each(["codex_mcp", "codex_apps", "claude_config", "claude_inventory"] as cons
       failure,
       occurredAt: DateTime.makeUnsafe("2026-06-22T12:00:00.000Z"),
     });
-    assert.equal(item.title, "Connectors are off for this project");
+    assert.equal(item.title, "This agent must run without connectors");
   },
 );
 

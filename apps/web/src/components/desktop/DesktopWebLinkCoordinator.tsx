@@ -284,14 +284,17 @@ export function DesktopWebLinkCoordinator() {
         });
         return;
       }
-      toastManager.add(
+      const toastId = toastManager.add(
         stackedThreadToast({
           type: "error",
           title: gt`This link is incomplete`,
           description: gt`It does not name a conversation or a new thread. Copy the link again from where it was shared.`,
           actionProps: {
             children: gt`Go to conversations`,
-            onClick: () => void router.navigate({ href: "/" }),
+            onClick: () => {
+              toastManager.close(toastId);
+              void router.navigate({ href: "/" });
+            },
           },
         }),
       );

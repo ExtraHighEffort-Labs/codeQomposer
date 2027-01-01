@@ -1,10 +1,12 @@
 import {
   type ChatAttachment,
+  type DesignSnapshotId,
   type CommandId,
   IsoDateTime,
   type MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
+  type OrchestrationMessageContext,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Notification,
   type OrchestrationV2StoredEvent,
@@ -113,6 +115,8 @@ interface SendOptions {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
   readonly explicitQueue?: true;
+  readonly context?: OrchestrationMessageContext;
+  readonly implementDesign?: DesignSnapshotId;
 }
 
 const dispatchMessage = (
@@ -140,6 +144,8 @@ const dispatchMessage = (
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
   ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
+  ...(options.context === undefined ? {} : { context: options.context }),
+  ...(options.implementDesign === undefined ? {} : { implementDesign: options.implementDesign }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",

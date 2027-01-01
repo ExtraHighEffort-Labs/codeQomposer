@@ -48,6 +48,7 @@ Add a second Claude instance with **Add provider** in **Settings → Providers &
 
 - **Skills**: Loaded from `<CLAUDE_CONFIG_DIR>/skills`, the project's `.claude/skills` (config dir wins on name collisions), and enabled Claude plugins (e.g. `plugin:review`). Invoke via `$`. Send `disable-model-invocation` skills one per message.
 - **MCP OAuth**: When a Claude MCP server needs sign-in, open **Settings → Tools & MCP**, select **Sign in** next to the server, approve in your browser, and paste the final redirect URL into codeQomposer (**Finish sign-in**). Connectors added on `claude.ai` authenticate there instead.
+- **Read-only roles and Swarm reviewers**: Claude runs these without your connectors or Claude plugins, including plugin hooks. Your Claude settings stay as they are, and other chats keep both.
 
 ## Claude in Chrome
 

@@ -29,7 +29,15 @@ export const RuntimeMode = Schema.Literals([
   "full-access",
 ]);
 export type RuntimeMode = typeof RuntimeMode.Type;
-export const DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access";
+export const DEFAULT_RUNTIME_MODE: RuntimeMode = "auto";
+
+/** An unsupported choice must never widen access, even if the only offered mode is Full access. */
+export function providerRuntimeMode(
+  requested: RuntimeMode,
+  supported: ReadonlyArray<RuntimeMode> | undefined,
+): RuntimeMode {
+  return supported?.length && !supported.includes(requested) ? "approval-required" : requested;
+}
 
 const RUNTIME_MODE_RANK: Record<RuntimeMode, number> = {
   "approval-required": 0,

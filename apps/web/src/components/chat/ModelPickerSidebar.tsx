@@ -11,6 +11,7 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "../../i18n/messages";
+import type { GetProviderNotice } from "../roles/roleProtection.logic";
 import {
   isProviderInstancePickerReady,
   shouldShowInstanceBadge,
@@ -63,6 +64,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   disabledInstanceIds: ReadonlySet<ProviderInstanceId> | undefined;
   selectableUnavailableInstanceIds: ReadonlySet<ProviderInstanceId> | undefined;
   getDisabledInstanceTooltip: ((label: string) => string) | undefined;
+  getProviderNotice: GetProviderNotice | undefined;
   messageResolver: MessageResolver;
   onSelectInstance: (instanceId: ProviderInstanceId | "favorites") => void;
   setHoveredInstanceId: Dispatch<SetStateAction<ProviderInstanceId | null>>;
@@ -75,11 +77,16 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   const showInstanceBadge = shouldShowInstanceBadge(props.entry, props.instanceEntries);
   const { account } = props;
   const label = account?.name ?? props.entry.displayName;
+  const notice = isUnavailable ? null : (props.getProviderNotice?.(props.entry.instanceId) ?? null);
+  // Still opens, so the list can say why none of its models can be picked.
+  const isBlocked = notice?.blocked === true;
   const tooltip = isUnavailable
     ? describeUnavailableInstance(props.entry, label, props.messageResolver)
     : isContextDisabled
       ? (props.getDisabledInstanceTooltip?.(label) ?? label)
-      : label;
+      : notice
+        ? `${label}: ${notice.message}`
+        : label;
 
   const button = account ? (
     <Toolbar.Button
@@ -103,7 +110,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
         iconClassName="size-4.5"
         indicatorBackground="var(--popover)"
       />
-      {isUnavailable ? (
+      {isUnavailable || isBlocked ? (
         <CircleAlertIcon aria-hidden="true" className="s2-b09-warn size-3.5" />
       ) : null}
     </Toolbar.Button>
@@ -111,6 +118,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
     <Toolbar.Button
       className={cn(
         RAIL_BUTTON_CLASS_NAME,
+        isBlocked && "opacity-50",
         isDisabled && "opacity-50 cursor-not-allowed hover:bg-transparent",
       )}
       data-provider-accent-color={props.entry.accentColor}
@@ -183,6 +191,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   disabledInstanceIds?: ReadonlySet<ProviderInstanceId>;
   selectableUnavailableInstanceIds?: ReadonlySet<ProviderInstanceId>;
   getDisabledInstanceTooltip?: (label: string) => string;
+  getProviderNotice?: GetProviderNotice;
   accounts?: ReadonlyMap<ProviderInstanceId, ReturnType<typeof providerAccountLabel>>;
   /** Pins an Add provider action under the scrolling provider list. */
   onAddProvider?: () => void;
@@ -295,6 +304,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
               disabledInstanceIds={props.disabledInstanceIds}
               selectableUnavailableInstanceIds={props.selectableUnavailableInstanceIds}
               getDisabledInstanceTooltip={props.getDisabledInstanceTooltip}
+              getProviderNotice={props.getProviderNotice}
               messageResolver={m}
               onSelectInstance={props.onSelectInstance}
               setHoveredInstanceId={setHoveredInstanceId}

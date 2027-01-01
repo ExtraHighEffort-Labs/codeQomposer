@@ -96,6 +96,45 @@ export const seedRoleThreads = Effect.fn("RoleFixtures.seedRoleThreads")(functio
 
 type SqlHook = Effect.Effect<unknown, SqlError, SqlClient.SqlClient>;
 
+/** Keeps the roles' notes in this process. */
+const layerFiles = (notes: Notes, afterWrite?: SqlHook) =>
+  Layer.effect(
+    RoleFiles.RoleFiles,
+    Effect.map(SqlClient.SqlClient, (sql) => ({
+      invalidate: () => Effect.void,
+      onRoleGuidance: () => Effect.void,
+      readMemory: (input) =>
+        Effect.sync(() => {
+          const content = notes.get(noteKey(input.projectId, `${input.slug}.memory`));
+          return content === undefined ? null : { content, modifiedAt: 0 };
+        }),
+      writeMemory: () => Effect.void,
+      read: (input) => Effect.sync(() => notes.get(noteKey(input.projectId, input.slug)) ?? null),
+      write: Effect.fnUntraced(function* ({ projectId: project, slug, before, content }) {
+        const key = noteKey(project, slug);
+        if ((notes.get(key) ?? null) !== before) {
+          return yield* new RoleError({ message: "changed" });
+        }
+        notes.set(key, content);
+        yield* (afterWrite ?? Effect.void).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.orDie,
+        );
+        const rollback = Effect.sync(() => {
+          if (notes.get(key) !== content) return;
+          if (before === null) notes.delete(key);
+          else notes.set(key, before);
+        });
+        return { rollback };
+      }),
+    })),
+  );
+
+/** The real store over the database a test already has, with that database's threads. */
+export const layerStore = Layer.suspend(() =>
+  RoleStore.layer.pipe(Layer.provide(layerFiles(new Map())), Layer.provide(NodeCrypto.layer)),
+);
+
 /** `beforeStore` runs once the schema exists, and `afterWrite` once an instructions note is saved. */
 export const setup = (
   notes: Notes = new Map(),
@@ -103,40 +142,7 @@ export const setup = (
   hooks: { readonly beforeStore?: SqlHook; readonly afterWrite?: SqlHook } = {},
 ) =>
   RoleStore.layer.pipe(
-    Layer.provide(
-      Layer.effect(
-        RoleFiles.RoleFiles,
-        Effect.map(SqlClient.SqlClient, (sql) => ({
-          invalidate: () => Effect.void,
-          onRoleGuidance: () => Effect.void,
-          readMemory: (input) =>
-            Effect.sync(() => {
-              const content = notes.get(noteKey(input.projectId, `${input.slug}.memory`));
-              return content === undefined ? null : { content, modifiedAt: 0 };
-            }),
-          writeMemory: () => Effect.void,
-          read: (input) =>
-            Effect.sync(() => notes.get(noteKey(input.projectId, input.slug)) ?? null),
-          write: Effect.fnUntraced(function* ({ projectId: project, slug, before, content }) {
-            const key = noteKey(project, slug);
-            if ((notes.get(key) ?? null) !== before) {
-              return yield* new RoleError({ message: "changed" });
-            }
-            notes.set(key, content);
-            yield* (hooks.afterWrite ?? Effect.void).pipe(
-              Effect.provideService(SqlClient.SqlClient, sql),
-              Effect.orDie,
-            );
-            const rollback = Effect.sync(() => {
-              if (notes.get(key) !== content) return;
-              if (before === null) notes.delete(key);
-              else notes.set(key, before);
-            });
-            return { rollback };
-          }),
-        })),
-      ),
-    ),
+    Layer.provide(layerFiles(notes, hooks.afterWrite)),
     Layer.provide(NodeCrypto.layer),
     Layer.provideMerge(
       Layer.effectDiscard(

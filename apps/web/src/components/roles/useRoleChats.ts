@@ -61,6 +61,10 @@ export function useRoleChats(environmentId: EnvironmentId, roles: RolesControl) 
         { confirmLabel: gt`Switch chats`, cancelLabel: gt`Keep current chat` },
       ));
     if (!confirmed) return;
+    // A 0.2.1 host never shares the role's current chat.
+    const bindings = roles.team?.bindings ?? [];
+    const isShared = (id: ThreadId | null) => bindings.some((b) => b.threadId === id && b.studio);
+    const startsSharing = isShared(current) && !isShared(threadId);
     const move = startRoleMove(router);
     const restored = await roles.restoreChat(
       { projectId: role.projectId, roleId: role.id, threadId, expectedThreadId: current },
@@ -72,7 +76,13 @@ export function useRoleChats(environmentId: EnvironmentId, roles: RolesControl) 
         }),
     );
     if (!restored) return;
-    toastManager.add({ type: "success", title: gt`This is ${{ role: role.name }}'s chat again` });
+    toastManager.add({
+      type: "success",
+      title: gt`This is ${{ role: role.name }}'s chat again`,
+      ...(startsSharing
+        ? { description: gt`Teammates see new messages here. Earlier ones stay private.` }
+        : {}),
+    });
     await follow(move, current, restored);
   }
 

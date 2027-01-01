@@ -5,6 +5,7 @@ import {
   historyDays,
   historyPrompt,
   initialFocusId,
+  openDayKeys,
   revealDelta,
   shortCheckpoint,
 } from "./PreviewVersionHistory.logic";
@@ -86,6 +87,23 @@ describe("version history", () => {
       ["2026-12-16", ["a"]],
     ]);
     expect(historyDays(versions, null, null)[0]?.at).toBe(third.createdAt);
+  });
+
+  it("unfolds the newest day, the most recent versions and the day Preview shows", () => {
+    const saved = (day: number, count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        version(`${day}-${index}`, day * 100 - index, at(day, 20 - index)),
+      );
+    const open = (list: PreviewVersion[], shown: string | null = null) => [
+      ...openDayKeys(historyDays(list, null, null), [shown]),
+    ];
+    const busy = [...saved(17, 8), ...saved(16, 2), ...saved(15, 3)];
+    expect(open(busy)).toEqual(["2026-12-17"]);
+    expect(open(busy, "15-1")).toEqual(["2026-12-17", "2026-12-15"]);
+    expect(open([...saved(17, 2), ...saved(16, 3), ...saved(15, 1)])).toEqual([
+      "2026-12-17",
+      "2026-12-16",
+    ]);
   });
 
   it("focuses the card Preview shows, else the newest version", () => {

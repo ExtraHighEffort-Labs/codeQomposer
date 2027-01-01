@@ -267,35 +267,38 @@ function TicketConversation(props: DetailProps & { readonly active: boolean }) {
           {active && ticket.childThreadId && <TicketWork {...props} />}
         </div>
       </div>
-      {allowed && ticket.childThreadId && ticket.status !== "verified" && (
-        <form
-          className="grid shrink-0 grid-cols-1 gap-1.5 rounded-xl border bg-muted/30 p-2.5 shadow-xs focus-within:border-ring/60"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void send();
-          }}
-        >
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <div className="min-w-0 flex-1 basis-36">
-              <Input
-                size="compact"
-                required
-                maxLength={8000}
-                readOnly={sending}
-                value={text}
-                aria-label={gt`Steer ${{ ticketId: ticket.id }} subagent`}
-                placeholder={gt`Message the subagent…`}
-                onChange={(event) => steerDrafts.edit(key, event.target.value)}
-              />
+      {allowed &&
+        ticket.childThreadId &&
+        ticket.status !== "verified" &&
+        ticket.status !== "cancelled" && (
+          <form
+            className="grid shrink-0 grid-cols-1 gap-1.5 rounded-xl border bg-muted/30 p-2.5 shadow-xs focus-within:border-ring/60"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void send();
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <div className="min-w-0 flex-1 basis-36">
+                <Input
+                  size="compact"
+                  required
+                  maxLength={8000}
+                  readOnly={sending}
+                  value={text}
+                  aria-label={gt`Steer ${{ ticketId: ticket.id }} subagent`}
+                  placeholder={gt`Message the subagent…`}
+                  onChange={(event) => steerDrafts.edit(key, event.target.value)}
+                />
+              </div>
+              <Button size="compact" type="submit" disabled={!text.trim() || sending}>
+                <ArrowUpIcon aria-hidden="true" />
+                {sending ? gt`Sending…` : gt`Steer`}
+              </Button>
             </div>
-            <Button size="compact" type="submit" disabled={!text.trim() || sending}>
-              <ArrowUpIcon aria-hidden="true" />
-              {sending ? gt`Sending…` : gt`Steer`}
-            </Button>
-          </div>
-          <p className="px-0.5 text-xs text-muted-foreground">{gt`The lead gets a copy.`}</p>
-        </form>
-      )}
+            <p className="px-0.5 text-xs text-muted-foreground">{gt`The lead gets a copy.`}</p>
+          </form>
+        )}
     </div>
   );
 }
@@ -418,7 +421,8 @@ export function TicketDetail(
   const childId = ticket.childThreadId;
   const [tab, setTab] = useState<string>(props.initialTab);
   const saved = useTaskDraft(props);
-  const draft = ticket.status === "cancelled" ? undefined : saved;
+  const readOnly = ticket.status === "cancelled" || board.closedAt !== undefined;
+  const draft = readOnly ? undefined : saved;
   const changes = useTicketDiff(props, tab === "diff" && !draft);
   const done = ticket.checklist.filter((item) => item.done).length;
   const messages = board.messages.filter((message) => message.ticketId === ticket.id).length;

@@ -10,8 +10,8 @@ import type { RoleStore } from "../roles/RoleStore.ts";
 import type { McpThreadCaller } from "./McpInvocationContext.ts";
 
 /**
- * Read-only roles may propose: only a person can send a handoff. Work another machine started
- * stays out, even over a full-access link.
+ * Read-only roles may propose: the receiving role works with its own access, never the sender's.
+ * Work another machine started stays out, even over a full-access link.
  */
 export const canProposeHandoff = (
   { archived }: Pick<ProjectRole, "archived">,

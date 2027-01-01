@@ -1,4 +1,5 @@
 import {
+  type ArchiveRoleInput,
   CommandId,
   type DecideRoleHandoffInput,
   type DesignSnapshot,
@@ -12,22 +13,30 @@ import {
   isTicketSettled,
   knowledgeCitation,
   MessageId,
-  type ModelSelection,
   type OrchestrationV2ThreadShell,
   type ProjectId,
   type ProjectRole,
   type ProposeRoleHandoffInput,
+  type ProviderInstanceId,
+  providerRuntimeMode,
   type ResetRoleChatInput,
   type RestoreRoleChatInput,
+  RoleCardDraft,
   RoleError,
   type RoleHandoff,
   type RoleMemoryRefresh,
   type RoleOpenInput,
   type RoleThreadRef,
   resolveStudioRecipient,
+  roleReadOnlyProtection,
+  type RunId,
+  type RuntimeMode,
+  type SaveRoleInput,
+  type ServerSettings as ServerSettingsShape,
   type StudioRoomInput,
   type StudioRoomState,
   type StudioSendInput,
+  type StudioStopInput,
   type ThreadId,
 } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
@@ -41,10 +50,12 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
 import { DesignPictures } from "../design/DesignPictures.ts";
 import { DesignSandbox } from "../design/DesignSandbox.ts";
+import { roleNoteText } from "../knowledge/KnowledgeScope.ts";
 import * as KnowledgeVaultService from "../knowledge/KnowledgeVaultService.ts";
 import { McpGateway } from "../mcp/McpGateway.ts";
 import { isLiveLead } from "../mcp/ticketAccess.ts";
@@ -58,15 +69,23 @@ import * as ThreadMoveLock from "../project/ThreadMoveLock.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { clearLeftoverSwarm } from "../tickets/TicketLeftover.ts";
+import { isPersonMessage } from "../tickets/TicketPrompt.ts";
 import * as TicketStore from "../workflows/TicketStore.ts";
 import * as RoleMemory from "./RoleMemory.ts";
 import * as RoleStore from "./RoleStore.ts";
+import { isSharedAt } from "./sharedChat.ts";
 import * as StudioDispatch from "./StudioDispatch.ts";
-import { makeStudioProjection } from "./StudioProjection.ts";
+import { followedRun, makeStudioProjection, readSnapshots } from "./StudioProjection.ts";
+import { stopStudio } from "./StudioStop.ts";
 
 export class RoleService extends Context.Service<
   RoleService,
   {
+    /**
+     * Choosing a permission, the saved one included, also moves the role's chat to it. When one
+     * can't change, neither does. Read-only always saves, because every turn start enforces it.
+     */
     readonly save: RoleStore.RoleStore["Service"]["save"];
     readonly archive: RoleStore.RoleStore["Service"]["archive"];
     /** The role's one chat, started with the role's defaults when it has none. */
@@ -75,10 +94,14 @@ export class RoleService extends Context.Service<
     readonly resetChat: (input: ResetRoleChatInput) => Effect.Effect<ThreadId, RoleError>;
     /** Makes an earlier chat the role's chat again. A replaced chat nobody used is discarded. */
     readonly restoreChat: (input: RestoreRoleChatInput) => Effect.Effect<ThreadId, RoleError>;
-    /** Saves a proposal for a person to review. Nothing is sent. */
+    /**
+     * Saves a proposal for a person to review. With Auto-collaborate on, one from an agent's running
+     * turn `runId` is sent at once, unless it repeats a loop, was stopped or can't be delivered.
+     */
     readonly propose: (
       input: ProposeRoleHandoffInput,
       origin: RoleHandoff["origin"],
+      runId?: RunId | null,
     ) => Effect.Effect<RoleHandoff, RoleError>;
     /** A person's decision. Agents must never reach this. Repeating a decision returns its result. */
     readonly decide: (input: DecideRoleHandoffInput) => Effect.Effect<RoleHandoff, RoleError>;
@@ -88,10 +111,12 @@ export class RoleService extends Context.Service<
     readonly refresh: (input: RoleThreadRef) => Effect.Effect<void, RoleError>;
     readonly studioChanges: (input: StudioRoomInput) => Stream.Stream<StudioRoomState, RoleError>;
     /**
-     * Sends a person's post to one role's Studio Room chat, never the role's own chat. Repeating a
-     * request returns the chat that already has it.
+     * Sends a person's Studio Room post to one role's chat. Repeating a request returns the chat that
+     * already has it.
      */
     readonly studioSend: (input: StudioSendInput) => Effect.Effect<ThreadId, RoleError>;
+    /** Stops one role or the team. A turn stopped here can't hand off automatically any more. */
+    readonly studioStop: (input: StudioStopInput) => Effect.Effect<void, RoleError>;
   }
 >()("t3/roles/RoleService") {}
 
@@ -106,8 +131,26 @@ const unreadable = () => refuse("Could not read this project's threads. Retry th
 const closedSource = () => refuse("Hand off work from an open thread in this project.");
 const privateMemory = () =>
   refuse("A role's working memory stays with that role. Put what matters in the summary.");
+const privateInstructions = () =>
+  refuse("A role's instructions stay with that role. Put what matters in the summary.");
 const changedChat = (role: ProjectRole) =>
   refuse(`${role.name}'s chat changed. Open the role again and retry.`);
+
+const cardsEqual = Schema.toEquivalence(RoleCardDraft);
+
+/** A save that edits something else says nothing about access. One that edits nothing repeats it. */
+const choosesPermission = (next: RoleCardDraft, saved: ProjectRole) =>
+  next.permissionMode !== saved.permissionMode ||
+  cardsEqual(
+    {
+      ...next,
+      instructions: roleNoteText(next.instructions),
+      // The store keeps its own value for these when a client sends an older one or none.
+      sessionCadence: saved.sessionCadence,
+      ...(next.avatar === undefined && saved.avatar !== undefined ? { avatar: saved.avatar } : {}),
+    },
+    saved,
+  );
 
 const isMoving = ({ handoff }: OrchestrationV2ThreadShell) =>
   handoff !== undefined && handoff.state !== "failed";
@@ -136,6 +179,13 @@ const isLive = (
 /** The most a handoff's `noteIds` holds. */
 const MAX_HANDOFF_NOTES = 12;
 
+/** An agent's turn handing off without a person's approval. */
+interface AutomaticHop {
+  readonly runId: RunId;
+  /** When this call began, in epoch milliseconds. */
+  readonly since: number;
+}
+
 /** Building a design changes the project, so the role must be allowed to. */
 const requireBuilder = (role: ProjectRole) =>
   role.workspaceMode === "design" || role.permissionMode === "read-only"
@@ -143,6 +193,18 @@ const requireBuilder = (role: ProjectRole) =>
         refuse(`${role.name} can't change this project. Choose a role that can write code.`),
       )
     : Effect.void;
+
+const requireSwarmBuilder = (
+  role: ProjectRole,
+  { features }: Pick<ServerSettingsShape, "features">,
+) =>
+  role.workspaceMode === "swarm" && role.permissionMode !== "read-only" && features.swarm
+    ? Effect.void
+    : Effect.fail(
+        refuse(
+          `${role.name} can't lead a Swarm here. Dismiss this and implement the design directly.`,
+        ),
+      );
 
 function designLine({ number, name, source }: DesignSnapshot, sender: string) {
   const renumbered = source !== undefined && source.number !== number;
@@ -255,6 +317,44 @@ const make = Effect.gen(function* () {
   const activeRole = (projectId: ProjectId, roleId: string) =>
     store.team({ projectId }).pipe(Effect.flatMap(({ roles }) => requireRole(roles, roleId)));
 
+  /** The mode a provider's turns run in when it doesn't offer the one asked for. */
+  const offeredRuntimeMode = (mode: RuntimeMode, instanceId: ProviderInstanceId) =>
+    Effect.map(providers.getProviders, (all) =>
+      providerRuntimeMode(
+        mode,
+        all.find((provider) => provider.instanceId === instanceId)?.supportedRuntimeModes,
+      ),
+    );
+
+  const cardRuntimeMode = (
+    { permissionMode }: Pick<ProjectRole, "permissionMode">,
+    instanceId: ProviderInstanceId,
+  ) => {
+    // Read-only is enforced per role. The thread also starts in the lowest mode there is.
+    const mode = permissionMode === "read-only" ? "approval-required" : permissionMode;
+    const ceiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
+    return offeredRuntimeMode(
+      ceiling !== undefined && isRuntimeModeAbove(mode, ceiling) ? ceiling : mode,
+      instanceId,
+    );
+  };
+
+  /** Check before recording delivery. The runtime checks again when the turn starts. */
+  const requireReadOnlyAgent = Effect.fn("RoleService.requireReadOnlyAgent")(function* (
+    role: ProjectRole,
+    instanceId: ProviderInstanceId,
+  ) {
+    if (role.permissionMode !== "read-only") return;
+    const provider = (yield* providers.getProviders).find(
+      (candidate) => candidate.instanceId === instanceId,
+    );
+    if (roleReadOnlyProtection(provider) !== "enforced") {
+      return yield* refuse(
+        `${role.name}'s agent can't keep the project read-only, which this role needs. Choose another agent or change the role's access.`,
+      );
+    }
+  });
+
   const launchDefaults = Effect.fn("RoleService.launchDefaults")(function* (role: ProjectRole) {
     const { projectId } = role;
     const project = yield* requireProject(projectId);
@@ -270,12 +370,9 @@ const make = Effect.gen(function* () {
     if (!selection) {
       return yield* refuse(`Choose a model for ${role.name} or a default model for this project.`);
     }
-    // Read-only is enforced per role. The thread also starts in the lowest mode there is.
-    const mode = role.permissionMode === "read-only" ? "approval-required" : role.permissionMode;
-    const ceiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
     return {
       modelSelection: selection,
-      runtimeMode: ceiling !== undefined && isRuntimeModeAbove(mode, ceiling) ? ceiling : mode,
+      runtimeMode: yield* cardRuntimeMode(role, selection.instanceId),
       design: role.workspaceMode === "design" && settings.features.design,
     };
   });
@@ -283,7 +380,6 @@ const make = Effect.gen(function* () {
   const launch = Effect.fn("RoleService.launch")(function* (
     role: ProjectRole,
     defaults: Effect.Success<ReturnType<typeof launchDefaults>>,
-    inStudio = false,
   ) {
     const { projectId } = role;
     const id = yield* randomUuidV4;
@@ -292,7 +388,7 @@ const make = Effect.gen(function* () {
       .launch({
         commandId: CommandId.make(`role-open:${id}`),
         projectId,
-        title: inStudio ? `Studio · ${role.name}` : role.name,
+        title: role.name,
         modelSelection: defaults.modelSelection,
         runtimeMode: defaults.runtimeMode,
         interactionMode: "default",
@@ -311,8 +407,7 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-    const binding = { projectId, threadId, roleId: role.id };
-    yield* store.bind(inStudio ? { ...binding, studio: true } : binding).pipe(
+    yield* store.bind({ projectId, threadId, roleId: role.id }).pipe(
       Effect.tapError(() =>
         threads
           .dispatch({
@@ -328,42 +423,26 @@ const make = Effect.gen(function* () {
     return threadId;
   });
 
-  /** Every open and handoff goes through here, so a role never has two current chats. */
-  const chatFor = Effect.fn("RoleService.chatFor")(function* (role: ProjectRole) {
+  /** Every open, handoff and post goes through here, so a role never has two current chats. */
+  const chatFor = Effect.fn("RoleService.chatFor")(function* (
+    role: ProjectRole,
+    defaults?: Effect.Success<ReturnType<typeof launchDefaults>>,
+  ) {
     const { projectId, primaryThreadId: threadId } = role;
-    if (threadId === null) return yield* launch(role, yield* launchDefaults(role));
+    if (threadId === null) return yield* launch(role, defaults ?? (yield* launchDefaults(role)));
     // Records a chat standing in for a missing one, so later activity elsewhere cannot replace it.
     yield* store.bind({ projectId, threadId, roleId: role.id });
     return threadId;
   });
 
-  const open = Effect.fn("RoleService.open")(
-    function* ({ projectId, roleId }: RoleOpenInput) {
-      return yield* chatFor(yield* activeRole(projectId, roleId));
-    },
-    Effect.uninterruptible,
-    (effect, input) => locks.withLock(input.projectId, effect),
-  );
-
-  const isCurrentChat = (role: ProjectRole, threadId: ThreadId, inStudio: boolean) =>
-    inStudio
-      ? store
-          .team({ projectId: role.projectId })
-          .pipe(
-            Effect.map(
-              ({ roles, bindings }) =>
-                roles.some(({ id, archived }) => id === role.id && !archived) &&
-                StudioDispatch.studioThread(bindings, role.id) === threadId,
-            ),
-          )
-      : store
-          .forThread({ projectId: role.projectId, threadId })
-          .pipe(
-            Effect.map(
-              (bound) =>
-                bound?.id === role.id && !bound.archived && bound.primaryThreadId === threadId,
-            ),
-          );
+  const isCurrentChat = (role: ProjectRole, threadId: ThreadId) =>
+    store
+      .forThread({ projectId: role.projectId, threadId })
+      .pipe(
+        Effect.map(
+          (bound) => bound?.id === role.id && !bound.archived && bound.primaryThreadId === threadId,
+        ),
+      );
 
   const setArchived = Effect.fn("RoleService.setArchived")(function* (
     threadId: ThreadId,
@@ -394,13 +473,13 @@ const make = Effect.gen(function* () {
     );
   });
 
-  /** `who` starts the refusal, since a side chat can be the busy one. */
-  const requireThreadIdle = Effect.fn("RoleService.requireThreadIdle")(function* (
+  /** Why the chat is not at rest, or null. `who` starts it, since a side chat can be the busy one. */
+  const threadBusy = Effect.fn("RoleService.threadBusy")(function* (
     thread: OrchestrationV2ThreadShell,
     who: string,
   ) {
     if (thread.pendingRuntimeRequest !== null || (thread.pendingGuestMessageCount ?? 0) > 0) {
-      return yield* refuse(`${who} is waiting for your answer. Answer it, then retry.`);
+      return `${who} is waiting for your answer. Answer it, then retry.`;
     }
     const { runs, subagents } = yield* threads
       .getThreadRecords(thread.id, ["runs", "subagents"], {
@@ -409,12 +488,10 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError(unreadable));
     if (runs.some(ThreadManagementService.isActiveRun)) {
-      return yield* refuse(`${who} is still working. Stop it or let it finish, then retry.`);
+      return `${who} is still working. Stop it or let it finish, then retry.`;
     }
     if (runs.length > 0) {
-      return yield* refuse(
-        `${who} has a queued message. Send it or remove it from the queue, then retry.`,
-      );
+      return `${who} has a queued message. Send it or remove it from the queue, then retry.`;
     }
     // An idle app task is held in its queue. An idle provider child is finished unless it is parked.
     const delegated = subagents.some((task) =>
@@ -423,54 +500,232 @@ const make = Effect.gen(function* () {
         : task.parked === true,
     );
     if (delegated || (thread.runningSubagentCount ?? 0) > 0) {
-      return yield* refuse(
-        `${who} has unfinished delegated tasks. Stop them or let them finish, then retry.`,
-      );
+      return `${who} has unfinished delegated tasks. Stop them or let them finish, then retry.`;
     }
     const background = thread.pendingBackgroundTasks ?? [];
     if (background.some((task) => !isPullRequestWatchTask(task))) {
-      return yield* refuse(
-        `${who} has background tasks running. Stop them or let them finish, then retry.`,
-      );
+      return `${who} has background tasks running. Stop them or let them finish, then retry.`;
     }
-    if (background.length > 0) {
-      return yield* refuse(`${who} is watching a pull request. Stop watching it, then retry.`);
-    }
+    return background.length > 0
+      ? `${who} is watching a pull request. Stop watching it, then retry.`
+      : null;
   });
 
-  /** The role's Studio Room chat, set up as the role's card says now. */
+  const requireThreadIdle = (thread: OrchestrationV2ThreadShell, who: string) =>
+    threadBusy(thread, who).pipe(
+      Effect.flatMap((busy) => (busy === null ? Effect.void : Effect.fail(refuse(busy)))),
+    );
+
+  const receiptOf = (commandId: CommandId) =>
+    receipts.getByCommandId(commandId).pipe(Effect.mapError(unreadable));
+
+  const moveChatTo = Effect.fn("RoleService.moveChatTo")(function* (
+    thread: OrchestrationV2ThreadShell,
+    runtimeMode: RuntimeMode,
+    who: string,
+  ) {
+    const commandId = CommandId.make(`role-permission:${yield* randomUuidV4}`);
+    yield* threads
+      .dispatch({ type: "thread.runtime-mode.set", commandId, threadId: thread.id, runtimeMode })
+      .pipe(
+        Effect.tapError((error) => Effect.logWarning("Role permission sync failed", error._tag)),
+        Effect.catch(() =>
+          Effect.gen(function* () {
+            // Starting the chat's next queued message can fail after the mode was saved.
+            const receipt = yield* receiptOf(commandId);
+            if (Option.isSome(receipt) && receipt.value.status === "accepted") return;
+            return yield* refuse(
+              (yield* threadBusy(thread, who)) ??
+                `Could not change ${who}'s access in its chat. Retry.`,
+            );
+          }),
+        ),
+      );
+  });
+
+  /** Lowers a chat that has more access than its role's card. A stricter chat stays as it is. */
+  const limitChat = Effect.fn("RoleService.limitChat")(function* (
+    role: ProjectRole,
+    thread: OrchestrationV2ThreadShell,
+  ) {
+    const target = yield* cardRuntimeMode(role, thread.modelSelection.instanceId);
+    if (isRuntimeModeAbove(thread.runtimeMode, target))
+      yield* moveChatTo(thread, target, role.name);
+  });
+
+  /** For work that must go on. A turn is held to the card even when its chat can't change now. */
+  const tryLimitChat = Effect.fn("RoleService.tryLimitChat")(
+    function* (role: ProjectRole, threadId: ThreadId | null) {
+      const thread = threadId === null ? null : yield* readThread(threadId);
+      if (isLive(thread, role.projectId)) yield* limitChat(role, thread);
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
+  /**
+   * The chat never has more access than its card, whichever half fails: it goes down before the
+   * card and up after it. An edit that leaves the permission alone leaves the chat alone.
+   */
+  const saveWithChat = Effect.fn("RoleService.saveWithChat")(function* (
+    input: SaveRoleInput,
+    chat: ThreadId | null,
+  ) {
+    const { projectId, role: next } = input;
+    const saved = yield* store.find({ projectId, roleId: next.slug });
+    if (
+      !saved ||
+      saved.archived ||
+      saved.revision !== input.expectedRevision ||
+      !choosesPermission(next, saved)
+    ) {
+      return yield* store.save(input);
+    }
+    if (saved.primaryThreadId !== chat) return yield* changedChat(saved);
+    const thread = chat === null ? null : yield* readThread(chat);
+    if (!isLive(thread, projectId)) return yield* store.save(input);
+
+    // Lowering the chat can start its next queued message, which must already find a read-only card.
+    if (next.permissionMode === "read-only") {
+      return yield* store.save(input).pipe(Effect.tap((role) => tryLimitChat(role, thread.id)));
+    }
+    const before = thread.runtimeMode;
+    const target = yield* cardRuntimeMode(next, thread.modelSelection.instanceId);
+    // A write can land and still report a failure, so each undo first reads what was saved.
+    if (isRuntimeModeAbove(before, target)) {
+      const undo = Effect.gen(function* () {
+        const card = yield* store.find({ projectId, roleId: saved.id });
+        const current = yield* readThread(thread.id);
+        // A person can choose another mode in the chat meanwhile, and that choice stays.
+        if (card?.permissionMode === saved.permissionMode && current?.runtimeMode === target) {
+          yield* moveChatTo(current, before, saved.name);
+        }
+      });
+      yield* moveChatTo(thread, target, saved.name);
+      return yield* store.save(input).pipe(
+        Effect.onError(() => undo.pipe(Effect.ignoreCause({ log: true }))),
+        // A client still showing the old card can have raised the chat before the new one was saved.
+        Effect.tap((role) => tryLimitChat(role, thread.id)),
+      );
+    }
+    const role = yield* store.save(input);
+    if (isRuntimeModeAbove(target, before)) {
+      const undo = Effect.gen(function* () {
+        if ((yield* readThread(thread.id))?.runtimeMode === target) return;
+        yield* store.save({ projectId, role: saved, expectedRevision: role.revision });
+      });
+      yield* moveChatTo(thread, target, saved.name).pipe(
+        Effect.onError(() => undo.pipe(Effect.ignoreCause({ log: true }))),
+      );
+    }
+    return role;
+  });
+
+  const save = Effect.fn("RoleService.save")(function* (input: SaveRoleInput) {
+    const { projectId } = input;
+    const saved =
+      input.expectedRevision === null
+        ? null
+        : yield* store.find({ projectId, roleId: input.role.slug });
+    const chat = saved?.primaryThreadId ?? null;
+    const change = update((edit: SaveRoleInput) => saveWithChat(edit, chat))(input);
+    return yield* chat === null ? change : moves.withLock(chat, change);
+  });
+
+  /** A chat can be given another mode while its role is archived. */
+  const archive = update((input: ArchiveRoleInput) =>
+    store
+      .archive(input)
+      .pipe(
+        Effect.tap((role) =>
+          role.archived ? Effect.void : tryLimitChat(role, role.primaryThreadId),
+        ),
+      ),
+  );
+
+  const open = Effect.fn("RoleService.open")(
+    function* ({ projectId, roleId }: RoleOpenInput) {
+      const role = yield* activeRole(projectId, roleId);
+      const threadId = yield* chatFor(role);
+      // The chat can come back from the archive with the access it had before the card changed.
+      yield* tryLimitChat(role, threadId);
+      return threadId;
+    },
+    Effect.uninterruptible,
+    (effect, input) => locks.withLock(input.projectId, effect),
+  );
+
+  /** The role's chat for a Studio Room post, set up as the role's card says now. */
   const studioChatFor = Effect.fn("RoleService.studioChatFor")(function* (role: ProjectRole) {
     const { projectId } = role;
     const defaults = yield* launchDefaults(role);
     const { modelSelection } = defaults;
-    const { bindings } = yield* store.team({ projectId });
-    const current = StudioDispatch.studioThread(bindings, role.id);
-    if (current === undefined) {
-      return { threadId: yield* launch(role, defaults, true), modelSelection };
-    }
-    const thread = yield* readThread(current);
+    yield* requireReadOnlyAgent(role, modelSelection.instanceId);
+    const threadId = yield* chatFor(role, defaults);
+    const thread = yield* readThread(threadId);
     // The caller reports a chat that closed or is moving.
-    if (!isLive(thread, projectId)) return { threadId: current, modelSelection };
+    if (!isLive(thread, projectId)) return { threadId, modelSelection };
     const changes = StudioDispatch.cardChanges(thread, defaults);
     if (changes.length > 0) {
-      // Work already under way keeps the access and mode it was sent with.
-      yield* requireThreadIdle(thread, role.name);
+      const busy = yield* threadBusy(thread, role.name);
+      // A post never runs with more access than the card allows, so that work has to end first.
+      const current = yield* offeredRuntimeMode(thread.runtimeMode, modelSelection.instanceId);
+      if (busy !== null && isRuntimeModeAbove(current, defaults.runtimeMode)) {
+        return yield* refuse(busy);
+      }
       // Design support is checked against the chat's provider, so a new one goes first.
       const switched =
         thread.modelSelection.instanceId === modelSelection.instanceId
           ? []
           : [{ type: "thread.model-selection.set" as const, modelSelection }];
-      for (const change of [...switched, ...changes]) {
+      // Each turn keeps the design mode it was sent in. The rest would reach work already under way,
+      // so it waits for a post that finds the chat at rest.
+      const ready =
+        busy === null
+          ? [...switched, ...changes]
+          : changes.filter(({ type }) => type === "thread.design.set");
+      for (const change of ready) {
         const commandId = CommandId.make(`studio-chat:${yield* randomUuidV4}`);
-        yield* threads.dispatch({ ...change, commandId, threadId: current }).pipe(
+        yield* threads.dispatch({ ...change, commandId, threadId }).pipe(
           Effect.tapError((error) => Effect.logWarning("Studio chat setup failed", error._tag)),
           Effect.mapError(() =>
-            refuse(`Could not apply ${role.name}'s current settings. Check its card, then retry.`),
+            refuse(
+              busy ??
+                `Could not apply ${role.name}'s current settings. Check its card, then retry.`,
+            ),
           ),
         );
       }
     }
-    return { threadId: current, modelSelection };
+    return { threadId, modelSelection };
+  });
+
+  /** A handoff keeps how the chat is set up, but never runs with more access than the card allows. */
+  const handoffChatFor = Effect.fn("RoleService.handoffChatFor")(function* (role: ProjectRole) {
+    const defaults = role.primaryThreadId === null ? yield* launchDefaults(role) : undefined;
+    if (defaults) yield* requireReadOnlyAgent(role, defaults.modelSelection.instanceId);
+    const threadId = yield* chatFor(role, defaults);
+    const thread = yield* readThread(threadId);
+    if (!isLive(thread, role.projectId)) return threadId;
+    const { instanceId } = thread.modelSelection;
+    if (instanceId !== defaults?.modelSelection.instanceId) {
+      yield* requireReadOnlyAgent(role, instanceId);
+    }
+    const runtimeMode = yield* cardRuntimeMode(role, instanceId);
+    const current = yield* offeredRuntimeMode(thread.runtimeMode, instanceId);
+    if (!isRuntimeModeAbove(current, runtimeMode)) return threadId;
+    yield* requireThreadIdle(thread, role.name);
+    yield* threads
+      .dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make(`role-chat:${yield* randomUuidV4}`),
+        threadId,
+        runtimeMode,
+      })
+      .pipe(
+        Effect.tapError((error) => Effect.logWarning("Role chat setup failed", error._tag)),
+        Effect.mapError(() => refuse(`Could not limit ${role.name}'s access to its card. Retry.`)),
+      );
+    return threadId;
   });
 
   const requireOpenChat = Effect.fn("RoleService.requireOpenChat")(function* (
@@ -564,16 +819,15 @@ const make = Effect.gen(function* () {
       if (owner?.id !== role.id || !isKept(thread, projectId)) {
         return yield* refuse(`This chat is no longer one of ${role.name}'s chats.`);
       }
-      const { bindings } = yield* store.team({ projectId });
-      if (StudioDispatch.isStudioThread(bindings, threadId)) {
-        return yield* refuse(
-          `This chat belongs to Studio Room, so it can't be ${role.name}'s own.`,
-        );
-      }
       const replaced = role.primaryThreadId;
-      if (replaced === threadId) return yield* chatFor(role);
+      if (replaced === threadId) {
+        yield* tryLimitChat(role, threadId);
+        return yield* chatFor(role);
+      }
       if (replaced !== expectedThreadId) return yield* changedChat(role);
       if (replaced !== null) yield* requireIdle(role, replaced);
+      // The card may allow less than when this chat was last used.
+      yield* limitChat(role, thread);
       const archived = thread.archivedAt !== null;
       if (archived) {
         yield* setArchived(threadId, false).pipe(
@@ -694,12 +948,14 @@ const make = Effect.gen(function* () {
 
   /** The design's note in Knowledge, or null where there is none. */
   const checkDesign = Effect.fn("RoleService.checkDesign")(function* (
-    { projectId, threadId, targetRoleId }: ProposeRoleHandoffInput,
+    { projectId, threadId, targetRoleId, designSwarm }: ProposeRoleHandoffInput,
     snapshotId: DesignSnapshotId,
     origin: RoleHandoff["origin"],
   ) {
     if (origin !== "human") return yield* refuse("Only a person can start building a design.");
-    yield* requireBuilder(yield* activeRole(projectId, targetRoleId));
+    const role = yield* activeRole(projectId, targetRoleId);
+    yield* requireBuilder(role);
+    if (designSwarm) yield* requireSwarmBuilder(role, yield* readSettings);
     const index = yield* designs
       .snapshotIndex(threadId)
       .pipe(Effect.mapError(({ message }) => refuse(message)));
@@ -731,11 +987,125 @@ const make = Effect.gen(function* () {
     if (thread) yield* requireThreadIdle(thread, role.name);
   });
 
+  /**
+   * Whether this turn may still send by itself. Also asked as the message goes out, because the
+   * setting can change and someone can click Stop while the handoff is checked.
+   */
+  const mayHandOff = Effect.fn("RoleService.mayHandOff")(function* (
+    { projectId, threadId }: RoleThreadRef,
+    { runId, since }: AutomaticHop,
+    targetThreadId: ThreadId | null,
+  ) {
+    const project = yield* requireProject(projectId);
+    const { settings } = resolveProjectSettings(yield* readSettings, projectId, project);
+    if (!settings.autoApproveRoleHandoffs) return false;
+    const { runs, turnItems } = yield* threads
+      .getThreadRecords(threadId, ["runs", "turnItems"], {
+        runIds: [runId],
+        turnItemRunIds: [runId],
+        turnItemTypes: ["run_interrupt_request"],
+      })
+      .pipe(Effect.mapError(unreadable));
+    const run = runs.find(({ id }) => id === runId);
+    // A stopped turn stays active until its provider confirms.
+    if (!run || !ThreadManagementService.isActiveRun(run) || turnItems.length > 0) return false;
+    const time = DateTime.toEpochMillis(run.startedAt ?? run.requestedAt);
+    if (yield* store.stoppedSince({ projectId, threadId, time })) return false;
+    return (
+      targetThreadId === null ||
+      !(yield* store.stoppedSince({ projectId, threadId: targetThreadId, time: since }))
+    );
+  });
+
+  /** Dispatch refuses an automatic handoff here too. Asked first so the chat is left untouched. */
+  const isQueuePaused = Effect.fn("RoleService.isQueuePaused")(function* (threadId: ThreadId) {
+    const { runs } = yield* threads
+      .getThreadRecords(threadId, ["runs"], { runStatuses: ["queued"] })
+      .pipe(Effect.mapError(unreadable));
+    return runs.some(({ queueHeld }) => queueHeld === true);
+  });
+
+  /** Only a turn the room shows. What a chat held while it was private needs a person's approval. */
+  const isRoomRun = Effect.fn("RoleService.isRoomRun")(function* (
+    { projectId, threadId }: RoleThreadRef,
+    runId: RunId,
+  ) {
+    const { roles, bindings } = yield* store.team({ projectId });
+    const binding = bindings.find((candidate) => candidate.threadId === threadId);
+    const role = roles.find(({ id }) => id === binding?.roleId);
+    if (binding?.studio !== true || role?.primaryThreadId !== threadId) return false;
+    if (binding.sharedFrom === undefined) return true;
+    // A continued turn is as private as the one it continues, so every link has to be shared.
+    const seen = new Set<RunId>();
+    let next: RunId | undefined = runId;
+    while (next !== undefined) {
+      const id: RunId = next;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      const { runs, messages } = yield* threads
+        .getThreadRecords(threadId, ["runs", "messages"], {
+          runIds: [id],
+          messageRunIds: [id],
+          messageRoles: ["user"],
+        })
+        .pipe(Effect.mapError(unreadable));
+      const run = runs.find((candidate) => candidate.id === id);
+      const opening = messages.find((message) => message.id === run?.userMessageId);
+      if (
+        !run ||
+        !opening ||
+        !isSharedAt(binding, run.requestedAt) ||
+        !messages.every(({ createdAt }) => isSharedAt(binding, createdAt))
+      ) {
+        return false;
+      }
+      next = followedRun(opening, run);
+    }
+    return true;
+  });
+
+  /** When a person last wrote in this turn, and when that, a file change or a design last came. */
+  const lastProgress = Effect.fn("RoleService.lastProgress")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    designing: boolean,
+  ) {
+    const { messages, turnItems } = yield* threads
+      .getThreadRecords(threadId, ["messages", "turnItems"], {
+        messageRunIds: [runId],
+        messageRoles: ["user"],
+        turnItemRunIds: [runId],
+        turnItemTypes: ["file_change"],
+        turnItemStatuses: ["completed"],
+      })
+      .pipe(Effect.mapError(unreadable));
+    const snapshots = designing ? yield* readSnapshots(designs, threadId) : [];
+    const asked = messages
+      .filter((message) => isPersonMessage(message) && !message.context?.roleHandoff)
+      .map(({ createdAt }) => DateTime.toEpochMillis(createdAt));
+    const times = [
+      ...asked,
+      ...turnItems.map(({ completedAt, updatedAt }) =>
+        DateTime.toEpochMillis(completedAt ?? updatedAt),
+      ),
+      ...snapshots
+        .filter((snapshot) => snapshot.runId === runId)
+        .map(({ createdAt }) => Date.parse(createdAt)),
+    ];
+    const latest = (all: readonly number[]) => (all.length > 0 ? Math.max(...all) : null);
+    return { askedAt: latest(asked), progressAt: latest(times) };
+  });
+
   const propose = Effect.fn("RoleService.propose")(function* (
     input: ProposeRoleHandoffInput,
     origin: RoleHandoff["origin"],
+    runId?: RunId | null,
   ) {
     const { projectId, threadId, receiptId } = input;
+    const hop: AutomaticHop | null =
+      origin === "agent" && runId
+        ? { runId, since: DateTime.toEpochMillis(yield* DateTime.now) }
+        : null;
     const source = yield* readThread(threadId);
     if (!isLive(source, projectId)) return yield* closedSource();
     const verified =
@@ -756,10 +1126,14 @@ const make = Effect.gen(function* () {
           .read({ projectId, noteId })
           .pipe(Effect.mapError(() => refuse("A cited note is not in this project's Knowledge.")));
         if (note.roleMemory !== undefined) return yield* privateMemory();
+        if (note.roleGuidance) return yield* privateInstructions();
       }),
       { discard: true },
     );
-    const { designSnapshotId } = input;
+    const { designSnapshotId, designSwarm } = input;
+    if (designSwarm && designSnapshotId === undefined) {
+      return yield* refuse("Choose a saved design to build with a Swarm.");
+    }
     if (designSnapshotId !== undefined) {
       const noteId = yield* checkDesign(input, designSnapshotId, origin);
       if (noteId !== null && !noteIds.includes(noteId)) {
@@ -771,31 +1145,48 @@ const make = Effect.gen(function* () {
         noteIds.push(noteId);
       }
     }
+    const proposal = {
+      projectId,
+      threadId,
+      targetRoleId: input.targetRoleId,
+      summary: input.summary,
+      ...(requested === undefined ? {} : { commitSha: requested }),
+      ...verified,
+      ...(noteIds.length > 0 ? { noteIds } : {}),
+      ...(designSnapshotId === undefined ? {} : { designSnapshotId }),
+      ...(designSwarm === undefined ? {} : { designSwarm }),
+    };
     // A move, reset or restore can take this chat away while the evidence is checked.
-    return yield* Effect.gen(function* () {
-      if (!isLive(yield* readThread(threadId), projectId)) return yield* closedSource();
+    const save = Effect.gen(function* () {
+      const thread = yield* readThread(threadId);
+      if (!isLive(thread, projectId)) return yield* closedSource();
       // The store checks that both roles belong to this project, are active and differ.
-      return yield* store.propose(
-        {
-          projectId,
-          threadId,
-          targetRoleId: input.targetRoleId,
-          summary: input.summary,
-          ...(requested === undefined ? {} : { commitSha: requested }),
-          ...verified,
-          ...(noteIds.length > 0 ? { noteIds } : {}),
-          ...(designSnapshotId === undefined ? {} : { designSnapshotId }),
-        },
-        origin,
+      if (hop === null) {
+        return { handoff: yield* store.propose(proposal, origin), claimed: false };
+      }
+      // A failed check leaves the handoff for a person, like any other reason not to send it.
+      const automatic = yield* mayHandOff(input, hop, null).pipe(
+        Effect.flatMap((may) => (may ? isRoomRun(input, hop.runId) : Effect.succeed(false))),
+        Effect.orElseSucceed(() => false),
       );
+      const progress = yield* lastProgress(
+        threadId,
+        hop.runId,
+        thread.design?.mode === "design",
+      ).pipe(Effect.orElseSucceed(() => ({ askedAt: null, progressAt: null })));
+      return yield* store.proposeFromRun(proposal, { runId: hop.runId, automatic, ...progress });
     }).pipe(
-      (save) => locks.withLock(projectId, save),
-      (save) => moves.withLock(threadId, save),
+      (saving) => locks.withLock(projectId, saving),
+      (saving) => moves.withLock(threadId, saving),
+    );
+    // The team is not told of a claimed handoff, so an agent that hangs up must not leave one.
+    return yield* save.pipe(
+      Effect.flatMap(({ handoff, claimed }) =>
+        hop !== null && claimed ? sendAutomatically(handoff, hop) : Effect.succeed(handoff),
+      ),
+      Effect.uninterruptible,
     );
   });
-
-  const receiptOf = (commandId: CommandId) =>
-    receipts.getByCommandId(commandId).pipe(Effect.mapError(unreadable));
 
   /** Where an earlier attempt delivered this handoff, or the command the next attempt uses. */
   const findDelivery = Effect.fn("RoleService.findDelivery")(function* (handoffId: string) {
@@ -814,12 +1205,18 @@ const make = Effect.gen(function* () {
   const canStartSwarm = Effect.fn("RoleService.canStartSwarm")(function* (
     projectId: ProjectId,
     threadId: ThreadId,
-    text: string,
+    /** A person asked for a new Swarm, so an earlier finished one doesn't matter. */
+    asked: boolean,
   ) {
     const unavailable = () => refuse("Could not read this role's Swarm. Retry.");
+    yield* clearLeftoverSwarm(
+      tickets,
+      threadId,
+      threads.getThreadRecords(threadId, ["runs"]).pipe(Effect.map(({ runs }) => runs)),
+    ).pipe(Effect.mapError(unavailable));
     const own = yield* tickets.read(threadId).pipe(Effect.mapError(unavailable));
     if (own && (own.projectId !== projectId || isSwarmOpen(own))) return false;
-    if (!swarmRequest(text)) {
+    if (!asked) {
       // A follow-up can queue before the first run has even written its board.
       if (own) return false;
       const { runs } = yield* threads
@@ -846,8 +1243,24 @@ const make = Effect.gen(function* () {
       (yield* readSettings).features.swarm &&
       thread.interactionMode === "default" &&
       thread.design?.mode !== "design" &&
-      (yield* canStartSwarm(role.projectId, thread.id, text))
+      (yield* canStartSwarm(role.projectId, thread.id, swarmRequest(text) !== undefined))
     );
+  });
+
+  /** The person chose a Swarm, so where one can't start nothing is sent. */
+  const requireDesignSwarm = Effect.fn("RoleService.requireDesignSwarm")(function* (
+    role: ProjectRole,
+    thread: OrchestrationV2ThreadShell,
+  ) {
+    yield* requireSwarmBuilder(role, yield* readSettings);
+    if (thread.interactionMode === "plan") {
+      return yield* refuse(`${role.name}'s chat is in Plan mode. Turn it off, then retry.`);
+    }
+    if (!(yield* canStartSwarm(role.projectId, thread.id, true))) {
+      return yield* refuse(
+        "This project has an unfinished Swarm. Finish or cancel it, or dismiss this and implement the design directly.",
+      );
+    }
   });
 
   const send = Effect.fn("RoleService.send")(function* (
@@ -857,8 +1270,7 @@ const make = Effect.gen(function* () {
     handoff: RoleHandoff,
     sender: string,
     design: DesignSnapshot | null,
-    /** Set when the chat is the role's Studio Room chat. */
-    studioModel: ModelSelection | undefined,
+    hop: AutomaticHop | null,
   ) {
     const { projectId } = role;
     const noteIds = handoff.noteIds ?? [];
@@ -886,10 +1298,15 @@ const make = Effect.gen(function* () {
       attachments: [],
       createdBy: "user",
       creationSource: "web",
-      ...(studioModel === undefined ? {} : { modelSelection: studioModel }),
     } as const;
-    // A turn that builds a design never starts a Swarm, as in the role's own chat.
-    const swarm = design === null && (yield* startsSwarm(role, thread, handoff.summary));
+    // Only the person's choice makes a Swarm build a design, never the role's mode or the summary.
+    // Nobody approved an automatic handoff, so it never starts one.
+    const swarm =
+      design === null
+        ? hop === null && (yield* startsSwarm(role, thread, handoff.summary))
+        : handoff.designSwarm !== undefined;
+    const autoDispatch =
+      handoff.designSwarm !== "pause-after-spec" && !requestsDispatchHold(handoff.summary);
     // `sendToThread` carries no message context, which is what starts a Swarm.
     const delivery = swarm
       ? threads
@@ -898,9 +1315,10 @@ const make = Effect.gen(function* () {
             type: "message.dispatch",
             context: {
               version: 1,
-              tickets: { autoDispatch: !requestsDispatchHold(handoff.summary) },
+              tickets: { autoDispatch },
               records: [],
             },
+            ...(design === null ? {} : { implementDesign: design.id }),
             dispatchMode: { type: "queue_after_active" },
             explicitQueue: true,
           })
@@ -927,13 +1345,17 @@ const make = Effect.gen(function* () {
           ...(handoff.designSnapshotId && { designSnapshotId: handoff.designSnapshotId }),
           ...(handoff.commitSha ? { commitSha: handoff.commitSha } : {}),
           ...(handoff.receiptId ? { receiptId: handoff.receiptId } : {}),
+          ...(handoff.receiptLeadId ? { receiptLeadId: handoff.receiptLeadId } : {}),
+          ...(handoff.receiptSpecVersion ? { receiptSpecVersion: handoff.receiptSpecVersion } : {}),
           ...(handoff.receiptLeadTitle ? { receiptLeadTitle: handoff.receiptLeadTitle } : {}),
+          ...(hop === null ? {} : { autoApproved: true as const }),
         },
-        valid: isCurrentChat(role, threadId, studioModel !== undefined).pipe(
+        valid: Effect.gen(function* () {
           // A turn can start while the design is copied.
-          Effect.tap(() => (design === null ? Effect.void : requireBuilderIdle(role, threadId))),
-          Effect.orElseSucceed(() => false),
-        ),
+          if (design !== null) yield* requireBuilderIdle(role, threadId);
+          if (!(yield* isCurrentChat(role, threadId))) return false;
+          return hop === null || (yield* mayHandOff(handoff, hop, threadId));
+        }).pipe(Effect.orElseSucceed(() => false)),
       }),
       Effect.tapError((error) => Effect.logWarning("Role handoff delivery failed", error._tag)),
       Effect.catch((error) =>
@@ -963,122 +1385,192 @@ const make = Effect.gen(function* () {
     Effect.ignoreCause({ log: true }),
   );
 
+  /** Decides a handoff for a person, or sends it for the agent's turn in `hop`. Needs the lock. */
+  const settle = Effect.fn("RoleService.settle")(function* (
+    input: DecideRoleHandoffInput,
+    hop: AutomaticHop | null,
+  ) {
+    const { projectId, threadId, handoffId, decision } = input;
+    const handoff = yield* store.handoffForDecision(input);
+    // Reporting success would hide that another recipient has the work.
+    const sentElsewhere =
+      decision === "approve" &&
+      input.targetRoleId !== undefined &&
+      input.targetRoleId !== handoff.targetRoleId;
+    const alreadySent = () => refuse(`This handoff was already sent to @${handoff.targetRoleId}.`);
+    if (handoff.status !== "pending") {
+      if (handoff.status === "sent" && sentElsewhere) return yield* alreadySent();
+      if (handoff.status === (decision === "approve" ? "sent" : "dismissed")) return handoff;
+      return yield* refuse(`This handoff was already ${handoff.status}.`);
+    }
+
+    const { commandId, threadId: deliveredTo } = yield* findDelivery(handoff.id);
+    if (deliveredTo) {
+      yield* approveDesign(threadId, handoff.designSnapshotId);
+      const recovered = yield* store
+        .recoverDelivery(handoff, deliveredTo)
+        .pipe(Effect.tap(remember));
+      return sentElsewhere ? yield* alreadySent() : recovered;
+    }
+    if (decision === "dismiss") return yield* store.decide(input, null);
+    if (input.expectedSummary !== handoff.summary) {
+      return yield* refuse("This handoff changed. Review its current summary before approving.");
+    }
+    // Older clients send neither field and can only approve the saved recipient.
+    if (
+      (input.targetRoleId !== undefined || input.expectedTargetRoleId !== undefined) &&
+      input.expectedTargetRoleId !== handoff.targetRoleId
+    ) {
+      return yield* refuse(
+        "This handoff's recipient changed. Review who it goes to before approving.",
+      );
+    }
+    const targetRoleId = input.targetRoleId ?? handoff.targetRoleId;
+    if (targetRoleId === handoff.sourceRoleId) {
+      return yield* refuse("A role cannot hand off work to itself.");
+    }
+
+    const source = yield* readThread(threadId);
+    if (source?.projectId !== projectId || source.deletedAt !== null) {
+      return yield* refuse("The thread that proposed this handoff no longer exists.");
+    }
+    const { roles, bindings } = yield* store.team({ projectId });
+    // A chat that moved to another machine is not listed.
+    if (!bindings.some((binding) => binding.threadId === threadId)) {
+      return yield* refuse("This chat moved to another machine. Dismiss this handoff here.");
+    }
+    const sender = roles.find(({ id }) => id === handoff.sourceRoleId);
+    if (sender?.archived) {
+      return yield* refuse(
+        `${sender.name} is archived. Restore it to approve this handoff, or dismiss the handoff.`,
+      );
+    }
+    if (handoff.receiptId)
+      yield* checkReceipt(source, handoff.receiptId, handoff.receiptLeadId, handoff);
+    const role = yield* requireRole(roles, targetRoleId);
+    if (hop !== null) {
+      const chat = role.primaryThreadId;
+      if (
+        !(yield* mayHandOff(handoff, hop, chat)) ||
+        (chat !== null && (yield* isQueuePaused(chat)))
+      ) {
+        return yield* refuse("This handoff waits for approval.");
+      }
+    }
+    const { designSnapshotId } = handoff;
+    // The recipient, its card or the choice of recipient can have changed since the proposal.
+    if (designSnapshotId !== undefined) yield* requireBuilder(role);
+    const summary = input.summary ?? handoff.summary;
+    const targetThreadId = yield* handoffChatFor(role);
+    const target = yield* requireOpenChat(role, targetThreadId, "handoff");
+    if (designSnapshotId !== undefined) yield* requireBuilderIdle(role, targetThreadId);
+    if (handoff.designSwarm) yield* requireDesignSwarm(role, target);
+    // Saved before the send, so recovery after a lost response keeps what went out and to whom.
+    const deliver = Effect.gen(function* () {
+      // An interrupted automatic send left its claim, but this one is the person's.
+      if (hop === null) yield* store.releaseAutomatic(handoff);
+      const approved =
+        summary === handoff.summary && targetRoleId === handoff.targetRoleId
+          ? handoff
+          : yield* store.saveApproval(handoff, { summary, targetRoleId });
+      const design =
+        designSnapshotId === undefined
+          ? null
+          : yield* pictures
+              .copySnapshot({
+                sourceThreadId: threadId,
+                targetThreadId,
+                snapshotId: designSnapshotId,
+              })
+              .pipe(Effect.mapError(({ message }) => refuse(message)));
+      yield* send(
+        role,
+        target,
+        commandId,
+        approved,
+        sender?.name ?? handoff.sourceRoleId,
+        design,
+        hop,
+      );
+      yield* approveDesign(threadId, designSnapshotId);
+    });
+    // Opening the destination can take time. Exclude source edits from the check through dispatch.
+    yield* handoff.receiptId
+      ? tickets.withLeadLock(
+          handoff.receiptLeadId ?? threadId,
+          checkReceipt(source, handoff.receiptId, handoff.receiptLeadId, handoff).pipe(
+            Effect.andThen(deliver),
+          ),
+        )
+      : deliver;
+    return yield* store
+      .decide({ projectId, threadId, handoffId, decision }, targetThreadId)
+      .pipe(Effect.tap(remember));
+  });
+
   const decide = Effect.fn("RoleService.decide")(
     function* (input: DecideRoleHandoffInput) {
-      const { projectId, threadId, handoffId, decision } = input;
-      const handoff = yield* store.handoffForDecision(input);
-      // Reporting success would hide that another recipient has the work.
-      const sentElsewhere =
-        decision === "approve" &&
-        input.targetRoleId !== undefined &&
-        input.targetRoleId !== handoff.targetRoleId;
-      const alreadySent = () =>
-        refuse(`This handoff was already sent to @${handoff.targetRoleId}.`);
-      if (handoff.status !== "pending") {
-        if (handoff.status === "sent" && sentElsewhere) return yield* alreadySent();
-        if (handoff.status === (decision === "approve" ? "sent" : "dismissed")) return handoff;
-        return yield* refuse(`This handoff was already ${handoff.status}.`);
-      }
-
-      const { commandId, threadId: deliveredTo } = yield* findDelivery(handoff.id);
-      if (deliveredTo) {
-        yield* approveDesign(threadId, handoff.designSnapshotId);
-        const recovered = yield* store
-          .recoverDelivery(handoff, deliveredTo)
-          .pipe(Effect.tap(remember));
-        return sentElsewhere ? yield* alreadySent() : recovered;
-      }
-      if (decision === "dismiss") return yield* store.decide(input, null);
-      if (input.expectedSummary !== handoff.summary) {
-        return yield* refuse("This handoff changed. Review its current summary before approving.");
-      }
-      // Older clients send neither field and can only approve the saved recipient.
-      if (
-        (input.targetRoleId !== undefined || input.expectedTargetRoleId !== undefined) &&
-        input.expectedTargetRoleId !== handoff.targetRoleId
-      ) {
-        return yield* refuse(
-          "This handoff's recipient changed. Review who it goes to before approving.",
-        );
-      }
-      const targetRoleId = input.targetRoleId ?? handoff.targetRoleId;
-      if (targetRoleId === handoff.sourceRoleId) {
-        return yield* refuse("A role cannot hand off work to itself.");
-      }
-
-      const source = yield* readThread(threadId);
-      if (source?.projectId !== projectId || source.deletedAt !== null) {
-        return yield* refuse("The thread that proposed this handoff no longer exists.");
-      }
-      const { roles, bindings } = yield* store.team({ projectId });
-      // A chat that moved to another machine is not listed, so its kind is unknown here.
-      if (!bindings.some((binding) => binding.threadId === threadId)) {
-        return yield* refuse("This chat moved to another machine. Dismiss this handoff here.");
-      }
-      const inStudio = StudioDispatch.isStudioThread(bindings, threadId);
-      if (inStudio) yield* StudioDispatch.requireStudio(yield* readSettings);
-      const sender = roles.find(({ id }) => id === handoff.sourceRoleId);
-      if (sender?.archived) {
-        return yield* refuse(
-          `${sender.name} is archived. Restore it to approve this handoff, or dismiss the handoff.`,
-        );
-      }
-      if (handoff.receiptId)
-        yield* checkReceipt(source, handoff.receiptId, handoff.receiptLeadId, handoff);
-      const role = yield* requireRole(roles, targetRoleId);
-      const { designSnapshotId } = handoff;
-      // The recipient, its card or the choice of recipient can have changed since the proposal.
-      if (designSnapshotId !== undefined) yield* requireBuilder(role);
-      const summary = input.summary ?? handoff.summary;
-      // Studio Room work stays in the room, so it never enters the recipient's own chat.
-      const { threadId: targetThreadId, modelSelection: studioModel } = inStudio
-        ? yield* studioChatFor(role)
-        : { threadId: yield* chatFor(role), modelSelection: undefined };
-      const target = yield* requireOpenChat(role, targetThreadId, "handoff");
-      if (designSnapshotId !== undefined) yield* requireBuilderIdle(role, targetThreadId);
-      // Saved before the send, so recovery after a lost response keeps what went out and to whom.
-      const deliver = Effect.gen(function* () {
-        const approved =
-          summary === handoff.summary && targetRoleId === handoff.targetRoleId
-            ? handoff
-            : yield* store.saveApproval(handoff, { summary, targetRoleId });
-        const design =
-          designSnapshotId === undefined
-            ? null
-            : yield* pictures
-                .copySnapshot({
-                  sourceThreadId: threadId,
-                  targetThreadId,
-                  snapshotId: designSnapshotId,
-                })
-                .pipe(Effect.mapError(({ message }) => refuse(message)));
-        yield* send(
-          role,
-          target,
-          commandId,
-          approved,
-          sender?.name ?? handoff.sourceRoleId,
-          design,
-          studioModel,
-        );
-        yield* approveDesign(threadId, designSnapshotId);
-      });
-      // Opening the destination can take time. Exclude source edits from the check through dispatch.
-      yield* handoff.receiptId
-        ? tickets.withLeadLock(
-            handoff.receiptLeadId ?? threadId,
-            checkReceipt(source, handoff.receiptId, handoff.receiptLeadId, handoff).pipe(
-              Effect.andThen(deliver),
-            ),
-          )
-        : deliver;
-      return yield* store
-        .decide({ projectId, threadId, handoffId, decision }, targetThreadId)
-        .pipe(Effect.tap(remember));
+      return yield* settle(input, null);
     },
     Effect.uninterruptible,
     (effect, input) => locks.withLock(input.projectId, effect),
   );
+
+  /** Sends a claimed handoff. One that can't go out stays pending for a person. */
+  const sendAutomatically = Effect.fn("RoleService.sendAutomatically")(
+    function* (handoff: RoleHandoff, hop: AutomaticHop) {
+      const { projectId, threadId, id: handoffId, summary, targetRoleId } = handoff;
+      const approval = { projectId, threadId, handoffId, decision: "approve" as const };
+      return yield* settle(
+        { ...approval, expectedSummary: summary, expectedTargetRoleId: targetRoleId },
+        hop,
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            yield* Effect.logInfo("Automatic handoff was not sent", { reason: error.message });
+            const current = yield* store.handoffForDecision(approval);
+            if (current.status !== "pending") return current;
+            // The message can be out although saving that failed.
+            const { threadId: deliveredTo } = yield* findDelivery(handoffId);
+            return yield* deliveredTo
+              ? store.recoverDelivery(current, deliveredTo).pipe(Effect.tap(remember))
+              : store.releaseAutomatic(current);
+          }),
+        ),
+      );
+    },
+    Effect.uninterruptible,
+    (effect, { projectId }) => locks.withLock(projectId, effect),
+  );
+
+  /** False only while the chat runs a turn the room does not show. */
+  const canJoinTurn = Effect.fn("RoleService.canJoinTurn")(function* (
+    projectId: ProjectId,
+    threadId: ThreadId,
+  ) {
+    const { bindings } = yield* store.team({ projectId });
+    const binding = bindings.find((candidate) => candidate.threadId === threadId);
+    if (!binding) return false;
+    const { runs } = yield* threads
+      .getThreadRecords(threadId, ["runs"], {
+        runStatuses: [...ThreadManagementService.ACTIVE_RUN_STATUSES],
+      })
+      .pipe(Effect.mapError(unreadable));
+    if (runs.length === 0) return true;
+    const { messages } = yield* threads
+      .getThreadRecords(threadId, ["messages"], {
+        messageRunIds: runs.map(({ id }) => id),
+        messageRoles: ["user"],
+      })
+      .pipe(Effect.mapError(unreadable));
+    return runs.every((run) =>
+      StudioDispatch.isRoomTurn(
+        binding,
+        run,
+        messages.filter(({ runId }) => runId === run.id),
+      ),
+    );
+  });
 
   const studioSend = Effect.fn("RoleService.studioSend")(
     function* (input: StudioSendInput) {
@@ -1090,7 +1582,7 @@ const make = Effect.gen(function* () {
       );
       if (deliveredTo) return deliveredTo;
       const { roles } = yield* store.team({ projectId });
-      const recipient = resolveStudioRecipient(roles, input.text);
+      const recipient = resolveStudioRecipient(roles, input.text, input.targetRoleId);
       if ("error" in recipient) {
         return yield* refuse(StudioDispatch.RECIPIENT_PROBLEMS[recipient.error]);
       }
@@ -1100,6 +1592,12 @@ const make = Effect.gen(function* () {
       const { threadId, modelSelection } = yield* studioChatFor(role);
       const thread = yield* requireOpenChat(role, threadId, "message");
       const swarm = yield* startsSwarm(role, thread, text);
+      // A Swarm belongs to its own turn, and a changed provider must not cut the running one short.
+      const steer =
+        input.delivery === "steer" &&
+        !swarm &&
+        thread.modelSelection.instanceId === modelSelection.instanceId &&
+        (yield* canJoinTurn(projectId, threadId));
       yield* threads
         .dispatch({
           type: "message.dispatch",
@@ -1121,13 +1619,15 @@ const make = Effect.gen(function* () {
                 },
               }
             : {}),
-          dispatchMode: { type: "queue_after_active" },
-          explicitQueue: true,
+          // `auto` queues a post that the running turn cannot take.
+          ...(steer
+            ? { dispatchMode: { type: "start_immediately" }, deliveryIntent: "auto" }
+            : { dispatchMode: { type: "queue_after_active" }, explicitQueue: true }),
         })
         .pipe(
           Effect.provideService(MessageTargetCheck, {
             commandId,
-            valid: isCurrentChat(role, threadId, true).pipe(Effect.orElseSucceed(() => false)),
+            valid: isCurrentChat(role, threadId).pipe(Effect.orElseSucceed(() => false)),
           }),
           Effect.tapError((error) => Effect.logWarning("Studio message failed", error._tag)),
           Effect.catch((error) =>
@@ -1151,6 +1651,38 @@ const make = Effect.gen(function* () {
     (effect, input) => locks.withLock(input.projectId, effect),
   );
 
+  const recordStop = Effect.fn("RoleService.recordStop")(function* ({
+    projectId,
+    threadId,
+    expectedLatestRunId: expected,
+  }: StudioStopInput) {
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    if (threadId === undefined) return yield* store.recordStop({ projectId, at: now });
+    if (expected === undefined) return yield* store.recordStop({ projectId, threadId, at: now });
+    const thread = yield* readThread(threadId);
+    if (thread?.latestRunId === expected) {
+      return yield* store.recordStop({ projectId, threadId, at: now });
+    }
+    // The person saw an older turn, so a newer one keeps its right to hand off.
+    const { runs } = yield* threads
+      .getThreadRecords(threadId, ["runs"], { runIds: [expected] })
+      .pipe(Effect.mapError(unreadable));
+    const shown = runs.find(({ id }) => id === expected);
+    if (!shown) return;
+    const at = DateTime.toEpochMillis(shown.startedAt ?? shown.requestedAt);
+    yield* store.recordStop({ projectId, threadId, at });
+  });
+
+  const studioStop = Effect.fn("RoleService.studioStop")(function* (input: StudioStopInput) {
+    // Saved before waiting for the lock, so a handoff already being sent there sees the stop.
+    yield* recordStop(input);
+    yield* locks.withLock(
+      input.projectId,
+      // Again for a turn that started during the wait.
+      recordStop(input).pipe(Effect.andThen(stopStudio({ input, store, threads }))),
+    );
+  }, Effect.uninterruptible);
+
   const refreshMemory = Effect.fn("RoleService.refreshMemory")(function* ({
     projectId,
     threadId,
@@ -1166,8 +1698,8 @@ const make = Effect.gen(function* () {
   });
 
   return RoleService.of({
-    save: update(store.save),
-    archive: update(store.archive),
+    save,
+    archive,
     open,
     resetChat,
     restoreChat,
@@ -1179,6 +1711,7 @@ const make = Effect.gen(function* () {
     }),
     studioChanges: studio.changes,
     studioSend,
+    studioStop,
   });
 });
 

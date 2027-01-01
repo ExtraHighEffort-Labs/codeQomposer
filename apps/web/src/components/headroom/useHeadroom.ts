@@ -3,6 +3,7 @@ import { canWaitForHeadroom, ticketHeadroomEntry } from "@t3tools/client-runtime
 import {
   AuthOrchestrationReadScope,
   type HeadroomEntry,
+  type HeadroomSettings,
   type ScopedThreadRef,
   type TicketRecord,
 } from "@t3tools/contracts";
@@ -44,6 +45,56 @@ export function useTicketHeadroom(
 ): HeadroomEntry | undefined {
   const entries = useHeadroom(canWaitForHeadroom(ticket) ? threadRef : null);
   return ticketHeadroomEntry(entries, threadRef.threadId, ticket);
+}
+
+/** Changes the limits of one machine from where work waits, or null when this connection may not. */
+export function useHeadroomControls(environmentId: ScopedThreadRef["environmentId"]) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const configAtom = serverEnvironment.configValueAtom(environmentId);
+  const preset = useAtomValue(configAtom, (config) => config?.settings.headroom.preset);
+  const canPause = useAtomValue(configAtom, (config) => config?.headroomControls === true);
+  const allowed = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const send = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const [saving, setSaving] = useState(false);
+
+  async function save(headroom: Partial<HeadroomSettings>) {
+    setSaving(true);
+    const result = await send({ environmentId, input: { patch: { headroom } } });
+    setSaving(false);
+    if (result._tag === "Success") return true;
+    toastManager.add({
+      type: "error",
+      title: gt`Could not change resource limits`,
+      description: formatEnvironmentQueryError(result.cause, resolve),
+    });
+    return false;
+  }
+
+  /** The wait and its controls leave the screen, so the toast offers the way back. */
+  async function pause() {
+    if (!(await save({ enabled: false }))) return;
+    const id = toastManager.add({
+      type: "info",
+      title: gt`Resource limits paused`,
+      description: gt`All work now starts at once. You can also turn limits back on in Settings.`,
+      actionProps: {
+        children: gt({ context: "verb, turns resource limits back on" })`Resume limits`,
+        onClick: () => {
+          toastManager.close(id);
+          void save({ enabled: true });
+        },
+      },
+    });
+  }
+
+  if (!allowed || preset === undefined) return null;
+  return {
+    preset,
+    saving,
+    choosePreset: (next: HeadroomSettings["preset"]) => save({ preset: next }),
+    pause: canPause ? pause : null,
+  };
 }
 
 /** Starts a waiting entry despite the limits, or null when this connection may not. */

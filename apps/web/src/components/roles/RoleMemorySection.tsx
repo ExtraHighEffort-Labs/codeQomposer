@@ -8,7 +8,12 @@ import {
   roleMemoryDraftState,
 } from "@t3tools/client-runtime/state/role-cards";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
-import { type ProjectRole, ROLE_MEMORY_LIMIT, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  knowledgeRoleMemoryNoteId,
+  type ProjectRole,
+  ROLE_MEMORY_LIMIT,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { BookOpenIcon, PencilIcon, RefreshCwIcon } from "lucide-react";
 import { lazy, Suspense, useId, useRef } from "react";
@@ -21,7 +26,12 @@ import { useEnvironmentQuery } from "~/state/query";
 import { roleEnvironment } from "~/state/roles";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { openKnowledge } from "../knowledge/openKnowledge";
-import { useBuiltInNotes } from "../knowledge/useKnowledgePanel";
+import { KnowledgeReceiptList } from "../knowledge/KnowledgeReceiptList";
+import {
+  type KnowledgeTarget,
+  useBuiltInNotes,
+  useKnowledgePanel,
+} from "../knowledge/useKnowledgePanel";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -53,6 +63,20 @@ function setMemoryWork(key: string, patch: Partial<MemoryWork>) {
   useMemoryWork.setState(
     (current) => new Map(current).set(key, { ...memoryWork(key), ...patch }),
     true,
+  );
+}
+
+/** What this chat saved to the role's memory, each with its diff and a way back. */
+function MemoryChanges({ noteId, ...target }: KnowledgeTarget & { readonly noteId: string }) {
+  const gt = useGT();
+  const { state } = useKnowledgePanel(target);
+  const receipts = state?.receipts.filter((receipt) => receipt.noteId === noteId);
+  if (!receipts?.length) return null;
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-1.5">
+      <h4 className="text-xs font-medium">{gt`Saved from this chat`}</h4>
+      <KnowledgeReceiptList {...target} receipts={receipts} />
+    </div>
   );
 }
 
@@ -329,6 +353,13 @@ export function RoleMemorySection({
         <p className="text-xs text-muted-foreground">
           {gt`Last updated`} <RelativeTime timestamp={memory.updatedAt} />
         </p>
+      )}
+      {features.knowledge && builtInNotes && !draft && (
+        <MemoryChanges
+          threadRef={threadRef}
+          projectId={projectId}
+          noteId={knowledgeRoleMemoryNoteId(roleId)}
+        />
       )}
 
       <div className="grid grid-cols-1 gap-2 border-t pt-2">

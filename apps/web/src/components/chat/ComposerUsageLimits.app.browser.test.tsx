@@ -96,7 +96,5 @@ it("keeps the permissions chip out of the overflow menu while comparing models",
   await expect
     .element(page.getByRole("button", { name: "More composer controls" }))
     .not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("button", { name: "Permissions: Full access" }))
-    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Permissions: Auto" })).toBeVisible();
 });

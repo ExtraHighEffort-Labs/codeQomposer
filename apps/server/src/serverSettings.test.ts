@@ -405,22 +405,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const fs = yield* FileSystem.FileSystem;
       const saved = Effect.map(
         ServerSettingsModule.readServerSettingsFromDisk,
-        ({ telemetryTier, newProjectsAllowConnectors, sidebarAutoSettleOnMerge }) => [
+        ({ telemetryTier, newProjectsAllowConnectors, sidebarAutoSettleAfterDays }) => [
           telemetryTier,
           newProjectsAllowConnectors,
-          sidebarAutoSettleOnMerge,
+          sidebarAutoSettleAfterDays,
         ],
       );
       // No file is a first run: the usual defaults, which send nothing either.
-      assert.deepEqual(yield* saved, ["off", true, true]);
+      assert.deepEqual(yield* saved, ["off", true, 7]);
       yield* fs.writeFileString(settingsPath, `{ "telemetryTier": "full" }`);
-      assert.deepEqual(yield* saved, ["full", true, true]);
+      assert.deepEqual(yield* saved, ["full", true, 7]);
       yield* fs.writeFileString(settingsPath, `{ "telemetryTier": "full"`);
-      assert.deepEqual(yield* saved, ["off", false, false]);
+      assert.deepEqual(yield* saved, ["off", false, null]);
       // A read error is not a missing file: a directory stands in for a file that cannot be read.
       yield* fs.remove(settingsPath);
       yield* fs.makeDirectory(settingsPath);
-      assert.deepEqual(yield* saved, ["off", false, false]);
+      assert.deepEqual(yield* saved, ["off", false, null]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -3092,9 +3092,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.equal((yield* service.getSettings).defaultRuntimeMode, "approval-required");
 
         // The built-in default differs from the policy's, so choosing it must persist.
-        yield* service.updateSettings({ defaultRuntimeMode: "full-access" });
-        assert.equal((yield* service.getSettings).defaultRuntimeMode, "full-access");
-        assert.include(yield* fs.readFileString(config.settingsPath), '"full-access"');
+        yield* service.updateSettings({ defaultRuntimeMode: "auto" });
+        assert.equal((yield* service.getSettings).defaultRuntimeMode, "auto");
+        assert.include(
+          yield* fs.readFileString(config.settingsPath),
+          '"defaultRuntimeMode": "auto"',
+        );
 
         // Choosing the policy's value leaves nothing in the file to outlive the policy.
         yield* service.updateSettings({ defaultRuntimeMode: "approval-required" });
@@ -3231,7 +3234,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         yield* fs.writeFileString(
           config.settingsPath,
           JSON.stringify({
-            defaultRuntimeMode: "auto",
+            defaultRuntimeMode: "full-access",
             projectSettingsOverrides: {
               [raised]: { defaultRuntimeMode: "full-access" },
               [supervised]: { defaultRuntimeMode: "approval-required" },
@@ -3261,7 +3264,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           projectConnectorsPatch(current, [raised], false, undefined),
         );
         const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
-        assert.equal(stored.defaultRuntimeMode, "auto");
+        assert.equal(stored.defaultRuntimeMode, "full-access");
         assert.deepEqual(stored.projectSettingsOverrides[raised], {
           defaultRuntimeMode: "full-access",
           defaultAutoPull: false,

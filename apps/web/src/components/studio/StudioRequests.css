@@ -1,0 +1,64 @@
+/* The answer field is the Inbox's, whose colors come from its own page. */
+[data-studio-ask] {
+  --fi-ink: var(--rq-ink);
+  --fi-sub: var(--rq-sub);
+  --fi-dim: var(--rq-sub);
+  --fi-line: var(--rq-edge);
+  --fi-edge: var(--rq-edge);
+  --fi-raised: var(--rq-hover);
+  --fi-accent: var(--rq-accent);
+  --fi-warn: var(--warning-foreground);
+  --fi-bad: var(--destructive);
+  --ask-field: var(--rq-paper);
+  min-inline-size: 0;
+  border-radius: 20px;
+}
+[data-studio-ask]:focus-visible {
+  outline: 2px solid var(--rq-accent);
+  outline-offset: 2px;
+}
+/* Several requests share the group chat, so their titles stay near its text size. */
+[data-studio-ask] .cq-rq-page .cq-rq-title {
+  font-size: clamp(18px, 3.6cqw, 23px);
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+/* The group chat scrolls, so a question does not scroll inside it. */
+[data-studio-ask] .cq-rq-question .cq-rq-page {
+  max-block-size: none;
+  overflow-y: visible;
+}
+/* With several questions on screen a digit has no single one to answer. */
+[data-studio-ask] .cq-rq-choice kbd {
+  display: none;
+}
+[data-studio-ask-answer] {
+  display: grid;
+  gap: 0.625rem;
+  padding: 0 var(--rq-pad) var(--mh-space-lg);
+}
+[data-studio-ask-answer] .cq-rq-actions {
+  margin-block-start: 0;
+}
+[data-studio-ask-answer] .cq-ib-write textarea {
+  font-size: 15px;
+  line-height: 22px;
+}
+[data-studio-ask-answer] .cq-ib-reply button:focus-visible {
+  outline: 2px solid var(--rq-accent);
+}
+@container request (width < 635px) {
+  [data-studio-ask-answer] {
+    --rq-pad: 17px;
+  }
+}
+@container request (width < 431px) {
+  [data-studio-ask-answer] {
+    --rq-pad: 13px;
+  }
+}
+@media (pointer: coarse) {
+  [data-studio-ask-answer] .cq-ib-write textarea {
+    font-size: max(16px, 1rem);
+  }
+}

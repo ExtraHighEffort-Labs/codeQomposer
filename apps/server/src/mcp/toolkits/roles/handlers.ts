@@ -1,4 +1,9 @@
-import { OrchestratorMcpFailure, type ProjectRole, type RoleError } from "@t3tools/contracts";
+import {
+  isNamedReviewer,
+  OrchestratorMcpFailure,
+  type ProjectRole,
+  type RoleError,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -7,6 +12,7 @@ import { RoleStore } from "../../../roles/RoleStore.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { roleAccess } from "../../roleAccess.ts";
+import { TEAM_CHAT_NOTE, teammateChat } from "../../teamReads.ts";
 import { assertLiveCaller, readCaller, unavailable } from "../../threadAccess.ts";
 import { RolesToolkit } from "./tools.ts";
 
@@ -23,7 +29,6 @@ const PRESETS: Record<string, Pick<ProjectRole, "workspaceMode"> & { readonly wo
   "lead-dev": { workspaceMode: "swarm", work: "Leads development, with a Swarm for larger work" },
   "product-qa": { workspaceMode: "code", work: "Sets acceptance criteria and tests the product" },
   "ui-designer": { workspaceMode: "design", work: "Designs the interface in Design mode" },
-  reviewer: { workspaceMode: "code", work: "Reviews finished work" },
 };
 const WORK = {
   code: "Works on code in the project",
@@ -31,16 +36,19 @@ const WORK = {
   swarm: "Plans and runs work with a Swarm",
 } satisfies Record<ProjectRole["workspaceMode"], string>;
 
-/** Built from the role's ID and modes. Its instructions are private to it and never go in. */
-function roleSummary({ id, workspaceMode, permissionMode }: ProjectRole) {
+/** Use only public role fields. Standing instructions are private. */
+function roleSummary(role: ProjectRole) {
+  const { id, workspaceMode, permissionMode } = role;
   const readOnly = permissionMode === "read-only";
   const preset = Object.hasOwn(PRESETS, id) ? PRESETS[id] : undefined;
   const work =
     preset?.workspaceMode === workspaceMode
       ? preset.work
-      : readOnly && workspaceMode === "code"
-        ? "Reads code and reports back"
-        : WORK[workspaceMode];
+      : workspaceMode === "code" && isNamedReviewer(role)
+        ? "Reviews finished work"
+        : readOnly && workspaceMode === "code"
+          ? "Reads code and reports back"
+          : WORK[workspaceMode];
   return readOnly ? `${work}. Cannot edit files.` : `${work}.`;
 }
 
@@ -65,35 +73,51 @@ const make = Effect.gen(function* () {
       store: roles.value,
       projectId: thread.projectId,
       threadId: thread.id,
+      threads: context.threads,
       current: role.roleId,
+      runId: scope.activeRunId,
     };
   });
 
   return {
     role_list: McpToolAccess.readsAsCaller(() =>
       Effect.gen(function* () {
-        const { store, projectId, current } = yield* authorize("read");
+        const { store, projectId, threads, current } = yield* authorize("read");
         const team = yield* store.team({ projectId }).pipe(Effect.mapError(unavailable));
-        return {
-          current,
-          roles: team.roles
-            .filter(({ archived }) => !archived)
-            .map((role) => ({
+        const roles = yield* Effect.forEach(
+          team.roles.filter(({ archived }) => !archived),
+          Effect.fnUntraced(function* (role) {
+            // A chat that can't be read leaves the role itself listed.
+            const chat =
+              role.id === current
+                ? undefined
+                : yield* teammateChat(threads, team, role).pipe(
+                    Effect.orElseSucceed(() => undefined),
+                  );
+            return {
               id: role.id,
               name: role.name,
               workspaceMode: role.workspaceMode,
               permissionMode: role.permissionMode,
               summary: roleSummary(role),
-            })),
+              ...(chat === undefined ? {} : { chat }),
+            };
+          }),
+          { concurrency: 3 },
+        );
+        return {
+          current,
+          ...(roles.some(({ chat }) => chat !== undefined) ? { note: TEAM_CHAT_NOTE } : {}),
+          roles,
         };
       }),
     ),
     role_propose_handoff: McpToolAccess.actsAsCaller((input) =>
       Effect.gen(function* () {
-        const { projectId, threadId } = yield* authorize("propose");
+        const { projectId, threadId, runId } = yield* authorize("propose");
         if (Option.isNone(service)) return yield* denied();
         const handoff = yield* service.value
-          .propose({ ...input, projectId, threadId }, "agent")
+          .propose({ ...input, projectId, threadId }, "agent", runId)
           .pipe(Effect.mapError(refused));
         return {
           handoffId: handoff.id,

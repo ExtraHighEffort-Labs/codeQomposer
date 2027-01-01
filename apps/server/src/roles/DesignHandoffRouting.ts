@@ -1,5 +1,6 @@
 import {
   isListedThreadLineage,
+  isNamedReviewer,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
@@ -9,7 +10,9 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import {
+  DESIGN_FEEDBACK_INSTRUCTIONS,
   DESIGN_HANDOFF_INSTRUCTIONS,
+  DIRECT_REVIEW_HANDOFF_INSTRUCTIONS,
   FIX_HANDOFF_INSTRUCTIONS,
   HANDOFF_CARD_INSTRUCTIONS,
   REVIEW_HANDOFF_INSTRUCTIONS,
@@ -20,7 +23,10 @@ import { canProposeHandoff } from "../mcp/roleAccess.ts";
 import { isPersonMessage } from "../tickets/TicketPrompt.ts";
 import type { RoleStore } from "./RoleStore.ts";
 
-type Role = Pick<ProjectRole, "id" | "archived" | "workspaceMode" | "permissionMode">;
+type Role = Pick<
+  ProjectRole,
+  "id" | "slug" | "name" | "archived" | "workspaceMode" | "permissionMode"
+>;
 
 interface Turn {
   readonly role: Role | null;
@@ -45,6 +51,13 @@ interface Team {
 
 const designs = ({ workspaceMode }: Role) => workspaceMode === "design";
 const readOnly = ({ permissionMode }: Role) => permissionMode === "read-only";
+const reviews = (role: Role) => !designs(role) && (readOnly(role) || role.workspaceMode === "code");
+
+/** Who `role` must hand design work to: none when it designs itself or nobody else does. */
+export const designOwners = <R extends Role>(role: R, roles: readonly R[]): readonly R[] =>
+  role.archived || designs(role)
+    ? []
+    : roles.filter((other) => other.id !== role.id && !other.archived && designs(other));
 
 const mayHandOff = ({ role, thread, run, message, features }: Turn) =>
   role !== null &&
@@ -53,7 +66,7 @@ const mayHandOff = ({ role, thread, run, message, features }: Turn) =>
   features?.roles === true &&
   canProposeHandoff(role, thread) &&
   isListedThreadLineage(thread.lineage) &&
-  run.design === undefined &&
+  run.design?.mode !== "design" &&
   !message.context?.guest;
 
 /**
@@ -61,7 +74,7 @@ const mayHandOff = ({ role, thread, run, message, features }: Turn) =>
  * can do, because a project names its own roles.
  */
 export function handoffGuidance(turn: Turn, { roles, handoffs }: Team): string {
-  const { role, thread, message, features, leading, building } = turn;
+  const { role, thread, run, message, features, leading, building } = turn;
   if (role === null || !mayHandOff(turn)) return "";
   const waiting = handoffs.filter((h) => h.status === "pending" && h.threadId === thread.id);
   const others = roles.filter(({ id, archived }) => id !== role.id && !archived);
@@ -75,28 +88,34 @@ export function handoffGuidance(turn: Turn, { roles, handoffs }: Team): string {
     designSnapshotId !== undefined ||
     (sourceId !== undefined && (source === undefined || designs(source)));
 
-  const design =
+  const feedback =
     features?.design === true &&
     fromPerson &&
+    run.design === undefined &&
     !designed &&
     !readOnly(role) &&
-    !building &&
-    others.some(designs) &&
+    designOwners(role, roles).length > 0 &&
     !roles.some((r) => designs(r) && waiting.some((h) => h.targetRoleId === r.id));
   // A worker's report can start the turn that finishes the Swarm, so any sender counts.
-  const review =
-    leading &&
+  const review = leading && !readOnly(role) && free.some(reviews);
+  const direct =
+    fromPerson &&
+    !building &&
     !readOnly(role) &&
-    free.some((r) => !designs(r) && (readOnly(r) || r.workspaceMode === "code"));
+    others.some(reviews) &&
+    !others.some((r) => reviews(r) && !free.includes(r));
   const fix =
     fromPerson &&
+    run.design === undefined &&
     !leading &&
     (readOnly(role) || role.workspaceMode === "code") &&
-    free.some((r) => !designs(r) && !readOnly(r));
+    free.some((r) => !designs(r) && !readOnly(r) && !isNamedReviewer(r));
 
   const guidance = [
-    ...(design ? [DESIGN_HANDOFF_INSTRUCTIONS] : []),
+    ...(feedback && !building ? [DESIGN_HANDOFF_INSTRUCTIONS] : []),
+    ...(feedback ? [DESIGN_FEEDBACK_INSTRUCTIONS] : []),
     ...(review ? [REVIEW_HANDOFF_INSTRUCTIONS] : []),
+    ...(direct ? [DIRECT_REVIEW_HANDOFF_INSTRUCTIONS] : []),
     ...(fix ? [FIX_HANDOFF_INSTRUCTIONS] : []),
   ];
   return guidance.length === 0 ? "" : [...guidance, HANDOFF_CARD_INSTRUCTIONS].join("\n");

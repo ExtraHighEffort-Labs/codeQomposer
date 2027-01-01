@@ -32,10 +32,11 @@ import { toastManager } from "../ui/toast";
 import { FrameComparison, FrameNotes, type PinnedFrame } from "./FrameReview";
 import { LiveVersionBadge } from "./PreviewVersionSurface";
 import { useCompareReference } from "./CompareReference";
+import { ChatCompletionActions, CompletionContext } from "../completion/CompletionProvider";
 import { DesignDockTools } from "./DesignDockTools";
 import { LiveTokens } from "./LiveTokens";
 import { StudioTool } from "./StudioTool";
-import { sameBaselinePage } from "./previewSiteIdentity";
+import { sameBaselinePage, unsavedLocalPage } from "./previewSiteIdentity";
 import { captureFrame, prepareFrameAnnotation, type PreviewFrame } from "./previewFrame";
 import { addFrameToQuestion } from "./requestEvidence";
 import { usePreviewFeedback } from "./FeedbackWorkspace";
@@ -354,11 +355,21 @@ export function PreviewStudio({
     </StudioTool>
   );
   const { design, compareDesign } = versions ?? {};
+  const completion = use(CompletionContext);
+  // Another page can be on screen, and approving here would approve work it doesn't show.
+  const finished =
+    completion && scopedThreadKey(completion.threadRef) === scopedThreadKey(threadRef)
+      ? completion.work
+      : null;
+  const unsavedPage =
+    finished && !finished.page && !version && !privateTab ? unsavedLocalPage(url) : null;
+  const completed = version ? finished?.page?.id === version.id : unsavedPage !== null;
   const designTools = studio && tabId && !privateTab && design && compareDesign && (
     <DesignDockTools
       threadRef={threadRef}
       reference={design}
       canAsk={permitted}
+      approves={!completed}
       onCompare={() => compareDesign(design.snapshotId, version ?? { tabId })}
       tokens={{ id: tokensId, open: tokensOpen, toggle: () => setTokensOpen(!tokensOpen) }}
     />
@@ -510,7 +521,7 @@ export function PreviewStudio({
         >
           {changes}
         </FrameComparison>
-      ) : live && (changes || designTools || (studio && canPin)) ? (
+      ) : live && (changes || designTools || completed || (studio && canPin)) ? (
         <>
           {designTools && tokensOpen ? (
             <LiveTokens
@@ -520,6 +531,11 @@ export function PreviewStudio({
               canAsk={permitted}
               onReload={onReload}
             />
+          ) : null}
+          {completed ? (
+            <div className="flex-none border-t bg-card px-3 py-2 empty:hidden">
+              <ChatCompletionActions page={unsavedPage} />
+            </div>
           ) : null}
           <div className="cq-studio-below" data-preview-footer="">
             <div className="cq-studio-dock">

@@ -5,6 +5,7 @@ import {
   TicketError,
   TicketMessage,
   type TicketRecord,
+  type TicketReviewer,
   TicketState,
   TicketWalkthrough,
 } from "@t3tools/contracts";
@@ -27,7 +28,35 @@ export type { TicketMutation } from "./ticketState.ts";
 type Start = Pick<TicketState, "threadId" | "projectId" | "runId" | "autoDispatch"> & {
   /** A shared board nobody can continue, so this Swarm takes its place. */
   readonly replaces?: ThreadId | undefined;
+  readonly reviewers?: TeamReviewers | undefined;
 };
+
+/** Who in the project's team can review a Swarm. Absent when the team could not be read. */
+export interface TeamReviewers {
+  readonly roleIds: readonly string[];
+  /** The one a Swarm gets by itself. Absent when nobody fits or its agent can't review now. */
+  readonly standing?: TicketReviewer;
+}
+
+/**
+ * A person's choice stays for the chat's next Swarm. If its role left the team, another reviewer
+ * takes over or the board waits for a person, so a required review never lapses on its own.
+ */
+function nextReviewer(
+  state: Pick<TicketState, "reviewer" | "reviewerChosen"> | null,
+  team: TeamReviewers | undefined,
+): Pick<TicketState, "reviewer" | "reviewerChosen"> {
+  const { reviewer, reviewerChosen } = state ?? {};
+  if (reviewerChosen) {
+    if (!reviewer) return { reviewerChosen };
+    const left = reviewer.roleId && team && !team.roleIds.includes(reviewer.roleId);
+    return { reviewer: (left && team.standing) || reviewer, reviewerChosen };
+  }
+  // Boards from before the default never recorded a choice, but only a person could set one there.
+  if (reviewer && (!reviewer.roleId || !team)) return { reviewer };
+  return team?.standing ? { reviewer: team.standing } : {};
+}
+
 /** A worker of an earlier Swarm in the chat has no `ticket`, because its task left the board. */
 type Location = { readonly state: TicketState; readonly ticket?: TicketState["tickets"][number] };
 type StoreResult<A> = Effect.Effect<A, TicketError>;
@@ -117,6 +146,8 @@ export class TicketStore extends Context.Service<
      * replaces the chat's finished board, and a run that already started or joined one never does.
      */
     readonly start: (input: Start) => StoreResult<TicketState>;
+    /** Undoes `start` for a run that never began. A board with work, or one closed, stays. */
+    readonly abandon: (input: Pick<Start, "threadId" | "runId">) => StoreResult<void>;
     readonly apply: (
       threadId: ThreadId,
       action: TicketMutation,
@@ -331,7 +362,9 @@ const make = Effect.gen(function* () {
   // Only an explicit choice counts, so no fallback can turn an old grant back on.
   const editable = (projectId: ProjectId, threadId: ThreadId) =>
     activeShared(projectId).pipe(
-      Effect.map((board) => (board?.specWriters?.includes(threadId) ? board : null)),
+      Effect.map((board) =>
+        board?.closedAt === undefined && board?.specWriters?.includes(threadId) ? board : null,
+      ),
     );
 
   const spec = Effect.fn("TicketStore.spec")(
@@ -679,16 +712,18 @@ const make = Effect.gen(function* () {
           yield* claim(runId, replaced?.value ?? null);
           // Built from stored records, so a person can ask for a walkthrough of new work again.
           yield* sql`DELETE FROM cq_ticket_walkthroughs WHERE lead_id = ${threadId}`;
+          // A Swarm closed before its first spec passes on the version it started from.
+          const previousSpecVersion = state?.spec?.version ?? state?.previousSpecVersion;
           const previousTicketNumber =
             (state?.previousTicketNumber ?? 0) + (state?.tickets.length ?? 0);
           return {
             threadId,
             projectId,
             runId,
-            ...(state?.spec && { previousSpecVersion: state.spec.version }),
+            ...(previousSpecVersion !== undefined && { previousSpecVersion }),
             ...(previousTicketNumber > 0 && { previousTicketNumber }),
             // The reviewer is a standing check. Another chat's spec access was for that Swarm only.
-            ...(state?.reviewer && { reviewer: state.reviewer }),
+            ...nextReviewer(state, input.reviewers),
             autoDispatch,
             paused: !autoDispatch,
             spec: null,
@@ -703,6 +738,47 @@ const make = Effect.gen(function* () {
         // Sharing can move to another board even when the one that lost it stays as it was.
         Effect.tap(() => PubSub.publish(projectChanges, input.projectId)),
       ),
+    ),
+    abandon: Effect.fn("TicketStore.abandon")(
+      function* ({ threadId, runId }) {
+        yield* initialize();
+        const projectId = yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const state = (yield* lookup(threadId))?.state;
+            if (
+              state?.threadId !== threadId ||
+              state.runId !== runId ||
+              !isSwarmOpen(state) ||
+              state.spec ||
+              state.tickets.length > 0 ||
+              state.messages.length > 0
+            )
+              return null;
+            const [started] = yield* sql<{ replaced_json: string | null }>`
+              DELETE FROM cq_ticket_runs WHERE lead_id = ${threadId} AND run_id = ${runId}
+              RETURNING replaced_json
+            `;
+            if (started?.replaced_json) {
+              const earlier = yield* decode(started.replaced_json).pipe(Effect.mapError(damaged));
+              const restored = encode({ ...earlier, revision: state.revision + 1 });
+              if (restored._tag === "None") return yield* damaged();
+              yield* sql`
+                UPDATE cq_ticket_threads SET board_json = ${restored.value}
+                WHERE thread_id = ${threadId}
+              `;
+            } else {
+              yield* sql`DELETE FROM cq_ticket_threads WHERE thread_id = ${threadId}`;
+              yield* sql`DELETE FROM cq_ticket_projects WHERE lead_id = ${threadId}`;
+            }
+            return state.projectId;
+          }),
+        );
+        if (projectId === null) return;
+        yield* PubSub.publish(changes, threadId);
+        yield* PubSub.publish(projectChanges, projectId);
+      },
+      Effect.uninterruptible,
+      Effect.catchTags({ SqlError: () => Effect.fail(unshared()) }),
     ),
     apply: Effect.fn("TicketStore.apply")(
       (threadId: ThreadId, action: TicketMutation, expectedRevision?: number) =>

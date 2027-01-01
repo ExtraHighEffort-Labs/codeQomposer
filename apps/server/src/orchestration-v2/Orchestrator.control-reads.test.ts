@@ -2562,7 +2562,7 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
   }).pipe(Effect.provide(layerTest)),
 );
 
-// A merged pull request settles the thread again unless reopenedAt is newer than the merge.
+// reopenedAt marks a person bringing the thread back; an automatic wake moves only unsettledAt.
 it.effect("records when a person, not an automatic wake, brings a thread back from Settled", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

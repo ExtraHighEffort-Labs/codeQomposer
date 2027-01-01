@@ -2,7 +2,7 @@
 
 Permission modes control when an agent must ask for your approval before running commands or editing files. Set the mode per thread from the composer (`mod+shift+a` or the model picker's **Permissions** menu).
 
-Configure the default for new threads in **Settings → Agents → Permissions and behavior** (default: **Full access**; projects can override). Administrators can cap available modes with a [managed policy](./managed-policy.md#permission-modes).
+Configure the default for new threads in **Settings → Agents → Permissions and behavior** (default: **Auto**; projects can override). Threads, projects and roles keep the mode already saved for them. If you relied on **Full access** as the earlier default, choose it here again. Administrators can cap available modes with a [managed policy](./managed-policy.md#permission-modes).
 
 | Mode                  | Behavior                                                                                  |
 | --------------------- | ----------------------------------------------------------------------------------------- |
@@ -42,6 +42,6 @@ Providers enforce permissions differently, and some read-only actions proceed ev
 - **Muse Code**: No **Auto-accept edits** (falls back to Supervised).
 - **Kiro**: Only **Supervised** and **Full access** (other modes fall back to Supervised). In Supervised, Kiro also asks you to review turn file changes; see [Kiro](./providers-kiro.md#permission-modes).
 - **Antigravity**: May still send native approval prompts in **Full access**.
-- **ACP Registry agents**: codeQomposer answers their approval requests according to the selected mode; see [ACP Registry permissions](./providers-acp.md#permissions-and-terminals).
+- **ACP Registry agents**: No **Auto** (falls back to Supervised). In the other modes, codeQomposer answers their approval requests according to the selected mode; see [ACP Registry permissions](./providers-acp.md#permissions-and-terminals).
 
 See the [provider guides](./install.md#providers) for provider-specific setup and limits.

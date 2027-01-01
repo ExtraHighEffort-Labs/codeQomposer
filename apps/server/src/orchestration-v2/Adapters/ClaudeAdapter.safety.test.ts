@@ -137,6 +137,11 @@ describe("ClaudeAdapter runtime query policy", () => {
     });
     assert.isTrue(planned.strictMcpConfig);
     assert.deepEqual(planned.disallowedTools, ["mcp__*"]);
+    assert.deepNestedInclude(planned.settings, {
+      "env.ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+      "env.CLAUDE_CODE_PLUGIN_DIRS": "",
+      syncClaudeAiPlugins: false,
+    });
     assert.equal(planned.permissionMode, ordinary.permissionMode);
     assert.deepEqual(planned.tools, ordinary.tools);
     assert.isUndefined(ordinary.strictMcpConfig);
@@ -291,7 +296,11 @@ describe("ClaudeAdapter background wake turns", () => {
       const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
         instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
         settings: DEFAULT_CLAUDE_SETTINGS,
-        environment: {},
+        environment: {
+          CLAUDE_CONFIG_DIR: yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-claude-v2-home-",
+          }),
+        },
         attachmentsDir: yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-v2-wake-" }),
         fileSystem,
         path: yield* Path.Path,

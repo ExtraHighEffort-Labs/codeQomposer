@@ -991,7 +991,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
               type: "settingsPatched",
               payload: diffServerSettingsWire(initialSettings, {
                 ...initialSettings,
-                sidebarAutoSettleOnMerge: false,
+                sidebarAutoSettleAfterDays: 14,
               }),
             },
           ],
@@ -999,8 +999,8 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Rpc.expectDurableConfig(
           host,
           "applies live settingsPatched after snapshotUnchanged",
-          (c) => c.settings.sidebarAutoSettleOnMerge === false,
-          (c) => expect(c.settings.sidebarAutoSettleOnMerge).toBe(false),
+          (c) => c.settings.sidebarAutoSettleAfterDays === 14,
+          (c) => expect(c.settings.sidebarAutoSettleAfterDays).toBe(14),
         ),
 
         Story.Host.configure(host, "emulate older server ignoring knownConfigDigest", () => {

@@ -7,6 +7,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   type TicketPlan,
   TurnItemId,
@@ -26,7 +27,7 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { makeTurnItem, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import { DesignSandbox } from "../design/DesignSandbox.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
-import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { OrchestratorDispatchError, OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -195,6 +196,65 @@ const setup = Effect.fn("test.setup")(function* () {
   return { bind, control, messages, removeProject, store };
 });
 
+it.effect("shows no board for a Swarm that was stopped before its agent started", () =>
+  Effect.gen(function* () {
+    const { control, store } = yield* setup();
+    const orchestrator = yield* OrchestratorV2;
+    const threads = yield* ThreadManagementService;
+    const stopped = ThreadId.make("stopped-lead");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-stopped"),
+      threadId: stopped,
+      projectId,
+      title: "Stopped",
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-stopped"),
+      threadId: stopped,
+      messageId: MessageId.make("stopped-request"),
+      text: "Plan dates",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const runs = threads
+      .getThreadRecords(stopped, ["runs"])
+      .pipe(Effect.map((records) => records.runs));
+    yield* store.start({
+      threadId: stopped,
+      projectId,
+      runId: (yield* runs)[0]!.id,
+      replaces: threadId,
+      autoDispatch: true,
+    });
+    const shown = Stream.runHead(control.changes({ threadId: stopped })).pipe(
+      Effect.map(Option.getOrThrow),
+    );
+    expect((yield* shown)?.spec).toBeNull();
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("stop-stopped"),
+      threadId: stopped,
+      stopDelegatedTasks: false,
+      reason: "Stopped",
+    });
+    expect((yield* runs)[0]).toMatchObject({ status: "interrupted", startedAt: null });
+    expect(yield* shown).toBeNull();
+    const listed = Option.getOrThrow(yield* Stream.runHead(control.boards({ projectId })));
+    expect(listed.boards.map((board) => board.threadId)).toEqual([threadId]);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("saves before syncing, honors pause and delivers human steering only to the pair", () =>
   Effect.gen(function* () {
     const { control, bind, messages, store } = yield* setup();
@@ -202,6 +262,10 @@ it.effect("saves before syncing, honors pause and delivers human steering only t
     const mentions = Effect.fn("test.mentions")(function* (id: ThreadId, text: string) {
       return (yield* messages(id)).filter((m) => m.text.includes(text)).length;
     });
+    const review = (roleId: string) => control.reviewer({ threadId, reviewer: { roleId } });
+    yield* Effect.flip(review("someone"));
+    expect((yield* review("reader")).reviewer).toEqual({ roleId: "reader" });
+    yield* control.reviewer({ threadId, reviewer: null });
     const edit = { threadId, expectedVersion: 1, content: "Parse UTC dates" };
     const saved = yield* control.edit(edit);
     expect(saved.paused).toBe(true);
@@ -265,6 +329,91 @@ it.effect("saves before syncing, honors pause and delivers human steering only t
     }
     expect((yield* messages(second)).some((m) => m.text.includes("Check DST"))).toBe(false);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "closes only the Swarm on screen, once its agents stop, and keeps the person's queue",
+  () =>
+    Effect.gen(function* () {
+      const { bind, control, store } = yield* setup();
+      const orchestrator = yield* OrchestratorV2;
+      const threads = yield* ThreadManagementService;
+      const queued = Effect.fn("test.queued")(function* (id: ThreadId) {
+        const { runs } = yield* threads.getThreadRecords(id, ["runs"], { runStatuses: ["queued"] });
+        return runs.map((run) => run.userMessageId);
+      });
+      yield* control.resume({ threadId, expectedVersion: 1 });
+      const children = [yield* bind(ticketId), yield* bind("T-2")];
+      yield* control.steer({ threadId, ticketId, message: "Check DST" });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("own"),
+        threadId,
+        messageId: MessageId.make("own"),
+        text: "Then update the changelog",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      expect((yield* queued(threadId)).length).toBeGreaterThan(1);
+      const board = (yield* store.read(threadId))!;
+      const input = { threadId, runId: board.runId };
+      const tasks = threads
+        .getThreadRecords(threadId, ["subagents"])
+        .pipe(Effect.map(({ subagents }) => subagents.map((task) => task.cancelledRunId)));
+
+      yield* Effect.flip(control.close({ threadId, runId: RunId.make("earlier") }));
+      const stuck = yield* makeTicketControl.pipe(
+        Effect.provideService(
+          ThreadManagementService,
+          ThreadManagementService.of({
+            ...threads,
+            cancelDelegatedTask: ({ command }) =>
+              Effect.fail(
+                new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "Not now",
+                }),
+              ),
+          }),
+        ),
+      );
+      const failed = yield* Effect.flip(stuck.close(input));
+      expect(failed.message).toContain("stays open");
+      expect(yield* store.read(threadId)).toEqual(board);
+      expect(yield* tasks).toEqual([undefined, undefined]);
+
+      // A second click and a steer wait for the same lock, then find the Swarm closed.
+      const [closed, again, late] = yield* Effect.all(
+        [
+          control.close(input),
+          control.close(input),
+          Effect.flip(control.steer({ threadId, ticketId, message: "One more thing" })),
+        ],
+        { concurrency: "unbounded" },
+      );
+      expect(again).toEqual(closed);
+      expect(late.message).toContain("closed");
+      expect(closed.closedAt).toBeDefined();
+      expect(closed.tickets.map(({ status }) => status)).toEqual(["cancelled", "cancelled"]);
+      const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"]);
+      for (const task of subagents) {
+        expect(task.cancelledRunId).toBeDefined();
+        expect(task.completionDelivery?.state).toBe("disposed");
+      }
+      for (const child of children) expect(yield* queued(child)).toEqual([]);
+      expect(yield* queued(threadId)).toEqual(["own"]);
+      // A stopped worker is not a blocked task any more when a client reconnects.
+      yield* Stream.runHead(control.changes({ threadId }));
+      expect(yield* store.read(threadId)).toEqual(closed);
+
+      const next = { threadId, projectId, runId: RunId.make("next"), autoDispatch: true };
+      const successor = yield* store.start(next);
+      yield* Effect.flip(control.close(input));
+      expect(yield* store.read(threadId)).toEqual(successor);
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("reconciles stopped children on reconnect and accepts a fresh steer", () =>

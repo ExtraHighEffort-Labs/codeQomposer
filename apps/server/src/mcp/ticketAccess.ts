@@ -1,4 +1,5 @@
 import {
+  allowsSwarm,
   isListedThreadLineage,
   isSwarmOpen,
   type OrchestrationV2ThreadShell,
@@ -78,7 +79,7 @@ export const ticketAccess = Effect.fn("mcp.ticketAccess")(
       if (
         !run ||
         run.providerInstanceId !== provider ||
-        run.design ||
+        !allowsSwarm(run.design) ||
         !message ||
         message.context?.guest
       )
@@ -95,7 +96,12 @@ export const ticketAccess = Effect.fn("mcp.ticketAccess")(
 
     if (!ticket || !parentThreadId || thread.forkedFrom?.type !== "node") return undefined;
     const board = yield* store.read(parentThreadId);
-    if (!board || board.threadId !== parentThreadId || board.projectId !== thread.projectId) {
+    if (
+      !board ||
+      board.closedAt !== undefined ||
+      board.threadId !== parentThreadId ||
+      board.projectId !== thread.projectId
+    ) {
       return undefined;
     }
     const assigned = board.tickets.find(({ id }) => id === ticket.ticketId);

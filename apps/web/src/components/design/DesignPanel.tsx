@@ -51,6 +51,7 @@ import { DesignFrame, type DesignFrameHandle } from "./DesignFrame";
 import { DesignPreviewAction } from "./DesignPreviewAction";
 import { DesignPromptBar } from "./DesignPromptBar";
 import { DesignStarters } from "./DesignStarters";
+import { type DesignSwarm, DesignSwarmChoice } from "./DesignSwarmChoice";
 import { type DesignChat, type DesignStudio, DesignStudioContext } from "./designStudio";
 import { DesignSystemFiles } from "./DesignSystemFiles";
 import { DesignTextEditor } from "./DesignTextEditor";
@@ -224,12 +225,18 @@ function DesignWorkspace({
       return;
     }
     const { id, number, previewVersionId } = result.value;
-    toastManager.add(
+    const savedToastId = toastManager.add(
       previewVersionId === null
         ? stackedThreadToast({
             type: "warning",
             title: gt`Saved as D${{ number }}, without a picture`,
-            actionProps: { children: gt`View D${{ number }}`, onClick: () => view(id) },
+            actionProps: {
+              children: gt`View D${{ number }}`,
+              onClick: () => {
+                toastManager.close(savedToastId);
+                view(id);
+              },
+            },
           })
         : { type: "success", title: gt`Saved as D${{ number }}` },
     );
@@ -242,16 +249,22 @@ function DesignWorkspace({
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result))
       fail(gt`The picture could not be drawn`, result);
   };
+  const builder = team?.builders[0] ?? null;
   const implementBlock =
     studio.turnPending && !studio.waiting
       ? gt`The agent is still working. You can implement the design when it finishes.`
       : (studio.buildBlock ??
         (viewing === null && !canSave
           ? gt`This connection can't save a version of the design to build from.`
-          : null));
-  const builder = team?.builders[0] ?? null;
+          : builder === null
+            ? (studio.buildHereBlock ?? null)
+            : null));
   /** Builds `chosen`, or saves the draft and builds that: in `role`'s chat, or in this one. */
-  const implement = async (chosen: DesignSnapshot | null, role: ProjectRole | null = builder) => {
+  const implement = async (
+    chosen: DesignSnapshot | null,
+    role: ProjectRole | null = builder,
+    designSwarm?: DesignSwarm,
+  ) => {
     // A second press can come before the first one renders.
     if (!editable || working !== null || implementing.current) return;
     if (implementBlock !== null) {
@@ -263,7 +276,7 @@ function DesignWorkspace({
     if (role === null || team === null) await studio.implement(chosen ?? saveForBuild);
     else {
       const snapshot = chosen ?? (await saveForBuild());
-      if (snapshot !== null) await team.send(snapshot, role);
+      if (snapshot !== null) await team.send(snapshot, role, designSwarm);
     }
     implementing.current = false;
     setWorking(null);
@@ -415,7 +428,10 @@ function DesignWorkspace({
                 {building ? gt`Back to Design` : gt`Switch to Design`}
               </Button>
             ) : null}
-            {building && studio.build?.stopped && switchBlock === null ? (
+            {building &&
+            studio.build?.stopped &&
+            switchBlock === null &&
+            studio.buildHereBlock === undefined ? (
               <Button
                 size="xs"
                 disabled={working !== null}
@@ -439,6 +455,7 @@ function DesignWorkspace({
         ) : null}
         {latest && state ? (
           <DesignVersions
+            threadRef={threadRef}
             snapshots={latest}
             viewing={viewing}
             buildStatus={buildStatus}
@@ -716,7 +733,7 @@ function DesignWorkspace({
                     render={
                       <button
                         type="button"
-                        aria-label={gt`Choose who implements the design`}
+                        aria-label={gt`Choose who implements the design and how`}
                         disabled={implementBlock !== null || working !== null}
                       />
                     }
@@ -724,15 +741,27 @@ function DesignWorkspace({
                     <ChevronDownIcon aria-hidden="true" />
                   </MenuTrigger>
                   <MenuPopup align="end">
-                    {team.builders.map((role) => (
-                      <MenuItem key={role.id} onClick={() => void implement(viewing, role)}>
-                        {gt`Send to ${{ role: role.name }}`}
-                      </MenuItem>
-                    ))}
-                    <MenuSeparator />
-                    <MenuItem onClick={() => void implement(viewing, null)}>
-                      {gt`Implement in this chat`}
-                    </MenuItem>
+                    {team.builders.map((role) =>
+                      team.canSwarm(role) ? (
+                        <DesignSwarmChoice
+                          key={role.id}
+                          role={role}
+                          onImplement={(designSwarm) => void implement(viewing, role, designSwarm)}
+                        />
+                      ) : (
+                        <MenuItem key={role.id} onClick={() => void implement(viewing, role)}>
+                          {gt`Send to ${{ role: role.name }}`}
+                        </MenuItem>
+                      ),
+                    )}
+                    {studio.buildHereBlock === undefined ? (
+                      <>
+                        <MenuSeparator />
+                        <MenuItem onClick={() => void implement(viewing, null)}>
+                          {gt`Implement in this chat`}
+                        </MenuItem>
+                      </>
+                    ) : null}
                   </MenuPopup>
                 </Menu>
               ) : null}

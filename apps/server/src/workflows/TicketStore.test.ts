@@ -4,11 +4,13 @@ import {
   EnvironmentId,
   NodeId,
   ProjectId,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   TICKET_LIMIT,
   type TicketEdit,
   type TicketPlan,
+  type TicketReviewer,
   type TicketWalkthrough,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -878,6 +880,84 @@ it.effect(
     }).pipe(Effect.provide(database())),
 );
 
+it.effect("undoes a Swarm whose turn never started and keeps everything else", () =>
+  Effect.gen(function* () {
+    const { complete, store } = yield* openBoard([plan]);
+    const { projectId } = start;
+    const undo = (runId: RunId) => store.abandon({ threadId, runId });
+    yield* undo(start.runId);
+    expect((yield* store.read(threadId))?.spec).not.toBeNull();
+    yield* complete(ticketId);
+    const finished = (yield* store.read(threadId))!;
+
+    const next = { ...start, runId: RunId.make("next") };
+    const fresh = yield* store.start(next);
+    yield* undo(RunId.make("another"));
+    expect(yield* store.read(threadId)).toEqual(fresh);
+    yield* undo(next.runId);
+    // The revision still moves forward, so an open client takes the earlier board back.
+    expect(yield* store.read(threadId)).toEqual({ ...finished, revision: fresh.revision + 1 });
+    expect((yield* store.locate(ThreadId.make(`child-${ticketId}`)))?.ticket?.id).toBe(ticketId);
+    expect((yield* store.start(next)).previousTicketNumber).toBe(1);
+
+    const first = { ...start, threadId: ThreadId.make("first"), projectId: ProjectId.make("p2") };
+    yield* store.start(first);
+    yield* store.abandon(first);
+    expect(yield* store.read(first.threadId)).toBeNull();
+    expect((yield* store.listBoards(first.projectId)).chosen).toBeNull();
+    expect((yield* store.listBoards(projectId)).chosen).toBe(threadId);
+    expect((yield* store.start(first)).runId).toBe(first.runId);
+  }).pipe(Effect.provide(database())),
+);
+
+it.effect("gives a new Swarm the team's reviewer unless a person chose otherwise", () =>
+  Effect.gen(function* () {
+    const store = yield* TicketStore.TicketStore;
+    const reviewers = { roleIds: ["auditor", "critic"], standing: { roleId: "auditor" } };
+    let count = 0;
+    /** Finishes the chat's Swarm, then starts its next one. */
+    const next = Effect.fn("test.next")(function* (team?: TicketStore.TeamReviewers) {
+      count += 1;
+      if (count > 1) {
+        yield* store.apply(threadId, spec);
+        yield* store.apply(threadId, { type: "cancel", ticketId: `T-${count - 1}` });
+      }
+      const runId = RunId.make(`swarm-${count}`);
+      return yield* store.start({ ...start, runId, ...(team && { reviewers: team }) });
+    });
+    const choose = (reviewer: TicketReviewer | null) =>
+      store.apply(threadId, { type: "reviewer", reviewer });
+
+    expect((yield* next()).reviewer).toBeUndefined();
+    const defaulted = yield* next(reviewers);
+    expect(defaulted.reviewer).toEqual({ roleId: "auditor" });
+    expect(defaulted.reviewerChosen).toBeUndefined();
+    // An open board keeps what it has, so joining it never changes the reviewer.
+    const joined = { ...start, runId: RunId.make("joined"), reviewers: { roleIds: [] } };
+    expect((yield* store.start(joined)).reviewer).toEqual({ roleId: "auditor" });
+    // Its agent can't review now. Nobody chose it, so the Swarm goes on without it.
+    expect((yield* next({ roleIds: ["auditor"] })).reviewer).toBeUndefined();
+
+    yield* next(reviewers);
+    // Also before the spec, while the Lead is still planning.
+    expect((yield* choose(null)).reviewer).toBeUndefined();
+    expect((yield* next(reviewers)).reviewer).toBeUndefined();
+    const target = { providerInstanceId: ProviderInstanceId.make("codex"), model: "other" };
+    const choices: readonly TicketReviewer[] = [{ roleId: "critic", target }, { target }, {}];
+    for (const reviewer of choices) {
+      yield* choose(reviewer);
+      expect((yield* next(reviewers)).reviewer).toEqual(reviewer);
+    }
+    yield* choose({ roleId: "critic" });
+    expect((yield* next()).reviewer).toEqual({ roleId: "critic" });
+    const left = yield* next({ ...reviewers, roleIds: ["auditor"] });
+    expect(left.reviewer).toEqual({ roleId: "auditor" });
+    // With Team off or nobody else to review, a chosen review stays required and blocks.
+    const orphaned = yield* next({ roleIds: [] });
+    expect(orphaned).toMatchObject({ reviewer: { roleId: "auditor" }, reviewerChosen: true });
+  }).pipe(Effect.provide(database())),
+);
+
 it.effect("starts a fresh board for each new Swarm in a chat and keeps earlier work apart", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -1100,6 +1180,60 @@ it.effect("replaces old and task-free boards without a stale run taking over lat
     const fourth = yield* store.start(run("fourth"));
     expect(fourth.previousTicketNumber).toBe(9999);
     expect((yield* store.apply(threadId, spec)).tickets[0]?.id).toBe("T-10000");
+  }).pipe(Effect.provide(database())),
+);
+
+it.effect("closes a Swarm for good, also before its spec, and numbers the next one after it", () =>
+  Effect.gen(function* () {
+    const { apply, complete, launch, store } = yield* openBoard([plan]);
+    yield* complete(ticketId);
+    const run = (id: string) => ({ ...start, runId: RunId.make(id) });
+    const close = (id: string) => apply({ type: "close", runId: RunId.make(id) });
+    yield* store.start(run("second"));
+    yield* Effect.flip(close("first"));
+    const unwritten = yield* close("second");
+    expect(unwritten).toMatchObject({ spec: null, previousSpecVersion: 1 });
+    expect(unwritten.closedAt).toBeDefined();
+    expect(yield* close("second")).toEqual(unwritten);
+    // Neither a late first spec nor a replayed run brings it back.
+    yield* Effect.flip(apply(spec));
+    expect(yield* store.start(run("second"))).toEqual(unwritten);
+
+    const third = yield* store.start(run("third"));
+    expect(third).toMatchObject({ previousSpecVersion: 1, previousTicketNumber: 1, spec: null });
+    expect(third.closedAt).toBeUndefined();
+    // The first Swarm's worker still resolves, instead of making the board look damaged.
+    const worker = yield* store.locate(ThreadId.make(`child-${ticketId}`));
+    expect(worker?.state.runId).toBe("third");
+    const dependent = { ...plan, dependsOn: ["T-2"] };
+    const written = yield* apply({ ...spec, content: "Export", tickets: [plan, dependent] });
+    expect(written.spec?.version).toBe(2);
+    const writer = ThreadId.make("writer");
+    yield* store.specAccess(threadId, writer, true);
+    yield* apply({
+      ...bind,
+      ticketId: "T-2",
+      specVersion: 2,
+      taskId: NodeId.make("task-T-2"),
+      childThreadId: ThreadId.make("child-T-2"),
+    });
+    yield* apply({ type: "block", ticketId: "T-2", issue: "Choose a format" });
+    yield* apply({ type: "spec", expectedVersion: 2, content: "Export as CSV" });
+
+    const closed = yield* close("third");
+    expect(closed.tickets.map(({ id, status, issue }) => [id, status, issue])).toEqual([
+      ["T-2", "cancelled", undefined],
+      ["T-3", "cancelled", undefined],
+    ]);
+    expect(closed.tickets[0]?.childThreadId).toBe("child-T-2");
+    expect(closed.reconciliation).toBeUndefined();
+    expect(yield* store.editable(start.projectId, writer)).toBeNull();
+    const steer = { type: "message", ticketId: "T-2", from: "human", text: "Go on" } as const;
+    yield* Effect.flip(apply(steer));
+    yield* Effect.flip(launch("T-3"));
+    expect(yield* store.read(threadId)).toEqual(closed);
+    // The project is free at once, for another chat too.
+    yield* store.start({ ...run("other"), threadId: ThreadId.make("other") });
   }).pipe(Effect.provide(database())),
 );
 

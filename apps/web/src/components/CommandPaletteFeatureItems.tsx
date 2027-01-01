@@ -2,10 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { isFeatureManaged } from "@t3tools/client-runtime/state/server";
 import type { FeatureKey } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, Undo2Icon, UsersRoundIcon } from "lucide-react";
 import { useState } from "react";
 
 import { activeProjectRefAtom } from "~/state/activeProject";
+import { useAutoCollaborate } from "~/state/autoCollaborate";
 import { useFeaturesEnvironmentId, useFeatureSettings } from "~/state/features";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
@@ -54,6 +55,68 @@ const FEATURE_SEARCH_TERMS: Readonly<Record<FeatureKey, ReadonlyArray<string>>> 
   ],
 };
 
+const AUTO_COLLABORATE_SEARCH_TERMS = [
+  "auto-collaborate",
+  "automatic handoffs",
+  "agent team",
+  "team chat",
+  "ask me",
+  "approve handoffs",
+];
+
+/** Turns Auto-collaborate on or off for the project on screen, and hands the choice back. */
+function useAutoCollaborateItems(searching: boolean): ReadonlyArray<CommandPaletteActionItem> {
+  const gt = useGT();
+  const control = useAutoCollaborate(useAtomValue(activeProjectRefAtom));
+  if (!searching || control === null) return [];
+  const { on, overridden, machineDefault, managedBy, canEdit, pending, save } = control;
+  const blocked =
+    managedBy !== null
+      ? gt`Managed by ${{ organization: managedBy }}.`
+      : pending
+        ? gt`Saving…`
+        : canEdit
+          ? null
+          : gt`This connection cannot change this setting.`;
+  const shared = {
+    kind: "action",
+    searchTerms: AUTO_COLLABORATE_SEARCH_TERMS,
+    disabled: blocked !== null,
+    keepOpen: true,
+  } as const;
+  const items: CommandPaletteActionItem[] = [
+    {
+      ...shared,
+      value: "action:auto-collaborate",
+      title: on
+        ? gt`Turn off Auto-collaborate for this project`
+        : gt`Turn on Auto-collaborate for this project`,
+      description:
+        blocked ??
+        (on
+          ? gt`Handoffs between roles will wait for your approval again`
+          : gt`Roles hand work to each other without asking you first`),
+      icon: <UsersRoundIcon className={ITEM_ICON_CLASS} />,
+      run: async () => save(!on),
+    },
+  ];
+  if (overridden) {
+    items.push({
+      ...shared,
+      value: "action:auto-collaborate-inherit",
+      title: gt`Use the machine's Auto-collaborate setting`,
+      description:
+        blocked ??
+        (machineDefault
+          ? gt`On for this machine: roles hand work over without asking`
+          : gt`Off for this machine: handoffs wait for your approval`),
+      icon: <Undo2Icon className={ITEM_ICON_CLASS} />,
+      run: async () => save(null),
+    });
+  }
+  return items;
+}
+
 /** The features to show, and while `searching` a row that turns on each one that is off. */
 export function useCommandPaletteFeatures(searching: boolean) {
   const gt = useGT();
@@ -64,6 +127,7 @@ export function useCommandPaletteFeatures(searching: boolean) {
   const { features, canEdit, pending, save } = useFeatureSettings(environmentId);
   const keys = useFeatureKeys(environmentId);
   const policy = useManagedPolicy(environmentId);
+  const autoCollaborateItems = useAutoCollaborateItems(searching);
   const [requested, setRequested] = useState<ReadonlyArray<FeatureKey>>([]);
   // A feature turned on from this search keeps its row, which confirms the change.
   const offered = searching ? keys.filter((key) => !features[key] || requested.includes(key)) : [];
@@ -97,5 +161,5 @@ export function useCommandPaletteFeatures(searching: boolean) {
       },
     };
   });
-  return { features, items };
+  return { features, items: [...items, ...autoCollaborateItems] };
 }

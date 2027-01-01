@@ -1,8 +1,8 @@
+import { versionPage } from "@t3tools/client-runtime/state/preview-version-selectors";
 import {
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
   type PreviewVersion,
 } from "@t3tools/contracts";
-import { versionPage } from "./PreviewVersionViewer.logic";
 import { pinComment, type FramePin } from "./previewFrame";
 
 /** A spot on a capture, as fractions of its width and height. */

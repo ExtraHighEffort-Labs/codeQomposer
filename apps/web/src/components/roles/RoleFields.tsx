@@ -46,7 +46,7 @@ export const WORKSPACE_LABELS: Record<RoleCardDraft["workspaceMode"], string> = 
   swarm: msg("Swarm"),
 };
 
-function useRolePermissions(environmentId: EnvironmentId) {
+function useRolePermissions(environmentId: EnvironmentId, readOnlyRefusal: string | undefined) {
   const gt = useGT();
   const m = useMessages();
   const managedPolicy = useManagedPolicy(environmentId);
@@ -56,7 +56,7 @@ function useRolePermissions(environmentId: EnvironmentId) {
       label: gt`Read-only`,
       description: gt`Look at the project without changing it.`,
       icon: EyeIcon,
-      disabledReason: undefined,
+      disabledReason: readOnlyRefusal,
     },
     ...resolveRuntimeModeOptions(runtimeModeOptions, managedPolicy, m).map((option) => ({
       ...option,
@@ -71,16 +71,19 @@ export function RolePermissionSelect({
   value,
   disabled,
   size = "default",
+  readOnlyRefusal,
   onChange,
 }: {
   readonly environmentId: EnvironmentId;
   readonly value: PermissionMode;
   readonly disabled: boolean;
   readonly size?: "default" | "sm";
+  /** Why Read-only can't be chosen now. */
+  readonly readOnlyRefusal?: string | undefined;
   readonly onChange: (mode: PermissionMode) => void;
 }) {
   const gt = useGT();
-  const options = useRolePermissions(environmentId);
+  const options = useRolePermissions(environmentId, readOnlyRefusal);
   const selected = options.find((option) => option.mode === value);
   const Icon = selected?.icon;
   return (
@@ -405,6 +408,7 @@ export function RoleFields({
             environmentId={environmentId}
             projectId={projectId}
             selection={draft.modelSelection}
+            access={draft}
             disabled={readOnly}
             onPick={(modelSelection) => onChange({ modelSelection })}
           />

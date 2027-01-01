@@ -2158,7 +2158,12 @@ const offersRoleHandoff = (
 ) =>
   design !== undefined && policy?.allowExternalConnectors === false && policy.roleHandoff === true;
 
-type CodexT3Access = "none" | "role" | "all";
+type CodexT3Access = "none" | "role" | "team" | "all";
+
+/** Codex asks before a tool that isn't marked read-only, and a read-only turn answers no asks. */
+const CODEX_TEAM_READ_APPROVAL = {
+  tools: { [McpProviderSession.TEAM_READ_TOOL]: { approval_mode: "approve" } },
+} as const;
 
 /** Which of T3's tools a load's config gives the thread. */
 function codexT3Access(config: Readonly<Record<string, Schema.Json>>): CodexT3Access {
@@ -2168,9 +2173,9 @@ function codexT3Access(config: Readonly<Record<string, Schema.Json>>): CodexT3Ac
     (Predicate.isObject(nested) ? Reflect.get(nested, CODEX_T3_MCP_SERVER) : undefined);
   if (!Predicate.isObject(server) || Reflect.get(server, "url") === undefined) return "none";
   const headers: unknown = Reflect.get(server, "http_headers");
-  return Predicate.isObject(headers) && McpProviderSession.MCP_ROLE_TOOLS_HEADER in headers
-    ? "role"
-    : "all";
+  if (!Predicate.isObject(headers)) return "all";
+  if (McpProviderSession.MCP_ROLE_TOOLS_HEADER in headers) return "role";
+  return McpProviderSession.MCP_TEAM_READS_HEADER in headers ? "team" : "all";
 }
 
 export function codexThreadRuntimeParams(input: {
@@ -2194,6 +2199,7 @@ export function codexThreadRuntimeParams(input: {
   const { threadId } = input;
   const restricted = input.runtimePolicy?.allowExternalConnectors === false;
   const roleHandoff = offersRoleHandoff(input.runtimePolicy, input.design);
+  const teamReads = input.design !== undefined && input.runtimePolicy?.teamReads === true;
   const mcpSession = restricted && !roleHandoff ? undefined : input.mcpSession;
   const t3Server =
     mcpSession === undefined
@@ -2217,10 +2223,23 @@ export function codexThreadRuntimeParams(input: {
                 [McpProviderSession.MCP_ROLE_TOOLS_HEADER]: "1",
               },
               enabled_tools: [...McpProviderSession.ROLE_HANDOFF_TOOLS],
+              ...CODEX_TEAM_READ_APPROVAL,
             },
           }
         : {
-            [CODEX_T3_MCP_SERVER]: { ...t3Server, disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS },
+            [CODEX_T3_MCP_SERVER]: {
+              ...t3Server,
+              disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
+              ...(teamReads
+                ? {
+                    http_headers: {
+                      ...t3Server.http_headers,
+                      [McpProviderSession.MCP_TEAM_READS_HEADER]: "1",
+                    },
+                    ...CODEX_TEAM_READ_APPROVAL,
+                  }
+                : {}),
+            },
             // Code Mode runs a blocking wait or delegate wait as a nested call, and the model
             // keeps polling it. A second, direct-only registration makes it a plain tool call.
             [CODEX_T3_DIRECT_MCP_SERVER]: {
@@ -9591,7 +9610,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const mcpSession =
               restricted && !roleHandoff ? undefined : yield* mcpSessions.read(turnInput.threadId);
             const t3Access: CodexT3Access =
-              mcpSession === undefined ? "none" : roleHandoff ? "role" : "all";
+              mcpSession === undefined
+                ? "none"
+                : roleHandoff
+                  ? "role"
+                  : design !== undefined && turnInput.runtimePolicy.teamReads === true
+                    ? "team"
+                    : "all";
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const config =
               design?.config ??
@@ -9721,7 +9746,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
               // The instructions this adds are for T3's other tools.
-              hasT3Mcp: t3Access === "all",
+              hasT3Mcp: t3Access === "all" || t3Access === "team",
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,

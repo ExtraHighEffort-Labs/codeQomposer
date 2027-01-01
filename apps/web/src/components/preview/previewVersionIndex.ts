@@ -89,12 +89,12 @@ export function indexPreviewVersions(
   return { byId, byRun, sites, liveTabs, previous };
 }
 
-export function previewVersionRows(
+export function previewVersionRows<T = PreviewVersion>(
   rows: readonly MessagesTimelineRow[],
-  byRun: ReadonlyMap<string, PreviewVersion> | undefined,
+  byRun: ReadonlyMap<string, T> | undefined,
 ) {
   if (!byRun?.size) return null;
-  const result = new Map<string, PreviewVersion>();
+  const result = new Map<string, T>();
   const seen = new Set<string>();
   for (let i = rows.length - 1; i >= 0 && seen.size < byRun.size; i--) {
     const row = rows[i]!;

@@ -35,6 +35,14 @@ export interface McpSessionRegistryShape {
     rawToken: string,
   ) => Effect.Effect<McpInvocationContext.McpThreadInvocationScope | undefined>;
   readonly touch: (threadId: ThreadId) => Effect.Effect<void>;
+  /**
+   * Replaces the Swarm access of a live credential, which its process keeps using. Returns the new
+   * capabilities, or undefined once the credential is revoked.
+   */
+  readonly setTicketAccess: (
+    providerSessionId: string,
+    access: "tickets" | "ticket-spec" | undefined,
+  ) => Effect.Effect<ReadonlySet<McpInvocationContext.McpCapability> | undefined>;
   readonly revokeProviderSession: (providerSessionId: string) => Effect.Effect<void>;
   readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;
   readonly revokeAll: Effect.Effect<void>;
@@ -228,6 +236,23 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     issue,
     resolve,
     touch,
+    setTicketAccess: Effect.fn("McpSessionRegistry.setTicketAccess")(
+      function* (providerSessionId, access) {
+        return yield* SynchronizedRef.modify(state, (current) => {
+          for (const [tokenHash, record] of current.records) {
+            if (record.scope.thread.providerSessionId !== providerSessionId) continue;
+            const capabilities = new Set(record.scope.capabilities);
+            capabilities.delete("tickets");
+            capabilities.delete("ticket-spec");
+            if (access) capabilities.add(access);
+            const scope = { ...record.scope, capabilities };
+            const records = new Map(current.records).set(tokenHash, { ...record, scope });
+            return [capabilities, { records }] as const;
+          }
+          return [undefined, current] as const;
+        });
+      },
+    ),
     revokeProviderSession: Effect.fn("McpSessionRegistry.revokeProviderSession")(
       function* (providerSessionId) {
         yield* revokeWhere((record) => record.scope.thread.providerSessionId === providerSessionId);

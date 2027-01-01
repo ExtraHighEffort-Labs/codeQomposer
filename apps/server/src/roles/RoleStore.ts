@@ -12,9 +12,11 @@ import {
   RoleCardDraft,
   RoleError,
   RoleHandoff,
+  type RoleRef,
   type RoleTeam,
   type RoleTeamInput,
   type RoleThreadRef,
+  type RunId,
   type SaveRoleInput,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -34,6 +36,7 @@ import type * as Statement from "effect/sql/Statement";
 
 import { roleNoteText } from "../knowledge/KnowledgeScope.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { repeatedHandoff } from "./CollaborationLoop.ts";
 import * as RoleFiles from "./RoleFiles.ts";
 
 type StoreResult<A> = Effect.Effect<A, RoleError>;
@@ -44,6 +47,17 @@ const StoredProposal = Schema.Struct({
   receiptLeadTitle: RoleHandoff.fields.receiptLeadTitle,
 });
 type StoredProposal = typeof StoredProposal.Type;
+
+/** The agent's turn that proposes a handoff. */
+interface ProposingRun {
+  readonly runId: RunId;
+  /** Whether it may go out without a person's approval. */
+  readonly automatic: boolean;
+  /** When a person last wrote in this turn, in epoch milliseconds. */
+  readonly askedAt: number | null;
+  /** When this turn last got a person's message or saved work, in epoch milliseconds. */
+  readonly progressAt: number | null;
+}
 
 export class RoleStore extends Context.Service<
   RoleStore,
@@ -56,21 +70,38 @@ export class RoleStore extends Context.Service<
       input: RoleThreadRef,
       options?: { readonly inheritLimits: boolean },
     ) => StoreResult<ProjectRole | null>;
+    /** The saved role, archived or not. Leaves note edits for `save` and `team` to pick up. */
+    readonly find: (input: RoleRef) => StoreResult<ProjectRole | null>;
     readonly save: (input: SaveRoleInput) => StoreResult<ProjectRole>;
     /** Archives or restores. The role's note and threads stay as they are. */
     readonly archive: (input: ArchiveRoleInput) => StoreResult<ProjectRole>;
     /**
-     * Makes this thread the role's one chat. Its earlier chats stay bound to it. With `studio` the
-     * thread runs the role's Studio Room work instead, and never becomes or replaces that chat.
+     * Makes this thread the role's one chat, which its team shares from then on. Its earlier chats
+     * stay bound to it.
      */
-    readonly bind: (
-      input: RoleThreadRef & { readonly roleId: string; readonly studio?: true },
-    ) => StoreResult<void>;
+    readonly bind: (input: RoleThreadRef & { readonly roleId: string }) => StoreResult<void>;
     /** Repeating a proposal that is still pending returns the pending one. */
     readonly propose: (
       input: StoredProposal,
       origin: RoleHandoff["origin"],
     ) => StoreResult<RoleHandoff>;
+    /**
+     * `claimed` is saved before an automatic send, so a retry after a crash can finish it. A
+     * repeated proposal returns the one this turn already sent or a person already decided, unless
+     * the turn went on since. One whose message was removed from the queue waits for a person, and
+     * so does any that already waited.
+     */
+    readonly proposeFromRun: (
+      input: StoredProposal,
+      run: ProposingRun,
+    ) => StoreResult<{ readonly handoff: RoleHandoff; readonly claimed: boolean }>;
+    /** Leaves a claimed handoff for a person. Does nothing to any other. */
+    readonly releaseAutomatic: (handoff: RoleHandoff) => StoreResult<RoleHandoff>;
+    /** Turns requested by `at` can no longer hand off automatically. Covers the team without a chat. */
+    readonly recordStop: (input: RoleTeamInput & { readonly at: number }) => StoreResult<void>;
+    readonly stoppedSince: (
+      input: RoleThreadRef & { readonly time: number },
+    ) => StoreResult<boolean>;
     readonly handoffForDecision: (input: DecideRoleHandoffInput) => StoreResult<RoleHandoff>;
     /** Saves a person's edits before the send. Fails when the handoff changed since it was read. */
     readonly saveApproval: (
@@ -101,7 +132,8 @@ interface RoleRow {
   readonly unread: number;
 }
 
-interface BindingRow extends Required<Omit<RoleBinding, "archived" | "studio">> {
+interface BindingRow extends Required<Omit<RoleBinding, "archived" | "studio" | "sharedFrom">> {
+  readonly sharedFrom: string | null;
   readonly archived: number;
   readonly studio: number;
   readonly departed: number;
@@ -118,7 +150,13 @@ interface HandoffRow {
   /** Set where a page reads it. The queued message was removed, so nothing is left to read. */
   readonly withdrawn?: number;
   readonly created_at: string;
+  /** `auto` was claimed for an automatic send, `paused` was held by the loop guard. */
+  readonly auto_state: "auto" | "paused" | null;
+  readonly progress: number | null;
 }
+
+/** How far back the loop guard looks. It limits what is read, never how often roles hand off. */
+const LOOP_WINDOW = 100;
 
 const Card = Schema.fromJsonString(RoleCardDraft);
 const decodeCard = Schema.decodeUnknownEffect(Card);
@@ -163,24 +201,9 @@ export function isRoleMemoryNote(noteId: string) {
   return noteId.toLowerCase() === knowledgeRoleMemoryNoteId(slug).toLowerCase();
 }
 
-const toHandoff = Effect.fnUntraced(function* (row: HandoffRow) {
-  const { noteIds, ...request } = yield* decodeRequest(row.request_json).pipe(
-    Effect.mapError(damaged),
-  );
-  // Proposals saved before role memory existed can cite it. No reader, message or pass may see that.
-  const shared = noteIds?.filter((noteId) => !isRoleMemoryNote(noteId));
-  return {
-    ...request,
-    ...(shared?.length ? { noteIds: shared } : {}),
-    id: row.id,
-    sourceRoleId: row.source_role_id,
-    origin: row.origin,
-    status: row.status,
-    targetThreadId: row.target_thread_id,
-    createdAt: row.created_at,
-    read: row.read === 1 || row.withdrawn === 1,
-  } satisfies RoleHandoff;
-});
+/** The role ID in a path where instructions live. Without such a role, it is an ordinary note. */
+const instructionsSlug = (noteId: string) =>
+  /^cq-internal\/roles\/([a-z0-9-]+)\.md$/i.exec(noteId)?.[1]?.toLowerCase();
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -261,6 +284,19 @@ const make = Effect.gen(function* () {
     return validInstructions(instructions) ? { instructions } : fallback("invalid");
   });
 
+  // A restart can come between an automatic send and its record. The accepted command proves it.
+  const deliveredTo = sql`(
+    SELECT receipt.aggregate_id FROM orchestration_command_receipts receipt
+    WHERE receipt.command_id >= 'role-handoff:' || cq_role_handoffs.id || ':'
+      AND receipt.command_id < 'role-handoff:' || cq_role_handoffs.id || ';'
+      AND receipt.status = 'accepted' AND receipt.aggregate_kind = 'thread'
+    LIMIT 1
+  )`;
+  yield* sql`
+    UPDATE cq_role_handoffs SET status = 'sent', target_thread_id = ${deliveredTo}
+    WHERE status = 'pending' AND auto_state = 'auto' AND ${deliveredTo} IS NOT NULL
+  `.pipe(Effect.ignore({ log: true }));
+
   const boundThreads = sql`
     cq_role_threads binding JOIN orchestration_v2_projection_threads thread
       ON thread.thread_id = binding.thread_id AND thread.project_id = binding.project_id
@@ -292,11 +328,9 @@ const make = Effect.gen(function* () {
       AND NOT ${withdrawn(sql`handoff`)}
   )`;
   // A chat that moved to another machine only reads here, so it counts as gone.
-  // Studio Room threads are never one of the role's own chats.
   const roleChats = sql`
     ${boundThreads}
     WHERE binding.project_id = role.project_id AND binding.role_id = role.role_id
-      AND binding.studio = 0
       AND json_extract(thread.payload_json, '$.handoff.state') IS NOT 'departed'
   `;
 
@@ -396,13 +430,48 @@ const make = Effect.gen(function* () {
     return role ?? null;
   });
 
+  const toHandoff = Effect.fnUntraced(function* (row: HandoffRow) {
+    const { noteIds, ...request } = yield* decodeRequest(row.request_json).pipe(
+      Effect.mapError(damaged),
+    );
+    // Older proposals can cite a role's own notes. No reader, message or pass may see those.
+    const slugs = noteIds?.flatMap((noteId) => instructionsSlug(noteId) ?? []) ?? [];
+    const owners = slugs.length
+      ? yield* sql<{ role_id: string }>`
+          SELECT role_id FROM cq_roles
+          WHERE project_id = ${request.projectId} AND ${sql.in("role_id", slugs)}
+        `
+      : [];
+    const owned = new Set(owners.map(({ role_id }) => role_id));
+    const shared = noteIds?.filter(
+      (noteId) => !isRoleMemoryNote(noteId) && !owned.has(instructionsSlug(noteId) ?? ""),
+    );
+    return {
+      ...request,
+      ...(shared?.length ? { noteIds: shared } : {}),
+      id: row.id,
+      sourceRoleId: row.source_role_id,
+      origin: row.origin,
+      status: row.status,
+      targetThreadId: row.target_thread_id,
+      createdAt: row.created_at,
+      read: row.read === 1 || row.withdrawn === 1,
+      ...(row.auto_state === "auto" && row.status === "sent"
+        ? { autoApproved: true as const }
+        : {}),
+      ...(row.auto_state === "paused" && row.status === "pending"
+        ? { autoPaused: true as const }
+        : {}),
+    } satisfies RoleHandoff;
+  });
+
   const loadWithThreads = Effect.fn("RoleStore.load")(
     function* ({ projectId, threadId }: RoleTeamInput) {
       const roles = yield* settlePrimaries(projectId);
       const bindings = yield* sql<BindingRow>`
         SELECT binding.role_id AS "roleId", binding.thread_id AS "threadId", thread.title,
           thread.archived_at IS NOT NULL AS archived, thread.updated_at AS "updatedAt",
-          binding.studio,
+          binding.studio, binding.shared_from AS "sharedFrom",
           ${unreadIn(sql`binding.thread_id`)} AS unread,
           (
             SELECT COUNT(*) FROM cq_role_handoffs handoff
@@ -443,13 +512,14 @@ const make = Effect.gen(function* () {
         projectId,
         roles: roles.map(withGuidanceStatus),
         bindings: bindings.flatMap(
-          ({ archived, departed, pendingHandoffs, studio, unread, ...binding }) =>
+          ({ archived, departed, pendingHandoffs, sharedFrom, studio, ...binding }) =>
             departed === 1
               ? []
               : [
                   {
                     ...binding,
-                    ...(studio === 1 ? { studio: true as const } : { unread }),
+                    ...(studio === 1 ? { studio: true as const } : {}),
+                    ...(sharedFrom === null ? {} : { sharedFrom }),
                     archived: archived === 1,
                     ...(pendingHandoffs > 0 ? { pendingHandoffs } : {}),
                   },
@@ -457,6 +527,8 @@ const make = Effect.gen(function* () {
         ),
         handoffs: yield* Effect.forEach(handoffs, toHandoff),
         handoffRedirect: true,
+        designSwarm: true,
+        studioTarget: true,
         roleAvatars: true,
       };
       // A chat that moved to another machine is not offered, but its return still has to show.
@@ -657,7 +729,7 @@ const make = Effect.gen(function* () {
   );
 
   const bind: RoleStore["Service"]["bind"] = Effect.fn("RoleStore.bind")(
-    function* ({ projectId, threadId, roleId, studio }) {
+    function* ({ projectId, threadId, roleId }) {
       const changed = yield* sql.withTransaction(
         Effect.gen(function* () {
           const role = yield* find(projectId, roleId);
@@ -670,26 +742,18 @@ const make = Effect.gen(function* () {
           if (!thread || thread.project_id !== projectId || thread.deleted_at !== null) {
             return yield* refuse("This thread is not in this project.");
           }
-          const added = yield* sql`
-            INSERT INTO cq_role_threads (thread_id, project_id, role_id, studio)
-            VALUES (${threadId}, ${projectId}, ${roleId}, ${studio ? 1 : 0})
-            ON CONFLICT DO NOTHING RETURNING thread_id
+          yield* sql`
+            INSERT INTO cq_role_threads (thread_id, project_id, role_id)
+            VALUES (${threadId}, ${projectId}, ${roleId})
+            ON CONFLICT DO NOTHING
           `;
-          const [binding] = yield* sql<{ role_id: string; studio: number }>`
-            SELECT role_id, studio FROM cq_role_threads
+          const [binding] = yield* sql<{ role_id: string }>`
+            SELECT role_id FROM cq_role_threads
             WHERE thread_id = ${threadId} AND project_id = ${projectId}
           `;
           if (binding?.role_id !== roleId) {
             return yield* refuse("This thread already belongs to another role.");
           }
-          if ((binding.studio === 1) !== (studio === true)) {
-            return yield* refuse(
-              studio
-                ? `This is one of ${role.name}'s own chats, so the Studio Room cannot use it.`
-                : `This thread belongs to the Studio Room, so it cannot be ${role.name}'s chat.`,
-            );
-          }
-          if (studio) return added;
           return yield* sql`
             UPDATE cq_roles SET primary_thread_id = ${threadId}
             WHERE project_id = ${projectId} AND role_id = ${roleId}
@@ -704,8 +768,38 @@ const make = Effect.gen(function* () {
     Effect.catchTags({ SqlError: () => Effect.fail(unsaved()) }),
   );
 
-  const propose = Effect.fn("RoleStore.propose")(
-    function* (input: StoredProposal, origin: RoleHandoff["origin"]) {
+  /** Runs in the proposal's transaction, once its row exists. */
+  const claim = Effect.fn("RoleStore.claim")(function* (row: HandoffRow, run: ProposingRun) {
+    const { projectId } = yield* toHandoff(row);
+    const [previous] = yield* sql<{ created_at: string }>`
+      SELECT created_at FROM cq_role_handoffs
+      WHERE project_id = ${projectId} AND source_run_id = ${run.runId} AND id <> ${row.id}
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `;
+    const progress =
+      run.progressAt !== null &&
+      (previous === undefined || run.progressAt > Date.parse(previous.created_at));
+    const recent = yield* sql<HandoffRow>`
+      SELECT * FROM cq_role_handoffs WHERE project_id = ${projectId} AND id <> ${row.id}
+      ORDER BY created_at DESC, rowid DESC LIMIT ${LOOP_WINDOW}
+    `;
+    const progressed = new Set(recent.flatMap(({ id, progress }) => (progress === 1 ? [id] : [])));
+    if (progress) progressed.add(row.id);
+    const repeated = repeatedHandoff(
+      yield* toHandoff(row),
+      yield* Effect.forEach(recent, toHandoff),
+      ({ id }) => progressed.has(id),
+    );
+    const [claimed] = yield* sql<HandoffRow>`
+      UPDATE cq_role_handoffs SET auto_state = ${repeated ? "paused" : "auto"},
+        progress = ${progress ? 1 : 0}
+      WHERE id = ${row.id} RETURNING *
+    `;
+    return claimed ?? (yield* unsaved());
+  });
+
+  const saveProposal = Effect.fn("RoleStore.propose")(
+    function* (input: StoredProposal, origin: RoleHandoff["origin"], run?: ProposingRun) {
       const { projectId, threadId, targetRoleId } = input;
       const request = yield* encodeRequest(input).pipe(
         Effect.mapError(() => refuse("Invalid handoff. Check the fields and retry.")),
@@ -729,24 +823,98 @@ const make = Effect.gen(function* () {
               AND status = 'pending' AND request_json = ${request}
           `;
           if (pending) return pending;
+          let automatic = run?.automatic === true;
+          if (run) {
+            // A retry must not send again, even once a person edited, sent or dismissed the first.
+            const [earlier] = yield* sql<HandoffRow & { readonly removed_at: string | null }>`
+              SELECT *, ${withdrawn(sql`cq_role_handoffs`)} AS withdrawn, (
+                SELECT MAX(json_extract(run.payload_json, '$.completedAt'))
+                FROM orchestration_v2_projection_messages message
+                JOIN orchestration_v2_projection_runs run ON run.run_id = message.run_id
+                WHERE message.message_id >= 'message:role-handoff:' || cq_role_handoffs.id || ':'
+                  AND message.message_id < 'message:role-handoff:' || cq_role_handoffs.id || ';'
+                  AND message.thread_id = cq_role_handoffs.target_thread_id
+              ) AS removed_at
+              FROM cq_role_handoffs
+              WHERE thread_id = ${threadId} AND project_id = ${projectId}
+                AND source_run_id = ${run.runId} AND source_request_json = ${request}
+                AND (${run.automatic ? 1 : 0} = 1 OR (status = 'sent' AND auto_state = 'auto'))
+              ORDER BY rowid DESC LIMIT 1
+            `;
+            if (earlier) {
+              const after = (time: number | null, since: string) =>
+                time !== null && time > Date.parse(since);
+              const sentAlone = earlier.status === "sent" && earlier.auto_state === "auto";
+              if (sentAlone && earlier.withdrawn === 1) {
+                // Someone took the message back. Only their next word can send it again unasked.
+                automatic &&= earlier.removed_at !== null && after(run.askedAt, earlier.removed_at);
+              } else if (!sentAlone || !after(run.progressAt, earlier.created_at)) {
+                return earlier;
+              }
+            }
+          }
           const [created] = yield* sql<HandoffRow>`
             INSERT INTO cq_role_handoffs (
               id, project_id, thread_id, source_role_id, target_role_id,
-              request_json, origin, status, created_at
+              request_json, origin, status, created_at, source_run_id,
+              source_request_json
             ) VALUES (
               ${id}, ${projectId}, ${threadId}, ${source.id}, ${targetRoleId},
-              ${request}, ${origin}, 'pending', ${createdAt}
+              ${request}, ${origin}, 'pending', ${createdAt}, ${run?.runId ?? null},
+              ${run ? request : null}
             )
             RETURNING *
           `;
-          return created ?? (yield* unsaved());
+          if (!created) return yield* unsaved();
+          return run && automatic ? yield* claim(created, run) : created;
         }),
       );
-      if (row.id === id) yield* PubSub.publish(changes, projectId);
-      return yield* toHandoff(row);
+      const claimed = row.auto_state === "auto" && row.status === "pending";
+      // A claimed handoff is about to be sent, so nobody is asked to approve it meanwhile.
+      if (row.id === id && !claimed) yield* PubSub.publish(changes, projectId);
+      return { handoff: yield* toHandoff(row), claimed };
     },
     Effect.uninterruptible,
     Effect.catchTags({ SqlError: () => Effect.fail(unsaved()) }),
+  );
+
+  const releaseAutomatic = Effect.fn("RoleStore.releaseAutomatic")(
+    function* (handoff: RoleHandoff) {
+      const [released] = yield* sql<HandoffRow>`
+        UPDATE cq_role_handoffs SET auto_state = NULL
+        WHERE id = ${handoff.id} AND project_id = ${handoff.projectId}
+          AND status = 'pending' AND auto_state = 'auto'
+        RETURNING *
+      `;
+      if (!released) return handoff;
+      yield* PubSub.publish(changes, handoff.projectId);
+      return yield* toHandoff(released);
+    },
+    Effect.uninterruptible,
+    Effect.catchTags({ SqlError: () => Effect.fail(unsaved()) }),
+  );
+
+  const recordStop: RoleStore["Service"]["recordStop"] = Effect.fn("RoleStore.recordStop")(
+    function* ({ projectId, threadId, at }) {
+      yield* sql`
+        UPDATE cq_role_threads SET stopped_at = MAX(COALESCE(stopped_at, ${at}), ${at})
+        WHERE project_id = ${projectId}
+          ${threadId === undefined ? sql`` : sql`AND thread_id = ${threadId}`}
+      `;
+    },
+    Effect.uninterruptible,
+    Effect.catchTags({ SqlError: () => Effect.fail(unsaved()) }),
+  );
+
+  const stoppedSince: RoleStore["Service"]["stoppedSince"] = Effect.fn("RoleStore.stoppedSince")(
+    function* ({ projectId, threadId, time }) {
+      const stops = yield* sql`
+        SELECT 1 FROM cq_role_threads
+        WHERE thread_id = ${threadId} AND project_id = ${projectId} AND stopped_at >= ${time}
+      `;
+      return stops.length > 0;
+    },
+    Effect.catchTags({ SqlError: () => Effect.fail(unreadable()) }),
   );
 
   const handoffForDecision = Effect.fn("RoleStore.handoffForDecision")(
@@ -911,10 +1079,24 @@ const make = Effect.gen(function* () {
       },
       Effect.catchTags({ SqlError: () => Effect.fail(unreadable()) }),
     ),
+    find: Effect.fnUntraced(
+      function* ({ projectId, roleId }: RoleRef) {
+        return yield* find(projectId, roleId);
+      },
+      Effect.catchTags({ SqlError: () => Effect.fail(unreadable()) }),
+    ),
     save,
     archive,
     bind,
-    propose,
+    propose: Effect.fnUntraced(function* (input: StoredProposal, origin: RoleHandoff["origin"]) {
+      return (yield* saveProposal(input, origin)).handoff;
+    }),
+    proposeFromRun: Effect.fnUntraced(function* (input: StoredProposal, run: ProposingRun) {
+      return yield* saveProposal(input, "agent", run);
+    }),
+    releaseAutomatic,
+    recordStop,
+    stoppedSince,
     handoffForDecision,
     saveApproval,
     recoverDelivery,
