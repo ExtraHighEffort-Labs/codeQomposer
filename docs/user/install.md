@@ -14,19 +14,19 @@ T3 Code that runs coding agents on your computer.
 
 ## Download and verify
 
-1. Open the [0.2.1 Windows beta](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases/tag/v0.2.1).
+1. Open the [0.2.3 Windows beta](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases/tag/v0.2.3).
 2. Download its `codeQomposer-Setup-…-x64.exe` and `SHA256SUMS.txt` into the **same folder**. Keep
-   the original filenames. For example, to download 0.2.1 with the GitHub CLI, run
+   the original filenames. For example, to download 0.2.3 with the GitHub CLI, run
 
    ```powershell
-   gh release download v0.2.1 -R ExtraHighEffort-Labs/codeQomposer -p codeQomposer-Setup-0.2.1-x64.exe -p SHA256SUMS.txt
+   gh release download v0.2.3 -R ExtraHighEffort-Labs/codeQomposer -p codeQomposer-Setup-0.2.3-x64.exe -p SHA256SUMS.txt
    ```
 
 3. Compare the installer's SHA-256 with its line in `SHA256SUMS.txt`. Substitute the filename of
    your download in the following example.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.2.1-x64.exe
+   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.2.3-x64.exe
    Get-Content .\SHA256SUMS.txt
    ```
 
@@ -53,12 +53,12 @@ automatically. To open or clone a repository, use **Settings → About → All s
 
 ## Upgrade from an earlier build
 
-**Before updating to 0.2.1**, finish active work and quit codeQomposer. Back up
+**Before updating to 0.2.3**, finish active work and quit codeQomposer. Back up
 both `%USERPROFILE%\.codeqomposer` and `%APPDATA%\codeqomposer` together. Use your
-actual folders if you changed the defaults. Studio Room and handoff recovery change
-the local database. You cannot roll back to 0.2.0 in the app.
+actual folders if you changed the defaults. Tracking revisions to handoffs changes
+the local database. You cannot roll back to 0.2.2 in the app.
 
-If you have 0.2.0 with **App updates** enabled, reopen the app after your backup
+If you have 0.2.2 with **App updates** enabled, reopen the app after your backup
 and [update from Settings](./updating.md#update-from-the-app). For a manual
 installation, [verify Setup](#download-and-verify) and run it with the app closed.
 
@@ -84,7 +84,7 @@ or open **Settings → About → Review update** to review a downloaded installe
 
 ## Roll back to the previous build
 
-**0.2.1 cannot roll back to 0.2.0 in the app.** Keep the pre-upgrade backup. Avoid opening
+**0.2.3 cannot roll back to 0.2.2 in the app.** Keep the pre-upgrade backup. Avoid opening
 a migrated profile in an older build.
 
 For compatible releases, open **Settings → About → Roll back** to review a previous installer saved on this PC.
@@ -146,9 +146,9 @@ Explorer onto the sidebar.
 
 ## Mobile app
 
-> **Not in the Windows beta:** there is no codeQomposer phone app.
-
-The phone apps in app stores belong to T3 Code.
+Use the [web app on your phone](./remote-access.md#install-the-web-app-on-your-phone) over a
+private HTTPS connection to your Windows computer. The host runs the agents and keeps your projects.
+There is no separate codeQomposer download in the iOS or Android app stores.
 
 ## Providers
 

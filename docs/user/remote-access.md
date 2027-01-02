@@ -1,6 +1,6 @@
 # Remote access
 
-> **Not in the Windows beta:** T3 Connect, hosted sign-in, the hosted web app, phone apps, SSH and WSL remote runtimes and the `t3` command. Pairing another device on your own network or over Tailscale works. Sections that use the missing parts describe what the source code supports.
+> **Not in the Windows beta:** T3 Connect, hosted sign-in, the hosted web app, native phone apps, SSH and WSL remote runtimes and the `t3` command. Pairing another device on your own network or over Tailscale works. Sections that use the missing parts describe what the source code supports.
 
 Drive codeQomposer from a browser or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
 
@@ -59,7 +59,7 @@ Free T3 Connect accounts can link up to **3 host machines** (phones and browsers
 
 ## Pair over a LAN or private network
 
-- **Desktop host**: Enable **Settings → Connections → Sharing and access → Network access** (restarts desktop), then choose **Create link** and share an address the other device can reach. With Network access and Tailscale HTTPS both off, you get only a code. Enter it with an address that reaches this machine, under **Settings → Connections → Connect a machine** on a computer or **Settings → Environments → Add environment** on a phone. The 0.2.1 Windows app tries port 3873 first, then the next available port. If you saved a LAN address with port 3773, replace it with the port the app shows. Tailscale HTTPS addresses stay the same.
+- **Desktop host**: Enable **Settings → Connections → Sharing and access → Network access** (restarts desktop), then choose **Create link** and share an address the other device can reach. With Network access and Tailscale HTTPS both off, you get only a code. Enter it with an address that reaches this machine, under **Settings → Connections → Connect a machine** on a computer or **Settings → Environments → Add environment** on a phone. The Windows app tries port 3873 first, then the next available port. If you saved a LAN address with port 3773, replace it with the port the app shows. Tailscale HTTPS addresses stay the same.
 - **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL. The **App link** (`codeqomposer://pair`) opens codeQomposer desktop. The **Compatibility link** (`t3code://pair`) is for T3 Code and other apps that support it, so it may not open on every phone. On a phone, scan the QR code or open the pairing URL.
 - **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
@@ -84,6 +84,16 @@ On web and desktop with 2+ connected machines, enable **Settings → Connections
 ### Machines that are often offline
 
 codeQomposer learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
+
+## Install the web app on your phone
+
+Open your paired computer's private HTTPS address in the phone browser. Choose **Install app** in
+the Projects drawer or **Settings → About**. On iPhone or iPad, open the address in Safari and
+choose **Share → Add to Home Screen**. If the installed app asks to pair again, create a fresh
+link on the host. Keep the computer awake and connected. Your projects and agents run there.
+
+In Team Chat, tap **+** while the keyboard is open to choose a recipient, show the room or stop
+the team. Tap a teammate to see their details.
 
 ## Phone alerts
 

@@ -5,9 +5,9 @@
 - **App updates**: the app finds and downloads new releases, and installs one when you say so.
 - **Installed by hand**: the app does not update itself. You download and run each new installer.
 
-**Upgrading to 0.2.1?** Quit codeQomposer and [back up both data folders](./install.md#upgrade-from-an-earlier-build)
-before installing. The database changes in this version prevent in-app rollback to 0.2.0.
-After a backup, reopen 0.2.0 to check for the signed offer.
+**Upgrading to 0.2.3?** Quit codeQomposer and [back up both data folders](./install.md#upgrade-from-an-earlier-build)
+before installing. The database changes in this version prevent in-app rollback to 0.2.2.
+After backing up, reopen 0.2.2 to check for the signed offer.
 
 For a beta from before 0.1.0, [migrate your old profile](./install.md#upgrade-from-an-earlier-build)
 with a manual installation. Portable ZIPs always need a manual update.
@@ -24,6 +24,11 @@ Settings has the same controls.
 3. If chats are working, the app says how many. Restarting stops them. Choose **Wait** to let them
    finish or **Restart now** to go ahead. It also says so if a restart would lose unsaved work, such as
    file edits or answers you have not sent.
+
+Once you are on 0.2.3, the next offer includes **What’s new** on the desktop and in a paired browser.
+Choose **Later** to hide the banner for that version. Reopen it from **Settings → About** or search
+for **Review update** with **Ctrl+K**. Updating from a paired browser restarts the host computer’s
+app. Only do this if you maintain that host. Let active chats finish and save changes first.
 
 Each update is signed. The app checks the signature before it offers a release, and checks the
 downloaded installer again before it runs. If a check fails, the update is not used, Settings says

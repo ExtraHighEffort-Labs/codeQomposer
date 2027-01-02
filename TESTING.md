@@ -8,7 +8,7 @@ Can you get from a question to a reviewed fix without hunting for a chat? Try it
 
 Use a test Windows account or a spare machine if possible. You’ll need Git, an installed and signed-in coding agent such as Codex or Claude Code, and Node.js 22 or newer for this exercise. Your provider’s charges and usage limits apply. Use a fresh folder with no credentials, personal data or customer code.
 
-**Already used a preview?** Finish active work, quit the old app and [back up both data folders](./docs/user/install.md#upgrade-from-an-earlier-build). In-app rollback from 0.2.1 to 0.2.0 is unavailable. Test migration with a disposable copy. Confirm that the new version opens the copied conversations and connections, that the original files stay unchanged and that a second launch preserves new edits.
+**Already used a preview?** Finish active work, quit the old app and [back up both data folders](./docs/user/install.md#upgrade-from-an-earlier-build). In-app rollback from 0.2.3 to 0.2.2 is unavailable. Test migration with a disposable copy. Confirm that the new version opens the copied conversations and connections, that the original files stay unchanged and that a second launch preserves new edits.
 
 1. Follow the [Labs Windows beta link](https://extrahigheffort-labs.github.io/codeqomposer/#beta) to the tagged prerelease. Download the x64 Setup file and `SHA256SUMS.txt` from that release into a new folder.
 2. Open PowerShell in the download folder. Check that the filename and all 64 characters of its SHA-256 match both the corresponding line in the checksum file and the value on Labs.
@@ -54,6 +54,14 @@ node --test
 ```
 
 All **three tests** should pass. Refresh the timer and press **One second** three times. It should read **00:00**. Settle the chat, open **History** and choose **Show settled** (the button may include a count). Find Setlist, then **Unsettle** it. Can you see your work again?
+
+## Optional checks for 0.2.3
+
+Use a disposable project and sample files. Ask before sending anything that uses a paid provider.
+
+- Toggle the sidebar with **Ctrl+B**. Check that you can find your projects, **Needs you** and **PRs & Issues**.
+- In [Studio Room](./docs/user/knowledge-and-tickets.md#talk-to-the-team-in-studio-room), choose a recipient, attach a sample screenshot and remove it before sending. If you revise a handoff, check that it updates the existing request.
+- On a paired phone, [add the web app to the home screen](./docs/user/remote-access.md#install-the-web-app-on-your-phone). Reopen it and check that you can return to the same project. Keep the host awake and your pairing link private.
 
 ## 5. Tell us where you got stuck
 

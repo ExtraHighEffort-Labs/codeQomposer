@@ -8,13 +8,15 @@
 
 **Five agents. As easy as one.** Bring your developer, designer and reviewer into [Studio Room](./docs/user/knowledge-and-tickets.md#talk-to-the-team-in-studio-room). Ask the whole team a question or mention one role. Open a teammate's ongoing chat to pick up the work, then return to the room.
 
-[Windows x64 beta 0.2.1](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases/tag/v0.2.1) · [Tester guide](./TESTING.md) · [Give feedback](https://github.com/ExtraHighEffort-Labs/codeQomposer/issues/new/choose) · [ExtraHighEffort Labs](https://extrahigheffort-labs.github.io/)
+[Windows x64 beta 0.2.3](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases/tag/v0.2.3) · [Tester guide](./TESTING.md) · [Give feedback](https://github.com/ExtraHighEffort-Labs/codeQomposer/issues/new/choose) · [ExtraHighEffort Labs](https://extrahigheffort-labs.github.io/)
 
 codeQomposer is a desktop workspace for the coding agents you already subscribe to. It drives the agent tools installed and signed in on your computer, such as Codex or Claude Code. You bring your own subscription or API key. codeQomposer does not sell model access, and opening a screen never sends a model request.
 
 Open a project, choose an agent and describe the change you want. Follow the work in chat, inspect the diff and open a preview alongside the conversation. You can steer a running agent or queue a follow-up without leaving the thread.
 
-- **Needs you** gathers questions and approvals across projects.
+- **Needs you** gathers questions and approvals next to your projects and **PRs & Issues** in the sidebar. Press **Ctrl+B** to toggle it, or **Ctrl+K** to find Library and Automations.
+- Attach a screenshot in Team Chat and choose who should answer. Revise a handoff to update the same request.
+- [Continue on your phone](./docs/user/remote-access.md#install-the-web-app-on-your-phone) while your Windows computer stays on.
 - [Project roles](./docs/user/knowledge-and-tickets.md#give-a-project-its-own-team) keep an editable memory and an ongoing chat. Review agent-proposed handoffs before choosing **Approve & send**.
 - [Swarm](./docs/user/knowledge-and-tickets.md#split-work-with-swarm) lets you revise a plan, inspect evidence and merge eligible worktrees into the lead branch for final verification.
 - [Saved designs](./docs/user/knowledge-and-tickets.md#find-saved-designs) let a teammate implement one version while you keep editing the original.
@@ -27,26 +29,26 @@ Adapters exist for Codex, Claude Code, DeepSeek Harness, ZCode, Grok Build, Anti
 
 ## Status
 
-**Windows x64 public beta 0.2.1.** Expect bugs, and [report them](https://github.com/ExtraHighEffort-Labs/codeQomposer/issues/new/choose).
+**Windows x64 public beta 0.2.3.** Expect bugs, and [report them](https://github.com/ExtraHighEffort-Labs/codeQomposer/issues/new/choose).
 
 The beta does not include:
 
 - Mac or Linux builds;
-- phone apps or Home Screen widgets;
+- native iOS or Android apps or Home Screen widgets;
 - SSH or WSL remote runtimes, which need a published command-line build;
 - the `t3` command-line tool, package-manager installs or a background service;
 - T3 Connect, hosted sign-in, a hosted web app or any other relay service.
 
 ## Install
 
-**Back up before upgrading.** Quit the app and [save both profile folders together](./docs/user/install.md#upgrade-from-an-earlier-build). Version 0.2.1 changes the database. In-app rollback to 0.2.0 is unavailable.
+**Back up before upgrading.** Quit the app and [save both profile folders together](./docs/user/install.md#upgrade-from-an-earlier-build). Version 0.2.3 changes how the database tracks revisions to handoffs. In-app rollback to 0.2.2 is unavailable.
 
-1. Open the [0.2.1 release](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases/tag/v0.2.1).
-2. Download `codeQomposer-Setup-0.2.1-x64.exe` and `SHA256SUMS.txt` into the same folder.
+1. Open the [0.2.3 release](https://github.com/ExtraHighEffort-Labs/codeQomposer/releases/tag/v0.2.3).
+2. Download `codeQomposer-Setup-0.2.3-x64.exe` and `SHA256SUMS.txt` into the same folder.
 3. Check that the installer matches the checksum file before you run it. The two hashes must be the same.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.2.1-x64.exe
+   Get-FileHash -Algorithm SHA256 .\codeQomposer-Setup-0.2.3-x64.exe
    Get-Content .\SHA256SUMS.txt
    ```
 
@@ -55,9 +57,9 @@ The beta does not include:
 
 **The installer is not code-signed.** Windows SmartScreen may warn about an unknown publisher or an unrecognized app, and an organization's policy may block it. A matching checksum shows that your download is the file listed in the release. It does not prove who published it.
 
-**Already using 0.2.0?** Once you have a backup, open **Settings → General → Updates**. With **App updates** enabled, [download the signed update](./docs/user/updating.md#update-from-the-app) and choose **Restart to update** when your work is saved. For builds before 0.1.0, follow the [manual migration steps](./docs/user/install.md#upgrade-from-an-earlier-build).
+**Already using 0.2.2?** Once you have a backup, open **Settings → General → Updates**. With **App updates** enabled, [download the signed update](./docs/user/updating.md#update-from-the-app) and choose **Restart to update** when your work is saved. For builds before 0.1.0, follow the [manual migration steps](./docs/user/install.md#upgrade-from-an-earlier-build).
 
-To try the new workspace, enable **Studio Room** in **Settings → Features** and select **Room** in a project. If you connect over a LAN, [check the port](./docs/user/remote-access.md#pair-over-a-lan-or-private-network) in the app.
+Enable **Studio Room** in **Settings → Features** and choose **Studio · Team chat** under a project. If you connect over a LAN, [check the port](./docs/user/remote-access.md#pair-over-a-lan-or-private-network) in the app.
 
 ## Privacy
 
