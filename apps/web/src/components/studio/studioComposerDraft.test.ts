@@ -6,6 +6,7 @@ import {
   prefillStudioDraft,
   readStudioDraft,
   sendStudioDraft,
+  type StudioDraftFiles,
   studioDraftKey,
 } from "./studioComposerDraft";
 
@@ -16,11 +17,16 @@ function room(project: string) {
   const projectId = ProjectId.make(project);
   const key = studioDraftKey(environmentId, projectId);
   const inputs: StudioSendInput[] = [];
-  const send = (onSend: () => Promise<boolean>, targetRoleId = "lead-dev") =>
+  const send = (
+    onSend: () => Promise<boolean>,
+    targetRoleId = "lead-dev",
+    files?: StudioDraftFiles,
+  ) =>
     sendStudioDraft(key, {
       projectId,
       composer,
       targetRoleId,
+      files,
       onSend: (input) => {
         inputs.push(input);
         return onSend();
@@ -91,4 +97,58 @@ it("clears only the draft that was sent", async () => {
   expect(mine.inputs.map(({ text }) => text)).toEqual(["First"]);
   expect(readStudioDraft(mine.key)).toEqual({ text: "Second", notes: [] });
   expect(readStudioDraft(other.key).text).toBe("Elsewhere");
+});
+
+it("posts files alone once the host holds them, under one ID, and gives them up only once sent", async () => {
+  const { key, inputs, send } = room("files");
+  const released: string[] = [];
+  let uploads = 0;
+  const upload = async () => [
+    {
+      draftId: "shot",
+      attachment: {
+        type: "image" as const,
+        id: `pending-${++uploads}`,
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+      },
+    },
+  ];
+  const files = (collect: StudioDraftFiles["collect"]): StudioDraftFiles => ({
+    collect,
+    sent: (ids) => released.push(...ids),
+  });
+  const accept = async () => true;
+
+  const waiting = Promise.withResolvers<"cancelled">();
+  const calledOff = send(
+    accept,
+    "lead-dev",
+    files(() => waiting.promise),
+  );
+  expect(readStudioDraft(key)).toMatchObject({ sending: true, uploading: true });
+  waiting.resolve("cancelled");
+  expect(await calledOff).toBe(false);
+  expect(readStudioDraft(key).failedIn).toBeUndefined();
+
+  await send(
+    accept,
+    "lead-dev",
+    files(async () => "failed"),
+  );
+  expect(readStudioDraft(key)).toMatchObject({ sending: false, failedIn: composer });
+  expect(inputs).toEqual([]);
+
+  // The answer was lost on the way, so the host may have the message already.
+  await send(() => Promise.reject(new Error("offline")), "lead-dev", files(upload));
+  expect(released).toEqual([]);
+  await send(accept, "lead-dev", files(upload));
+  expect(inputs.map(({ text, attachments }) => [text, attachments?.[0]?.id])).toEqual([
+    ["", "pending-1"],
+    ["", "pending-2"],
+  ]);
+  expect(inputs[1]?.requestId).toBe(inputs[0]?.requestId);
+  expect(released).toEqual(["shot"]);
+  expect(readStudioDraft(key)).toEqual({ text: "", notes: [] });
 });

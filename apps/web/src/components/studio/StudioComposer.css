@@ -15,6 +15,9 @@
   --you: #ecb14e;
   --you-ink: #162b22;
   --you-line: #ecb14e;
+  /* The theme makes its reds for a light page. */
+  --destructive: #ff9a8f;
+  --destructive-foreground: #ff9a8f;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -34,7 +37,72 @@
   outline: 2px solid var(--contrast-ring);
   outline-offset: -2px;
 }
+[data-studio-composer][data-dropping] {
+  outline: 2px dashed var(--contrast-ring);
+  outline-offset: -2px;
+}
 [data-studio-composer] textarea::placeholder {
   color: var(--pill-quiet);
   opacity: 1;
+}
+
+/* One row until someone types a second line. A long teammate name ends in an ellipsis. */
+[data-studio-composer][data-compact] {
+  --secondary: rgb(255 255 255 / 11%);
+  --contrast-secondary-foreground: var(--pill-ink);
+  /* For voice input's Retry. */
+  --popover: rgb(255 255 255 / 11%);
+  --contrast-input: var(--pill-line);
+}
+[data-studio-composer][data-compact] textarea::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Above a phone's keyboard, four lines leave the chat a few of its own. */
+@container studio-pane (height < 26rem) {
+  [data-studio-talk] [data-studio-composer][data-compact] [data-slot="textarea"] {
+    max-block-size: 4lh;
+  }
+}
+
+/* The sheet is outside the Room, so it brings the one Room color Auto-collaborate uses. */
+[data-studio-options] {
+  --studio-quiet: var(--muted-foreground);
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  border-start-start-radius: 1.25rem;
+  border-start-end-radius: 1.25rem;
+  outline: none;
+}
+[data-studio-options]::before {
+  border-radius: inherit;
+}
+[data-studio-options] > [data-slot="sheet-header"] {
+  gap: 0.125rem;
+  padding: 0.875rem 3.5rem 0.625rem 1rem;
+}
+[data-studio-options] [data-slot="sheet-description"] {
+  display: flex;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+[data-studio-options-body] {
+  padding-block-end: max(1rem, env(safe-area-inset-bottom));
+}
+/* Above a phone's keyboard, the Room's buttons and Send to show without scrolling. */
+@media (height < 30rem) {
+  [data-studio-options] > [data-slot="sheet-header"] {
+    padding-block: 0.5rem 0.25rem;
+  }
+  [data-studio-options-body] {
+    gap: 0.25rem;
+  }
+  [data-studio-recipient] {
+    padding-block-start: 0.5rem;
+  }
+}
+/* The Room's picture moves behind the sheet, and a blur over it would be drawn again each frame. */
+[data-slot="sheet-backdrop"]:has(~ [data-slot="sheet-viewport"] [data-studio-options]) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }

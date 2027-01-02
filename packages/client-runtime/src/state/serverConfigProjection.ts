@@ -20,14 +20,15 @@ export interface ServerConfigProjection {
 }
 
 /**
- * Published themes, usage-limit sources and host pressure are current machine
- * state, so a cache could restore a set the machine no longer reports.
+ * Published themes, usage-limit sources, host pressure and the desktop updater are
+ * current machine state, so a cache could restore a set the machine no longer reports.
  */
 export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
   if (
     config.environmentThemes === undefined &&
     config.usageLimitSources === undefined &&
-    config.hostPressure === undefined
+    config.hostPressure === undefined &&
+    config.desktopUpdateState === undefined
   ) {
     return config;
   }
@@ -35,6 +36,7 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
     environmentThemes: _themes,
     usageLimitSources: _sources,
     hostPressure: _pressure,
+    desktopUpdateState: _desktopUpdate,
     ...rest
   } = config;
   return rest;
@@ -231,6 +233,14 @@ export function applyServerConfigProjection(
         heldPressure !== undefined && event.config.environment.capabilities.hostPressure === true
           ? heldPressure
           : undefined;
+      const heldDesktopUpdate = Option.isSome(current)
+        ? current.value.config.desktopUpdateState
+        : undefined;
+      const carriedDesktopUpdate =
+        heldDesktopUpdate !== undefined &&
+        event.config.environment.capabilities.desktopUpdateState === true
+          ? heldDesktopUpdate
+          : undefined;
       const config: ServerConfig = {
         ...event.config,
         providers: withHeldProviderCatalogs(
@@ -240,6 +250,7 @@ export function applyServerConfigProjection(
         ...(carriedThemes === undefined ? {} : { environmentThemes: carriedThemes }),
         ...(carriedSources === undefined ? {} : { usageLimitSources: carriedSources }),
         ...(carriedPressure === undefined ? {} : { hostPressure: carriedPressure }),
+        ...(carriedDesktopUpdate === undefined ? {} : { desktopUpdateState: carriedDesktopUpdate }),
       };
       return Option.some({
         // Every reconnect re-sends the whole config, usually unchanged apart from timestamps.
@@ -322,6 +333,23 @@ export function applyServerConfigProjection(
           latestEvent: event,
           source: "live",
         });
+      });
+    case "desktopUpdateStateUpdated":
+      return Option.map(current, (projection): ServerConfigProjection => {
+        const { desktopUpdateState: previous, ...config } = projection.config;
+        // As for a calm host, a repeated clear keeps the projection but stays Some.
+        if (event.desktopUpdateState === null && previous === undefined) return projection;
+        return {
+          config:
+            event.desktopUpdateState === null
+              ? config
+              : {
+                  ...config,
+                  desktopUpdateState: reuseUnchanged(previous, event.desktopUpdateState),
+                },
+          latestEvent: event,
+          source: "live",
+        };
       });
     case "usageLimitSourcesUpdated":
       return Option.flatMap(current, (projection) => {

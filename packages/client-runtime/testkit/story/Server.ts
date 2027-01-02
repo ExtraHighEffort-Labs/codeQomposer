@@ -4,6 +4,7 @@ import {
   ServerLifecycleStreamEvent,
   ServerSelfUpdateError,
   ServerSelfUpdateProgressEvent,
+  ServerSelfUpdateResult,
   ServerSettings,
   USAGE_CONTRACT_VERSION,
   UsageDay,
@@ -12,6 +13,7 @@ import {
   UsageSummary,
   UsageSummaryInput,
   WS_METHODS,
+  type DesktopUpdateState,
   type EnvironmentId,
   type ExecutionEnvironmentDescriptor,
   type ServerConfig,
@@ -65,6 +67,7 @@ import {
 const encodeLifecycleEvent = Schema.encodeSync(ServerLifecycleStreamEvent);
 const encodeUpdateProgress = Schema.encodeSync(ServerSelfUpdateProgressEvent);
 const encodeUpdateError = Schema.encodeSync(ServerSelfUpdateError);
+const encodeUpdateResult = Schema.encodeSync(ServerSelfUpdateResult);
 const encodeUsagePricing = Schema.encodeSync(UsagePricing);
 // Story hosts stay connected while a manual Usage refresh runs.
 const connectedPresentation = Atom.make({
@@ -411,6 +414,9 @@ export const Server = {
         connectionProbe: true,
         serverSelfUpdate,
         serverSelfUpdateProgress,
+        ...(serverSelfUpdate === "desktop-managed"
+          ? { desktopAppUpdate: true, desktopUpdateState: true }
+          : {}),
       },
     });
   },
@@ -804,6 +810,125 @@ export const Server = {
               (c) => c.status === "running" && c.stage === "installing",
             );
           }
+        }),
+    );
+  },
+
+  /**
+   * A desktop app that prepares `versions` in turn, each under a new token, and comes back on
+   * whichever one is committed.
+   */
+  serveDesktopUpdates(host: HostRef, versions: ReadonlyArray<string>): StoryStep {
+    return doStep(`serve desktop app updates on ${host.environmentId}`, (state) =>
+      Effect.gen(function* () {
+        const h = state.host(host);
+        const prepares: Array<unknown> = [];
+        const commits: Array<unknown> = [];
+        const { rpcLogs } = hostCtx(state, host);
+        rpcLogs.set(WS_METHODS.serverUpdateServerWithProgress, prepares);
+        rpcLogs.set(WS_METHODS.serverCommitDesktopUpdate, commits);
+        let runningVersion = "0.0.30";
+        yield* recordRpcStream<ServerLifecycleStreamEventType>(
+          h,
+          WS_METHODS.subscribeServerLifecycle,
+          {
+            encode: encodeLifecycleEvent,
+            onSub: (sub) => sub.send(makeReadyEvent(h.descriptor, runningVersion)),
+          },
+        );
+        h.setRpcHandler(WS_METHODS.serverUpdateServerWithProgress, ({ socket, request }) =>
+          Effect.sync(() => {
+            prepares.push(request.payload);
+            socket.sendChunk(request.id, [
+              encodeUpdateProgress({
+                type: "complete",
+                result: {
+                  targetVersion: versions[prepares.length - 1]!,
+                  method: "desktop-app",
+                  desktopUpdateToken: `token-${prepares.length}`,
+                },
+              }),
+            ]);
+            socket.sendExitSuccess(request.id, null);
+          }),
+        );
+        h.setRpcHandler(WS_METHODS.serverCommitDesktopUpdate, ({ socket, request }) =>
+          Effect.sync(() => {
+            commits.push(request.payload);
+            runningVersion = versions[prepares.length - 1]!;
+            socket.sendExitSuccess(
+              request.id,
+              encodeUpdateResult({ targetVersion: runningVersion, method: "desktop-app" }),
+            );
+          }),
+        );
+      }),
+    );
+  },
+
+  pushDesktopUpdate(
+    host: HostRef,
+    update: Pick<DesktopUpdateState, "status" | "availableVersion" | "downloadedVersion">,
+  ): StoryStep {
+    return doStep(`push desktop update ${update.status} on ${host.environmentId}`, (state) => {
+      const { atoms, registry } = booted(state);
+      state.host(host).pushServerConfig({
+        version: 1,
+        type: "desktopUpdateStateUpdated",
+        desktopUpdateState: {
+          enabled: true,
+          channel: "latest",
+          currentVersion: "0.0.30",
+          hostArch: "x64",
+          appArch: "x64",
+          runningUnderArm64Translation: false,
+          releaseNotes: [],
+          omittedReleaseCount: 0,
+          downloadPercent: null,
+          checkedAt: null,
+          message: null,
+          errorContext: null,
+          canRetry: false,
+          ...update,
+        },
+      });
+      return awaitAtom(
+        registry,
+        atoms.desktopUpdateStateAtom(host.environmentId),
+        (current) => current?.status === update.status,
+      ).pipe(Effect.asVoid);
+    });
+  },
+
+  /** `expected` is the whole result, so a token in it fails; null expects a refusal. */
+  runHostUpdate(
+    host: HostRef,
+    step: "download" | "install",
+    targetVersion: string,
+    expected: { readonly targetVersion: string } | null,
+  ): StoryStep {
+    return expectStep(
+      `${step} ${targetVersion} on ${host.environmentId} ${expected === null ? "is refused" : "succeeds"}`,
+      (state) =>
+        Effect.gen(function* () {
+          const { atoms, registry } = booted(state);
+          const command =
+            step === "download" ? atoms.downloadHostUpdateCommand : atoms.installHostUpdateCommand;
+          const result = yield* Effect.promise((signal) =>
+            runAtomCommand(
+              registry,
+              command,
+              { environmentId: host.environmentId, targetVersion },
+              { reportFailure: false, reportDefect: false, signal },
+            ),
+          );
+          if (expected !== null) {
+            expect(AsyncResult.getOrThrow(result)).toEqual(expected);
+            return;
+          }
+          expect(AsyncResult.isFailure(result) && Cause.squash(result.cause)).toMatchObject({
+            _tag: "EnvironmentRpcUnavailableError",
+          });
         }),
     );
   },

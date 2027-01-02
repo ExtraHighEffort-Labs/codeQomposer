@@ -1,0 +1,117 @@
+/* One sidebar, or none: no rail stands beside it. Attributes rather than classes, since these parts
+   are placed by the layout's state. */
+
+/* Page column: an update notice, then the page in the room that is left. */
+[data-workspace-main] {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+[data-workspace-main] > [data-slot="sidebar-inset"] {
+  flex: 1 1 0%;
+  height: auto;
+  min-height: 0;
+}
+/* Room for the desktop's window buttons: macOS draws them over the start, the others over the end. */
+[data-workspace-banner] {
+  flex: none;
+  padding-inline: max(0px, calc(var(--workspace-controls-left) - var(--workspace-gutter-start)))
+    var(--workspace-native-controls-inset);
+}
+/* A phone header that holds the drawer's button needs no room for a floating one. */
+[data-workspace-main][data-drawer-hosted] {
+  --workspace-titlebar-content-left: max(
+    var(--workspace-gutter-start),
+    var(--workspace-controls-left)
+  );
+}
+[data-sidebar-strip] {
+  display: none;
+}
+
+/* The sidebar's button: a menu button on phones, a toggle on desktop. */
+[data-sidebar-control] {
+  position: fixed;
+  z-index: 50;
+  top: calc(var(--workspace-controls-top) + var(--workspace-banner-height, 0px));
+  left: calc(var(--workspace-controls-left) + 1px);
+  display: flex;
+  align-items: center;
+  height: var(--workspace-topbar-height);
+  pointer-events: none;
+}
+/* Under the drawer but still there, so closing the drawer can give it the focus back. */
+[data-sidebar-control][data-covered] {
+  z-index: calc(var(--z-sheet) - 1);
+}
+[data-sidebar-toggle] {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+[data-sidebar-toggle][data-on-artwork] {
+  --foreground: #fff;
+  --muted-foreground: #fff;
+  --contrast-muted-foreground: #fff;
+  --accent: #00000057;
+  --accent-foreground: #fff;
+  color: #fff;
+}
+
+@media (min-width: 768px) {
+  [data-sidebar-control] {
+    z-index: calc(var(--z-sheet) - 1);
+  }
+  [data-panel-animations="true"] > [data-sidebar-control] {
+    transition: left var(--panel-animation-duration) ease-out;
+  }
+  [data-sidebar-state="expanded"] [data-workspace-banner] {
+    padding-inline-start: 0;
+  }
+  /* At the end of the sidebar's title row. */
+  [data-sidebar-state="expanded"] > [data-sidebar-control] {
+    top: var(--workspace-controls-top);
+    left: calc(var(--sidebar-width) - 0.5rem - var(--workspace-titlebar-control-size));
+  }
+  /* A drag moves the sidebar's edge before it saves the width this button is placed by. */
+  [data-sidebar-drag-state] > [data-sidebar-control] {
+    opacity: 0;
+    transition: none;
+  }
+
+  [data-browser-workspace][data-sidebar-state="collapsed"] {
+    /* Page headers start after the button and the update notice beside it. */
+    --workspace-rail-titlebar-left: calc(
+      var(--workspace-controls-left) + var(--workspace-toggle-width, 2rem) + 0.625rem
+    );
+
+    & [data-conversations-header] {
+      padding-inline-start: var(--workspace-rail-titlebar-left);
+    }
+    & [data-sidebar-strip] {
+      display: block;
+      flex: none;
+      height: var(--workspace-topbar-height);
+      border-block-end: 1px solid var(--border);
+      background: var(--background);
+    }
+  }
+}
+
+/* An on-screen keyboard leaves little room, so the tabs step aside while the page takes text. */
+@media (max-width: 767px) and (pointer: coarse) {
+  [data-workspace-main]:has(
+      :is(
+        textarea,
+        input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"]),
+        [contenteditable]:not([contenteditable="false"])
+      ):focus
+    )
+    ~ .cq-tabbar {
+    display: none;
+  }
+}

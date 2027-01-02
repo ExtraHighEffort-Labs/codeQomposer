@@ -67,9 +67,18 @@ const dropOneChat = Effect.gen(function* () {
   yield* sql`ALTER TABLE cq_role_threads DROP COLUMN shared_from`;
 });
 
+// What 0.2.2 lacks, where a role could not revise a waiting handoff.
+const dropRevisions = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  for (const column of ["revision", "updated_at"]) {
+    yield* sql`ALTER TABLE cq_role_handoffs DROP COLUMN ${sql(column)}`;
+  }
+});
+
 // What 0.2.1 lacks, where every handoff waited for a person.
 const dropCollaboration = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  yield* dropRevisions;
   yield* sql`ALTER TABLE cq_role_threads DROP COLUMN stopped_at`;
   for (const column of ["source_run_id", "source_request_json", "auto_state", "progress"]) {
     yield* sql`ALTER TABLE cq_role_handoffs DROP COLUMN ${sql(column)}`;
@@ -367,11 +376,14 @@ describe("codeQomposer schema", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("keeps waiting handoffs for a person when it adds automatic ones", () =>
+  it.effect.each([
+    ["0.2.1", dropCollaboration],
+    ["0.2.2", dropRevisions],
+  ] as const)("keeps a %s handoff waiting for a person, and unrevised", ([, older]) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
-      yield* dropCollaboration;
+      yield* older;
       yield* insertProject;
       yield* sql`
         INSERT INTO orchestration_v2_projection_threads (
@@ -390,7 +402,10 @@ describe("codeQomposer schema", () => {
       assert.isTrue((yield* checkMigrations()).pending);
       yield* runMigrations();
       assert.deepStrictEqual(
-        yield* sql`SELECT id, status, source_run_id, auto_state, progress FROM cq_role_handoffs`,
+        yield* sql`
+          SELECT id, status, source_run_id, auto_state, progress, revision, updated_at
+          FROM cq_role_handoffs
+        `,
         [
           {
             id: "waiting",
@@ -398,6 +413,8 @@ describe("codeQomposer schema", () => {
             source_run_id: null,
             auto_state: null,
             progress: null,
+            revision: null,
+            updated_at: null,
           },
         ],
       );

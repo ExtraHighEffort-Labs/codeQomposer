@@ -12,7 +12,7 @@ import {
 } from "@tanstack/react-router";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import {
   ENVIRONMENT_ID,
@@ -93,8 +93,9 @@ it("keeps sidebar choices across routes and panels without re-indexing unchanged
     // Use real route matches so Settings changes the modal state.
     { router: false },
   );
-  const rail = screen.getByRole("navigation", { name: "Navigation" });
-  const toggle = rail.getByRole("button", { name: "Projects", exact: true });
+  const sidebar = screen.getByRole("navigation", { name: "Threads" });
+  const links = screen.getByRole("navigation", { name: "Navigation" });
+  const toggle = screen.getByRole("button", { name: "Toggle main sidebar", exact: true });
   await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
   const row = screen.getByTestId("sidebar-row-card");
   await expect.element(row).toBeVisible();
@@ -104,49 +105,39 @@ it("keeps sidebar choices across routes and panels without re-indexing unchanged
   const before = renders();
   expect(before).toBeGreaterThan(0);
 
-  await expect.element(rail.getByRole("button", { name: "Source Control" })).toBeVisible();
-  const footer = screen.container.querySelector('[data-postcard-chrome="foot"]');
-  expect(footer).not.toBeNull();
-  expect(footer?.querySelector('[data-sidebar="menu"] > *')).toBeNull();
-  for (const [name, path, activeButton] of [
-    ["Conversations", "/runs", "Conversations"],
-    ["Settings", "/settings/general", "Settings"],
-    ["Source Control", "/pull-requests", "Source Control"],
-    ["Issues", "/issues", "Source Control"],
+  const named = (name: string) => sidebar.getByRole("button", { name, exact: true });
+  for (const [name, path, current] of [
+    ["Needs you", "/runs", "Needs you"],
+    ["PRs & Issues", "/pull-requests", "PRs & Issues"],
+    [null, "/issues", "PRs & Issues"],
     ["Workflows", "/workflows", "Workflows"],
-    ["Home", "/", "Home"],
+    ["Settings", "/settings/general", null],
   ] as const) {
-    const button = rail.getByRole("button", { name: activeButton, exact: true });
-    if (name === activeButton) await button.click();
+    if (name) await named(name).click();
     else await router.navigate({ href: path });
-    if (name !== "Home") await vi.waitFor(() => expect(router.state.location.pathname).toBe(path));
-    await expect.element(button).toHaveAttribute("aria-current", "page");
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(path));
+    if (current) await expect.element(named(current)).toHaveAttribute("aria-current", "page");
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(renders(), name).toBe(before);
+    expect(renders(), path).toBe(before);
   }
 
-  const optional = rail.getByRole("button", { name: /^(Workflows|Automations)$/ });
-  await act(() => useFeatureStore.setState({ workflows: false, automations: false }));
-  await expect.element(optional).not.toBeInTheDocument();
-  await expect
-    .element(rail.getByRole("button", { name: "Conversations", exact: true }))
-    .toBeVisible();
+  const workflows = links.getByRole("button", { name: "Workflows" });
+  await act(() => useFeatureStore.setState({ workflows: false }));
+  await expect.element(workflows).not.toBeInTheDocument();
+  await expect.element(named("Needs you")).toBeVisible();
   await expect.element(row).toBeVisible();
-  await act(() => useFeatureStore.setState({ workflows: true, automations: true }));
-  await vi.waitFor(() => expect(optional.elements()).toHaveLength(2));
+  await act(() => useFeatureStore.setState({ workflows: true }));
+  await expect.element(workflows).toBeVisible();
 
-  await row.click();
+  // By keyboard, because the sidebar drops pointer presses on a row that only just arrived.
+  row.element().focus();
+  await expect.element(row).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
   await expect.element(row).toHaveAttribute("aria-current", "page");
   const panels = useRightPanelStore.getState();
   stack.defer(() => panels.removeThread(ref));
   stack.defer(() => removeLocalStorageItem("chat_thread_sidebar_open"));
   await act(() => panels.open(ref, "preview"));
-  expect(
-    rail
-      .getByRole("button", { name: "Conversations", exact: true })
-      .element()
-      .getAttribute("aria-current"),
-  ).toBe("page");
   await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
   await toggle.click();
   await act(() => panels.close(ref));
@@ -161,12 +152,8 @@ it("keeps sidebar choices across routes and panels without re-indexing unchanged
   });
   await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
   await toggle.click();
-  const conversations = rail.getByRole("button", { name: "Conversations", exact: true });
-  await conversations.click();
-  await expect.element(conversations).toHaveAttribute("aria-current", "page");
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-  await vi.waitFor(() => expect(router.state.location.search).toMatchObject({ view: "history" }));
+  await router.navigate({ href: "/runs?view=history" });
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/runs"));
-  await expect.element(conversations).toHaveAttribute("aria-current", "page");
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
 });

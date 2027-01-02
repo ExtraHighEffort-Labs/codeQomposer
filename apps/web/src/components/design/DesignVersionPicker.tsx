@@ -1,21 +1,46 @@
-import { searchVersions } from "@t3tools/client-runtime/state/design-versions";
-import type { DesignSnapshot } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  type DesignBuildStatus,
+  designVersionTitle,
+} from "@t3tools/client-runtime/state/design-toolbar";
+import {
+  archivedVersions,
+  searchVersions,
+  visibleDesignVersions,
+} from "@t3tools/client-runtime/state/design-versions";
+import type { DesignSnapshot, ScopedThreadRef } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
-import { type KeyboardEvent, type MouseEvent, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useRef, useState } from "react";
 
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useClientSettings } from "~/hooks/useSettings";
+import { formatDayAwareTimestamp } from "~/timestampFormat";
+import { designName } from "../preview/designName";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
+import { designBuildLabel } from "./designBuildLabel";
+import { DesignTool } from "./DesignToolbar";
 
-interface DesignVersionPickerProps {
+const NONE_ARCHIVED: readonly string[] = [];
+const ArchivedIds = Schema.Array(Schema.String);
+/** A shorter list is quicker to read than to search. */
+const SEARCH_ABOVE = 3;
+
+const rowClassName =
+  "flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-start text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=true]:bg-accent pointer-coarse:min-h-11";
+
+interface VersionListProps {
   readonly snapshots: readonly DesignSnapshot[];
+  /** Null while the draft is on screen. */
   readonly viewingId: string | null;
   readonly archived: ReadonlySet<string>;
-  readonly buildStatus: (id: string) => string | null;
+  readonly buildStatus: (id: string) => DesignBuildStatus | null;
   readonly savedLabel: (snapshot: DesignSnapshot) => string;
-  readonly onView: (id: string) => void;
+  readonly onView: (id: string | null) => void;
   readonly onArchive: (id: string, archive: boolean) => void;
 }
 
@@ -49,32 +74,99 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
   next.focus();
 }
 
-/** Every saved version, with search and a way to archive the old ones. */
-export function DesignVersionPicker(props: DesignVersionPickerProps) {
+/** Names what is on screen, and opens the draft and every saved version to choose from. */
+export function DesignVersionPicker({
+  threadRef,
+  snapshots,
+  viewing,
+  buildStatus,
+  onView,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly snapshots: readonly DesignSnapshot[];
+  readonly viewing: DesignSnapshot | null;
+  readonly buildStatus: (id: string) => DesignBuildStatus | null;
+  readonly onView: (id: string | null) => void;
+}) {
   const gt = useGT();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [open, setOpen] = useState(false);
-  const count = props.snapshots.length;
+  const popup = useRef<HTMLDivElement>(null);
+  const [stored, setStored] = useLocalStorage(
+    `t3code:design-archived:${scopedThreadKey(threadRef)}`,
+    NONE_ARCHIVED,
+    ArchivedIds,
+  );
+  const archived = archivedVersions(snapshots, stored, (id) => buildStatus(id) !== null);
+  const savedLabel = ({ createdAt }: DesignSnapshot) =>
+    gt`Saved ${{ time: formatDayAwareTimestamp(createdAt, timestampFormat) }}`;
+  const setArchived = (id: string, archive: boolean) =>
+    setStored((ids) => {
+      const others = ids.filter(
+        (entry) => entry !== id && snapshots.some((snapshot) => snapshot.id === entry),
+      );
+      return archive ? [...others, id] : others;
+    });
+  const draft = designName(gt, { number: null });
+  if (snapshots.length === 0)
+    return <span className="shrink-0 px-1 text-xs font-medium">{draft}</span>;
+  const status = viewing && buildStatus(viewing.id);
+  const title = viewing ? designVersionTitle(viewing) : draft;
+  const label = gt`Design version: ${{ version: title }}`;
+  const detail = viewing
+    ? [savedLabel(viewing), status && designBuildLabel(gt, status)].filter(Boolean).join(" · ")
+    : undefined;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            aria-label={gt`All ${{ count }} design versions`}
+          <DesignTool
+            className="min-w-0 shrink"
+            size="compact"
+            variant="outline"
+            hint={viewing && detail ? `${title} · ${detail}` : label}
+            aria-label={label}
+            aria-description={detail}
           />
         }
       >
-        {gt`All ${{ count }}`}
+        {viewing ? (
+          <>
+            <span className="shrink-0 font-semibold tabular-nums">D{viewing.number}</span>
+            {viewing.name ? (
+              <span className="min-w-0 truncate" dir="auto">
+                {viewing.name}
+              </span>
+            ) : null}
+          </>
+        ) : (
+          <span className="truncate">{draft}</span>
+        )}
         <ChevronDownIcon aria-hidden="true" />
       </PopoverTrigger>
-      <PopoverPopup align="end" width="md" padding="compact" aria-label={gt`Design versions`}>
+      <PopoverPopup
+        ref={popup}
+        align="start"
+        width="md"
+        padding="compact"
+        aria-label={gt`Design versions`}
+        initialFocus={(type) =>
+          (type === "touch"
+            ? null
+            : popup.current?.querySelector<HTMLElement>("input, [aria-current=true]")) ?? true
+        }
+      >
         <VersionList
-          {...props}
+          snapshots={snapshots}
+          viewingId={viewing?.id ?? null}
+          archived={archived}
+          buildStatus={buildStatus}
+          savedLabel={savedLabel}
           onView={(id) => {
             setOpen(false);
-            props.onView(id);
+            onView(id);
           }}
+          onArchive={setArchived}
         />
       </PopoverPopup>
     </Popover>
@@ -89,17 +181,21 @@ function VersionList({
   savedLabel,
   onView,
   onArchive,
-}: DesignVersionPickerProps) {
+}: VersionListProps) {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const [buildsOnly, setBuildsOnly] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const latestId = snapshots.at(-1)?.id;
   const hasBuilds = snapshots.some(({ id }) => buildStatus(id) !== null);
-  const matches = searchVersions(snapshots, query, (snapshot) =>
-    [snapshot.name, savedLabel(snapshot), buildStatus(snapshot.id)].filter(Boolean).join(" "),
-  ).filter(({ id }) => !(hasBuilds && buildsOnly) || buildStatus(id) !== null);
-  const shown = matches.filter(({ id }) => showArchived || !archived.has(id) || id === viewingId);
+  const matches = searchVersions(snapshots, query, (snapshot) => {
+    const status = buildStatus(snapshot.id);
+    return [snapshot.name, savedLabel(snapshot), status && designBuildLabel(gt, status)]
+      .filter(Boolean)
+      .join(" ");
+  }).filter(({ id }) => !(hasBuilds && buildsOnly) || buildStatus(id) !== null);
+  const shown = visibleDesignVersions(matches, viewingId, archived, showArchived);
+  const showDraft = !query.trim() && !(hasBuilds && buildsOnly);
   const archive = (event: MouseEvent<HTMLElement>, id: string) => {
     const archiving = !archived.has(id);
     if (archiving && !showArchived && id !== viewingId) {
@@ -115,20 +211,22 @@ function VersionList({
   };
   return (
     <div data-version-picker className="flex flex-col gap-2">
-      <Input
-        size="compact"
-        value={query}
-        aria-label={gt`Search design versions`}
-        placeholder={gt`Search by name, number or date`}
-        onChange={(event) => setQuery(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            const first = shown[0];
-            if (first && query.trim()) onView(first.id);
-          } else moveFocus(event);
-        }}
-      />
+      {snapshots.length > SEARCH_ABOVE ? (
+        <Input
+          size="compact"
+          value={query}
+          aria-label={gt`Search design versions`}
+          placeholder={gt`Search by name, number or date`}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              const first = shown[0];
+              if (first && query.trim()) onView(first.id);
+            } else moveFocus(event);
+          }}
+        />
+      ) : null}
       {hasBuilds || archived.size > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {hasBuilds ? (
@@ -163,8 +261,22 @@ function VersionList({
             ? gt`Only archived versions match. Turn on Show archived to see them.`
             : gt`No versions match.`}
       </p>
-      {shown.length > 0 ? (
+      {shown.length > 0 || showDraft ? (
         <ul className="-mx-1 flex max-h-[min(20rem,45dvh)] flex-col overflow-y-auto overscroll-contain p-1">
+          {showDraft ? (
+            <li className="flex items-center">
+              <button
+                type="button"
+                data-version-row
+                aria-current={viewingId === null || undefined}
+                className={rowClassName}
+                onClick={() => onView(null)}
+                onKeyDown={moveFocus}
+              >
+                <span className="font-semibold">{designName(gt, { number: null })}</span>
+              </button>
+            </li>
+          ) : null}
           {shown.map((snapshot) => {
             const { id, number, name } = snapshot;
             const status = buildStatus(id);
@@ -176,7 +288,7 @@ function VersionList({
                   type="button"
                   data-version-row
                   aria-current={id === viewingId || undefined}
-                  className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-start text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=true]:bg-accent pointer-coarse:min-h-11"
+                  className={rowClassName}
                   onClick={() => onView(id)}
                   onKeyDown={moveFocus}
                 >
@@ -187,7 +299,9 @@ function VersionList({
                     </span>
                     {name ? <span className="truncate text-muted-foreground">{saved}</span> : null}
                   </span>
-                  {status ? <span className="cq-design-version-built">{status}</span> : null}
+                  {status ? (
+                    <span className="cq-design-version-built">{designBuildLabel(gt, status)}</span>
+                  ) : null}
                 </button>
                 {hidden || (status === null && id !== latestId) ? (
                   <Button

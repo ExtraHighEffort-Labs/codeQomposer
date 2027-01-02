@@ -61,14 +61,14 @@ export const RolesToolkit = Toolkit.make(
   Tool.make("role_propose_handoff", {
     ...common,
     description:
-      "Hand self-contained work to another role_list ID. If pending, the user must approve. Cite only known commits, verified Swarm tasks and notes.",
+      "Give self-contained work to a role_list ID. Pending or updated awaits user approval. Cite only known commits, verified Swarm tasks and notes.",
     parameters: ProposeRoleHandoffInput.mapFields(
       Struct.omit(["projectId", "threadId", "designSnapshotId", "designSwarm", "receiptLeadId"]),
     ),
     success: Schema.Struct({
       handoffId: Schema.String,
       targetRoleId: Schema.String,
-      status: RoleHandoff.fields.status,
+      status: Schema.Union([RoleHandoff.fields.status, Schema.Literal("updated")]),
     }),
   })
     .annotate(Tool.Readonly, false)

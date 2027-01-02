@@ -1,128 +1,46 @@
+/* Drawn like the outlined menu button that phones show beside it. */
 [data-studio-home] {
-  --home-desk: #c08a5b;
-  --home-edge: #96633d;
+  position: relative;
   display: inline-flex;
   flex: none;
   align-items: center;
+  justify-content: center;
   gap: 0.3rem;
   min-block-size: 2rem;
   padding-inline: 0.5rem;
-  border-radius: 0.6rem;
-  background: color-mix(in srgb, var(--card) 96%, transparent);
-  box-shadow: 0 0 0 1px var(--border);
+  border: 1px solid var(--input);
+  border-radius: var(--control-radius);
+  background: var(--popover);
   color: var(--foreground);
   font: 600 0.8125rem/1.3 var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
-.dark [data-studio-home] {
-  --home-desk: #a27149;
-  --home-edge: #6d482e;
+[data-studio-home] > svg {
+  color: var(--contrast-muted-foreground);
 }
 [data-studio-home]:hover {
-  background: var(--accent);
+  background: var(--muted);
 }
 [data-studio-home]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
+/* The touch target grows around the button, which keeps the size of the ones beside it. */
 @media (pointer: coarse) {
   [data-studio-home] {
+    min-block-size: 2.25rem;
+  }
+  [data-studio-home]::after {
+    content: "";
+    position: absolute;
+    inline-size: 100%;
+    block-size: 100%;
+    min-inline-size: 2.75rem;
     min-block-size: 2.75rem;
   }
 }
-/* The desk is only drawn where the bar has two full lines for it. */
-[data-studio-home-art] {
-  position: relative;
-  display: none;
-  flex: none;
-  inline-size: 4rem;
-  aspect-ratio: 5 / 4;
-}
-[data-studio-home-art] > svg {
-  position: absolute;
-  inset: 0;
-  inline-size: 100%;
-  block-size: 100%;
-  pointer-events: none;
-}
-[data-studio-home-role] {
-  position: absolute;
-  inset-block-start: 30%;
-  inset-inline-start: 50%;
-  margin: -0.875rem;
-  inline-size: 1.75rem;
-  display: grid;
-  justify-items: center;
-}
-
-[data-studio-home] [data-part="rug"] {
-  fill: color-mix(in srgb, var(--primary) 16%, transparent);
-}
-[data-studio-home] [data-part="chair"] {
-  fill: color-mix(in srgb, var(--foreground) 24%, var(--card));
-}
-[data-studio-home] [data-part="desk"] {
-  fill: var(--home-desk);
-}
-[data-studio-home] :is([data-part="edge"], [data-part="leg"]) {
-  fill: var(--home-edge);
-}
-[data-studio-home] [data-part="leaf"] {
-  fill: #5f8a57;
-}
-[data-studio-home] [data-part="pot"] {
-  fill: #d9795a;
-}
-[data-studio-home] [data-part="cup"] {
-  fill: #f6ecd9;
-  stroke: #f6ecd9;
-}
-[data-studio-home] [data-part="hello"] {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.4;
-  stroke-linecap: round;
-  opacity: 0;
-}
-[data-studio-home]:is(:hover, :focus-visible) [data-part="hello"] {
-  opacity: 0.75;
-}
-@media (prefers-reduced-motion: no-preference) {
-  [data-studio-home-role] {
-    transition: translate 180ms var(--ease-out);
-  }
-  [data-studio-home] [data-part="hello"] {
-    transition: opacity 140ms;
-  }
-  [data-studio-home]:is(:hover, :focus-visible) [data-studio-home-role] {
-    translate: 0 -3px;
-  }
-}
-
-/* The desk stands beside both lines of the bar, or leads the title's own row when that is narrow. */
-@container cq-conversation (width >= 52rem) {
-  [data-conversation-bar-identity]:has([data-studio-home]) {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-  [data-conversation-bar-identity]:has([data-studio-home]) > [data-conversation-bar-meta] {
-    grid-area: 1 / 2;
-  }
-  [data-role-header] > [data-studio-home] {
-    grid-area: 1 / 1 / 3 / 2;
-  }
-  [data-role-header] > [data-studio-home] > [data-studio-home-art] {
-    display: block;
-  }
-  [data-role-header] > [data-studio-home] ~ .mh-chat-header {
-    grid-area: 2 / 2;
-  }
-  [data-role-header] > [data-studio-home] ~ [data-role-actions] {
-    grid-area: 1 / 3 / 3 / 4;
-  }
-}
-
 /* The Room fills the page under its bar and scrolls by itself only when it cannot fit. */
 [data-studio-page] {
   flex: 1;
@@ -141,34 +59,4 @@
   min-block-size: 0;
   overflow: hidden auto;
   overscroll-behavior: contain;
-}
-
-/* Beside the Room switch the project's name comes first, and the switch says which page this is. */
-.cq-overview-tools[data-studio] {
-  gap: 0.35rem;
-}
-.cq-overview-bar:has(> [data-studio]) .cq-overview-crumbs li:not(:first-child),
-.cq-overview-tools > [data-studio-more] {
-  display: none;
-}
-@container overview (max-width: 68rem) {
-  .cq-overview-tools[data-studio] > [aria-haspopup="menu"] > span {
-    display: none;
-  }
-}
-@container overview (max-width: 50rem) {
-  .cq-overview > .cq-overview-bar:has(> [data-studio]) > .cq-draft-brand {
-    display: none;
-  }
-  .cq-overview-bar:has(> [data-studio]) > .cq-overview-crumbs {
-    display: block;
-  }
-}
-@container overview (max-width: 40rem) {
-  .cq-overview-tools[data-studio] > button:not([data-studio-more]) {
-    display: none;
-  }
-  .cq-overview-tools[data-studio] > [data-studio-more] {
-    display: flex;
-  }
 }

@@ -11,7 +11,7 @@ test(
     const thread = await t3.thread({ project, title: "Guest count", messages: ["Start"] });
     await t3.open(thread);
     await screen.getByRole("button", "Toggle right panel").tap();
-    await screen.getByRole("button", "Files").tap();
+    await screen.getByRole("button", "Files F").tap();
     await screen.getByRole("button", "Maximize panel").tap();
     await screen.getByRole("button", "Return to chat").waitFor();
     await app.screenshot("files-maximized");
@@ -21,7 +21,7 @@ test(
         browser.evaluate(() =>
           Array.from(
             document.querySelectorAll<HTMLElement>(
-              ":is([data-workspace-tool-row], [data-workspace-titlebar-controls]) button:enabled",
+              ":is([data-panel-bar], [data-workspace-titlebar-controls]) button:enabled",
             ),
           ).flatMap((button) => {
             const box = button.getBoundingClientRect();

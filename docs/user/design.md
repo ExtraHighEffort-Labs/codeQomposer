@@ -35,6 +35,8 @@ Antigravity and other ACP agents can use verified read-only tools without prompt
 
 **Undo** and **Redo** apply to the draft. **Save version** keeps a named copy with a permanent number (D1, D2). Select a version to rename it or delete it with confirmation. Deleting a version leaves the draft and other versions intact. Versions the current build or a pending implementation needs are protected.
 
+When the designer checks its own work and fixes it during the same turn, the picture and files update under the same number. Asking for a different direction or sending feedback starts a new version when the design changes.
+
 The latest versions stay beside the draft. Choose **All** to search the rest, show only build references, or **Archive** old versions. Archiving tidies the list on this device only: links to the version still open it, and **Show archived** lets you bring it back.
 
 ## Build it

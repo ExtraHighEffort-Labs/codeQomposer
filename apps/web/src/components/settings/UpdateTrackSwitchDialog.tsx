@@ -14,7 +14,6 @@ import { isLocalEnvironmentTurnedOff } from "~/localEnvironment";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import { useEnvironments } from "~/state/environments";
 import { npmReleaseAtom, npmReleaseFailureMessage } from "~/state/npmRelease";
-import { downloadLocalUpdate, installLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { UpdateEverythingDialog } from "../sidebar/UpdateEverythingDialog";
 import {
   channelSwitchLabel,
@@ -38,6 +37,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { downloadLocalUpdate, installLocalUpdate } from "../updates/localUpdate";
 
 /** Moves this app and every connected machine to `channel`. */
 export function UpdateTrackSwitchDialog({
@@ -156,8 +156,7 @@ function SwitchPlan({
           : {
               ...(local.status === "available"
                 ? {
-                    downloadLocal: (reportError) =>
-                      downloadLocalUpdate(bridge, { notifyDownloaded: false, reportError }),
+                    downloadLocal: (reportError) => downloadLocalUpdate(bridge, reportError),
                   }
                 : {}),
               // A newer build can finish downloading while the other machines switch tracks.

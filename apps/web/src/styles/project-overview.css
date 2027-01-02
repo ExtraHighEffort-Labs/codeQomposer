@@ -74,19 +74,6 @@
   height: 0.9rem;
   color: var(--contrast-muted-foreground);
 }
-.cq-overview-tools > .cq-overview-explore {
-  gap: 0.45rem;
-  margin-inline-start: 0.3rem;
-  border: 1px solid var(--overview-edge);
-  color: var(--foreground);
-  font-weight: 600;
-}
-.cq-overview-tools > .cq-overview-explore:hover {
-  border-color: var(--contrast-input, var(--overview-edge));
-}
-.cq-overview-explore [data-label="short"] {
-  display: none;
-}
 @container overview (max-width: 60rem) {
   .cq-overview-bar {
     gap: 0.625rem;
@@ -94,10 +81,10 @@
   .cq-overview-tools {
     gap: 0;
   }
-  .cq-overview-tools > button:not(.cq-overview-explore) {
+  .cq-overview-tools > button {
     padding: 0.55rem;
   }
-  .cq-overview-tools > button:not(.cq-overview-explore) span,
+  .cq-overview-tools > button span,
   .cq-overview-crumbs li:not(:first-child) {
     display: none;
   }
@@ -105,17 +92,6 @@
 @container overview (max-width: 50rem) {
   .cq-overview-crumbs {
     display: none;
-  }
-  .cq-overview-tools > .cq-overview-explore {
-    padding-inline: 0.65rem;
-  }
-}
-@container overview (max-width: 40rem) {
-  .cq-overview-explore [data-label="long"] {
-    display: none;
-  }
-  .cq-overview-explore [data-label="short"] {
-    display: inline;
   }
 }
 

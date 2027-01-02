@@ -28,6 +28,7 @@ import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useComposerMenuProps } from "./composerEventScope";
+import { MobileComposerTile } from "./MobileComposerSheet";
 import {
   changeKnowledge,
   composerNotes,
@@ -220,7 +221,16 @@ export function KnowledgeComposer({
 }
 
 /** The footer's note picker. Renders nothing until the project has notes. */
-export function KnowledgeNoteButton({ model }: { model: ComposerKnowledgeModel }) {
+export function KnowledgeNoteButton({
+  model,
+  tile = false,
+  onPicked,
+}: {
+  model: ComposerKnowledgeModel;
+  /** Names itself, as the phone composer's options sheet does. */
+  tile?: boolean;
+  onPicked?: (() => void) | undefined;
+}) {
   const gt = useGT();
   const floatingLayerProps = useComposerMenuProps();
   const [open, setOpen] = useState(false);
@@ -236,7 +246,9 @@ export function KnowledgeNoteButton({ model }: { model: ComposerKnowledgeModel }
     if (!model.change(id, true)) return;
     setOpen(false);
     setSearch("");
+    onPicked?.();
   };
+  const disabled = !model.canAdd || model.remaining.length === 0;
   return (
     <Popover
       open={open}
@@ -245,20 +257,27 @@ export function KnowledgeNoteButton({ model }: { model: ComposerKnowledgeModel }
         setSearch("");
       }}
     >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <PopoverTrigger
-              render={<Button type="button" size="icon-sm" variant="ghost-muted" />}
-              disabled={!model.canAdd || model.remaining.length === 0}
-              aria-label={gt`Reference a note`}
-            />
-          }
-        >
-          <BookPlusIcon aria-hidden />
-        </TooltipTrigger>
-        <TooltipPopup>{gt`Reference a note`}</TooltipPopup>
-      </Tooltip>
+      {tile ? (
+        <PopoverTrigger
+          disabled={disabled}
+          render={<MobileComposerTile icon={BookPlusIcon} label={gt`Reference a note`} />}
+        />
+      ) : (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <PopoverTrigger
+                render={<Button type="button" size="icon-sm" variant="ghost-muted" />}
+                disabled={disabled}
+                aria-label={gt`Reference a note`}
+              />
+            }
+          >
+            <BookPlusIcon aria-hidden />
+          </TooltipTrigger>
+          <TooltipPopup>{gt`Reference a note`}</TooltipPopup>
+        </Tooltip>
+      )}
       <PopoverPopup
         {...floatingLayerProps}
         side="top"

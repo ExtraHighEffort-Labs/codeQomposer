@@ -1,6 +1,10 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  designBuildStatus,
+  designVersionActions,
+} from "@t3tools/client-runtime/state/design-toolbar";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -16,20 +20,14 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react";
 import {
-  ChevronDownIcon,
   EraserIcon,
-  FileTextIcon,
-  HammerIcon,
-  MonitorIcon,
   Redo2Icon,
   SaveIcon,
   SlidersHorizontalIcon,
-  SmartphoneIcon,
-  TabletIcon,
   TextCursorInputIcon,
   Undo2Icon,
 } from "lucide-react";
-import { type ComponentProps, use, useId, useRef, useState } from "react";
+import { type ComponentProps, use, useRef, useState } from "react";
 
 import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
 import { announce } from "~/lib/announce";
@@ -38,25 +36,34 @@ import { useQuietThreadShellSelector } from "~/state/entities";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DesignPinButton, DesignPinCover, useDesignPins } from "../preview/DesignPins";
 import { ApproveButton } from "../GitApprove";
+import { designName } from "../preview/designName";
 import { StudioTool } from "../preview/StudioTool";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { DesignDevice } from "./Design.logic";
 import { DesignDrafting } from "./DesignDrafting";
 import { DesignFindings } from "./DesignFindings";
 import { DesignFrame, type DesignFrameHandle } from "./DesignFrame";
+import { DesignMoreMenu } from "./DesignMoreMenu";
 import { DesignPreviewAction } from "./DesignPreviewAction";
 import { DesignPromptBar } from "./DesignPromptBar";
+import { DesignRenameForm } from "./DesignRenameForm";
 import { DesignStarters } from "./DesignStarters";
-import { type DesignSwarm, DesignSwarmChoice } from "./DesignSwarmChoice";
+import type { DesignSwarm } from "./DesignSwarmChoice";
 import { type DesignChat, type DesignStudio, DesignStudioContext } from "./designStudio";
 import { DesignSystemFiles } from "./DesignSystemFiles";
 import { DesignTextEditor } from "./DesignTextEditor";
+import {
+  DesignBuildBadge,
+  DesignDeviceSwitch,
+  DesignImplement,
+  DesignToolbar,
+  DesignToolbarStatus,
+} from "./DesignToolbar";
 import { DesignTweaks } from "./DesignTweaks";
-import { DesignVersionActions, DesignVersions } from "./DesignVersions";
+import { DesignVersionPicker } from "./DesignVersionPicker";
 import { useDesignCanvas } from "./useDesignCanvas";
 import { type DesignHandoff, useDesignHandoff } from "./useDesignHandoff";
 import { useDesignEdits } from "./useDesignEdits";
@@ -110,10 +117,12 @@ function DesignWorkspace({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const filesId = useId();
   const [filesOpen, setFilesOpen] = useState(false);
   const [working, setWorking] = useState<"save" | "draw" | "implement" | null>(null);
   const [tool, setTool] = useState<"edit" | "tweaks" | null>("edit");
+  const [renaming, setRenaming] = useState<{ id: string; original: string } | null>(null);
+  const renameField = useRef<HTMLInputElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
   const implementing = useRef(false);
   const frame = useRef<DesignFrameHandle>(null);
   const { threadRef, state, viewing, view, viewOnly, started, mode, blocked, locked, running } =
@@ -143,6 +152,8 @@ function DesignWorkspace({
   const canvas = useDesignCanvas({ edits, text, frame, running: studio.designing });
   const switchBlock = locked ?? (mode === "design" ? null : blocked);
   const canAsk = mode === "design" && switchBlock === null;
+  // Leaving a version also leaves its name alone.
+  if (renaming !== null && renaming.id !== viewing?.id) setRenaming(null);
   const pins = useDesignPins({
     threadRef,
     snapshot: viewing,
@@ -300,15 +311,16 @@ function DesignWorkspace({
     if (!isAtomCommandInterrupted(result)) fail(gt`That change was not saved`, result);
     return null;
   };
-  const building = state?.snapshots.find(({ id }) => id === studio.build?.snapshotId) ?? null;
-  const buildStatus = (id: string) => {
-    const latestBuild = studio.build?.snapshotId === id ? studio.build : null;
-    if (latestBuild?.running) return gt`Building`;
-    if (latestBuild?.finished || studio.builtSnapshotId === id) return gt`Built`;
-    return (latestBuild && studio.turnPending) || state?.referenceSnapshotId === id
-      ? gt`Build reference`
-      : null;
+  const closeRename = () => {
+    setRenaming(null);
+    more.current?.focus();
   };
+  const building = state?.snapshots.find(({ id }) => id === studio.build?.snapshotId) ?? null;
+  const buildStatus = (id: string) => designBuildStatus(studio, id);
+  const viewingStatus = viewing && buildStatus(viewing.id);
+  const versionActions =
+    viewing &&
+    designVersionActions(viewing, { editable, canEdit, canDraw, buildStatus: viewingStatus });
   const tools = [
     {
       id: "edit",
@@ -335,50 +347,39 @@ function DesignWorkspace({
   // An agent that opened Design in a Code turn can draw in that same turn.
   const drafting =
     running === "design" || (running === "code" && mode === "design" && draft?.opened === true);
-  const devices = [
-    { id: "desktop", label: gt`Desktop`, icon: MonitorIcon },
-    { id: "tablet", label: gt`Tablet`, icon: TabletIcon },
-    { id: "phone", label: gt`Phone`, icon: SmartphoneIcon },
-  ] as const;
+  // Pins go out as a Design message. The notice says why one can't start.
+  const shownPins = !canAsk && pins.unsent === null ? { ...pins, disabled: true } : pins;
+  const pinView = () => frame.current?.readView() ?? null;
+  const progress = studio.designing ? (
+    <>
+      {gt`Designing…`}
+      {hasPage ? <span className="sr-only">{gt`The page is on the canvas.`}</span> : null}
+    </>
+  ) : building && studio.build?.running ? (
+    gt`Implementing Design D${{ number: building.number }}…`
+  ) : viewing && pins.busy ? (
+    gt`Freezing the design…`
+  ) : null;
+  const status = progress ?? (mode === "design" ? gt`Project is read-only` : null);
+  const showStyles = state !== null && (hasStyle || viewing !== null);
   return (
     <div className="cq-design" data-design-view="">
       <div className="cq-studio" inert={pins.open}>
-        <div className="cq-studio-head">
-          <div className="cq-studio-title">
-            <h2>{gt({ context: "right panel tab: visual prototype" })`Design`}</h2>
-            {studio.designing ? (
-              <span className="cq-design-status" role="status">
-                <Spinner aria-hidden="true" />
-                <span>
-                  {gt`Designing…`}
-                  {hasPage ? (
-                    <span className="sr-only">{gt`The page is on the canvas.`}</span>
-                  ) : null}
-                </span>
-              </span>
-            ) : building && studio.build?.running ? (
-              <span className="cq-design-status" role="status">
-                <Spinner aria-hidden="true" />
-                <span>{gt`Implementing Design D${{ number: building.number }}…`}</span>
-              </span>
-            ) : mode === "design" ? (
-              <span className="cq-design-status">
-                <span>{gt`Project is read-only`}</span>
-              </span>
-            ) : null}
-          </div>
-          <div className="cq-design-tools">
-            {state && (hasStyle || viewing) ? (
-              <StudioTool
-                label={gt`Design system: DESIGN.md and tokens.css`}
-                aria-expanded={filesOpen}
-                aria-controls={filesOpen ? filesId : undefined}
-                onClick={() => setFilesOpen(!filesOpen)}
-              >
-                <FileTextIcon aria-hidden="true" />
-                <span>{gt({ context: "button that shows the design system files" })`Style`}</span>
-              </StudioTool>
-            ) : null}
+        <DesignToolbar empty={!showPage && latest === null && !showStyles && status === null}>
+          {latest !== null || hasPage ? (
+            <DesignVersionPicker
+              threadRef={threadRef}
+              snapshots={latest ?? []}
+              viewing={viewing}
+              buildStatus={buildStatus}
+              onView={view}
+            />
+          ) : null}
+          {viewingStatus ? <DesignBuildBadge status={viewingStatus} /> : null}
+          {status !== null ? (
+            <DesignToolbarStatus busy={progress !== null}>{status}</DesignToolbarStatus>
+          ) : null}
+          <div className="ms-auto flex flex-none items-center gap-1.5">
             {state && hasPage && viewing === null ? (
               <DesignFindings
                 findings={state.findings}
@@ -389,22 +390,71 @@ function DesignWorkspace({
                 }
               />
             ) : null}
-            {showPage ? (
-              <div className="cq-studio-devices" role="group" aria-label={gt`Design size`}>
-                {devices.map(({ id, label, icon: Icon }) => (
-                  <StudioTool
-                    key={id}
-                    label={label}
-                    aria-pressed={device === id}
-                    onClick={() => setDevice(id)}
-                  >
-                    <Icon aria-hidden="true" />
-                  </StudioTool>
-                ))}
-              </div>
+            {showPage ? <DesignDeviceSwitch device={device} onChange={setDevice} /> : null}
+            {editable && state && showPage ? (
+              <DesignImplement
+                snapshot={viewing}
+                sending={busy === "implement"}
+                disabled={working !== null}
+                block={implementBlock}
+                team={team}
+                buildsHere={studio.buildHereBlock === undefined}
+                onImplement={(role, designSwarm) => void implement(viewing, role, designSwarm)}
+              />
+            ) : null}
+            {showPage || showStyles ? (
+              <DesignMoreMenu
+                threadRef={threadRef}
+                triggerRef={more}
+                renameField={renameField}
+                version={
+                  viewing &&
+                  versionActions && {
+                    snapshot: viewing,
+                    actions: versionActions,
+                    pins: editable && shownPins.available ? shownPins : null,
+                    onPin: () => pins.launch(pinView()),
+                    onBack: () => view(null),
+                    onRename: () => setRenaming({ id: viewing.id, original: viewing.name ?? "" }),
+                    onRestore: () =>
+                      void edit({ _tag: "restore", snapshotId: viewing.id }, () => {
+                        view(null);
+                        announce(gt`D${{ number: viewing.number }} is the draft again`);
+                      }),
+                    onDelete: () =>
+                      void edit(
+                        { _tag: "delete-snapshot", snapshotId: viewing.id },
+                        () => announce(gt`Deleted D${{ number: viewing.number }}`),
+                        state?.revision,
+                      ),
+                  }
+                }
+                disabled={busy !== null}
+                stylesOpen={showStyles ? filesOpen : null}
+                onStyles={setFilesOpen}
+              />
             ) : null}
           </div>
-        </div>
+        </DesignToolbar>
+        {viewing && renaming && versionActions?.rename ? (
+          <DesignRenameForm
+            snapshot={viewing}
+            original={renaming.original}
+            fieldRef={renameField}
+            disabled={busy !== null}
+            onRename={(name) =>
+              void edit(
+                { _tag: "rename-snapshot", snapshotId: viewing.id, name },
+                () => {
+                  closeRename();
+                  announce(gt`Renamed D${{ number: viewing.number }}`);
+                },
+                state?.revision,
+              )
+            }
+            onClose={closeRename}
+          />
+        ) : null}
         {viewOnly !== null ? (
           <div className="cq-design-notice">
             <p>
@@ -434,6 +484,7 @@ function DesignWorkspace({
             studio.buildHereBlock === undefined ? (
               <Button
                 size="xs"
+                variant="outline"
                 disabled={working !== null}
                 onClick={() => void implement(building, null)}
               >
@@ -453,64 +504,32 @@ function DesignWorkspace({
             <p role="alert">{team.error}</p>
           </div>
         ) : null}
-        {latest && state ? (
-          <DesignVersions
-            threadRef={threadRef}
-            snapshots={latest}
-            viewing={viewing}
-            buildStatus={buildStatus}
-            onView={view}
-          />
+        {viewing && (studio.draftChanged || versionActions?.draw) ? (
+          <div className="cq-design-notice">
+            <p role="status">
+              {studio.draftChanged
+                ? gt`You are looking at ${{ name: designName(gt, viewing) }}. The draft has changed since.`
+                : gt`${{ name: designName(gt, viewing) }} was saved without a picture.`}
+            </p>
+            {versionActions?.draw ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={working !== null}
+                onClick={() => void draw()}
+              >
+                {busy === "draw" ? gt`Drawing…` : gt`Try the picture again`}
+              </Button>
+            ) : null}
+            {studio.draftChanged ? (
+              <Button size="xs" variant="outline" onClick={() => view(null)}>
+                {gt`Back to draft`}
+              </Button>
+            ) : null}
+          </div>
         ) : null}
-        {viewing && state ? (
-          <DesignVersionActions
-            key={viewing.id}
-            snapshot={viewing}
-            draftChanged={studio.draftChanged}
-            disabled={busy !== null}
-            drawing={busy === "draw"}
-            onImplement={editable && implementBlock === null ? () => void implement(viewing) : null}
-            onBack={() => view(null)}
-            onRename={
-              editable && canEdit
-                ? (name, done) =>
-                    void edit(
-                      { _tag: "rename-snapshot", snapshotId: viewing.id, name },
-                      () => {
-                        done();
-                        announce(gt`Renamed D${{ number: viewing.number }}`);
-                      },
-                      state.revision,
-                    )
-                : null
-            }
-            onDelete={
-              editable && canEdit && buildStatus(viewing.id) === null
-                ? () =>
-                    void edit(
-                      { _tag: "delete-snapshot", snapshotId: viewing.id },
-                      () => announce(gt`Deleted D${{ number: viewing.number }}`),
-                      state.revision,
-                    )
-                : null
-            }
-            onRestore={
-              editable
-                ? () =>
-                    void edit({ _tag: "restore", snapshotId: viewing.id }, () => {
-                      view(null);
-                      announce(gt`D${{ number: viewing.number }} is the draft again`);
-                    })
-                : null
-            }
-            onDraw={
-              viewing.previewVersionId === null && canDraw && editable ? () => void draw() : null
-            }
-          />
-        ) : null}
-        {filesOpen && state && (hasStyle || viewing) ? (
+        {filesOpen && showStyles ? (
           <DesignSystemFiles
-            id={filesId}
             studio={studio}
             projectStyle={projectStyle !== null}
             canSave={editable}
@@ -606,9 +625,7 @@ function DesignWorkspace({
             editing={text}
             canvas={canvas}
             onPin={
-              !pins.available || pins.disabled || !canAsk
-                ? null
-                : () => pins.launch(frame.current?.readView() ?? null)
+              !pins.available || pins.disabled || !canAsk ? null : () => pins.launch(pinView())
             }
           />
         ) : editingPage && tool === "tweaks" && state ? (
@@ -620,7 +637,7 @@ function DesignWorkspace({
             onSettled={(name, value) => frame.current?.settleToken(name, value)}
           />
         ) : null}
-        {editable && state && (viewing !== null || hasPage || state.canUndo || state.canRedo) ? (
+        {editable && state && viewing === null && (hasPage || state.canUndo || state.canRedo) ? (
           <div className="cq-studio-below">
             <div className="cq-studio-dock" role="group" aria-label={gt`Design tools`}>
               {editingPage
@@ -638,133 +655,44 @@ function DesignWorkspace({
                     </StudioTool>
                   ))
                 : null}
-              <DesignPinButton
-                pins={
-                  // Pins go out as a Design message. The notice above says why one can't start.
-                  !canAsk && pins.unsent === null ? { ...pins, disabled: true } : pins
-                }
-                getView={() => frame.current?.readView() ?? null}
-              />
-              {viewing === null ? (
-                <>
-                  <StudioTool
-                    label={gt({ context: "button: take back the last design change" })`Undo`}
-                    disabled={!state.canUndo || working !== null}
-                    onClick={undo}
-                  >
-                    <Undo2Icon aria-hidden="true" />
-                    <span>{gt({ context: "button: take back the last design change" })`Undo`}</span>
-                  </StudioTool>
-                  <StudioTool
-                    label={gt({ context: "button: repeat the undone design change" })`Redo`}
-                    disabled={!state.canRedo || working !== null}
-                    onClick={redo}
-                  >
-                    <Redo2Icon aria-hidden="true" />
-                    <span>{gt({ context: "button: repeat the undone design change" })`Redo`}</span>
-                  </StudioTool>
-                  <StudioTool
-                    label={gt`Clear draft`}
-                    hint={gt`Clear the draft. Saved versions stay.`}
-                    disabled={!(hasPage || hasStyle) || busy !== null}
-                    onClick={discard}
-                  >
-                    <EraserIcon aria-hidden="true" />
-                    <span>{gt`Clear draft`}</span>
-                  </StudioTool>
-                  <StudioTool
-                    className="aria-disabled:opacity-50"
-                    label={gt`Save version`}
-                    hint={saveBlock ?? gt`Save version`}
-                    disabled={!hasPage || working !== null}
-                    aria-disabled={saveBlock !== null || undefined}
-                    aria-description={saveBlock ?? undefined}
-                    onClick={() => void save()}
-                  >
-                    {busy === "save" ? (
-                      <Spinner aria-hidden="true" />
-                    ) : (
-                      <SaveIcon aria-hidden="true" />
-                    )}
-                    <span>{busy === "save" ? gt`Saving…` : gt`Save version`}</span>
-                  </StudioTool>
-                </>
-              ) : null}
-              {viewing !== null || hasPage ? (
-                <StudioTool
-                  className="cq-studio-ink aria-disabled:opacity-50"
-                  label={
-                    viewing
-                      ? gt`Implement D${{ number: viewing.number }} in repo`
-                      : gt`Implement in repo`
-                  }
-                  hint={
-                    implementBlock ??
-                    (builder
-                      ? viewing
-                        ? gt`Sends D${{ number: viewing.number }} to ${{ role: builder.name }}, who builds it in your project. This chat stays in Design.`
-                        : gt`Saves the draft as a version and sends it to ${{ role: builder.name }}, who builds it in your project. This chat stays in Design.`
-                      : viewing
-                        ? gt`The agent builds D${{ number: viewing.number }} in your project. This chat switches to Code.`
-                        : gt`The agent builds the draft in your project, saved as a version first. This chat switches to Code.`)
-                  }
-                  // Kept pressable, so the reason can be reached by keyboard and shown on tap.
-                  aria-disabled={implementBlock !== null || working !== null || undefined}
-                  aria-description={implementBlock ?? undefined}
-                  onClick={() => void implement(viewing)}
-                >
-                  {busy === "implement" ? (
-                    <Spinner aria-hidden="true" />
-                  ) : (
-                    <HammerIcon aria-hidden="true" />
-                  )}
-                  <span>
-                    {busy === "implement"
-                      ? gt`Sending…`
-                      : viewing
-                        ? gt`Implement D${{ number: viewing.number }}`
-                        : gt`Implement in repo`}
-                  </span>
-                </StudioTool>
-              ) : null}
-              {team && builder && (viewing !== null || hasPage) ? (
-                <Menu>
-                  <MenuTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-label={gt`Choose who implements the design and how`}
-                        disabled={implementBlock !== null || working !== null}
-                      />
-                    }
-                  >
-                    <ChevronDownIcon aria-hidden="true" />
-                  </MenuTrigger>
-                  <MenuPopup align="end">
-                    {team.builders.map((role) =>
-                      team.canSwarm(role) ? (
-                        <DesignSwarmChoice
-                          key={role.id}
-                          role={role}
-                          onImplement={(designSwarm) => void implement(viewing, role, designSwarm)}
-                        />
-                      ) : (
-                        <MenuItem key={role.id} onClick={() => void implement(viewing, role)}>
-                          {gt`Send to ${{ role: role.name }}`}
-                        </MenuItem>
-                      ),
-                    )}
-                    {studio.buildHereBlock === undefined ? (
-                      <>
-                        <MenuSeparator />
-                        <MenuItem onClick={() => void implement(viewing, null)}>
-                          {gt`Implement in this chat`}
-                        </MenuItem>
-                      </>
-                    ) : null}
-                  </MenuPopup>
-                </Menu>
-              ) : null}
+              <DesignPinButton pins={shownPins} getView={pinView} />
+              <StudioTool
+                label={gt({ context: "button: take back the last design change" })`Undo`}
+                disabled={!state.canUndo || working !== null}
+                onClick={undo}
+              >
+                <Undo2Icon aria-hidden="true" />
+                <span>{gt({ context: "button: take back the last design change" })`Undo`}</span>
+              </StudioTool>
+              <StudioTool
+                label={gt({ context: "button: repeat the undone design change" })`Redo`}
+                disabled={!state.canRedo || working !== null}
+                onClick={redo}
+              >
+                <Redo2Icon aria-hidden="true" />
+                <span>{gt({ context: "button: repeat the undone design change" })`Redo`}</span>
+              </StudioTool>
+              <StudioTool
+                label={gt`Clear draft`}
+                hint={gt`Clear the draft. Saved versions stay.`}
+                disabled={!(hasPage || hasStyle) || busy !== null}
+                onClick={discard}
+              >
+                <EraserIcon aria-hidden="true" />
+                <span>{gt`Clear draft`}</span>
+              </StudioTool>
+              <StudioTool
+                className="aria-disabled:opacity-50"
+                label={gt`Save version`}
+                hint={saveBlock ?? gt`Save version`}
+                disabled={!hasPage || working !== null}
+                aria-disabled={saveBlock !== null || undefined}
+                aria-description={saveBlock ?? undefined}
+                onClick={() => void save()}
+              >
+                {busy === "save" ? <Spinner aria-hidden="true" /> : <SaveIcon aria-hidden="true" />}
+                <span>{busy === "save" ? gt`Saving…` : gt`Save version`}</span>
+              </StudioTool>
             </div>
           </div>
         ) : null}

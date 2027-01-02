@@ -5,6 +5,7 @@ import ReactDOM from "react-dom/client";
 import "@fontsource-variable/inter";
 import "./index.css";
 
+import { registerPwaWorker } from "@t3tools/client-runtime/state/pwa-worker";
 import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicConfig";
 import { isElectron } from "./env";
@@ -57,6 +58,8 @@ export const startup = Promise.all([
         )}
       </React.StrictMode>,
     );
+    // After the first render, so fetching the worker never competes with opening the app.
+    if (import.meta.env.PROD && !isElectron) void registerPwaWorker(navigator.serviceWorker);
   })
   .catch((error: unknown) => {
     if (chunkLoadState.reloadScheduled) return;

@@ -1,21 +1,29 @@
 import {
+  type ChatAttachment,
   CommandId,
   type KnowledgeNoteId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type ProjectId,
+  type ProjectRole,
+  resolveStudioRecipient,
   type RoleBinding,
   RoleError,
   type ServerSettings,
   type StudioSendInput,
   visibleFeatures,
 } from "@t3tools/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import { inInternalFolder, ROLES_FOLDER } from "../knowledge/KnowledgeScope.ts";
 import type { KnowledgeVaultService } from "../knowledge/KnowledgeVaultService.ts";
+import {
+  attachmentIsPendingUpload,
+  validateAttachmentLimits,
+} from "../orchestration-v2/AttachmentClaims.ts";
 import type { CommandReceiptStoreV2 } from "../orchestration-v2/CommandReceiptStore.ts";
 import { isSharedAt } from "./sharedChat.ts";
 import { followedRun } from "./StudioProjection.ts";
@@ -33,6 +41,32 @@ export const requireStudio = ({ features }: Pick<ServerSettings, "features">) =>
   visibleFeatures(features).studioRoom
     ? Effect.void
     : Effect.fail(refuse("Studio Room is off. Turn it on in Settings → Features."));
+
+/** Who answers, and what they are told. Files sent without words still need a request. */
+export function studioRecipient(
+  roles: readonly ProjectRole[],
+  {
+    text,
+    targetRoleId,
+    attachments = [],
+  }: Pick<StudioSendInput, "text" | "targetRoleId" | "attachments">,
+) {
+  const sent = resolveStudioRecipient(roles, text, targetRoleId);
+  return "error" in sent && sent.error === "empty" && attachments.length > 0
+    ? resolveStudioRecipient(roles, `${text} ${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`, targetRoleId)
+    : sent;
+}
+
+/** The host picks the chat, so a post brings only uploads that no chat has taken yet. */
+export const checkStudioAttachments = Effect.fn("StudioDispatch.checkAttachments")(function* (
+  attachments: readonly ChatAttachment[],
+) {
+  yield* validateAttachmentLimits(attachments).pipe(
+    Effect.mapError(({ message }) => refuse(message)),
+  );
+  const taken = attachments.find((attachment) => !attachmentIsPendingUpload(attachment));
+  if (taken) return yield* refuse(`Attach '${taken.name}' again, then retry.`);
+});
 
 /** Role instructions and memory reach a chat only as its own role's context, never as a pick. */
 export const checkStudioNotes = Effect.fn("StudioDispatch.checkNotes")(function* (

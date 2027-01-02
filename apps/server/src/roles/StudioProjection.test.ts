@@ -1,5 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
+  type ChatAttachment,
+  ChatAttachmentId,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -23,6 +25,7 @@ import {
   type TicketState,
   TurnItemId,
 } from "@t3tools/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -230,6 +233,14 @@ const setup = Effect.fn("test.setup")(function* () {
 
 const layer = () => makePersistenceLayers().layerAll;
 const person = { role: "user" } as const;
+const picture = {
+  type: "image",
+  id: ChatAttachmentId.make("shot"),
+  name: "shot.png",
+  mimeType: "image/png",
+  sizeBytes: 4,
+} satisfies ChatAttachment;
+const filesOnly = { text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, attachments: [picture] };
 
 type Room = Effect.Success<ReturnType<typeof setup>>;
 
@@ -572,6 +583,7 @@ it.effect("shares whole answers, cut off work and links, without private materia
     yield* room.run(lead, 3, 5);
     yield* room.say(lead, 3, 5, "External sender", {
       ...person,
+      attachments: [picture],
       createdBy: "agent",
       senderThreadId: privateLead,
     });
@@ -625,7 +637,7 @@ it.effect("shares whole answers, cut off work and links, without private materia
 
     // A restart cut this answer off before its provider saved it as a message.
     yield* room.run(lead, 8, 40, { status: "interrupted", completedAt: at(42) });
-    yield* room.say(lead, 8, 40, "Check the import", person);
+    yield* room.say(lead, 8, 40, "ask", { ...person, ...filesOnly });
     yield* room.write(
       turnItemUpdatedEvent(
         room.id(),
@@ -640,7 +652,7 @@ it.effect("shares whole answers, cut off work and links, without private materia
       ),
     );
     expect((yield* turn(50, { native: "third" })).items).toEqual([
-      { speaker: "User", to: "Lead Dev", text: "Check the import" },
+      { speaker: "User", to: "Lead Dev", text: "", links: ["shot.png (attached file)"] },
       { speaker: "Lead Dev", text: "[interrupted] Two of three files checked" },
     ]);
   }).pipe(Effect.provide(layer())),
@@ -728,7 +740,24 @@ it.effect("keeps what a chat held before its team shared it private", () =>
         item.threadId === lead ? { ...item, sharedFrom: iso(10), pendingHandoffs: 2 } : item,
       ),
     }));
-    room.pending.push(suggestion, { ...suggestion, id: "later", createdAt: iso(21) });
+    const revised = (id: string, drafted: number, updated: number) => ({
+      ...suggestion,
+      id,
+      createdAt: iso(drafted),
+      updatedAt: iso(updated),
+      revision: 2,
+    });
+    room.pending.push(
+      suggestion,
+      { ...suggestion, id: "later", createdAt: iso(21) },
+      revised("replaced in a shared turn", 2, 21),
+      revised("replaced in a private turn", 2, 11),
+      revised("replaced between turns", 2, 23),
+      revised("replaced in a resumed private turn", 21, 25),
+      { ...suggestion, id: "drafted in a private turn", createdAt: iso(11) },
+      { ...revised("sent", 2, 21), status: "sent" },
+      { ...revised("dismissed", 2, 21), status: "dismissed" },
+    );
     yield* room.run(lead, 1, 1, { status: "interrupted", completedAt: at(3) });
     yield* room.say(lead, 1, 1, "Secret plan", person);
     yield* room.say(lead, 1, 2, "Secret answer");
@@ -760,9 +789,11 @@ it.effect("keeps what a chat held before its team shared it private", () =>
       },
     });
     yield* room.say(lead, 4, 16, "Secret worker answer");
-    yield* room.run(lead, 5, 20);
+    yield* room.run(lead, 5, 20, { completedAt: at(22) });
     yield* room.say(lead, 5, 20, "Shared question", person);
     yield* room.say(lead, 5, 21, "Shared answer");
+    yield* room.run(lead, 6, 24, { manualContinuationOfRunId: RunId.make(`${lead}:1`) });
+    yield* room.say(lead, 6, 24, "Secret resume", person);
 
     expect((yield* turn(30)).items.map(({ text }) => text)).toEqual([
       "Shared question",
@@ -770,7 +801,10 @@ it.effect("keeps what a chat held before its team shared it private", () =>
     ]);
     const { posts, pendingHandoffs } = yield* room.studio.read({ projectId });
     expect(posts).toMatchObject([{ text: "Shared question", reply: "Shared answer" }]);
-    expect(posts[0]?.suggestions?.map(({ id }) => id)).toEqual(["later"]);
+    expect(posts[0]?.suggestions?.map(({ id }) => id)).toEqual([
+      "later",
+      "replaced in a shared turn",
+    ]);
     expect(pendingHandoffs).toBeUndefined();
   }).pipe(Effect.provide(layer())),
 );
@@ -1176,13 +1210,33 @@ it.effect("credits each post to its writer and leaves out what was not said to t
       },
     });
     const asks: Array<Partial<OrchestrationV2ConversationMessage>> = [
-      { text: "Mine" },
+      {
+        text: "Mine",
+        attachments: [
+          {
+            ...picture,
+            source: {
+              kind: "snap-shot",
+              capturedAt: iso(1),
+              appName: "Editor",
+              windowTitle: "Importer",
+              accessibleText: "Everything on the screen",
+            },
+          },
+        ],
+      },
       { context: handoffOf("Build D2", "human") },
       { context: handoffOf("Agent handoff", "agent") },
       { context: handoffOf("Older handoff") },
-      { text: "From a teammate", createdBy: "agent", senderThreadId: designer },
-      { text: "From a private chat", createdBy: "agent", senderThreadId: privateLead },
-      { text: "Stranger", createdBy: "agent", senderThreadId: ThreadId.make("elsewhere") },
+      // Files an agent sent with its own tool, from a shared, a private and an unknown chat.
+      { ...filesOnly, createdBy: "agent", creationSource: "mcp", senderThreadId: designer },
+      { ...filesOnly, createdBy: "agent", creationSource: "mcp", senderThreadId: privateLead },
+      {
+        ...filesOnly,
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: ThreadId.make("elsewhere"),
+      },
       { text: "Agent", createdBy: "agent", creationSource: "mcp" },
       {
         context: {
@@ -1221,7 +1275,15 @@ it.effect("credits each post to its writer and leaves out what was not said to t
       ["Build D2", "human", "designer", "answer 2"],
       ["Agent handoff", "agent", "designer", "answer 3"],
       ["Older handoff", "agent", "designer", "answer 4"],
-      ["From a teammate", "agent", "designer", "answer 5"],
+      ["", "agent", "designer", "answer 5"],
+    ]);
+    // Every update carries the whole room, so a picture comes without what was on the screen.
+    expect(posts.map(({ attachments }) => attachments)).toEqual([
+      [picture],
+      undefined,
+      undefined,
+      undefined,
+      [picture],
     ]);
   }).pipe(Effect.provide(layer())),
 );
@@ -1248,6 +1310,7 @@ it.effect("lists a pending handoff whose post is not in the room", () =>
       drafted("pushed out", lead, 1),
       drafted("before any run", lead, 0),
       drafted("shown", lead, 81),
+      { ...drafted("revised", lead, 79), updatedAt: iso(80), revision: 2 },
       drafted("hidden post", designer, 91),
     );
     yield* SubscriptionRef.update(room.team, (team) => ({
@@ -1257,7 +1320,12 @@ it.effect("lists a pending handoff whose post is not in the room", () =>
 
     const { posts, pendingHandoffs } = yield* room.studio.read({ projectId });
     expect(posts).toHaveLength(80);
-    expect(posts.at(-1)).toMatchObject({ text: "Post 81", suggestions: [{ id: "shown" }] });
+    expect(posts.slice(-3)).toMatchObject([
+      { text: "Post 79" },
+      { text: "Post 80", suggestions: [{ id: "revised" }] },
+      { text: "Post 81", suggestions: [{ id: "shown" }] },
+    ]);
+    expect(posts.at(-3)).not.toHaveProperty("suggestions");
     expect(pendingHandoffs?.map(({ id }) => id)).toEqual([
       "pushed out",
       "before any run",

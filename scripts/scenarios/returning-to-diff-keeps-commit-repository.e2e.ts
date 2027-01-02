@@ -89,8 +89,8 @@ test(
     await screen.getByRole("button", "Diff scope: Add API notes", { exact: true }).waitFor();
     await file.waitFor();
 
-    await screen.getByRole("button", "Files", { exact: true }).tap();
-    await screen.getByRole("button", "Diff", { exact: true }).tap();
+    await screen.getByRole("tab", "Files", { exact: true }).tap();
+    await screen.getByRole("tab", /^Diff/).tap();
     await screen.getByRole("button", /^Repository:/).waitFor();
     await app.screenshot("commit-after-returning-to-diff");
     await expect(file).toBeVisible();

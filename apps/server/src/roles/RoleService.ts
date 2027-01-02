@@ -13,6 +13,7 @@ import {
   isTicketSettled,
   knowledgeCitation,
   MessageId,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type ProjectId,
   type ProjectRole,
@@ -27,7 +28,6 @@ import {
   type RoleMemoryRefresh,
   type RoleOpenInput,
   type RoleThreadRef,
-  resolveStudioRecipient,
   roleReadOnlyProtection,
   type RunId,
   type RuntimeMode,
@@ -48,11 +48,13 @@ import { resolveRoleModelSelection } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
+import type * as ServerConfig from "../config.ts";
 import { DesignPictures } from "../design/DesignPictures.ts";
 import { DesignSandbox } from "../design/DesignSandbox.ts";
 import { roleNoteText } from "../knowledge/KnowledgeScope.ts";
@@ -60,12 +62,15 @@ import * as KnowledgeVaultService from "../knowledge/KnowledgeVaultService.ts";
 import { McpGateway } from "../mcp/McpGateway.ts";
 import { isLiveLead } from "../mcp/ticketAccess.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { providerTurnCapabilities } from "../orchestration-v2/CommandPolicy.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import { MessageTargetCheck } from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ThreadMoveLock from "../project/ThreadMoveLock.ts";
+import type * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -95,7 +100,8 @@ export class RoleService extends Context.Service<
     /** Makes an earlier chat the role's chat again. A replaced chat nobody used is discarded. */
     readonly restoreChat: (input: RestoreRoleChatInput) => Effect.Effect<ThreadId, RoleError>;
     /**
-     * Saves a proposal for a person to review. With Auto-collaborate on, one from an agent's running
+     * Saves a proposal for a person to review, in place of what an agent's chat already has waiting
+     * for that role. With Auto-collaborate on, one from an agent's running
      * turn `runId` is sent at once, unless it repeats a loop, was stopped or can't be delivered.
      */
     readonly propose: (
@@ -252,6 +258,12 @@ const make = Effect.gen(function* () {
   const tickets = yield* TicketStore.TicketStore;
   const designs = yield* DesignSandbox;
   const pictures = yield* DesignPictures;
+  const intake = yield* Effect.context<
+    | ThreadManagementService.ThreadManagementService
+    | FileSystem.FileSystem
+    | ServerConfig.ServerConfig
+    | DocumentText.DocumentText
+  >();
   // Two clicks must not start two chats or deliver one handoff twice.
   const locks = yield* KeyedLock.make<ProjectId>();
   const moves = yield* ThreadMoveLock.ThreadMoveLock;
@@ -1412,6 +1424,10 @@ const make = Effect.gen(function* () {
         .pipe(Effect.tap(remember));
       return sentElsewhere ? yield* alreadySent() : recovered;
     }
+    // The summary can read the same while the commit, task or notes changed.
+    if (input.expectedRevision !== undefined && input.expectedRevision !== handoff.revision) {
+      return yield* refuse(RoleStore.REVISED_HANDOFF);
+    }
     if (decision === "dismiss") return yield* store.decide(input, null);
     if (input.expectedSummary !== handoff.summary) {
       return yield* refuse("This handoff changed. Review its current summary before approving.");
@@ -1504,7 +1520,10 @@ const make = Effect.gen(function* () {
         )
       : deliver;
     return yield* store
-      .decide({ projectId, threadId, handoffId, decision }, targetThreadId)
+      .decide(
+        { projectId, threadId, handoffId, decision, expectedRevision: handoff.revision ?? 1 },
+        targetThreadId,
+      )
       .pipe(Effect.tap(remember));
   });
 
@@ -1543,20 +1562,25 @@ const make = Effect.gen(function* () {
     (effect, { projectId }) => locks.withLock(projectId, effect),
   );
 
-  /** False only while the chat runs a turn the room does not show. */
+  /** False while the chat runs a turn the room does not show, or one that files would cut short. */
   const canJoinTurn = Effect.fn("RoleService.canJoinTurn")(function* (
     projectId: ProjectId,
     threadId: ThreadId,
+    hasFiles: boolean,
   ) {
     const { bindings } = yield* store.team({ projectId });
     const binding = bindings.find((candidate) => candidate.threadId === threadId);
     if (!binding) return false;
-    const { runs } = yield* threads
-      .getThreadRecords(threadId, ["runs"], {
+    const active = yield* threads
+      .getThreadRecords(threadId, ["runs", "providerThreads", "providerSessions"], {
         runStatuses: [...ThreadManagementService.ACTIVE_RUN_STATUSES],
       })
       .pipe(Effect.mapError(unreadable));
+    const { runs } = active;
     if (runs.length === 0) return true;
+    const refusesFiles = (run: OrchestrationV2Run) =>
+      providerTurnCapabilities(active, run)?.activeSteeringAcceptsAttachments === false;
+    if (hasFiles && runs.some(refusesFiles)) return false;
     const { messages } = yield* threads
       .getThreadRecords(threadId, ["messages"], {
         messageRunIds: runs.map(({ id }) => id),
@@ -1574,7 +1598,7 @@ const make = Effect.gen(function* () {
 
   const studioSend = Effect.fn("RoleService.studioSend")(
     function* (input: StudioSendInput) {
-      const { projectId } = input;
+      const { projectId, attachments = [] } = input;
       yield* StudioDispatch.requireStudio(yield* readSettings);
       const { commandId, threadId: deliveredTo } = yield* StudioDispatch.findStudioDelivery(
         receipts,
@@ -1582,13 +1606,14 @@ const make = Effect.gen(function* () {
       );
       if (deliveredTo) return deliveredTo;
       const { roles } = yield* store.team({ projectId });
-      const recipient = resolveStudioRecipient(roles, input.text, input.targetRoleId);
+      const recipient = StudioDispatch.studioRecipient(roles, input);
       if ("error" in recipient) {
         return yield* refuse(StudioDispatch.RECIPIENT_PROBLEMS[recipient.error]);
       }
       const { text } = recipient;
       const role = yield* requireRole(roles, recipient.role.id);
       const noteIds = yield* StudioDispatch.checkStudioNotes(vault, projectId, input.noteIds ?? []);
+      yield* StudioDispatch.checkStudioAttachments(attachments);
       const { threadId, modelSelection } = yield* studioChatFor(role);
       const thread = yield* requireOpenChat(role, threadId, "message");
       const swarm = yield* startsSwarm(role, thread, text);
@@ -1597,16 +1622,16 @@ const make = Effect.gen(function* () {
         input.delivery === "steer" &&
         !swarm &&
         thread.modelSelection.instanceId === modelSelection.instanceId &&
-        (yield* canJoinTurn(projectId, threadId));
-      yield* threads
-        .dispatch({
+        (yield* canJoinTurn(projectId, threadId, attachments.length > 0));
+      yield* ThreadMessageIntake.dispatchCommand(
+        {
           type: "message.dispatch",
           commandId,
           threadId,
           messageId: MessageId.make(`message:${commandId}`),
           text,
           modelSelection,
-          attachments: [],
+          attachments,
           createdBy: "user",
           creationSource: "web",
           ...(swarm || noteIds.length > 0
@@ -1623,28 +1648,32 @@ const make = Effect.gen(function* () {
           ...(steer
             ? { dispatchMode: { type: "start_immediately" }, deliveryIntent: "auto" }
             : { dispatchMode: { type: "queue_after_active" }, explicitQueue: true }),
-        })
-        .pipe(
-          Effect.provideService(MessageTargetCheck, {
-            commandId,
-            valid: isCurrentChat(role, threadId).pipe(Effect.orElseSucceed(() => false)),
+        },
+        // Intake asks this only about edits to a queued message.
+        { managesProviders: false },
+      ).pipe(
+        Effect.provide(intake),
+        Effect.provideService(MessageTargetCheck, {
+          commandId,
+          valid: isCurrentChat(role, threadId).pipe(Effect.orElseSucceed(() => false)),
+        }),
+        Effect.tapError((error) => Effect.logWarning("Studio message failed", error._tag)),
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            // A send can fail after its message was saved.
+            const receipt = yield* receiptOf(commandId);
+            if (Option.isSome(receipt) && receipt.value.status === "accepted") return;
+            return yield* refuse(
+              error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+                error._tag === "AttachmentClaimError"
+                ? error.message
+                : error._tag === "ThreadManagementProviderInstanceDisabledError"
+                  ? `${role.name}'s provider is off for this project. Choose another model.`
+                  : `Could not send this message to ${role.name}. Retry.`,
+            );
           }),
-          Effect.tapError((error) => Effect.logWarning("Studio message failed", error._tag)),
-          Effect.catch((error) =>
-            Effect.gen(function* () {
-              // A send can fail after its message was saved.
-              const receipt = yield* receiptOf(commandId);
-              if (Option.isSome(receipt) && receipt.value.status === "accepted") return;
-              return yield* refuse(
-                error._tag === "OrchestratorRuntimeModeAboveCeilingError"
-                  ? error.message
-                  : error._tag === "ThreadManagementProviderInstanceDisabledError"
-                    ? `${role.name}'s provider is off for this project. Choose another model.`
-                    : `Could not send this message to ${role.name}. Retry.`,
-              );
-            }),
-          ),
-        );
+        ),
+      );
       return threadId;
     },
     Effect.uninterruptible,

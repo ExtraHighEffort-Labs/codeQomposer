@@ -1,4 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useGT } from "gt-react";
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { useThreadPreviewState } from "../../previewStateStore";
@@ -15,6 +16,8 @@ type ChatRightPanelProps = Omit<
   | "desktopByTabId"
   | "previewRuntimeTabId"
   | "widthStorageKey"
+  | "closeLabel"
+  | "onClosePanel"
 > & {
   readonly threadRef: ScopedThreadRef;
   readonly sheet: boolean;
@@ -44,6 +47,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     layoutControls,
     ...tabs
   } = props;
+  const gt = useGT();
   const projectsOpen = useDesktopSidebarOpen();
   const inlineSize = usePreviewPanelInlineSize({
     container: workspaceLayoutElement,
@@ -60,7 +64,8 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
         mode="inline"
         maximized={maximized}
         inlineSize={inlineSize}
-        {...(workspaceSplit || maximized || tabs.renderChangesBar ? { layoutControls } : {})}
+        layoutControls={layoutControls}
+        onClosePanel={onCloseSheet}
         previewSessions={previewState.sessions}
         desktopByTabId={previewState.desktopByTabId}
         previewRuntimeTabId={resolvePreviewRuntimeTabId}
@@ -77,7 +82,8 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
         {...tabs}
         mode="sheet"
         inlineSize={inlineSize}
-        layoutControls={layoutControls}
+        closeLabel={gt`Return to chat`}
+        onClosePanel={onCloseSheet}
         previewSessions={previewState.sessions}
         desktopByTabId={previewState.desktopByTabId}
         previewRuntimeTabId={resolvePreviewRuntimeTabId}

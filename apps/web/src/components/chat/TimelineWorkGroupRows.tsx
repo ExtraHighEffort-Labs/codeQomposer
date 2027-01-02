@@ -72,7 +72,7 @@ import {
   thoughtPreviewDirection,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
-import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
+import { formatWorkingTimerNow, WORK_GROUP_ROOM_VAR } from "./TimelineWorkGroupRows.logic";
 import { LiveLogStart, LiveStamp, LiveTimelineHeader, type LiveTimelineView } from "./LiveTimeline";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { StopToolCallButton, useStoppableToolCall } from "./StopToolCallButton";
@@ -199,7 +199,7 @@ function ExpandedWorkGroupEntries({
   groupedEntries: ReadonlyArray<TimelineWorkEntry>;
   workspaceRoot: string | undefined;
 }) {
-  const { workGroupViewState: viewState, onToggleWorkEntry } = use(TimelineRowCtx);
+  const { workGroupViewState: viewState, onToggleWorkEntry, onWorkGroupOpen } = use(TimelineRowCtx);
   const gt = useGT();
   const [initialScrollIndex] = useState(() =>
     resolveWorkGroupScrollIndex(entries, viewState.scrollPositions.get(anchorKey)),
@@ -229,6 +229,15 @@ function ExpandedWorkGroupEntries({
   const updateScrollFades = useStableCallback(() => {
     const element = listRef.current?.getScrollableNode();
     if (!element) return;
+    // The room shrinks as the composer grows. A list resting at its end stays there, or it would
+    // stop following new work.
+    if (
+      !fades.bottom &&
+      element.clientHeight < fades.viewportHeight &&
+      element.style.getPropertyValue(WORK_GROUP_ROOM_VAR) !== ""
+    ) {
+      element.scrollTop = element.scrollHeight;
+    }
     const distanceFromEnd = element.scrollHeight - element.clientHeight - element.scrollTop;
     const viewportHeight = element.clientHeight;
     const top = element.scrollTop > 1;
@@ -292,10 +301,12 @@ function ExpandedWorkGroupEntries({
       if (hasAllowance && overflow() > 1) setAllowance(false);
       updateScrollFades();
     };
+    // Once, before the first paint. Resizing the list from its own observer would loop.
+    onWorkGroupOpen();
     updateLayout();
     const content = element.firstElementChild;
     return observeResize(content ? [element, content] : element, updateLayout);
-  }, [updateScrollFades]);
+  }, [onWorkGroupOpen, updateScrollFades]);
 
   const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
     <div className="min-h-7">
@@ -351,7 +362,7 @@ function ExpandedWorkGroupEntries({
           aria-label={gt`Tool calls`}
           data-tool-group-scroll
           style={{
-            maxHeight: `calc(min(18rem, 50dvh) + ${expandedContentHeight}px + var(${workGroupOverflowAllowanceVar}, 0px))`,
+            maxHeight: `max(min(18rem, 50dvh) + ${expandedContentHeight}px + var(${workGroupOverflowAllowanceVar}, 0px), var(${WORK_GROUP_ROOM_VAR}, 0px))`,
           }}
           className={cn(
             "scrollbar-gutter-stable scroll-py-6 overflow-x-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",

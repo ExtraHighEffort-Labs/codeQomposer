@@ -23,7 +23,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { installCommandPaletteCommands } from "~/shortcuts/commandPaletteCommands";
 import { conversationNavigator } from "./sidebar/conversationNavigatorState";
 import { startMainAppLocationTracking } from "./sidebar/mainAppLocation";
-import { THREAD_SIDEBAR_WIDTH_STORAGE_KEY } from "./threadSidebarWidth";
+import { THREAD_SIDEBAR_WIDTH_STORAGE_KEY } from "@t3tools/client-runtime/state/thread-sidebar-width";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -39,7 +39,8 @@ import {
 // Register the fake connection before importing the app.
 const { list, openApp } = await vi.hoisted(() => import("../../test/appShell"));
 
-const rail = () => page.getByRole("navigation", { name: "Navigation", exact: true });
+const sidebarToggle = () => page.getByRole("button", { name: "Toggle main sidebar", exact: true });
+const home = () => list().getByRole("button", { name: /\bHome$/ });
 
 it("carries a project shortcut back to the conversation without saving it until confirmed", async () => {
   await using app = await openApp(1280);
@@ -92,33 +93,21 @@ it("carries a project shortcut back to the conversation without saving it until 
   await page.getByRole("button", { name: "Done", exact: true }).click();
 });
 
-it("keeps the workspace rail in view while searching and opens the project from the list", async () => {
+it("keeps the sidebar's button in view while searching and opens the project from the list", async () => {
   await using app = await openApp(900);
   using shortcuts = new DisposableStack();
   shortcuts.defer(installCommandPaletteCommands(app.router));
-  const items = rail();
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  await expect.element(items).toBeVisible();
   const workspace = () => document.querySelector("[data-mh-workspace]");
   // The list gives its room to the chat until someone asks for it.
-  const toggle = items.getByRole("button", { name: "Projects", exact: true });
+  const toggle = sidebarToggle();
   await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
   await vi.waitFor(() => expect(workspace()).not.toHaveAttribute("data-use-tool-sheet"));
   await toggle.click();
   await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
   await vi.waitFor(() => expect(workspace()).toHaveAttribute("data-use-tool-sheet"));
-  expect([...items.element().querySelectorAll("a, button")].map((item) => item.ariaLabel)).toEqual([
-    "Home",
-    "Conversations",
-    "Library",
-    "Automations",
-    "Source Control",
-    "Workflows",
-    "Projects",
-    "Appearance",
-    "Report an issue",
-    "Settings",
-  ]);
+  for (const name of ["Needs you", "PRs & Issues", "Appearance", "Settings"])
+    await expect.element(list().getByRole("button", { name, exact: true })).toBeVisible();
   const launch = list().getByRole("button", { name: "Search workspace", exact: true });
   await userEvent.click(launch);
   await expect.element(page.getByRole("combobox", { name: "Search workspace" })).toHaveFocus();
@@ -137,7 +126,6 @@ it("keeps the workspace rail in view while searching and opens the project from 
   await userEvent.keyboard("/");
   await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
   await vi.waitFor(() => expect(workspace()).toHaveAttribute("data-use-tool-sheet"));
-  await expect.element(items).toBeVisible();
   await expect.element(page.getByRole("combobox", { name: "Search threads" })).toHaveFocus();
 
   await userEvent.keyboard("{Escape}");
@@ -153,28 +141,17 @@ it("keeps the workspace rail in view while searching and opens the project from 
   const overview = list().getByRole("button", { name: "Overview of render", exact: true });
   await expect.element(overview).toBeVisible();
   await userEvent.click(overview);
-  await expect.element(list().getByRole("button", { name: "Back", exact: true })).toBeVisible();
-  expect(app.router.state.location.pathname).toMatch(/^\/projects\//);
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/projects\//));
 });
 
-it("opens Home directly from Settings or chat without remounting the covered page or losing drafts", async () => {
+it("opens Home directly from a list or chat without remounting the covered page or losing drafts", async () => {
   await using app = await openApp(1280, true);
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  await rail().getByRole("button", { name: "Conversations", exact: true }).click();
+  await list().getByRole("button", { name: "Needs you", exact: true }).click();
   await page.getByRole("link", { name: "Live", exact: true }).click();
   await expect.element(page.getByRole("region", { name: "Live runs" })).toBeVisible();
-  const order = (nav: ReturnType<typeof rail>) =>
-    nav
-      .getByRole("button")
-      .elements()
-      .map((button) => button.getAttribute("aria-label"));
-  const expected = order(rail());
-  await rail().getByRole("button", { name: "Settings", exact: true }).click();
+  const openSettings = list().getByRole("button", { name: "Settings", exact: true });
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect.element(settings).toBeVisible();
-  expect(order(settings.getByRole("navigation", { name: "Navigation", exact: true }))).toEqual(
-    expected,
-  );
   using subscriptions = new DisposableStack();
   subscriptions.defer(startMainAppLocationTracking(app.router));
   const paths: string[] = [];
@@ -183,7 +160,7 @@ it("opens Home directly from Settings or chat without remounting the covered pag
       paths.push(toLocation.pathname);
     }),
   );
-  await settings.getByRole("button", { name: "Home", exact: true }).click();
+  await home().click();
   await expect
     .element(page.getByRole("heading", { name: "Pick up where you left off" }))
     .toBeVisible();
@@ -192,7 +169,7 @@ it("opens Home directly from Settings or chat without remounting the covered pag
 
   const dashboard = document.querySelector("[data-home-dashboard]");
   expect(dashboard).not.toBeNull();
-  await rail().getByRole("button", { name: "Settings", exact: true }).click();
+  await openSettings.click();
   await expect.element(settings).toBeVisible();
   expect(document.querySelector("[data-home-dashboard]")).toBe(dashboard);
   await userEvent.keyboard("{Escape}");
@@ -205,7 +182,7 @@ it("opens Home directly from Settings or chat without remounting the covered pag
   await editor.click();
   await userEvent.keyboard("Review at noon");
   paths.length = 0;
-  await rail().getByRole("button", { name: "Home", exact: true }).click();
+  await home().click();
   await expect
     .element(page.getByRole("heading", { name: "Pick up where you left off" }))
     .toBeVisible();
@@ -372,7 +349,7 @@ it("finds a conversation from the compact navigator and opens the thread waiting
   await expect
     .element(page.getByRole("button", { name: "Toggle plans panel" }))
     .not.toBeInTheDocument();
-  const trigger = rail().getByRole("button", { name: "Conversations", exact: true });
+  const trigger = sidebarToggle();
   conversationNavigator.openWithPayload(trigger.element() as HTMLElement);
   const dialog = page.getByRole("dialog", { name: "Conversations" });
   const input = dialog.getByPlaceholder("Search threads or projects...");
@@ -643,12 +620,12 @@ it("restores Projects and both manual widths after a narrow window and phone she
   const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("home"));
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   useRightPanelStore.getState().close(ref);
-  const toggle = rail().getByRole("button", { name: "Projects", exact: true });
+  const toggle = sidebarToggle();
   await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
   const edge = page.getByRole("separator", { name: "Resize Sidebar" });
   await expect.element(edge).toHaveAttribute("aria-valuenow", "256");
-  expect(rail().element().getBoundingClientRect().width).toBe(44);
-  expect(list().element().getBoundingClientRect().width).toBe(256);
+  const { left, width } = list().element().getBoundingClientRect();
+  expect([left, width]).toEqual([0, 256]);
   edge.element().focus();
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(edge).toHaveAttribute("aria-valuenow", "264");
@@ -660,7 +637,7 @@ it("restores Projects and both manual widths after a narrow window and phone she
   await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
   await toggle.click();
   await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
-  await expect.element(edge).toHaveAttribute("aria-valuenow", "284");
+  await expect.element(edge).toHaveAttribute("aria-valuenow", "328");
   await edge.click();
   await page.viewport(390, 800);
   await expect.element(edge).not.toBeInTheDocument();

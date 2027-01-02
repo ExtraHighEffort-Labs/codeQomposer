@@ -45,7 +45,9 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, type Locator, page, userEvent } from "vite-plus/test/browser";
 
+import { refreshTheme } from "~/hooks/useTheme";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { THEME_APPEARANCE_MODE_STORAGE_KEY } from "~/themePalette";
 import { useThreadSelectionStore } from "~/threadSelectionStore";
 import { STUDIO_VIEW_STORAGE_KEY } from "./studio/studioView";
 import {
@@ -186,44 +188,79 @@ function openRoleApp(
   );
 }
 
-it("gives the mobile sidebar focus and taps over the Role panel until Escape", async () => {
+/** Makes the page a touch screen until disposed. */
+async function touchScreen() {
+  const emulateTouch = async (enabled: boolean) => {
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  };
+  await emulateTouch(true);
+  return {
+    /** A finger on the control where it is now. The browser makes the mouse events and the click. */
+    async press(control: Locator | Element, end: "touchEnd" | "touchCancel" = "touchEnd") {
+      const target = control instanceof Element ? control : control.element();
+      const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+      const box = target.getBoundingClientRect();
+      const x = frame.left + box.left + box.width / 2;
+      const y = frame.top + box.top + box.height / 2;
+      await cdp().send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await cdp().send("Input.dispatchTouchEvent", { type: end, touchPoints: [] });
+    },
+    [Symbol.asyncDispose]: () => emulateTouch(false),
+  };
+}
+
+it("gives the phone's Projects drawer focus and taps, over the Role panel too, until Escape", async () => {
   using _team = serveRoleTeams();
   await using _app = await openRoleApp();
   await page.viewport(390, 844);
-  const toggle = page.getByRole("button", { name: "Toggle main sidebar" });
-  await expect.element(toggle).toBeVisible();
-  const trigger = toggle.element();
-  await page.getByRole("button", { name: /^Role: Project Lead\./ }).click();
+  // The role's badge shows once its team has loaded, and with it the drawer's rows.
+  const badge = page.getByRole("button", { name: /^Role: Project Lead\./ });
+  await expect.element(badge).toBeVisible();
+
+  /** The open drawer holds the focus and its rows take taps, until Escape closes it. */
+  const useAndCloseDrawer = async () => {
+    const drawer = page.getByRole("dialog", { name: "Projects", exact: true });
+    const actions = drawer.getByRole("button", { name: "More actions for Project Lead" });
+    await expect.element(actions).toBeVisible();
+    await vi.waitFor(() => {
+      expect(drawer.element().contains(document.activeElement)).toBe(true);
+      const button = actions.element();
+      const { x, y, width, height } = button.getBoundingClientRect();
+      expect(button.contains(document.elementFromPoint(x + width / 2, y + height / 2))).toBe(true);
+    });
+    // The sidebar drops taps on rows that moved while the team loaded, so tap again until one lands.
+    const resume = page.getByRole("menuitem", { name: "Continue chat" });
+    await vi.waitFor(
+      async () => {
+        if (!resume.query()) await actions.click();
+        expect(resume.query()).not.toBeNull();
+      },
+      { timeout: 5_000 },
+    );
+    await expect.element(resume).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(actions).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(drawer).not.toBeInTheDocument();
+  };
+
+  const open = page.getByRole("button", { name: "Open projects", exact: true });
+  await open.click();
+  await useAndCloseDrawer();
+  await expect.element(open).toHaveFocus();
+
+  await badge.click();
   const workspace = page.getByRole("dialog", { name: "Workspace panel" });
   const role = workspace.getByRole("region", { name: "Role", exact: true });
   await expect.element(role).toBeVisible();
-
-  await userEvent.click(trigger);
-  const drawer = page.getByRole("dialog", { name: "Threads" });
-  const actions = drawer.getByRole("button", { name: "More actions for Project Lead" });
-  await vi.waitFor(() => {
-    expect(drawer.element().contains(document.activeElement)).toBe(true);
-    const button = actions.element();
-    const { x, y, width, height } = button.getBoundingClientRect();
-    expect(button.contains(document.elementFromPoint(x + width / 2, y + height / 2))).toBe(true);
-  });
-  // The sidebar drops taps on rows that moved while the team loaded, so tap again until one lands.
-  const resume = page.getByRole("menuitem", { name: "Continue chat" });
-  await vi.waitFor(
-    async () => {
-      if (!resume.query()) await actions.click();
-      expect(resume.query()).not.toBeNull();
-    },
-    { timeout: 5_000 },
-  );
-  await expect.element(resume).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(actions).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
+  await expect.element(workspace).toHaveFocus();
+  // The panel covers the header and its menu button, but the shortcut still reaches the drawer.
+  await userEvent.keyboard("{Control>}b{/Control}");
+  await useAndCloseDrawer();
   await expect.element(role).toBeVisible();
   await expect.element(workspace).toHaveFocus();
+
   // The header is drawn again once the panel closes, so this is a new button by the same name.
-  const badge = page.getByRole("button", { name: /^Role: Project Lead\./ });
   await userEvent.keyboard("{Escape}");
   await expect.element(workspace).not.toBeInTheDocument();
   await expect.element(badge).toHaveFocus();
@@ -1079,38 +1116,24 @@ it("approves an edited handoff with one tap on a phone", async () => {
       targetThreadId: ThreadId.make("receipts"),
     });
   });
-  const emulateTouch = async (enabled: boolean) => {
-    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
-  };
-  await emulateTouch(true);
-  await using _touch = { [Symbol.asyncDispose]: () => emulateTouch(false) };
-  /** A finger on the control where it is now. The browser makes the mouse events and the click. */
-  const press = async (control: Locator, end: "touchEnd" | "touchCancel") => {
-    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
-    const box = control.element().getBoundingClientRect();
-    const x = frame.left + box.left + box.width / 2;
-    const y = frame.top + box.top + box.height / 2;
-    await cdp().send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    await cdp().send("Input.dispatchTouchEvent", { type: end, touchPoints: [] });
-  };
+  await using touch = await touchScreen();
+  const { press } = touch;
   await using _app = await openRoleApp();
   await page.viewport(390, 844);
+  // A chat has the whole screen: no tabs under it, and none coming back under the finger.
   const tabs = page.getByRole("navigation", { name: "Workspace", exact: true });
-  await expect.element(tabs).toBeVisible();
+  await expect.element(tabs).not.toBeInTheDocument();
   await press(page.getByRole("button", { name: proposal.summary }), "touchEnd");
   await press(page.getByRole("button", { name: "Edit message" }), "touchEnd");
   const summary = page
     .getByRole("article", { name: "Message to @Reviewer" })
     .getByRole("textbox", { name: "Message" });
   await expect.element(summary).toHaveFocus();
-  await expect.element(tabs).not.toBeInTheDocument();
   await summary.fill("Check only the migration.");
 
   const approve = page.getByRole("button", { name: "Approve & send" });
   await userEvent.keyboard("{Tab}");
-  await expect.element(tabs).toBeVisible();
   await summary.click();
-  await expect.element(tabs).not.toBeInTheDocument();
   await press(approve, "touchCancel");
   await expect.element(summary).toHaveFocus();
   expect(approvals).toEqual([]);
@@ -1118,7 +1141,7 @@ it("approves an edited handoff with one tap on a phone", async () => {
   await press(approve, "touchEnd");
   await expect.element(page.getByRole("button", { name: "Open @Reviewer" })).toBeVisible();
   expect(approvals.map(({ summary }) => summary)).toEqual(["Check only the migration."]);
-  await expect.element(tabs).toBeVisible();
+  await expect.element(tabs).not.toBeInTheDocument();
 });
 
 it("saves a single feature through the host settings command without changing the others", async () => {
@@ -1595,7 +1618,7 @@ it("returns to Team chat from a role's open Design tab, by its header and by the
       params: { environmentId: ENVIRONMENT_ID, threadId: design.id },
     });
     await act(() => useRightPanelStore.getState().open(designRef, "design"));
-    await expect.element(page.getByRole("heading", { name: "Design", exact: true })).toBeVisible();
+    await expect.element(page.getByRole("tabpanel", { name: "Design", exact: true })).toBeVisible();
   };
   const composer = page.getByRole("textbox", { name: "Message the team" });
 
@@ -1840,9 +1863,7 @@ it("opens Team chat cards beside the chat and leaves their requests unsent", asy
   await expect.element(panel).toBeVisible();
 
   // The header switches between the project's work without leaving the Room.
-  const browse = page
-    .getByRole("region", { name: "Team chat", exact: true })
-    .getByRole("group", { name: "Browse project work" });
+  const browse = page.getByRole("group", { name: "Browse project work" });
   const beside = (name: string) => page.getByRole("complementary", { name, exact: true });
   for (const [button, opened] of [
     ["PRs", "Pull request #12"],
@@ -1858,11 +1879,43 @@ it("opens Team chat cards beside the chat and leaves their requests unsent", asy
   }
 
   // On a phone the same tab covers the chat, and closing it returns to the button.
+  await using _touch = await touchScreen();
   await page.viewport(390, 844);
   await expect.element(composer).not.toBeInTheDocument();
   await panel.getByRole("button", { name: "Close", exact: true }).click();
   await expect.element(panel).not.toBeInTheDocument();
   await expect.element(design.getByRole("button", { name: "Open D1" })).toHaveFocus();
+
+  // A phone shows the team as one line, with its picture in the composer's options. The keyboard
+  // puts both away until it closes, and leaves the messages and the composer in view.
+  const scene = page.getByRole("region", { name: "Studio room", exact: true });
+  const team = page.getByRole("list", { name: "Teammates" });
+  const thread = document.querySelector("[data-studio-thread]")!;
+  const box = (part: Element) => part.getBoundingClientRect();
+  const togglePicture = async () => {
+    await page.getByRole("button", { name: "Team chat options" }).click();
+    await page
+      .getByRole("dialog", { name: "Team chat options" })
+      .getByRole("button", { name: "Room", exact: true })
+      .click();
+  };
+  await expect.element(scene).not.toBeInTheDocument();
+  await togglePicture();
+  await expect.element(scene).toBeVisible();
+  await page.viewport(390, 360);
+  await expect.element(scene).not.toBeInTheDocument();
+  await expect.element(team).not.toBeInTheDocument();
+  await vi.waitFor(() => {
+    const field = box(composer.element());
+    expect(box(thread).bottom).toBeLessThanOrEqual(field.top);
+    expect(field.bottom).toBeLessThanOrEqual(360);
+  });
+  await page.viewport(390, 844);
+  await expect.element(scene).toBeVisible();
+  await togglePicture();
+  await expect.element(scene).not.toBeInTheDocument();
+  await expect.element(team).toBeVisible();
+  expect(box(team.element()).bottom).toBeLessThanOrEqual(box(thread).top);
 
   await userEvent.clear(composer);
   const pullRequest = messages.getByRole("group", { name: "Pull request #12" });
@@ -1871,10 +1924,142 @@ it("opens Team chat cards beside the chat and leaves their requests unsent", asy
     .toBeVisible();
   await pullRequest.getByRole("button", { name: "Send to @Reviewer" }).click();
   await expect.element(composer).toHaveValue(`Review pull request #12: ${url}`);
-  await expect.element(page.getByText("To Reviewer", { exact: true })).toBeInTheDocument();
+  await expect
+    .element(page.getByRole("status").getByText("Send to Reviewer", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Send to Reviewer", exact: true }))
+    .toBeVisible();
   expect(sent).toEqual([]);
   useRightPanelStore.getState().removeThread(scopeThreadRef(ENVIRONMENT_ID, designChat));
 });
+
+it.each([
+  { theme: "light", width: 390, height: 844 },
+  { theme: "dark", width: 360, height: 780 },
+] as const)(
+  "opens a teammate's details as a sheet on a $width px $theme phone, and leaves the chat its space",
+  async ({ theme, width, height }) => {
+    using _theme = {
+      [Symbol.dispose]: () => {
+        window.localStorage.removeItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
+        refreshTheme();
+      },
+    };
+    window.localStorage.setItem(THEME_APPEARANCE_MODE_STORAGE_KEY, theme);
+    refreshTheme();
+    const roles = (
+      [
+        ["lead", "Lead Dev", "LD"],
+        ["designer", "UI Designer", "UI"],
+        ["reviewer", "Reviewer", "RV"],
+        ["qa", "QA Tester", "QA"],
+      ] as const
+    ).map(([id, name, shortLabel]) =>
+      homeRole(id, name, { shortLabel, primaryThreadId: ThreadId.make(`${id}-chat`) }),
+    );
+    using _team = serveHomeTeam({
+      roles,
+      bindings: roles.map(({ id, primaryThreadId }) => ({
+        threadId: primaryThreadId!,
+        roleId: id,
+        studio: true as const,
+      })),
+    });
+    // Everyone is at work on a spec, which makes each chip and the card as full as they get.
+    using _room = serveStudioRoom({
+      posts: roles.map(({ id, name, primaryThreadId }) => ({
+        id,
+        threadId: primaryThreadId!,
+        messageId: MessageId.make(id),
+        roleId: id,
+        roleName: name,
+        text: "Improve the checkout.",
+        createdAt: "2026-12-28T10:00:00.000Z",
+        status: "working",
+        runId: RunId.make(`${primaryThreadId}-run-0`),
+        specVersion: 1,
+      })),
+    });
+    const stops: StudioStopInput[] = [];
+    using _stop = answerRpc(WS_METHODS.studioStop, (input: StudioStopInput) => {
+      stops.push(input);
+      return Effect.void;
+    });
+    await using touch = await touchScreen();
+    await using app = await openRoleApp(
+      roles.map(({ id }) => ({ ...threadWithHistory(`${id}-chat`, 1), shellRunning: true })),
+      undefined,
+      { studioRoom: true },
+    );
+    await page.viewport(width, height);
+    await app.router.navigate({
+      to: "/projects/$projectKey",
+      params: { projectKey: `${ENVIRONMENT_ID}:/workspace/render` },
+    });
+
+    const team = page.getByRole("list", { name: "Teammates" });
+    const chip = (name: string) => team.getByRole("button", { name: new RegExp(`^${name}, `) });
+    const details = page.getByRole("dialog", { name: "Room details" });
+    const composer = page.getByRole("textbox", { name: "Message the team" });
+    const chatHeight = () =>
+      document.querySelector("[data-studio-thread]")!.getBoundingClientRect().height;
+    /** Whole on the screen, with no edge, scroller or keyboard cutting into it. */
+    const showsWhole = (control: Locator) =>
+      expect.element(control).toBeInViewport({ ratio: 0.99 });
+    const showsActions = async () => {
+      for (const name of ["Stop Lead Dev", "Spec v1", "View turn", "Open chat", "Message"]) {
+        await showsWhole(details.getByRole("button", { name, exact: true }));
+      }
+    };
+
+    for (const { name } of roles) await showsWhole(chip(name));
+    expect(document.documentElement.classList.contains("dark")).toBe(theme === "dark");
+
+    // The sheet lies over the chat, which keeps its height, and a tap beside the sheet closes it.
+    const lead = chip("Lead Dev").element();
+    await touch.press(lead);
+    await showsActions();
+    const covered = chatHeight();
+    await touch.press(lead);
+    await expect.element(details).not.toBeInTheDocument();
+    await expect.element(chip("Lead Dev")).toHaveFocus();
+    expect(chatHeight()).toBe(covered);
+
+    // Message trades the sheet for the composer, set to that teammate.
+    await touch.press(chip("UI Designer"));
+    await details.getByRole("button", { name: "Message", exact: true }).click();
+    await expect.element(details).not.toBeInTheDocument();
+    await expect.element(composer).toHaveFocus();
+    await composer.fill("Start on the checkout.");
+    const send = page.getByRole("button", { name: /^(Send to|Queue for|Steer) UI Designer$/ });
+
+    // With the keyboard up, the chat has at least half of what is left.
+    await page.viewport(width, 360);
+    await expect.element(team).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(chatHeight()).toBeGreaterThanOrEqual(180));
+    await showsWhole(composer);
+    await showsWhole(send);
+
+    // A name in the chat still opens the sheet there, with every action in reach.
+    await page
+      .getByRole("group", { name: "Messages" })
+      .getByRole("button", { name: "@Lead Dev", exact: true })
+      .first()
+      .click();
+    await showsActions();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(details).not.toBeInTheDocument();
+
+    await page.getByRole("button", { name: "Team chat options" }).click();
+    const stopTeam = page
+      .getByRole("dialog", { name: "Team chat options" })
+      .getByRole("button", { name: "Stop team", exact: true });
+    await showsWhole(stopTeam);
+    await stopTeam.click();
+    await vi.waitFor(() => expect(stops).toEqual([{ projectId: PROJECT_ID }]));
+  },
+);
 
 it("keeps Auto-collaborate off until chosen for one project, and stops a teammate or the team", async () => {
   const threads = ["review-chat", "design-chat"].map((name) => threadWithHistory(name, 1));

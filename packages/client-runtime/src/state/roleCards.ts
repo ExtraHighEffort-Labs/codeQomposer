@@ -1,7 +1,9 @@
 import {
   type EnvironmentId,
+  isRuntimeModeAbove,
   type KnowledgeNote,
   type KnowledgeState,
+  type ManagedPolicySummary,
   type ProjectRole,
   ROLE_MCP_SERVER_LIMIT,
   ROLE_MEMORY_LIMIT,
@@ -10,6 +12,8 @@ import {
   type RoleMemory,
   RoleSlug,
   type RoleTeam,
+  RuntimeMode,
+  type ServerProvider,
   type StudioPost,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -526,9 +530,36 @@ export function splitRoles(team: RoleTeam | null) {
   };
 }
 
+/**
+ * The permission a new role starts with when its preset names `wanted`. Full access steps down to
+ * the widest mode its agent and organization both allow. An unsupported one would run as Supervised.
+ */
+export function presetPermission(
+  wanted: RoleCardDraft["permissionMode"],
+  {
+    managedPolicy,
+    provider,
+  }: {
+    readonly managedPolicy: ManagedPolicySummary | undefined;
+    readonly provider: Pick<ServerProvider, "supportedRuntimeModes"> | undefined;
+  },
+): RoleCardDraft["permissionMode"] {
+  if (wanted !== "full-access") return wanted;
+  const offered = provider?.supportedRuntimeModes;
+  return (
+    RuntimeMode.literals.findLast(
+      (mode) =>
+        (!offered?.length || offered.includes(mode)) &&
+        !isRuntimeModeAbove(mode, managedPolicy?.limits?.maxRuntimeMode),
+    ) ?? "approval-required"
+  );
+}
+
 export interface RoleTemplate {
   readonly id: "lead-dev" | "product-qa" | "ui-designer" | "reviewer";
   readonly label: string;
+  /** For a narrow tile, where the label would be cut off. A part of it, so speech control finds it. */
+  readonly tile?: string;
   /** Saved as the role's instructions, so it stays in English. */
   readonly draft: Pick<
     RoleCardDraft,
@@ -564,11 +595,12 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
   {
     id: "product-qa",
     label: msg("Product & QA"),
+    tile: msg("QA"),
     draft: {
       name: "Product & QA",
       shortLabel: "PQ",
       avatar: "rabbit",
-      permissionMode: "auto",
+      permissionMode: "full-access",
       workspaceMode: "code",
       autoRefreshMemory: true,
       instructions: `You look after product quality on this project.
@@ -582,6 +614,7 @@ export const ROLE_TEMPLATES: ReadonlyArray<RoleTemplate> = [
   {
     id: "ui-designer",
     label: msg("UI Designer"),
+    tile: msg("Designer"),
     draft: {
       name: "UI Designer",
       shortLabel: "UI",

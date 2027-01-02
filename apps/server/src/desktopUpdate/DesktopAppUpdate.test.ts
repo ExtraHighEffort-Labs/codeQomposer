@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -63,6 +64,7 @@ interface HarnessOptions {
   readonly controlFd?: number | undefined;
   readonly reports?: (requestId: string) => readonly DesktopUpdateStatusReport[];
   readonly keepOpen?: boolean;
+  readonly receiver?: Partial<DesktopTelemetryReceiver.DesktopTelemetryReceiver["Service"]>;
 }
 
 const makeHarness = Effect.fn("test.make_desktop_app_update_harness")(function* (
@@ -101,6 +103,7 @@ const makeHarness = Effect.fn("test.make_desktop_app_update_harness")(function* 
             latest: Option.none<DesktopUpdateStatusReport>(),
             changes,
           }),
+          ...options.receiver,
         }),
         ServerConfig.layer(config),
       ),
@@ -172,6 +175,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app upda
       expect((yield* service.run(() => Effect.void).pipe(Effect.flip)).reason).toBe(
         "The desktop app stopped reporting its update.",
       );
+    }),
+  );
+
+  it.effect("shares each update state once, without its commit token, until reports end", () =>
+    Effect.gen(function* () {
+      const offered = makeState({ status: "available", availableVersion: "1.2.4" });
+      const ready = makeState({ status: "downloaded", downloadedVersion: "1.2.4" });
+      const ended = yield* Deferred.make<void>();
+      const { service } = yield* makeHarness({
+        receiver: {
+          desktopUpdates: Effect.succeed({
+            latest: Option.some(report("earlier-run", offered)),
+            changes: Stream.make(
+              report("run", offered),
+              report("run", ready),
+              report("run", ready, { outcome: "ready-to-install" }),
+            ).pipe(Stream.concat(Stream.never)),
+          }),
+          desktopUpdatesEnded: Deferred.await(ended),
+        },
+      });
+      const states = yield* Queue.unbounded<DesktopUpdateState | null>();
+      yield* service.state.pipe(
+        Stream.runForEach((state) => Queue.offer(states, state)),
+        Effect.forkScoped,
+      );
+      expect(yield* Queue.take(states)).toEqual(offered);
+      expect(yield* Queue.take(states)).toEqual(ready);
+      yield* Deferred.succeed(ended, undefined);
+      expect(yield* Queue.take(states)).toBeNull();
     }),
   );
 

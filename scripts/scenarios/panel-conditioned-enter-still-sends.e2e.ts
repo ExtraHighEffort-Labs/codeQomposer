@@ -43,7 +43,7 @@ test(
 
       await t3.open(thread);
       await screen.getByRole("button", "Toggle right panel").tap();
-      await screen.getByRole("button", { name: "Toggle right panel", pressed: true }).waitFor();
+      await screen.getByRole("button", "Close panel").waitFor();
 
       const composer = screen.getByTestId("composer-editor");
       await composer.tap();

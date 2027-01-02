@@ -17,6 +17,7 @@ import {
   applyServerConfigProjection,
   expandServerConfigStreamEvent,
   reuseUnchanged,
+  withoutEnvironmentThemes,
 } from "./serverConfigProjection.ts";
 
 describe("reuseUnchanged", () => {
@@ -554,5 +555,49 @@ describe("applyServerConfigProjection usageLimitSourcesUpdated", () => {
     // A reconnect snapshot must reuse the cleared config, which an `undefined` key would defeat.
     const resnapped = applyServerConfigProjection(cleared, snap);
     expect(Option.getOrThrow(resnapped).config).toBe(clearedConfig);
+  });
+});
+
+describe("applyServerConfigProjection desktopUpdateStateUpdated", () => {
+  const snapshot = (label: string, desktopUpdateState?: true) =>
+    ({
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: {
+          label,
+          capabilities: desktopUpdateState === undefined ? {} : { desktopUpdateState },
+        },
+        providers: [],
+        settings: DEFAULT_SERVER_SETTINGS,
+      } as unknown as ServerConfig,
+    }) as const;
+  const update = (desktopUpdateState: unknown) =>
+    ({
+      version: 1,
+      type: "desktopUpdateStateUpdated",
+      desktopUpdateState,
+    }) as ServerConfigStreamEvent;
+  const downloading = { status: "downloading", downloadPercent: 40 };
+
+  it("holds the state across a capable host's snapshots and drops it on null or an older host", () => {
+    const held = applyServerConfigProjection(
+      applyServerConfigProjection(Option.none(), snapshot("Desk", true)),
+      update(downloading),
+    );
+    const renamed = applyServerConfigProjection(held, snapshot("Studio", true));
+    expect(Option.getOrThrow(renamed).config).toMatchObject({
+      environment: { label: "Studio" },
+      desktopUpdateState: downloading,
+    });
+    expect(withoutEnvironmentThemes(Option.getOrThrow(renamed).config)).not.toHaveProperty(
+      "desktopUpdateState",
+    );
+
+    const cleared = applyServerConfigProjection(renamed, update(null));
+    expect(Option.getOrThrow(cleared).config).not.toHaveProperty("desktopUpdateState");
+
+    const downgraded = applyServerConfigProjection(held, snapshot("Desk"));
+    expect(Option.getOrThrow(downgraded).config).not.toHaveProperty("desktopUpdateState");
   });
 });

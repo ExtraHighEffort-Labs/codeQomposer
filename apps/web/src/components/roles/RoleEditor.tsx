@@ -1,6 +1,7 @@
 import {
   BLANK_ROLE,
   patchRole,
+  presetPermission,
   roleDraft,
   roleDraftProblems,
   roleEditState,
@@ -17,6 +18,7 @@ import { flushSync } from "react-dom";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { randomUUID } from "~/lib/utils";
 import { useFeatures } from "~/state/features";
+import { useManagedPolicy } from "~/state/managedPolicy";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -114,6 +116,7 @@ function RoleEditor({
   const [base, setBase] = useState(() => (original ? roleDraft(original) : BLANK_ROLE));
   const [draft, setDraft] = useState(base);
   const [template, setTemplate] = useState<RoleTemplate["id"] | null>(null);
+  const [permissionChosen, setPermissionChosen] = useState(false);
   const [checked, setChecked] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -125,10 +128,16 @@ function RoleEditor({
   const latest = current ? roleDraft(current) : base;
   const edit = roleEditState(base, draft, saving ? base : latest);
   const { dirty, conflict, shown } = edit;
+  const managedPolicy = useManagedPolicy(environmentId);
+  const { entry } = useRoleModel(environmentId, projectId, shown.modelSelection);
   const role = current
     ? shown
     : {
         ...shown,
+        // Worked out again for each model, so the preset and the model can be picked in any order.
+        permissionMode: permissionChosen
+          ? shown.permissionMode
+          : presetPermission(shown.permissionMode, { managedPolicy, provider: entry?.snapshot }),
         slug: shown.name.trim()
           ? roleSlug(
               shown.name,
@@ -139,7 +148,6 @@ function RoleEditor({
       };
   const problems = roleDraftProblems(role);
   const readOnly = saving || !roles.canManage;
-  const { entry } = useRoleModel(environmentId, projectId, role.modelSelection);
   const blockedAgent =
     entry && isRoleEditBlocked(current ? latest : null, role, entry.snapshot)
       ? entry.displayName
@@ -150,6 +158,7 @@ function RoleEditor({
     if (patch.name !== undefined && patch.name.trim() !== shown.name.trim()) {
       setSubmittedSlug(undefined);
     }
+    if (patch.permissionMode !== undefined) setPermissionChosen(true);
     const next = edit.change(patch);
     setBase(next.base);
     setDraft(next.draft);
@@ -170,6 +179,7 @@ function RoleEditor({
       modelSelection: draft.modelSelection,
     });
     setTemplate(next?.id ?? null);
+    setPermissionChosen(false);
     setSubmittedSlug(undefined);
     setChecked(false);
     setFailed(false);
@@ -257,7 +267,8 @@ function RoleEditor({
         <form
           noValidate
           aria-busy={saving}
-          className="flex min-h-0 flex-col light:[--contrast-input:var(--contrast-muted-foreground)]"
+          // On a short screen, such as a phone with its keyboard up, the fields need the room more.
+          className="flex min-h-0 flex-col contrast-more:light:[--contrast-input:var(--contrast-muted-foreground)] [@media(max-height:32rem)]:*:data-[slot=dialog-footer]:py-2.5 [@media(max-height:32rem)]:*:data-[slot=dialog-header]:py-3"
           onSubmit={(event) => {
             event.preventDefault();
             void submit(event.currentTarget);
@@ -308,11 +319,11 @@ function RoleEditor({
               onChange={change}
             />
           </DialogPanel>
-          <DialogFooter>
+          <DialogFooter className="max-sm:flex-row max-sm:flex-wrap max-sm:justify-end">
             {checked && blockedAgent !== null && (
               <p
                 role="alert"
-                className="me-auto min-w-0 flex-1 self-center text-xs text-destructive-foreground wrap-anywhere"
+                className="me-auto min-w-0 grow basis-full self-center text-xs text-destructive-foreground wrap-anywhere sm:basis-0"
               >
                 {gt`${{ agent: blockedAgent }} can't keep the project read-only. Choose another model or permission to save this role.`}
               </p>
@@ -320,7 +331,7 @@ function RoleEditor({
             {failed && !edit.landed && (
               <p
                 role="alert"
-                className="me-auto min-w-0 flex-1 self-center text-xs text-destructive-foreground wrap-anywhere"
+                className="me-auto min-w-0 grow basis-full self-center text-xs text-destructive-foreground wrap-anywhere sm:basis-0"
               >
                 {roles.error ?? gt`The role couldn't be saved. Try again.`}
               </p>

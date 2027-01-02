@@ -31,7 +31,10 @@ export class DesignPictures extends Context.Service<
   DesignPictures,
   {
     readonly edit: (input: DesignEditInput) => Effect.Effect<DesignState, DesignError>;
-    /** Saves the design, then draws it. A failed drawing leaves `previewVersionId` null. */
+    /**
+     * Saves the design, then draws it. A failed drawing leaves `previewVersionId` null. The pictures
+     * of a snapshot it replaces are removed.
+     */
     readonly snapshot: (input: DesignSnapshotRequest) => Effect.Effect<DesignSnapshot, DesignError>;
     /**
      * `DesignSandbox.copySnapshot` with the pictures Compare needs. Pictures that can't be copied
@@ -190,12 +193,12 @@ export const make = Effect.fn("DesignPictures.make")(function* (
       : yield* drawSnapshot(threadId, saved);
   });
 
-  const findSnapshot = Effect.fn("DesignPictures.findSnapshot")(function* ({
-    threadId,
-    snapshotId,
-  }: DesignCaptureSnapshotInput) {
+  const findSnapshot = Effect.fn("DesignPictures.findSnapshot")(function* (
+    threadId: ThreadId,
+    isWanted: (snapshot: DesignSnapshot) => boolean,
+  ) {
     const { snapshots } = yield* sandbox.state(threadId);
-    const saved = snapshots.find((entry) => entry.id === snapshotId);
+    const saved = snapshots.find(isWanted);
     if (saved === undefined) {
       return yield* new DesignError({
         reason: "not-found",
@@ -206,12 +209,15 @@ export const make = Effect.fn("DesignPictures.make")(function* (
   });
 
   const snapshot = Effect.fn("DesignPictures.snapshot")(function* (input: DesignSnapshotRequest) {
-    const saved = yield* sandbox.saveSnapshot(input);
-    return yield* drawMissing(input.threadId, saved).pipe(
+    const { threadId } = input;
+    const { replacedId, ...saved } = yield* sandbox.saveSnapshot(input);
+    if (replacedId !== undefined) yield* versions.removeDesign(threadId, replacedId);
+    return yield* drawMissing(threadId, saved).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("A saved design has no pictures yet.", { cause }).pipe(
-          // A slow capture may have raced a rename or deletion in another client.
-          Effect.andThen(findSnapshot({ threadId: input.threadId, snapshotId: saved.id })),
+          // A slow capture may have raced a rename or deletion in another client, or the run's next
+          // save, which keeps only the number.
+          Effect.andThen(findSnapshot(threadId, ({ number }) => number === saved.number)),
         ),
       ),
     );
@@ -266,7 +272,11 @@ export const make = Effect.fn("DesignPictures.make")(function* (
   const captureSnapshot = Effect.fn("DesignPictures.captureSnapshot")(function* (
     input: DesignCaptureSnapshotInput,
   ) {
-    return yield* drawMissing(input.threadId, yield* findSnapshot(input));
+    const { threadId, snapshotId } = input;
+    return yield* drawMissing(
+      threadId,
+      yield* findSnapshot(threadId, ({ id }) => id === snapshotId),
+    );
   });
 
   const captureFrame = Effect.fn("DesignPictures.captureFrame")(function* (

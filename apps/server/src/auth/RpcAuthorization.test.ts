@@ -15,6 +15,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProjectAgentSetupError,
+  ServerSelfUpdateError,
   ProjectId,
   IssueTrackerKind,
   RoleError,
@@ -221,6 +222,61 @@ it("requires operate permission for tool updates even alongside a read-only chec
   );
   expect(requiredScopeForDeviceList({ updateTool: "hub" })).toBe(AuthOrchestrationOperateScope);
 });
+
+it.effect("prepares, follows and commits a host update only with the maintain grant", () =>
+  Effect.gen(function* () {
+    const methods = [
+      WS_METHODS.serverUpdateServer,
+      WS_METHODS.serverUpdateServerWithProgress,
+      WS_METHODS.serverCommitDesktopUpdate,
+    ] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof methods)[number]> =>
+          !(methods as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const reached = new ServerSelfUpdateError({ reason: "Reached the updater." });
+    const handlers = group.toLayer({
+      [WS_METHODS.serverUpdateServer]: () => Effect.fail(reached),
+      [WS_METHODS.serverUpdateServerWithProgress]: () => Stream.fail(reached),
+      [WS_METHODS.serverCommitDesktopUpdate]: () => Effect.fail(reached),
+    });
+    for (const method of methods) {
+      // Clients read the same table to hide the action, so it must name the grant too.
+      expect(clientRpcRequiredScopes(method, undefined)).toEqual([AuthEnvironmentMaintainScope]);
+    }
+    for (const [scopes, expected] of [
+      [
+        [AuthOrchestrationReadScope, AuthOrchestrationOperateScope, AuthSettingsWriteScope],
+        {
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthEnvironmentMaintainScope,
+        },
+      ],
+      [[AuthEnvironmentMaintainScope], { _tag: "ServerSelfUpdateError" }],
+    ] as const) {
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+      );
+      const update = { targetVersion: "1.2.4" };
+      expect(yield* client[WS_METHODS.serverUpdateServer](update).pipe(Effect.flip)).toMatchObject(
+        expected,
+      );
+      expect(
+        yield* client[WS_METHODS.serverUpdateServerWithProgress](update).pipe(
+          Stream.runDrain,
+          Effect.flip,
+        ),
+      ).toMatchObject(expected);
+      expect(
+        yield* client[WS_METHODS.serverCommitDesktopUpdate]({ requestId: "token" }).pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject(expected);
+    }
+  }),
+);
 
 describe("RPC scope middleware", () => {
   const tested = [WS_METHODS.serverProbe, WS_METHODS.serverRetryResourceTelemetry] as const;

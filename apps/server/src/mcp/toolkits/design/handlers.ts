@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 
 import { DesignPictures } from "../../../design/DesignPictures.ts";
 import { NEW_PAGE_STEPS } from "../../../design/DesignPromptComposer.ts";
-import { DesignSandbox } from "../../../design/DesignSandbox.ts";
+import { DesignSandbox, type DesignSnapshotRequest } from "../../../design/DesignSandbox.ts";
 import { isStarterPage, loadDesignScaffold } from "../../../design/designStarters.ts";
 import { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
 import { PreviewVersions } from "../../../preview/PreviewVersions.ts";
@@ -95,7 +95,7 @@ const makeOwnership = Effect.gen(function* () {
     const access = yield* roleAccess(store.value, thread, scope.thread);
     const next =
       access?.access === "propose"
-        ? `Call role_propose_handoff with targetRoleId ${targets}, and put the D# and the user's request in the summary. If a card for it already waits, say so instead.`
+        ? `Call role_propose_handoff with targetRoleId ${targets}, and put the D# and the user's request in the summary. If a card with the same request already waits, say so instead. If the user changed or added to it, call it again with everything they still want: that updates the waiting card.`
         : scope.thread.subagent
           ? "Stop this task and report to the agent that gave it to you that it needs a handoff to that role."
           : "Tell the user to ask that role.";
@@ -122,7 +122,7 @@ const written = ({ revision, findings }: DesignState) => ({ revision, findings }
 const saveSnapshot = Effect.fn("DesignToolkit.saveSnapshot")(function* (
   threadId: ThreadId,
   runId: RunId | null,
-  name: string | undefined,
+  options: Pick<DesignSnapshotRequest, "name" | "newVersion">,
 ) {
   const sandbox = yield* DesignSandbox;
   const pictures = yield* DesignPictures;
@@ -140,12 +140,12 @@ const saveSnapshot = Effect.fn("DesignToolkit.saveSnapshot")(function* (
   }
   return yield* pictures
     .snapshot({
+      ...options,
       threadId,
       expectedRevision: state.revision,
       appearance: "light",
       createdBy: "agent",
       runId,
-      ...(name === undefined ? {} : { name }),
     })
     .pipe(Effect.mapError(designError));
 });
@@ -337,10 +337,10 @@ const handlers = (ownership: Ownership): McpToolAccess.Handlers<typeof DesignToo
       };
     }),
   ),
-  design_snapshot: McpToolAccess.actsAsCaller(({ name }, activeRunId) =>
+  design_snapshot: McpToolAccess.actsAsCaller((input, activeRunId) =>
     Effect.gen(function* () {
       const { threadId } = yield* designing(ownership);
-      const saved = yield* saveSnapshot(threadId, activeRunId, name);
+      const saved = yield* saveSnapshot(threadId, activeRunId, input);
       const screenshot =
         saved.previewVersionId === null
           ? undefined
@@ -349,7 +349,7 @@ const handlers = (ownership: Ownership): McpToolAccess.Handlers<typeof DesignToo
         snapshotId: saved.id,
         number: saved.number,
         ...(saved.name === undefined ? {} : { name: saved.name }),
-        message: `Saved as D${saved.number}.${screenshot === undefined ? " It has no picture yet." : ""}`,
+        message: `${input.name === undefined || input.name === saved.name ? "Saved as" : "This page was already saved as"} D${saved.number}.${screenshot === undefined ? " It has no picture yet." : ""}`,
         ...(screenshot === undefined ? {} : { screenshot }),
       };
     }),

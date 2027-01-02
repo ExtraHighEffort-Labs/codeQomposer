@@ -7,9 +7,13 @@ test(
   "Widening the side panel reveals all tabs that fit",
   WEB,
   async ({ t3, app, browser, screen }) => {
-    const names = ["architecture", "configuration", "implementation", "troubleshooting"].map(
-      (section) => `workspace-${section}-notes.txt`,
-    );
+    const names = [
+      "architecture",
+      "configuration",
+      "implementation",
+      "onboarding",
+      "troubleshooting",
+    ].map((section) => `workspace-${section}-notes.txt`);
     const project = await t3.project("demo", Object.fromEntries(names.map((name) => [name, name])));
     const input = {
       project,
@@ -23,7 +27,8 @@ test(
       }
       return t3.thread(input);
     });
-    await browser.setViewport({ width: 1440, height: 900 });
+    // Wide enough for the panel to hold every tab beside its other controls.
+    await browser.setViewport({ width: 1920, height: 900 });
     await t3.open(thread);
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByRole("button", "Files F", { exact: true }).tap();
@@ -31,30 +36,33 @@ test(
       await browser.keyboard.press("Control+p");
       await screen.getByPlaceholder("Search files…").fill(name);
       await screen.getByRole("option", name, { exact: false }).tap();
-      await screen
-        .getByRole("button", `Close ${name}`, { exact: true })
-        .waitFor({ state: "attached" });
+      await screen.getByRole("tab", name, { exact: true }).waitFor({ state: "attached" });
     }
     const arrows = screen.getByRole("group", "Scroll panel tabs");
     await arrows.waitFor();
-    const drag = await browser.evaluate(() => {
-      const handle = document.querySelector(
-        '[data-preview-panel-mode="inline"] > [role="separator"]',
-      )!;
-      const viewport = document.querySelector(
-        '[data-right-panel-tab-list] [data-slot="scroll-area-viewport"]',
-      )!;
-      const box = handle.getBoundingClientRect();
-      const arrows = document.querySelector('[aria-label="Scroll panel tabs"]')!;
-      // Leave room for every tab and the add button if the scroll controls disappear.
-      const extraWidth =
-        viewport.scrollWidth - viewport.clientWidth - arrows.getBoundingClientRect().width + 10;
-      return { x: box.left + 2, y: box.top + 175, extraWidth };
-    });
-    await browser.mouse.move(drag.x, drag.y);
-    await browser.mouse.down();
-    await browser.mouse.move(drag.x - drag.extraWidth, drag.y);
-    await browser.mouse.up();
+    // A wider panel also brings the branch name into the row, which can take the room back once.
+    for (let drags = 0; drags < 2; drags++) {
+      const drag = await browser.evaluate(() => {
+        const handle = document.querySelector(
+          '[data-preview-panel-mode="inline"] > [role="separator"]',
+        )!;
+        const viewport = document.querySelector(
+          '[data-right-panel-tab-list] [data-slot="scroll-area-viewport"]',
+        )!;
+        const box = handle.getBoundingClientRect();
+        const arrows = document.querySelector('[aria-label="Scroll panel tabs"]');
+        if (!arrows) return null;
+        // Leave room for every tab if the scroll controls disappear.
+        const extraWidth =
+          viewport.scrollWidth - viewport.clientWidth - arrows.getBoundingClientRect().width + 10;
+        return { x: box.left + 2, y: box.top + 175, extraWidth };
+      });
+      if (!drag) break;
+      await browser.mouse.move(drag.x, drag.y);
+      await browser.mouse.down();
+      await browser.mouse.move(drag.x - drag.extraWidth, drag.y);
+      await browser.mouse.up();
+    }
     await app.screenshot("tabs-after-widening-panel");
     const clipped = await browser.evaluate(() => {
       const viewport = document.querySelector(

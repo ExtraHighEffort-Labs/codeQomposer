@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { opensNewChat } from "@t3tools/client-runtime/state/pwa";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -246,6 +247,7 @@ function IndexDraftLanding({
 }: {
   readonly startupRuntime: StartupWorkspaceRuntimeSnapshot;
 }) {
+  const { newChat } = Route.useSearch();
   const projects = useProjects();
   // A single project still needs a reachability check, but no activity ranking.
   const threads = useVisibleThreadShells(projects.length > 1);
@@ -298,14 +300,14 @@ function IndexDraftLanding({
     handledAttemptRef.current = landing.attempt;
     void handleNewThread(readNewThreadProjectRef(projectRef), {
       replace: true,
-      landing: true,
+      landing: !newChat,
       automatic: true,
     })
       .then((opened) => {
         if (opened === null && isStillOnIndex()) landing.retryUnopened();
       })
       .catch(landing.fail);
-  }, [bootstrapped, handleNewThread, landing, mostRecentProject]);
+  }, [bootstrapped, handleNewThread, landing, mostRecentProject, newChat]);
 
   if (mostRecentProject !== null) return landing.error;
   // A pending environment cannot prove the workspace is empty.
@@ -380,8 +382,11 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
 }
 
 export const Route = createFileRoute("/_chat/")({
-  validateSearch: (params: Record<string, unknown>): { standard?: boolean | undefined } => ({
+  validateSearch: (
+    params: Record<string, unknown>,
+  ): { standard?: boolean | undefined; newChat?: boolean | undefined } => ({
     standard: params.standard === true || undefined,
+    newChat: opensNewChat(params) || undefined,
   }),
   component: ChatIndexRouteView,
 });

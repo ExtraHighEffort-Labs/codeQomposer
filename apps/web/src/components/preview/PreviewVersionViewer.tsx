@@ -125,7 +125,7 @@ export function PreviewVersionViewer({
   version: PreviewVersion;
   mode: "view" | "building" | "failed";
   hasLive?: boolean | undefined;
-  onClose: () => void;
+  onClose: (() => void) | undefined;
   onOpenSeparately?: (() => void) | undefined;
   onPin?: ((src: string) => void) | undefined;
   resume?: boolean;
@@ -294,11 +294,11 @@ export function PreviewVersionViewer({
             <Undo2 />
             <span data-version-label="primary">{gt`Back to live`}</span>
           </Button>
-        ) : (
+        ) : onClose ? (
           <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label={gt`Close`}>
             <X />
           </Button>
-        )}
+        ) : null}
       </div>
     </div>
   );

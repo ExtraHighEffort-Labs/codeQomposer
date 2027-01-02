@@ -50,7 +50,7 @@ test(
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill("notes.txt");
     await screen.getByRole("option", "notes.txt", { exact: false }).tap();
-    await screen.getByRole("button", "app.log", { exact: true }).tap();
+    await screen.getByRole("tab", "app.log", { exact: true }).tap();
     await screen.getByText(/66,000 lines ·/).waitFor({ timeout: 120_000 });
     try {
       await expect.poll(firstVisibleLine).toBe(readingLine);

@@ -122,7 +122,10 @@ const make = Effect.gen(function* () {
         return {
           handoffId: handoff.id,
           targetRoleId: handoff.targetRoleId,
-          status: handoff.status,
+          status:
+            handoff.status === "pending" && handoff.updatedAt !== undefined
+              ? ("updated" as const)
+              : handoff.status,
         };
       }),
     ),

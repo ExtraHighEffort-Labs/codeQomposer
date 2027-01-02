@@ -20,6 +20,7 @@ vi.mock(import("~/browser/useOpenLink"), () => ({
 import { render } from "../../../test/render";
 import "../../index.css";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
+import { ReviewFixContext } from "./ReviewFixButton";
 
 const COMMITS = 2000;
 
@@ -99,12 +100,38 @@ it("mounts only the timeline rows near the viewport of a huge pull request", asy
   expect(mounted).toBeLessThan(COMMITS / 10);
 });
 
+/** Author lines with text drawn under one of their own comment's buttons. */
+function coveredAuthorLines(container: HTMLElement) {
+  return [...container.querySelectorAll("h2")].flatMap((heading) => {
+    const range = document.createRange();
+    range.selectNodeContents(heading);
+    const text = [...range.getClientRects()];
+    const buttons = heading.closest("article, [data-pr-link-target]")?.querySelectorAll("button");
+    const covered = [...(buttons ?? [])].some((button) => {
+      const box = button.getBoundingClientRect();
+      return text.some(
+        (line) =>
+          line.left < box.right &&
+          line.right > box.left &&
+          line.top < box.bottom &&
+          line.bottom > box.top,
+      );
+    });
+    return covered ? [heading.textContent] : [];
+  });
+}
+
 it.each(["review", "issue-comment", "resolved-reply"] as const)(
   "reveals a linked %s below the virtual viewport",
   async (kind) => {
     const url = `${detail.url}#${kind === "review" ? "pullrequestreview-123" : kind === "issue-comment" ? "issuecomment-123" : "discussion_r123"}`;
     const linkedDetail: PullRequestDetailView = {
       ...detail,
+      capabilities: {
+        ...detail.capabilities,
+        review: { ...detail.capabilities.review, resolve: true },
+      },
+      viewerPermissions: { ...detail.viewerPermissions, resolve: true },
       comments:
         kind === "resolved-reply"
           ? []
@@ -134,7 +161,7 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
                 comments: [
                   {
                     id: "root",
-                    author: detail.author,
+                    author: { login: "chatgpt-codex-connector", name: null, avatarUrl: null },
                     body: "Root comment",
                     createdAt: "2026-10-01T00:00:00Z",
                     url: `${detail.url}#discussion_r122`,
@@ -151,40 +178,34 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
             ],
     };
     const settled = vi.fn();
-    await using screen = await render(
-      <div style={{ height: 600 }}>
-        <PullRequestTimelineTab
-          scrollerRef={() => {}}
-          detail={linkedDetail}
-          environmentId={EnvironmentId.make(`reveal-${kind}-environment`)}
-          reference={detail}
-          order="oldest"
-          onOpenCommit={() => {}}
-          onRefresh={() => {}}
-          revealUrl={url}
-          onRevealSettled={settled}
-        />
-      </div>,
+    const phone = (link?: string) => (
+      <ReviewFixContext value={{ fix: () => {}, pending: false }}>
+        <div style={{ height: 600, width: 360 }}>
+          <PullRequestTimelineTab
+            scrollerRef={() => {}}
+            detail={linkedDetail}
+            environmentId={EnvironmentId.make(`reveal-${kind}-environment`)}
+            reference={detail}
+            order="oldest"
+            onOpenCommit={() => {}}
+            onRefresh={() => {}}
+            revealUrl={link}
+            onRevealSettled={settled}
+          />
+        </div>
+      </ReviewFixContext>
     );
+    await using screen = await render(phone(url));
     await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
     await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
     const target = screen.container.querySelector("[data-pr-link-target=true]");
     expect(target?.textContent).toContain("Linked reply");
     expect(document.activeElement).toBe(target);
-    await screen.rerender(
-      <div style={{ height: 600 }}>
-        <PullRequestTimelineTab
-          scrollerRef={() => {}}
-          detail={linkedDetail}
-          environmentId={EnvironmentId.make(`reveal-${kind}-environment`)}
-          reference={detail}
-          order="oldest"
-          onOpenCommit={() => {}}
-          onRefresh={() => {}}
-          onRevealSettled={settled}
-        />
-      </div>,
-    );
+    await expect
+      .element(screen.getByRole("button", { name: "Fix with agent" }).first())
+      .toBeInTheDocument();
+    expect(coveredAuthorLines(screen.container)).toEqual([]);
+    await screen.rerender(phone());
     await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
   },
 );

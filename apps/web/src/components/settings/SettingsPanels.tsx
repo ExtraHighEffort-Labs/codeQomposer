@@ -131,6 +131,8 @@ import { AutoSettleDaysInput } from "./AutoSettleDaysInput";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
 import { AppUpdateRow } from "./AppUpdateRow";
+import { InstallAppButton } from "../pwa/InstallAppButton";
+import { useHostUpdateReview } from "../updates/HostUpdate";
 import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentSessionStatesAtom } from "~/state/session";
@@ -1628,6 +1630,7 @@ function AppUpdates({ byChannel }: { readonly byChannel: boolean }) {
 export function AboutSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
+  const hostUpdate = useHostUpdateReview();
   const primaryPolicy = usePrimaryManagedPolicy();
   // Support reads this computer's agents, so it needs an environment here.
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -1637,6 +1640,17 @@ export function AboutSettingsPanel() {
         <SettingsSearchTarget id={setting("app-version").id}>
           <AboutVersionTitle />
         </SettingsSearchTarget>
+        {hostUpdate.version && (
+          <SettingsRow
+            title={gt`codeQomposer ${{ version: hostUpdate.version }} available`}
+            control={
+              <Button size="sm" variant="outline" onClick={hostUpdate.open}>
+                <T>Review update</T>
+              </Button>
+            }
+          />
+        )}
+        {!isElectron && <InstallAppButton />}
         {primaryPolicy ? (
           <SettingsRow
             title={gt`Organization`}

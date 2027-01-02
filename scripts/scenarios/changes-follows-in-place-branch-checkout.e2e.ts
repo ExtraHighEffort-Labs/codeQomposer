@@ -40,7 +40,7 @@ test(
 
     await t3.open(thread);
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
-    await screen.getByText("Diff", { exact: true }).tap();
+    await screen.getByRole("button", "Diff D").tap();
     await screen.getByRole("combobox", /^Change comparison target/).tap();
     await screen.getByRole("option", "main", { exact: true }).tap();
     await screen.getByRole("button", /^(Expand|Collapse) first-topic\.txt$/).waitFor();

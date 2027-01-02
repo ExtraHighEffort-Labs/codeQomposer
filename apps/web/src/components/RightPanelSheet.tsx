@@ -52,6 +52,9 @@ export function RightPanelSheet(props: {
     if (!opener || suspended) return true;
     // The header that replaces the opener's joins the page with the commit that is running now.
     queueMicrotask(() => {
+      // Studio may already have restored the original card after a split pane became a sheet.
+      const current = focusedControl(view.document);
+      if (current && !popupRef.current?.contains(current)) return;
       const target =
         currentControl(opener) ??
         view.document.querySelector<HTMLElement>('[data-sidebar="trigger"]');

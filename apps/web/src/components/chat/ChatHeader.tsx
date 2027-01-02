@@ -1,52 +1,27 @@
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { BranchMenu, type BranchPullRequest } from "../sidebar/BranchMenu";
 import type { ThreadCheckout } from "./threadCheckout";
-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ProjectMenu } from "../sidebar/ProjectMenu";
-import { PreviewVersionsContext, VersionHistoryButton } from "../preview/PreviewVersions";
-import { openWorkspaceExplorer } from "../sidebar/WorkspaceExplorer";
-import { readThreadShell } from "../../state/entities";
-import { useWorkspaceNavigation } from "../sidebar/useWorkspaceNavigation";
+import { VersionHistoryButton } from "../preview/PreviewVersions";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
-  HistoryIcon,
-  Columns2Icon,
-  FilesIcon,
-  MonitorSmartphone,
   Monitor,
-  CodeXml,
-  CheckCircle2Icon,
   ChevronDownIcon,
   CornerLeftUpIcon,
   EllipsisVerticalIcon,
   SquarePenIcon,
   PlusIcon,
-  SearchIcon,
   SlidersHorizontal,
 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
@@ -56,30 +31,20 @@ import {
   use,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
-import { Badge } from "../ui/badge";
 import { MiddleTruncate } from "../ui/middle-truncate";
-import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
-import { useProjects, useQuietThreadShellSelector } from "../../state/entities";
+import { useProjects } from "../../state/entities";
 import { useProjectIconFallbacks } from "../../state/projects";
-import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useAtomValue } from "@effect/atom-react";
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { useFeatures } from "~/state/features";
-import { RoleHeaderActions, RoleHeaderBadge } from "../roles/RoleHeader";
-import { useRoles } from "../roles/useRoles";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -92,7 +57,9 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { projectKeyToPath } from "../../sidebarProjectGrouping";
 import { useProjectOverviewKey } from "../project/useProjectOverviewKey";
-import { StudioHome } from "../studio/StudioFocus";
+import { WorkspaceDrawerTrigger } from "../sidebar/WorkspaceDrawerTrigger";
+import { WorkspaceMenuItems } from "./ChatHeaderMenu";
+import { ThreadTitleInput, ThreadTitleState, useThreadRename } from "./ChatHeaderTitle";
 import { GuestShareIndicator } from "./GuestShareControls";
 import "./ChatHeader.css";
 import "./ConversationPage.css";
@@ -102,7 +69,6 @@ interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
-  provisionalTitle?: boolean;
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
@@ -264,16 +230,6 @@ export function DraftBreadcrumb({
   );
 }
 
-function resolveRenameCommit(input: {
-  readonly title: string;
-  readonly originalTitle: string;
-}): { action: "commit"; title: string } | { action: "reject-empty" } | { action: "noop" } {
-  const trimmed = input.title.trim();
-  if (trimmed.length === 0) return { action: "reject-empty" };
-  if (trimmed === input.originalTitle) return { action: "noop" };
-  return { action: "commit", title: trimmed };
-}
-
 export function ConversationContext({
   machine,
   branch,
@@ -296,6 +252,35 @@ export function ConversationContext({
 
 const CompactHeaderContext = createContext(true);
 
+/** A project's name as the headers show it. */
+export function useProjectName(project: EnvironmentProject | null) {
+  const projects = useProjects();
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const m = useMessages();
+  return project
+    ? (scratchProjectDefaultLabel(project, m) ??
+        resolveProjectDisplayTitle(project, projects, groupingSettings))
+    : "";
+}
+
+/** The chat's project: a menu, or only its name where no thread can start. */
+export function ConversationProject({
+  project,
+  ...props
+}: {
+  project: EnvironmentProject;
+  branch: string | null;
+  pullRequest?: BranchPullRequest | null | undefined;
+  onNewThread: (() => void) | undefined;
+}) {
+  const name = useProjectName(project);
+  return props.onNewThread ? (
+    <ProjectMenu {...props} project={project} name={name} onNewThread={props.onNewThread} />
+  ) : (
+    <ProjectCrumb project={project} name={name} onNewThread={undefined} />
+  );
+}
+
 export function ConversationBar(props: {
   workspaceTitle: ReactNode;
   compactLinks?: ReactNode;
@@ -312,13 +297,6 @@ export function ConversationBar(props: {
   onNewThread?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const projects = useProjects();
-  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const m = useMessages();
-  const projectName = props.project
-    ? (scratchProjectDefaultLabel(props.project, m) ??
-      resolveProjectDisplayTitle(props.project, projects, projectGroupingSettings))
-    : "";
   const [compact, setCompact] = useState(true);
   // The overflow menu and panel popover render in portals outside the header's CSS container.
   const measure = (row: HTMLDivElement | null) => {
@@ -329,20 +307,17 @@ export function ConversationBar(props: {
   };
   return (
     <div data-conversation-bar="" className="drag-region" ref={measure}>
+      <WorkspaceDrawerTrigger />
       <div data-conversation-bar-identity="">
         <div data-conversation-bar-meta="">
-          {props.project &&
-            (props.onNewThread ? (
-              <ProjectMenu
-                branch={props.branch}
-                pullRequest={props.pullRequest}
-                project={props.project}
-                name={projectName}
-                onNewThread={props.onNewThread}
-              />
-            ) : (
-              <ProjectCrumb project={props.project} name={projectName} onNewThread={undefined} />
-            ))}
+          {props.project && (
+            <ConversationProject
+              project={props.project}
+              branch={props.branch}
+              pullRequest={props.pullRequest}
+              onNewThread={props.onNewThread}
+            />
+          )}
           {props.branchControl}
           {props.compactLinks}
         </div>
@@ -413,29 +388,10 @@ export function ConversationActions({
   onCompare?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const go = useWorkspaceNavigation();
-  const navigate = useNavigate();
   const compact = use(CompactHeaderContext);
-  const versions = use(PreviewVersionsContext);
-  const current = versions?.selected ?? versions?.byId.values().next().value;
   const previewLabel = gt`Preview`;
   const moreLabel = gt`More actions`;
   const moreRef = useRef<HTMLButtonElement>(null);
-  const openMachine = () => {
-    const thread = readThreadShell(threadRef);
-    void navigate({
-      to: "/machines",
-      search: thread
-        ? {
-            machine: threadRef.environmentId,
-            view: "harbor",
-            project: thread.projectId,
-            thread: thread.id,
-            tool: "files",
-          }
-        : { machine: threadRef.environmentId },
-    });
-  };
   return (
     <>
       {!compact && <VersionHistoryButton />}
@@ -468,102 +424,23 @@ export function ConversationActions({
           <EllipsisVerticalIcon aria-hidden />
         </SharedTooltipTrigger>
         <MenuPopup align="end">
-          {onAgents && <MenuItem onClick={onAgents}>{gt`Agents and past results`}</MenuItem>}
-          {compact && versions && current && (
-            <MenuItem
-              onClick={() => {
-                // History restores the active element on close. The menu item will have unmounted.
-                moreRef.current?.focus({ preventScroll: true });
-                versions.showHistory(current);
-              }}
-            >
-              <HistoryIcon aria-hidden />
-              {gt`Versions (${{ count: versions.sites.get(current.siteKey)?.length ?? 0 }})`}
-            </MenuItem>
-          )}
-          {onFiles && (
-            <MenuItem onClick={onFiles}>
-              <FilesIcon aria-hidden />
-              {gt`Files`}
-            </MenuItem>
-          )}
-          {onChanges && (
-            <MenuItem onClick={onChanges}>
-              <CodeXml aria-hidden />
-              {gt`Changes`}
-            </MenuItem>
-          )}
-          {onCompare && (
-            <MenuItem onClick={onCompare}>
-              <Columns2Icon aria-hidden />
-              {gt`Compare models`}
-            </MenuItem>
-          )}
-          <MenuItem onClick={openWorkspaceExplorer}>
-            <SearchIcon aria-hidden />
-            {gt`Explore workspace`}
-          </MenuItem>
-          <MenuItem onClick={openMachine}>
-            <MonitorSmartphone aria-hidden />
-            {gt`Machine workspace`}
-          </MenuItem>
-          <MenuItem onClick={() => go("pull", threadRef)}>
-            <PullRequestGlyph.pullRequest aria-hidden />
-            {gt`Pull requests`}
-          </MenuItem>
+          <WorkspaceMenuItems
+            threadRef={threadRef}
+            showVersions={compact}
+            triggerRef={moreRef}
+            onAgents={onAgents}
+            onFiles={onFiles}
+            onChanges={onChanges}
+            onCompare={onCompare}
+          />
         </MenuPopup>
       </Menu>
     </>
   );
 }
 
-const selectShellSettled = (shell: EnvironmentThreadShell | null) =>
-  shell?.settledOverride === "settled";
-
-export const ChatHeader = memo(function ChatHeader(props: ChatHeaderProps) {
-  const { roles } = useFeatures(props.activeThreadEnvironmentId);
-  return roles && props.isServerThread && props.activeProject ? (
-    <TeamChatHeader {...props} projectId={props.activeProject.id} />
-  ) : (
-    <ThreadHeader {...props} />
-  );
-});
-
-function TeamChatHeader({ projectId, ...props }: ChatHeaderProps & { projectId: ProjectId }) {
-  const gt = useGT();
-  const threadRef = scopeThreadRef(props.activeThreadEnvironmentId, props.activeThreadId);
-  const { studioRoom } = useFeatures(props.activeThreadEnvironmentId);
-  const { role } = useRoles({ ...threadRef, projectId });
-  if (!role) return <ThreadHeader {...props} />;
-  const title = props.provisionalTitle
-    ? gt`${{ role: role.name }} · New chat`
-    : props.activeThreadTitle;
-  return (
-    <ThreadHeader
-      {...props}
-      activeThreadTitle={title}
-      // A pop-out holds one chat, so it has no Room to go back to.
-      studioHome={
-        studioRoom &&
-        props.activeProject &&
-        props.onNewThreadInProject && <StudioHome project={props.activeProject} role={role} />
-      }
-      roleBadge={
-        <RoleHeaderBadge
-          threadRef={threadRef}
-          role={role}
-          showName={!props.provisionalTitle && title !== role.name}
-        />
-      }
-      roleActions={!role.archived && <RoleHeaderActions threadRef={threadRef} role={role} />}
-    />
-  );
-}
-
-function ThreadHeader({
-  studioHome,
-  roleBadge,
-  roleActions,
+/** The breadcrumb over a conversation, and its title's menu. A role's chat has `RoleChatHeader`. */
+export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
@@ -580,99 +457,25 @@ function ThreadHeader({
   onOpenProjectSettings,
   onFindInThread,
   checkout,
-}: ChatHeaderProps & { studioHome?: ReactNode; roleBadge?: ReactNode; roleActions?: ReactNode }) {
+}: ChatHeaderProps) {
   const gt = useGT();
-  const m = useMessages();
-  const projects = useProjects();
-  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const activeProjectName = activeProject
-    ? (scratchProjectDefaultLabel(activeProject, m) ??
-      resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings))
-    : undefined;
+  const activeProjectName = useProjectName(activeProject);
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
-  const canOperateThread = useEnvironmentScope(
-    activeThreadEnvironmentId,
-    AuthOrchestrationOperateScope,
-  );
-  const settled = useQuietThreadShellSelector(
-    isServerThread ? activeThreadRef : null,
-    selectShellSettled,
-  );
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
-    reportFailure: false,
-  });
-  const [renaming, setRenaming] = useState<{
-    threadId: ThreadId;
-    environmentId: EnvironmentId;
-    title: string;
-  } | null>(null);
-  if (
-    renaming !== null &&
-    (renaming.threadId !== activeThreadId ||
-      renaming.environmentId !== activeThreadEnvironmentId ||
-      !canOperateThread)
-  ) {
-    setRenaming(null);
-  }
-  const renamingTitle =
-    canOperateThread &&
-    renaming?.threadId === activeThreadId &&
-    renaming.environmentId === activeThreadEnvironmentId
-      ? renaming.title
-      : null;
-  const isRenamingTitle = renamingTitle !== null;
-  const renameCommittedRef = useRef(false);
   const titleButtonRef = useRef<HTMLButtonElement>(null);
-  const startRename = () => {
-    if (
-      !isServerThread ||
-      !readEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope)
-    )
-      return;
-    renameCommittedRef.current = false;
-    setRenaming({
-      environmentId: activeThreadEnvironmentId,
-      threadId: activeThreadId,
-      title: activeThreadTitle,
-    });
-  };
-  const closeRename = () => {
-    flushSync(() => setRenaming(null));
-    titleButtonRef.current?.focus({ preventScroll: true });
-  };
-  const commitRename = (title: string) => {
-    setRenaming(null);
-    if (!readEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope)) return;
-    const resolution = resolveRenameCommit({
-      title,
-      originalTitle: renamingTitle ?? activeThreadTitle,
-    });
-    if (resolution.action === "reject-empty") {
-      toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
-      return;
-    }
-    if (resolution.action === "noop") return;
-    void updateThreadMetadata({
-      environmentId: activeThreadEnvironmentId,
-      input: { threadId: activeThreadId, title: resolution.title },
-    }).then((result) => {
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        toastManager.add({
-          type: "error",
-          title: gt`Failed to rename thread`,
-          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
-        });
-      }
-    });
-  };
+  const rename = useThreadRename({
+    threadRef: activeThreadRef,
+    enabled: isServerThread,
+    title: activeThreadTitle,
+    returnFocusRef: titleButtonRef,
+  });
+  const renamingTitle = rename.editing;
   const { openMenu, closeMenu } = useThreadActionMenu({
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
-    onStartRename: startRename,
+    onStartRename: rename.start,
     onFind: onFindInThread,
     canShareWithGuest,
     shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command),
@@ -687,7 +490,7 @@ function ThreadHeader({
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if ((event.target as HTMLElement).closest("[data-thread-title-chevron]") !== null) return;
     closeMenu();
-    startRename();
+    rename.start();
   };
   const handleHeaderContextMenu = (event: ReactMouseEvent) => {
     if (renamingTitle !== null) return;
@@ -709,20 +512,7 @@ function ThreadHeader({
     }
     openMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
-  const handleRenameKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter") {
-      event.preventDefault();
-      renameCommittedRef.current = true;
-      commitRename(event.currentTarget.value);
-      closeRename();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      renameCommittedRef.current = true;
-      closeRename();
-    }
-  };
-  const heading = (
+  return (
     <div
       className={cn(
         "mh-chat-header flex min-w-0 flex-1 items-center gap-2",
@@ -730,14 +520,14 @@ function ThreadHeader({
       )}
       onContextMenu={handleHeaderContextMenu}
     >
-      {!titleOnly && studioHome}
-      {roleBadge}
       {!draftHome && (
         <WorkspaceBreadcrumb
           ariaLabel={gt`Thread breadcrumb`}
           className={cn(
             "overflow-clip [overflow-clip-margin:2px]",
-            originTitle !== null || isRenamingTitle ? "@container/breadcrumb flex-1" : "shrink",
+            originTitle !== null || renamingTitle !== null
+              ? "@container/breadcrumb flex-1"
+              : "shrink",
           )}
         >
           {activeProject && !titleOnly ? (
@@ -745,7 +535,7 @@ function ThreadHeader({
               <WorkspaceBreadcrumbItem className="group/project-crumb shrink">
                 <ProjectCrumb
                   project={activeProject}
-                  name={activeProjectName ?? ""}
+                  name={activeProjectName}
                   onNewThread={onNewThreadInProject}
                 />
               </WorkspaceBreadcrumbItem>
@@ -788,26 +578,7 @@ function ThreadHeader({
           ) : null}
           <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
             {renamingTitle !== null ? (
-              <input
-                autoFocus
-                dir="auto"
-                aria-label={gt`Thread title`}
-                className="min-w-0 flex-1 rounded-lg border border-border bg-card px-2.5 py-1 text-sm font-medium text-foreground outline-hidden selection:bg-primary/20 selection:text-foreground focus:border-ring focus:ring-1 focus:ring-inset focus:ring-ring/40"
-                defaultValue={renamingTitle}
-                onBlur={(event) => {
-                  if (renameCommittedRef.current) return;
-                  if (
-                    event.relatedTarget instanceof HTMLElement &&
-                    event.relatedTarget.closest("button")
-                  ) {
-                    setRenaming(null);
-                    return;
-                  }
-                  commitRename(event.currentTarget.value);
-                }}
-                onFocus={(event) => event.currentTarget.select()}
-                onKeyDown={handleRenameKeyDown}
-              />
+              <ThreadTitleInput initialTitle={renamingTitle} rename={rename} />
             ) : isServerThread ? (
               <SharedTooltipTrigger
                 render={
@@ -817,10 +588,7 @@ function ThreadHeader({
                     aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
                     aria-haspopup="menu"
                     onClick={openMenuFromTitle}
-                    // On a role's chat only the menu renames, so quick clicks just open and close it.
-                    onDoubleClick={
-                      canOperateThread && !roleBadge ? handleTitleDoubleClick : undefined
-                    }
+                    onDoubleClick={rename.canRename ? handleTitleDoubleClick : undefined}
                     className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
@@ -849,37 +617,18 @@ function ThreadHeader({
                 <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
               </SharedTooltipTrigger>
             )}
-            {renamingTitle === null && settled ? (
-              // The settled bar already says it where the title has no room.
-              <span className="ms-1.5 inline-flex shrink-0 items-center gap-1 text-muted-foreground text-xs font-medium @max-[300px]/conversation-identity:hidden">
-                <CheckCircle2Icon aria-hidden className="size-3.5" />
-                {gt({ context: "thread status" })`Settled`}
-              </span>
-            ) : null}
-            {renamingTitle === null && activeThreadLinkOrigin ? (
-              <SharedTooltipTrigger
-                render={<Badge variant="info" size="sm" />}
-                label={
-                  <>
-                    <T>
-                      Started by an agent on <Var>{activeThreadLinkOrigin}</Var> through a linked
-                      environment.
-                    </T>
-                  </>
-                }
-              >
-                <T>
-                  From <Var>{activeThreadLinkOrigin}</Var>
-                </T>
-              </SharedTooltipTrigger>
-            ) : null}
+            {renamingTitle === null && (
+              <ThreadTitleState
+                threadRef={isServerThread ? activeThreadRef : null}
+                linkOrigin={activeThreadLinkOrigin}
+              />
+            )}
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
       )}
       {!titleOnly && isServerThread && renamingTitle === null ? (
         <ThreadWorkContext checkout={checkout ?? null} />
       ) : null}
-      {!titleOnly && renamingTitle === null && roleActions}
       {!titleOnly && (
         <div
           className={cn(
@@ -903,13 +652,4 @@ function ThreadHeader({
       )}
     </div>
   );
-  return titleOnly && roleBadge ? (
-    <div data-role-header="">
-      {studioHome}
-      {heading}
-      {renamingTitle === null && roleActions}
-    </div>
-  ) : (
-    heading
-  );
-}
+});

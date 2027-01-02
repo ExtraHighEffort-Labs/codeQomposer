@@ -4,11 +4,13 @@ import {
   markedTextEnglish,
   resolveMarkedText,
   thrownErrorMessage,
+  translatableMessage,
   withI18nMessage,
 } from "../errors/translatable.ts";
 import {
   ALL_FEATURES,
   type DesktopUpdateChannel,
+  type DesktopUpdateState,
   type EnvironmentId,
   FEATURE_KEYS,
   type FeatureKey,
@@ -53,13 +55,13 @@ import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
+  type AtomCommand,
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentQueryAtomFamily,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
-  createRuntimeCommand,
 } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -75,11 +77,13 @@ import {
 } from "../workflows.ts";
 import {
   currentSession,
+  EnvironmentRpcUnavailableError,
   isRpcClientError,
   request,
   requestGuarded,
   requestInSession,
   runStream,
+  runStreamGuarded,
   runStreamInSession,
   subscribe,
   subscribeDynamicWithSession,
@@ -334,6 +338,17 @@ export type ServerUpdateState =
 export interface ServerUpdateTarget {
   readonly environmentId: EnvironmentId;
   readonly input: EnvironmentRpcInput<typeof WS_METHODS.serverUpdateServer>;
+}
+
+/** One version of a desktop-managed host's own app, as its `desktopUpdateState` names it. */
+export interface HostUpdateTarget {
+  readonly environmentId: EnvironmentId;
+  readonly targetVersion: string;
+}
+
+/** Leaves out the host's commit token, which never goes past the command that used it. */
+export interface HostUpdateResult {
+  readonly targetVersion: string;
 }
 
 const IDLE_SERVER_UPDATE_STATE: ServerUpdateState = { status: "idle" };
@@ -705,6 +720,40 @@ export function resolveServerUpdateProgressResult<E>(
   return Effect.fail(new ServerUpdateProgressIncompleteError({ targetVersion }));
 }
 
+const hostUpdateChangedError = ({ environmentId, targetVersion }: HostUpdateTarget) =>
+  new EnvironmentRpcUnavailableError({
+    environmentId,
+    ...translatableMessage(
+      msg`This machine no longer offers codeQomposer ${{ version: displayedVersion(targetVersion) }}. Review its update again.`,
+    ),
+  });
+
+/**
+ * Why the host's desktop app cannot take this request, or null. Read before sending, because
+ * every other kind of host answers the same RPC by replacing its server.
+ */
+export function hostUpdateRefusal(
+  step: "download" | "install",
+  target: HostUpdateTarget,
+  capabilities: ServerConfig["environment"]["capabilities"] | undefined,
+  state: DesktopUpdateState | null,
+): EnvironmentRpcUnavailableError | null {
+  if (
+    capabilities?.serverSelfUpdate !== "desktop-managed" ||
+    capabilities.desktopAppUpdate !== true ||
+    state === null
+  ) {
+    return new EnvironmentRpcUnavailableError({
+      environmentId: target.environmentId,
+      ...translatableMessage(msg("The desktop app on this machine cannot be updated from here.")),
+    });
+  }
+  return state.downloadedVersion === target.targetVersion ||
+    (step === "download" && state.availableVersion === target.targetVersion)
+    ? null
+    : hostUpdateChangedError(target);
+}
+
 /** What `runServerUpdate` needs from its caller besides the environment registry. */
 export interface ServerUpdateRunOptions {
   readonly target: ServerUpdateTarget;
@@ -714,6 +763,11 @@ export interface ServerUpdateRunOptions {
   readonly setState: (state: ServerUpdateState) => Effect.Effect<void>;
   /** Wraps the request up to the server's acceptance, e.g. to serialize it with config writes. */
   readonly serializeAccept?: <A, E, R>(accept: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /**
+   * Only for a restart into a version the host's desktop app already downloaded. Read right
+   * before the request, and another version the host prepares is refused before the commit.
+   */
+  readonly downloadedRefusal?: () => EnvironmentRpcUnavailableError | null;
 }
 
 /**
@@ -727,7 +781,8 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerU
   const serializeAccept = options.serializeAccept ?? identityAccept;
   let targetVersion = target.input.targetVersion;
   let fromVersion = options.currentConfig()?.environment.serverVersion ?? targetVersion;
-  let currentStage: ServerUpdateStage = "downloading";
+  let currentStage: ServerUpdateStage =
+    options.downloadedRefusal === undefined ? "downloading" : "installing";
   let desktopCommitLostTransport = false;
 
   return Effect.gen(function* () {
@@ -774,6 +829,8 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerU
           fromVersion,
           targetVersion,
         });
+        const refusal = options.downloadedRefusal?.() ?? null;
+        if (refusal !== null) return yield* refusal;
         // Only launcher updates carry an updateId. Read before the request so a ready from
         // after it can never pose as the accepting process.
         if (currentConfig?.environment.capabilities.serverSelfUpdate === "boot-service") {
@@ -880,6 +937,17 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerU
         }
 
         if (
+          options.downloadedRefusal !== undefined &&
+          (updateResult.desktopUpdateToken === undefined ||
+            updateResult.targetVersion !== targetVersion)
+        ) {
+          return yield* hostUpdateChangedError({
+            environmentId: target.environmentId,
+            targetVersion,
+          });
+        }
+
+        if (
           updateResult.method === "desktop-app" &&
           updateResult.desktopUpdateToken !== undefined
         ) {
@@ -888,7 +956,7 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerU
           const commitExit = yield* environmentRegistry
             .run(
               target.environmentId,
-              request(WS_METHODS.serverCommitDesktopUpdate, {
+              requestGuarded(WS_METHODS.serverCommitDesktopUpdate, {
                 requestId: updateResult.desktopUpdateToken,
               }),
             )
@@ -967,7 +1035,7 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerU
               environmentRegistry
                 .run(
                   target.environmentId,
-                  request(WS_METHODS.serverCommitDesktopUpdate, {
+                  requestGuarded(WS_METHODS.serverCommitDesktopUpdate, {
                     requestId: desktopUpdateToken,
                   }),
                 )
@@ -1189,27 +1257,143 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   const updateStateAtom = (environmentId: EnvironmentId | null) =>
     environmentId === null ? EMPTY_SERVER_UPDATE_STATE_ATOM : updateStateValueAtom(environmentId);
-  const updateServer = createRuntimeCommand<
-    EnvironmentRegistry.EnvironmentRegistry | Persistence.EnvironmentCacheStore | R,
-    E,
-    ServerUpdateTarget,
-    ServerSelfUpdateResult,
-    unknown
-  >(runtime, {
+  /** The connected host's desktop updater; null while offline and where no desktop app reports. */
+  const desktopUpdateStateAtom = Atom.family((environmentId: EnvironmentId | null) =>
+    Atom.make((get): DesktopUpdateState | null =>
+      // The held config outlives its connection, and its progress would read as still running.
+      environmentId === null || get(options.initialConfigValueAtom(environmentId)) === null
+        ? null
+        : (get(configValueAtom(environmentId))?.desktopUpdateState ?? null),
+    ).pipe(Atom.withLabel(`environment-data:server:desktop-update-state:${environmentId}`)),
+  );
+  const readHostUpdateRefusal = (
+    atomRegistry: AtomRegistry.AtomRegistry,
+    step: "download" | "install",
+    target: HostUpdateTarget,
+  ) =>
+    hostUpdateRefusal(
+      step,
+      target,
+      atomRegistry.get(configValueAtom(target.environmentId))?.environment.capabilities,
+      atomRegistry.get(desktopUpdateStateAtom(target.environmentId)),
+    );
+  const runUpdate = (
+    run: Pick<ServerUpdateRunOptions, "target" | "downloadedRefusal">,
+    atomRegistry: AtomRegistry.AtomRegistry,
+  ) => {
+    const { target } = run;
+    const stateAtom = serverUpdateStateAtom(target.environmentId);
+    return runServerUpdate({
+      ...run,
+      currentConfig: () => atomRegistry.get(configValueAtom(target.environmentId)),
+      setState: (state) => Effect.sync(() => atomRegistry.set(stateAtom, state)),
+      serializeAccept: (accept) =>
+        configScheduler.schedule(atomRegistry, configConcurrency, target, accept),
+    });
+  };
+  const updateServer = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:server:update-server",
+    tag: WS_METHODS.serverUpdateServer,
     scheduler: updateScheduler,
     concurrency: configConcurrency,
-    execute: Effect.fn("ServerUpdate.updateServer")(function (target, atomRegistry) {
-      const stateAtom = serverUpdateStateAtom(target.environmentId);
-      return runServerUpdate({
-        target,
-        currentConfig: () => atomRegistry.get(configValueAtom(target.environmentId)),
-        setState: (state) => Effect.sync(() => atomRegistry.set(stateAtom, state)),
-        serializeAccept: (accept) =>
-          configScheduler.schedule(atomRegistry, configConcurrency, target, accept),
-      });
+    execute: Effect.fn("ServerUpdate.updateServer")(function (
+      input: ServerUpdateTarget["input"],
+      atomRegistry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentId,
+    ) {
+      return runUpdate({ target: { environmentId, input } }, atomRegistry);
     }),
   });
+  /** Takes the flat target an update prompt holds, and answers with the version alone. */
+  const asHostUpdateCommand = <CommandError>(
+    command: AtomCommand<ServerUpdateTarget, ServerSelfUpdateResult, CommandError> &
+      Pick<typeof updateServer, "permissionAtom" | "requiredScopes">,
+  ) => ({
+    label: command.label,
+    permissionAtom: command.permissionAtom,
+    requiredScopes: command.requiredScopes,
+    run: (
+      atomRegistry: AtomRegistry.AtomRegistry,
+      { environmentId, targetVersion }: HostUpdateTarget,
+    ) =>
+      command
+        .run(atomRegistry, { environmentId, input: { targetVersion } })
+        .pipe(Effect.map((result): HostUpdateResult => ({ targetVersion: result.targetVersion }))),
+  });
+  const downloadHostUpdate = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:download-host-update",
+    tag: WS_METHODS.serverUpdateServer,
+    scheduler: updateScheduler,
+    concurrency: configConcurrency,
+    execute: Effect.fn("ServerUpdate.downloadHostUpdate")(function* (
+      input: ServerUpdateTarget["input"],
+      atomRegistry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentId,
+    ) {
+      const requested = { environmentId, targetVersion: input.targetVersion };
+      const refusal = readHostUpdateRefusal(atomRegistry, "download", requested);
+      if (refusal !== null) return yield* refusal;
+      // The stream, because a dropped unary request cancels the host's download.
+      const completed = yield* runStreamGuarded(WS_METHODS.serverUpdateServerWithProgress, {
+        targetVersion: input.targetVersion,
+        // A desktop host ignores this. A service host that took its place must not restart.
+        stageOnly: true,
+      }).pipe(
+        Stream.filter(
+          (event): event is Extract<ServerSelfUpdateProgressEvent, { readonly type: "complete" }> =>
+            event.type === "complete",
+        ),
+        Stream.runHead,
+        Effect.mapError(localizeServerSelfUpdateError),
+      );
+      if (Option.isNone(completed)) {
+        return yield* new EnvironmentRpcUnavailableError({
+          environmentId,
+          outcomeUnknown: true,
+          ...translatableMessage(
+            msg`The codeQomposer ${{ version: displayedVersion(input.targetVersion) }} download ended before this machine reported it ready.`,
+          ),
+        });
+      }
+      const { targetVersion, method } = completed.value.result;
+      return { targetVersion, method };
+    }),
+  });
+  const installHostUpdate = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:install-host-update",
+    tag: WS_METHODS.serverUpdateServer,
+    // Several surfaces offer the restart. A second one queued behind the first would find the
+    // download gone and report a failure after a restart that worked.
+    concurrency: {
+      mode: "singleFlight",
+      key: ({ environmentId, input }) => JSON.stringify([environmentId, input.targetVersion]),
+    },
+    execute: Effect.fn("ServerUpdate.installHostUpdate")(function (
+      input: ServerUpdateTarget["input"],
+      atomRegistry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentId,
+    ) {
+      const requested = { environmentId, targetVersion: input.targetVersion };
+      return updateScheduler
+        .schedule(
+          atomRegistry,
+          configConcurrency,
+          requested,
+          runUpdate(
+            {
+              target: { environmentId, input: { targetVersion: input.targetVersion } },
+              downloadedRefusal: () => readHostUpdateRefusal(atomRegistry, "install", requested),
+            },
+            atomRegistry,
+          ),
+        )
+        .pipe(Effect.map(({ targetVersion, method }) => ({ targetVersion, method })));
+    }),
+  });
+  /** Downloads the host's offered version and leaves the host running. */
+  const downloadHostUpdateCommand = asHostUpdateCommand(downloadHostUpdate);
+  /** Restarts the host into the version it downloaded, with a token prepared for this restart. */
+  const installHostUpdateCommand = asHostUpdateCommand(installHostUpdate);
   const settingsValueAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(configValueAtom(environmentId))?.settings ?? null).pipe(
       Atom.withLabel(`environment-data:server:settings:${environmentId}`),
@@ -1595,6 +1779,7 @@ export function createServerEnvironmentAtoms<R, E>(
       idleTtlMs: 0,
     }),
     updateStateAtom,
+    desktopUpdateStateAtom,
     settingsValueAtom,
     hiddenThreadTagsAtom,
     threadGroupsEnabledAtom,
@@ -2008,6 +2193,8 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverUpdateProvider,
     }),
     updateServer,
+    downloadHostUpdateCommand,
+    installHostUpdateCommand,
     stageServerUpdate: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:stage-update",
       tag: WS_METHODS.serverUpdateServer,

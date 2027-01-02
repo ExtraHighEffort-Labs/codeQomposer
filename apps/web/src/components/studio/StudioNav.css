@@ -1,0 +1,108 @@
+/* A phone's drawer button leads the bar in its normal flow, so nothing is kept free before it. */
+@media (width < 768px) {
+  .cq-overview > .cq-overview-bar {
+    padding-inline-start: var(--workspace-gutter-start);
+  }
+}
+
+/* While a project has a Room this is the page's only bar: where you are, then its pages. */
+.cq-overview-tools[data-studio] {
+  gap: 0.375rem;
+}
+.cq-overview-bar:has(> [data-studio]) > .cq-overview-crumbs {
+  display: block;
+  flex: 0 1 auto;
+}
+.cq-overview-bar:has(> [data-studio]) .cq-overview-crumbs li:not(:first-child) {
+  display: flex;
+}
+[data-studio-nav],
+[data-studio-nav-work] > [data-studio-browse] {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.125rem;
+}
+[data-studio-nav] {
+  border-radius: 0.5rem;
+  background: var(--muted);
+}
+[data-studio-nav-work][inert] {
+  opacity: 0.6;
+}
+/* Words alone, as for the two pages before them. The arrow after a word marks a list. */
+[data-studio-nav-work] button > svg {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+[data-studio-nav-work] button > svg:first-child {
+  display: none;
+}
+[data-studio-nav-work] button[aria-current] {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+/* The project's name needs the space more than the page's, which the pressed page repeats. */
+@media (width >= 768px) {
+  @container overview (width < 50rem) {
+    .cq-overview-bar:has(> [data-studio]) .cq-overview-crumbs li:not(:first-child),
+    [data-studio-nav-work] button > svg {
+      display: none;
+    }
+  }
+}
+
+/* A phone stacks the two names, and a press anywhere on them opens the project's defaults. */
+@media (width < 768px) {
+  .cq-overview > .cq-overview-bar:has(> [data-studio]) {
+    gap: 0.5rem;
+  }
+  .cq-overview-bar:has(> [data-studio]) > .cq-overview-crumbs {
+    flex: 1;
+  }
+  .cq-overview-bar:has(> [data-studio]) .cq-overview-crumbs ol {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: 0;
+  }
+  .cq-overview-bar:has(> [data-studio]) .cq-overview-crumbs li {
+    max-inline-size: 100%;
+    line-height: 1.25;
+  }
+  .cq-overview-bar:has(> [data-studio]) .cq-overview-crumbs li[aria-hidden] {
+    display: none;
+  }
+  .cq-overview-bar:has(> [data-studio]) .cq-overview-crumbs li[aria-current] {
+    color: var(--contrast-muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 400;
+  }
+  .cq-overview-bar:has(> [data-studio])
+    .cq-overview-crumbs
+    [data-slot="workspace-breadcrumb-text"] {
+    padding-block: 0;
+    text-box: normal;
+  }
+  .cq-overview-bar:has(> [data-studio]) .cq-overview-project {
+    min-block-size: 0;
+    max-inline-size: 100%;
+    padding: 0;
+  }
+  .cq-overview-bar:has(> [data-studio]) .cq-overview-project:is(:hover, [data-popup-open]) {
+    background: none;
+  }
+  .cq-overview-bar:has(> [data-studio]) .cq-overview-project::after {
+    position: absolute;
+    inset: -0.5rem 0;
+    content: "";
+  }
+  .cq-overview-bar:has(> [data-studio])
+    .cq-overview-project
+    > :not([data-slot="workspace-breadcrumb-text"]) {
+    display: none;
+  }
+}

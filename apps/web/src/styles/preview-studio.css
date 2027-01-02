@@ -758,12 +758,6 @@
   width: 13px;
   height: 13px;
 }
-.cq-design-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-}
 .cq-design :is(.cq-studio-head, .cq-studio-dock) button {
   height: 30px;
   min-width: 30px;
@@ -789,13 +783,6 @@
 .cq-design .cq-studio-head .cq-studio-devices button {
   padding: 0;
 }
-.cq-design-lint {
-  color: var(--warning-foreground);
-  font-variant-numeric: tabular-nums;
-}
-.cq-design-lint[data-clear] {
-  color: var(--success-foreground);
-}
 .cq-design-notice {
   display: flex;
   flex-wrap: wrap;
@@ -813,70 +800,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.cq-design-version-bar {
-  display: flex;
-  align-items: center;
-  flex: none;
-  min-inline-size: 0;
-  padding-inline-end: 10px;
-  background: var(--studio-paper);
-  border-block-end: 1px solid var(--studio-line);
-}
-.cq-design-versions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 1 auto;
-  min-inline-size: 0;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-  scroll-padding-inline: 10px;
-  padding: 6px 10px;
-}
-.cq-design-version {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 6px;
-  max-inline-size: min(18rem, 90%);
-  min-block-size: 28px;
-  padding: 3px 10px;
-  border: 1px solid var(--studio-line);
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--foreground) 3%, var(--studio-paper));
-  color: var(--muted-foreground);
-  font-size: 12px;
-  font-weight: 550;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.cq-design-version:hover {
-  background: var(--accent);
-  color: var(--accent-foreground);
-}
-.cq-design-version[aria-pressed="true"] {
-  background: var(--foreground);
-  border-color: var(--foreground);
-  color: var(--background);
-}
-.cq-design-version[aria-pressed="true"]::after {
-  content: "";
-  position: absolute;
-  inset-inline: calc(50% - 6px);
-  inset-block-end: 1px;
-  border-block-end: 2px solid currentColor;
-  border-radius: 2px;
-}
-.cq-design-version:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-.cq-design-version-number {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
 .cq-design-version-built {
   flex: none;
   padding: 1px 5px;
@@ -885,11 +808,6 @@
   color: var(--success-foreground);
   font-size: 11px;
   font-weight: 600;
-}
-@media (pointer: coarse) {
-  .cq-design-version {
-    min-block-size: 44px;
-  }
 }
 .cq-design-files {
   display: flex;
@@ -1212,9 +1130,6 @@
   font-size: 12px;
 }
 @container studio (width < 30rem) {
-  .cq-design-tools > button > span:not([aria-hidden]) {
-    display: none;
-  }
   .cq-design-starters {
     grid-template-columns: minmax(0, 1fr);
   }

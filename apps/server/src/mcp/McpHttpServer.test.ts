@@ -2938,13 +2938,14 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ...handoff,
         summary: "Fix the failing retry test.",
       });
-      expect(asked.result?.structuredContent, JSON.stringify(asked)).toMatchObject({
-        status: "pending",
+      expect(asked.result?.structuredContent, JSON.stringify(asked)).toEqual({
+        ...(proposed.result?.structuredContent as object),
+        status: "updated",
       });
       // The handler already sees a newer run, but the handoff stays with the run that sent it.
       expect(shell.activeRunId).not.toBe(sender.id);
       expect(proposedBy.at(-1)).toEqual({ origin: "agent", runId: sender.id });
-      expect(yield* proposals).toHaveLength(2);
+      expect(yield* proposals).toHaveLength(1);
       expect((yield* proposals).every(({ targetThreadId }) => targetThreadId === null)).toBe(true);
       for (const name of ["delegate_task", "schedule_task", "knowledge_propose_edit"]) {
         expect((yield* bound.call(name, {})).error?.message, name).toContain("not found");
@@ -2963,7 +2964,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         const refused = yield* reader.call("role_propose_handoff", handoff);
         expect(refused.error?.message).toContain("not found");
       }
-      expect(yield* proposals).toHaveLength(2);
+      expect(yield* proposals).toHaveLength(1);
       yield* settings.updateSettings({ features: { roles: false } });
       expect(yield* bound.listed).toEqual([]);
       expect(yield* handoffs.listed).toEqual([]);
@@ -2987,7 +2988,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(yield* roleTools(bound)).toEqual([]);
       const off = yield* bound.call("role_propose_handoff", handoff);
       expect(off.error?.message).toContain("not found");
-      expect(yield* proposals).toHaveLength(2);
+      expect(yield* proposals).toHaveLength(1);
 
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);

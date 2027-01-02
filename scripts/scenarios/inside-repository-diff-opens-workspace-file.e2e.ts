@@ -66,7 +66,7 @@ test(
     await t3.open(thread);
 
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
-    await screen.getByText("Diff", { exact: true }).tap();
+    await screen.getByRole("button", "Diff D").tap();
     await screen.getByRole("button", /^Diff scope:/).tap();
     await screen.getByRole("menuitemradio", "Uncommitted", { exact: true }).tap();
     await screen.getByRole("button", /^Repository:/).tap();
@@ -74,6 +74,6 @@ test(
     await browser.locator("[data-title]").filter({ hasText: file }).click();
 
     await app.screenshot("right-panel-after-opening-tracked-file");
-    await expect(screen.getByRole("button", `Close ${file}`, { exact: true })).toBeVisible();
+    await expect(screen.getByRole("tab", file, { exact: true })).toBeVisible();
   },
 );

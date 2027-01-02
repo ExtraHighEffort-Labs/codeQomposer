@@ -427,6 +427,13 @@
   [data-live-log] .mh-act:not([data-tool-group-scroll] *) > .mh-act-details > .mh-act-body {
     padding-inline-start: 14px;
   }
+  /* An open group lines up with the larger icon and end space of its live header. */
+  [data-live-log] .mh-act-group {
+    margin-inline-start: calc(var(--cq-run-inset) + (var(--cq-run-icon) - 1px) / 2);
+  }
+  [data-live-log] .mh-act-group .mh-act {
+    padding-inline-end: 9px;
+  }
 }
 
 @container cq-conversation (width < 500px) {

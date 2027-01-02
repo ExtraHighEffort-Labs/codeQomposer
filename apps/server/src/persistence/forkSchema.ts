@@ -48,8 +48,15 @@ const REPLACED_HANDOFF_TRIGGERS = [
   "cq_role_handoffs_source_removed",
 ];
 
-/** What an automatic handoff needs to survive a retry or restart. */
-const HANDOFF_COLUMNS = ["source_run_id", "source_request_json", "auto_state", "progress"];
+/** What an automatic handoff needs to survive a retry or restart, and what a revision records. */
+const HANDOFF_COLUMNS = [
+  "source_run_id",
+  "source_request_json",
+  "auto_state",
+  "progress",
+  "revision",
+  "updated_at",
+];
 
 const missingForkSchema = Effect.fn("missingForkSchema")(function* () {
   const sql = yield* SqlClient.SqlClient;

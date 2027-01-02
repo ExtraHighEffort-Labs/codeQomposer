@@ -15,7 +15,7 @@ test("Changes restores the end of the diff", WEB, async ({ t3, app, browser, scr
 
   await t3.open(thread);
   await screen.getByRole("button", "Toggle right panel").tap();
-  await screen.getByText("Diff", { exact: true }).tap();
+  await screen.getByRole("button", "Diff D").tap();
   await screen.getByRole("button", "Expand notes.txt").tap();
 
   const position = (goToEnd = false) =>

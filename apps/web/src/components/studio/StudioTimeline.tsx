@@ -1,4 +1,5 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { studioPostLine } from "@t3tools/client-runtime/state/studio-draft";
 import {
   postDesigns,
   postSpecs,
@@ -40,6 +41,7 @@ import {
 } from "react";
 
 import { useDiffPanelStore } from "~/diffPanelStore";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import {
@@ -65,6 +67,7 @@ import { StudioDesign, StudioSuggestion } from "./StudioActions";
 import { type BesideKind, isBeside } from "./studioCards.logic";
 import { StudioPreviewCard, StudioPullRequestCard } from "./StudioCards";
 import { StudioHandoffCard } from "./StudioHandoffCard";
+import { StudioPostFiles } from "./StudioPostFiles";
 import {
   linkedDesign,
   linkedSpec,
@@ -362,7 +365,10 @@ const PostRow = memo(function PostRow({
             data-studio-bubble=""
             className="flex flex-col gap-1.5 text-message-foreground"
           >
-            {text}
+            {post.attachments && (
+              <StudioPostFiles environmentId={environmentId} attachments={post.attachments} />
+            )}
+            {post.text && text}
             <StudioReferences source={source} noteIds={post.noteIds} />
           </div>
         </article>
@@ -488,7 +494,7 @@ function PromptLink({
             : gt`In reply to @${{ role: senderName }}`}
       </span>{" "}
       <span dir="auto" className="min-w-0 truncate">
-        {markdownPlainText(plain(post.text, designs).slice(0, 300))}
+        {markdownPlainText(plain(studioPostLine(post), designs).slice(0, 300))}
       </span>
     </button>
   );
@@ -824,7 +830,7 @@ function PostMarkdown({
     [environmentId, threadId, onOpenThread],
   );
   return (
-    <div className="min-w-0 text-sm wrap-anywhere" onClickCapture={press}>
+    <div data-studio-prose="" className="min-w-0 text-sm wrap-anywhere" onClickCapture={press}>
       {/* Always mounted, or a reply would restart its Markdown when its first link streams in. */}
       <KnowledgeRepliesProvider
         environmentId={environmentId}
@@ -858,6 +864,7 @@ function PostFiles({
   const gt = useGT();
   const id = useId();
   const [open, setOpen] = useState(false);
+  const phone = useMediaQuery("max-sm");
   if (files.length === 0) return null;
   const additions = files.reduce((sum, file) => sum + file.added, 0);
   const deletions = files.reduce((sum, file) => sum + file.removed, 0);
@@ -868,15 +875,16 @@ function PostFiles({
     onOpenThread(threadId, "diff");
   }
   return (
-    <div className="min-w-0 rounded-lg border bg-card text-xs">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1">
+    // Touch areas reach past the card, so what follows it sits lower on a touch screen.
+    <div className="min-w-0 rounded-lg border bg-card text-xs pointer-coarse:not-last:mb-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 max-sm:pe-1">
         <button
           type="button"
           data-studio-toggle=""
           aria-expanded={open}
           aria-controls={id}
           onClick={() => setOpen(!open)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11"
+          className="relative flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-7 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-1/2 pointer-coarse:after:h-full pointer-coarse:after:min-h-11 pointer-coarse:after:-translate-y-1/2"
         >
           <ChevronDownIcon
             aria-hidden
@@ -893,7 +901,7 @@ function PostFiles({
           </span>
           <DiffStatLabel layout="inline" additions={additions} deletions={deletions} />
         </button>
-        <Button size="xs" variant="ghost-muted" onClick={() => openDiff()}>
+        <Button size={phone ? "compact" : "xs"} variant="ghost-muted" onClick={() => openDiff()}>
           <FileDiffIcon aria-hidden />
           {gt`View changes`}
         </Button>

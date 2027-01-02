@@ -95,11 +95,15 @@ it("keeps preview browsing separate from choosing and preserves exact answers th
   await router.load();
   // AppRoot owns its router so the inbox reads the real thread subscription.
   await using _app = await render(<AppRoot router={router} />, { router: false });
+  // A window this narrow starts with the sidebar away; put it back so the page keeps its width.
+  const sidebar = page.getByRole("button", { name: "Toggle main sidebar", exact: true });
+  await sidebar.click();
   await page
     .getByRole("navigation", { name: "Navigation", exact: true })
-    .getByRole("button", { name: "Conversations", exact: true })
+    .getByRole("button", { name: "Needs you", exact: true })
     .click();
-  await page.getByRole("link", { name: "Needs you", exact: true }).click();
+  await sidebar.click();
+  await expect.element(sidebar).toHaveAttribute("aria-expanded", "false");
   const inbox = page.getByRole("region", { name: "Needs you", exact: true });
   const row = inbox.getByRole("button", { name: /Thread layouts/ });
   await row.click();

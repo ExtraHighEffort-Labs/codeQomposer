@@ -1,5 +1,6 @@
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  type DesktopUpdateState,
   ServerSelfUpdateError,
   type ServerSelfUpdateCapability,
   type ServerSelfUpdateInput,
@@ -80,6 +81,8 @@ export class ServerSelfUpdate extends Context.Service<
       requestId: string,
       onHandoffAccepted?: () => Effect.Effect<void>,
     ) => Effect.Effect<never, ServerSelfUpdateError>;
+    /** The hosting desktop app's update state, then each change; null while none reports one. */
+    readonly desktopUpdateState: Stream.Stream<DesktopUpdateState | null>;
   }
 >()("t3/cloud/selfUpdate/ServerSelfUpdate") {}
 
@@ -366,6 +369,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         return desktopAppUpdate.commit(requestId, onHandoffAccepted);
       },
     ),
+    desktopUpdateState: desktopAppUpdate.state,
   });
 });
 

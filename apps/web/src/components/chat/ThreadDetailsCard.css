@@ -1,0 +1,7 @@
+/* Docked, thread details are a column of the chat rather than a card on top of it. */
+[data-thread-details-docked] .mh-details-card {
+  block-size: 100%;
+  border-width: 0;
+  border-inline-start-width: 1px;
+  border-radius: 0;
+}

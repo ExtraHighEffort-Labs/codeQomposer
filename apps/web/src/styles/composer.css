@@ -454,18 +454,12 @@
   color: var(--contrast-muted-foreground);
   border-radius: var(--control-radius);
   cursor: pointer;
-  transition:
-    background-color var(--motion-quick),
-    color var(--motion-quick),
-    scale var(--motion-quick) var(--ease-out);
+  @apply motion-press;
 }
 .mh-delivery-info:hover,
 .mh-delivery-info[aria-expanded="true"] {
   color: var(--foreground);
   background: var(--accent);
-}
-.mh-delivery-info:active {
-  scale: var(--motion-press);
 }
 .mh-delivery-info:focus-visible {
   outline: 2px solid var(--ring);
@@ -670,14 +664,6 @@
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  :is(.mh-composer-footer, .cq-chat-actions) button:enabled:not([aria-disabled="true"]) {
-    transition:
-      scale var(--motion-quick) var(--ease-out),
-      background-color var(--motion-quick),
-      color var(--motion-quick);
-    &:active {
-      scale: var(--motion-press);
-    }
-  }
+:is(.mh-composer-footer, .cq-chat-actions) button:enabled:not([aria-disabled="true"]) {
+  @apply motion-press;
 }

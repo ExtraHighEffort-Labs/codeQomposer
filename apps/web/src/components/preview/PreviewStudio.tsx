@@ -29,6 +29,7 @@ import { randomUUID } from "~/lib/utils";
 import { useOpenQuestionAttachmentDraft } from "~/questionAttachments";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { toastManager } from "../ui/toast";
+import { UnifiedPanelContext } from "../UnifiedPanelContext";
 import { FrameComparison, FrameNotes, type PinnedFrame } from "./FrameReview";
 import { LiveVersionBadge } from "./PreviewVersionSurface";
 import { useCompareReference } from "./CompareReference";
@@ -68,7 +69,8 @@ interface Props {
   onViewport: (value: PreviewViewportSetting) => void;
   canvas: (() => HTMLCanvasElement | null) | undefined;
   studio: PreviewStudioActions | undefined;
-  children: (frozen: boolean) => ReactNode;
+  /** `tools` go in the browser's own row; null while they have a row to themselves. */
+  children: (frozen: boolean, tools: ReactNode) => ReactNode;
 }
 
 function Sizes({
@@ -173,6 +175,7 @@ export function PreviewStudio({
   children,
 }: Props) {
   const gt = useGT();
+  const unified = use(UnifiedPanelContext);
   const [localBefore, saveLocal] = useState<PreviewFrame | null>(null);
   const saved = studio ? studio.before : localBefore;
   const setBefore = studio?.setBefore ?? saveLocal;
@@ -374,12 +377,105 @@ export function PreviewStudio({
       tokens={{ id: tokensId, open: tokensOpen, toggle: () => setTokensOpen(!tokensOpen) }}
     />
   );
+  const tools = (
+    <>
+      <Sizes
+        viewport={viewport}
+        onViewport={onViewport}
+        disabled={blocked || viewportDisabled === true}
+      />
+      {version ? (
+        <LiveVersionBadge tabId={tabId} />
+      ) : (
+        !disabled && (
+          <span className="cq-live">
+            <i />
+            {gt`Live`}
+          </span>
+        )
+      )}
+      <div data-preview-review="">
+        {before ? (
+          <div className="cq-studio-baseline">
+            <StudioTool
+              data-preview-compare=""
+              label={gt`Compare`}
+              disabled={blocked}
+              onClick={() => capture("compare")}
+            >
+              <img src={before.src} alt="" />
+              <Columns2 />
+              <span>{gt`Compare`}</span>
+            </StudioTool>
+            <StudioTool
+              label={gt`Discard baseline`}
+              disabled={busy}
+              onClick={() => setBefore(null)}
+            >
+              <X />
+            </StudioTool>
+          </div>
+        ) : (
+          <StudioTool
+            disabled={blocked}
+            aria-pressed={version ? bookmarked : undefined}
+            onClick={() => {
+              if (!readEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope)) return;
+              if (!version) {
+                capture("save");
+                return;
+              }
+              if (!save(bookmarked ? null : version)) {
+                toastManager.add({
+                  type: "error",
+                  title: gt`Couldn’t update the reference on this device.`,
+                });
+              }
+            }}
+            label={bookmarked ? gt`Remove before reference` : gt`Save before`}
+          >
+            {bookmarked ? <BookmarkCheck /> : <Bookmark />}
+            <span>{bookmarked ? gt`Saved` : gt`Save before`}</span>
+          </StudioTool>
+        )}
+        {!before && version && versions && history && history.length > 1 && (
+          <StudioTool
+            data-preview-compare=""
+            label={gt`Compare`}
+            disabled={blocked}
+            onClick={() => versions.showVersion(version, "compare")}
+          >
+            <Columns2 />
+            <span>{gt`Compare`}</span>
+          </StudioTool>
+        )}
+        {(canPin || notes) && (
+          <StudioTool
+            className="cq-studio-ink"
+            data-feedback-launch=""
+            disabled={blockPins}
+            label={pinLabel}
+            onClick={() =>
+              notes ? setEditing(true) : draft ? chatFeedback?.resume() : capture("pin")
+            }
+          >
+            <MapPinPlus />
+            <span>{pinLabel}</span>
+            {(notes || draft) && <b>{(notes ?? draft)?.pins.length}</b>}
+          </StudioTool>
+        )}
+      </div>
+    </>
+  );
+  // A shared pane already has a bar above this, so the page's tools join the address row below it.
+  const joined = unified && available && !frozen;
   return (
     <div
       className="cq-studio"
       ref={panel}
       data-still={frozen}
       data-ready={available}
+      data-joined={joined ? "" : undefined}
       onKeyDown={(event) => {
         if (frozen && event.key === "Escape" && !busy && !event.nativeEvent.isComposing) {
           event.preventDefault();
@@ -388,7 +484,7 @@ export function PreviewStudio({
         }
       }}
     >
-      {(available || frozen) && (
+      {(available || frozen) && !joined && (
         <div className="cq-studio-head">
           {frozen ? (
             <div className="cq-studio-title">
@@ -402,100 +498,19 @@ export function PreviewStudio({
               {gt`Back to live`}
             </button>
           ) : (
-            <>
-              <Sizes
-                viewport={viewport}
-                onViewport={onViewport}
-                disabled={blocked || viewportDisabled === true}
-              />
-              {version ? (
-                <LiveVersionBadge tabId={tabId} />
-              ) : (
-                !disabled && (
-                  <span className="cq-live">
-                    <i />
-                    {gt`Live`}
-                  </span>
-                )
-              )}
-              <div data-preview-review="">
-                {before ? (
-                  <div className="cq-studio-baseline">
-                    <StudioTool
-                      data-preview-compare=""
-                      label={gt`Compare`}
-                      disabled={blocked}
-                      onClick={() => capture("compare")}
-                    >
-                      <img src={before.src} alt="" />
-                      <Columns2 />
-                      <span>{gt`Compare`}</span>
-                    </StudioTool>
-                    <StudioTool
-                      label={gt`Discard baseline`}
-                      disabled={busy}
-                      onClick={() => setBefore(null)}
-                    >
-                      <X />
-                    </StudioTool>
-                  </div>
-                ) : (
-                  <StudioTool
-                    disabled={blocked}
-                    aria-pressed={version ? bookmarked : undefined}
-                    onClick={() => {
-                      if (!readEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope))
-                        return;
-                      if (!version) {
-                        capture("save");
-                        return;
-                      }
-                      if (!save(bookmarked ? null : version)) {
-                        toastManager.add({
-                          type: "error",
-                          title: gt`Couldn’t update the reference on this device.`,
-                        });
-                      }
-                    }}
-                    label={bookmarked ? gt`Remove before reference` : gt`Save before`}
-                  >
-                    {bookmarked ? <BookmarkCheck /> : <Bookmark />}
-                    <span>{bookmarked ? gt`Saved` : gt`Save before`}</span>
-                  </StudioTool>
-                )}
-                {!before && version && versions && history && history.length > 1 && (
-                  <StudioTool
-                    data-preview-compare=""
-                    label={gt`Compare`}
-                    disabled={blocked}
-                    onClick={() => versions.showVersion(version, "compare")}
-                  >
-                    <Columns2 />
-                    <span>{gt`Compare`}</span>
-                  </StudioTool>
-                )}
-                {(canPin || notes) && (
-                  <StudioTool
-                    className="cq-studio-ink"
-                    data-feedback-launch=""
-                    disabled={blockPins}
-                    label={pinLabel}
-                    onClick={() =>
-                      notes ? setEditing(true) : draft ? chatFeedback?.resume() : capture("pin")
-                    }
-                  >
-                    <MapPinPlus />
-                    <span>{pinLabel}</span>
-                    {(notes || draft) && <b>{(notes ?? draft)?.pins.length}</b>}
-                  </StudioTool>
-                )}
-              </div>
-            </>
+            tools
           )}
         </div>
       )}
       <div className="cq-studio-window" inert={frozen} data-device={viewport._tag !== "fill"}>
-        {children(frozen)}
+        {children(
+          frozen,
+          joined ? (
+            <div className="cq-studio-head" data-preview-tools="">
+              {tools}
+            </div>
+          ) : null,
+        )}
       </div>
       {review ? (
         <FrameNotes

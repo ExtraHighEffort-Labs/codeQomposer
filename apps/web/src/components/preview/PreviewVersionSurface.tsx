@@ -3,6 +3,7 @@ import { useGT } from "gt-react";
 import { use, useState, type ReactNode } from "react";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { type RightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { UnifiedPanelContext } from "../UnifiedPanelContext";
 import { Button } from "../ui/button";
 import { PreviewVersionBadge, PreviewVersionViewer } from "./PreviewVersionViewer";
 import { DockedVersionHistory, PreviewVersionsContext } from "./PreviewVersions";
@@ -41,6 +42,7 @@ export function PreviewVersionSurface({
 }) {
   const gt = useGT();
   const scope = use(PreviewVersionsContext);
+  const unified = use(UnifiedPanelContext);
   const preview = useThreadPreviewState(threadRef);
   const progress = usePreviewVersionProgress(threadRef);
   const [unfrozen, setUnfrozen] = useState<string | null>(null);
@@ -153,7 +155,8 @@ export function PreviewVersionSurface({
                       : undefined
                   }
                   hasLive={Boolean(live && tabId)}
-                  onClose={close}
+                  // Without a page behind it, closing it closes the tab, which the shared bar offers.
+                  onClose={unified && selection && !tabId ? undefined : close}
                   onOpenSeparately={
                     surface.kind === "snapshot" && surface.id !== "snapshot:history"
                       ? undefined

@@ -1,36 +1,30 @@
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
-import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
-interface PanelTabCloseButtonProps {
-  children: ReactNode;
-  label: string;
-  onClick: () => void;
-  tooltip?: string;
-}
-
+/**
+ * A tab's icon, which turns into × under the mouse. Not a button, since a row of tabs holds only
+ * tabs: the tab itself takes Delete, and the panel's menu closes it by touch or screen reader. A
+ * tap here selects the tab.
+ */
 export function PanelTabCloseButton({
   children,
-  label,
   onClick,
-  tooltip,
-}: PanelTabCloseButtonProps) {
-  const button = (
-    <button
-      type="button"
-      className="cursor-pointer group/close relative flex size-[max(24px,1.75rem)] shrink-0 items-center justify-center rounded-sm hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:size-8"
-      aria-label={label}
+}: {
+  readonly children: ReactNode;
+  readonly onClick: () => void;
+}) {
+  return (
+    <span
+      aria-hidden
+      data-panel-tab-close
+      className="relative flex size-[max(24px,1.5rem)] shrink-0 cursor-pointer items-center justify-center rounded-sm motion-press hover:bg-muted pointer-coarse:pointer-events-none"
       onPointerDown={(event) => event.stopPropagation()}
       onClick={onClick}
     >
-      <span className="relative flex size-3 items-center justify-center group-hover/tab:hidden group-focus-visible/close:hidden">
+      <span className="relative flex size-3 items-center justify-center group-hover/tab:hidden">
         {children}
       </span>
-      <X className="hidden size-3 group-hover/tab:block group-focus-visible/close:block" />
-    </button>
+      <X className="hidden size-3 group-hover/tab:block" />
+    </span>
   );
-
-  if (!tooltip) return button;
-
-  return <SharedTooltipTrigger render={button} label={tooltip} />;
 }

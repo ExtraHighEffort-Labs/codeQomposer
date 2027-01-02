@@ -73,6 +73,7 @@ import {
   CalendarClockIcon,
   BotIcon,
   BugIcon,
+  CircleArrowDownIcon,
   ChartNoAxesColumnIcon,
   NetworkIcon,
   CheckIcon,
@@ -294,6 +295,7 @@ import {
 import { useCommandPaletteFeatures } from "./CommandPaletteFeatureItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { QuickPalette } from "./QuickPalette";
+import { useHostUpdateReview } from "./updates/HostUpdate";
 import {
   useQuickPaletteHistory,
   type QuickSearchState,
@@ -521,6 +523,7 @@ function OpenCommandPaletteDialog(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const hostUpdate = useHostUpdateReview();
   const router = useRouter();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -1625,6 +1628,16 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+  if (hostUpdate.version) {
+    actionItems.push({
+      kind: "action",
+      value: "action:review-host-update",
+      searchTerms: ["update", "release notes", "what's new", "install", "restart"],
+      title: gt`Review update ${{ version: hostUpdate.version }}`,
+      icon: <CircleArrowDownIcon className={ITEM_ICON_CLASS} />,
+      run: async () => hostUpdate.open(),
+    });
+  }
 
   if (projects.length > 0) {
     const activeProjectTitle = preferredEntry?.group.displayName ?? currentProject?.title ?? null;

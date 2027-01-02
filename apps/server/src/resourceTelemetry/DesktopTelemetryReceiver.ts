@@ -21,6 +21,7 @@ import { applyShellEnvironment } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -214,6 +215,8 @@ export class DesktopTelemetryReceiver extends Context.Service<
       never,
       Scope.Scope
     >;
+    /** Completes once the desktop app can send no more reports, which leaves its last one stale. */
+    readonly desktopUpdatesEnded: Effect.Effect<void>;
     /** The reason each time the desktop app's main window renderer process dies. */
     readonly rendererGone: Stream.Stream<DesktopRendererGoneReport["reason"]>;
   }
@@ -451,6 +454,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
   const healthChanges = yield* PubSub.sliding<DesktopTelemetryReceiverHealth>(4);
   const latestUpdateReport = yield* Ref.make(Option.none<DesktopUpdateStatusReport>());
   const updateReportChanges = yield* PubSub.sliding<DesktopUpdateStatusReport>(16);
+  const updateReportsEnded = yield* Deferred.make<void>();
   const rendererGoneChanges = yield* PubSub.sliding<DesktopRendererGoneReport["reason"]>(16);
   const controlMutex = yield* Semaphore.make(1);
   const snapshotMutex = yield* Semaphore.make(1);
@@ -671,6 +675,11 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
           lastError: Option.some(error.message),
         })),
       ),
+      Effect.ensuring(
+        Ref.set(latestUpdateReport, Option.none()).pipe(
+          Effect.andThen(Deferred.succeed(updateReportsEnded, undefined)),
+        ),
+      ),
       Effect.forkScoped,
     );
 
@@ -793,6 +802,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         changes: Stream.fromSubscription(subscription),
       };
     }),
+    desktopUpdatesEnded: Deferred.await(updateReportsEnded),
     rendererGone: Stream.fromPubSub(rendererGoneChanges),
   });
 });
@@ -856,6 +866,7 @@ export const layerTest = (
           latest: Option.none<DesktopUpdateStatusReport>(),
           changes: Stream.empty,
         }),
+      desktopUpdatesEnded: Effect.never,
       rendererGone: Stream.empty,
       ...overrides,
     }),

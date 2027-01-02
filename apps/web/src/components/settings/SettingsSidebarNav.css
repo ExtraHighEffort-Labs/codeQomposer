@@ -245,6 +245,10 @@
   background: color-mix(in oklab, var(--info) 80%, var(--nav-ink));
 }
 
+[data-settings-nav-dot="update"] {
+  background: var(--warning);
+}
+
 [data-settings-nav-feature] {
   display: flex;
   align-items: center;

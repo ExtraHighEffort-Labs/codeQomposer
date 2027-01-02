@@ -585,6 +585,24 @@ it.effect("finishes an unsent automatic handoff, but never takes one that waits 
       reviewThread,
     );
     expect(approved.autoApproved).toBeUndefined();
+
+    // A retry compares the turn's work with the text that went out, not with the draft it replaced.
+    const docs = { ...handoff, summary: "Review the docs." };
+    const draft = yield* store.proposeFromRun(docs, { ...run, automatic: false });
+    yield* TestClock.adjust("1 minute");
+    const progressAt = DateTime.toEpochMillis(yield* DateTime.now);
+    yield* TestClock.adjust("1 minute");
+    const revision = { ...handoff, summary: "Review the docs index." };
+    const { id } = draft.handoff;
+    expect(yield* store.proposeFromRun(revision, { ...run, progressAt })).toMatchObject({
+      claimed: true,
+      handoff: { id, createdAt: draft.handoff.createdAt, revision: 2 },
+    });
+    yield* store.decide({ ...ref, handoffId: id, decision: "approve" }, reviewThread);
+    expect(yield* store.proposeFromRun(revision, { ...run, progressAt })).toMatchObject({
+      claimed: false,
+      handoff: { id, status: "sent", autoApproved: true },
+    });
   }).pipe(Effect.scoped, Effect.provide(setup())),
 );
 

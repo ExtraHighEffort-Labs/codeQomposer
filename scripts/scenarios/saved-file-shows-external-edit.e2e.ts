@@ -75,7 +75,7 @@ test(
     await t3.open(thread);
     await expect(screen.getByText("first fixture turn complete", { exact: false })).toBeVisible();
     await screen.getByRole("button", "Toggle right panel").tap();
-    await screen.getByText("Files").tap();
+    await screen.getByRole("button", "Files F").tap();
     await expect.poll(() => openTreeRow("notes.txt")).toBe(true);
     await expect.poll(editorText).toContain("before save");
 

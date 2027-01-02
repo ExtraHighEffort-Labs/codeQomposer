@@ -567,6 +567,37 @@ export function PullRequestActorLabel({
   );
 }
 
+/**
+ * A comment's author line beside its actions. The author line keeps a readable width, so actions
+ * that don't fit next to it move to a row of their own.
+ */
+export function PullRequestCommentHeader({
+  identity,
+  align = "center",
+  className,
+  children,
+}: {
+  identity: ReactNode;
+  align?: "center" | "baseline";
+  className?: string;
+  children: ReactNode;
+}) {
+  const alignment = align === "center" ? "items-center" : "items-baseline";
+  return (
+    <div className={cn("flex flex-wrap gap-2", alignment, className)}>
+      <div className="min-w-0 grow basis-48">{identity}</div>
+      <div
+        className={cn(
+          "ml-auto flex max-w-full flex-wrap justify-end gap-2 empty:hidden",
+          alignment,
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export function PullRequestDiffStat({
   formatCount = formatDiffCount,
   additions,

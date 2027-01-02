@@ -24,7 +24,7 @@ test(
     await t3.open(thread);
     await screen.getByText("first fixture turn complete", { exact: false }).waitFor();
     await screen.getByRole("button", "Toggle right panel").tap();
-    await screen.getByText("Diff").tap();
+    await screen.getByRole("button", "Diff D").tap();
 
     const fileToggle = (path: string, expanded: boolean) =>
       screen.getByRole("button", `${expanded ? "Collapse" : "Expand"} ${path}`, { exact: true });

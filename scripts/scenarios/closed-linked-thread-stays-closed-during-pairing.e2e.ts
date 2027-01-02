@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { closeActiveTab } from "./panel-tabs.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { environmentId, makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
@@ -115,7 +116,8 @@ test(
         const originalUrl = await browser.url();
         await screen.getByRole("button", "Connect to interact", { exact: true }).tap();
         await requested.promise;
-        await screen.getByRole("button", `Close ${linkedTitle}`, { exact: true }).tap();
+        await screen.getByRole("tab", linkedTitle, { exact: true }).waitFor();
+        await closeActiveTab(browser);
 
         release.resolve();
         await screen

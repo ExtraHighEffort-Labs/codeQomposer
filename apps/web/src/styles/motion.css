@@ -9,7 +9,7 @@
    - It plays once. Activity indicators step, and pause when nobody can see them. */
 :root {
   /* Hover, press, colour, and everything that leaves. */
-  --motion-quick: 120ms;
+  --motion-quick: 150ms;
   /* Popups that change size, views, a state that changed. */
   --motion-base: 180ms;
   /* The sidebar, and a state that settles. */
@@ -30,6 +30,7 @@
   /* Where a popup or dialog springs open from. */
   --motion-pop: 0.94;
   --motion-press: 0.972;
+  --motion-press-fade: 0.72;
   --motion-icon-press: 0.88;
   --motion-icon-selected: 1.08;
   --ease-spring: var(--ease-out);
@@ -95,6 +96,41 @@
     --motion-scale: 1;
     --motion-pop: 1;
     --motion-press: 1;
+    --motion-icon-press: 1;
+    --motion-icon-selected: 1;
+  }
+  /* Also a control that names a press size of its own. */
+  :is(a, button, [role="button"]):active {
+    scale: none;
+  }
+}
+
+/* Under a mouse, pressed, or held open. A finger leaves no hover behind it. */
+@custom-variant engaged {
+  &:is(:active, [data-pressed]) {
+    @slot;
+  }
+  @media (hover: hover) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
+@layer base {
+  /* A control a page draws itself. A transition of its own wins. An area marked on a picture is left
+     out: it follows the pointer, and a fade would trail behind it. */
+  :where(
+    a,
+    button,
+    summary,
+    [role="tab"],
+    [role="option"],
+    [role="treeitem"],
+    [role^="menuitem"],
+    [data-active-tab]
+  ):where(:not([data-fbr-area])) {
+    @apply motion-hover;
   }
 }
 
@@ -245,26 +281,43 @@
   }
 }
 
-/* A control under the pointer: it answers at once and lets go softly. */
+/* A control under the pointer. The curve does most of its change in the first frames, so it keeps up
+   with a pointer that crosses a list. */
 @utility motion-hover {
-  transition-property: color, background-color, border-color, fill, stroke, opacity, box-shadow;
+  transition-property:
+    color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow;
+  transition-duration: var(--motion-quick);
+  transition-timing-function: var(--ease-out);
+}
+
+/* A small control gives under a press. Not a card that holds buttons: pressing one of them would
+   press the card. A control that opens a popup dims, because the popup is measured from its box. */
+@utility motion-press {
+  transition-property:
+    color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow,
+    scale;
   transition-duration: var(--motion-quick);
   transition-timing-function: var(--ease-out);
 
-  &:hover {
-    transition-duration: 0ms;
+  &:active:where(:not(:disabled, [data-disabled], [aria-disabled="true"])) {
+    transition-duration: var(--motion-press-in);
+
+    &:where(:not([aria-haspopup])) {
+      scale: var(--motion-press);
+    }
+    &:where([aria-haspopup]) {
+      opacity: var(--motion-press-fade);
+    }
   }
 }
 
-/* A row or card that is itself the button. Not on a card that holds buttons: pressing one of them
-   would press the card. */
-@utility motion-press {
-  transition-property: opacity, scale;
-  transition-duration: var(--motion-quick);
-  transition-timing-function: var(--ease-out);
+/* A wide row, a tab, or words in a line dims. Shrinking would pull its edges out from under the
+   pointer, and a press beside one would miss. */
+@utility motion-row {
+  @apply motion-hover;
 
-  &:active:not(:disabled, [aria-disabled="true"], [aria-haspopup]) {
-    scale: var(--motion-press);
+  &:active:where(:not(:disabled, [data-disabled], [aria-disabled="true"])) {
+    opacity: var(--motion-press-fade);
     transition-duration: var(--motion-press-in);
   }
 }
@@ -312,6 +365,15 @@
   .mh-step-toggle,
   .mh-upnext-main {
     @apply motion-hover;
+  }
+
+  /* Tabs, and choices that act as tabs. */
+  [role="tab"],
+  [data-project-switcher] > div > button[aria-pressed],
+  [data-ri-filter],
+  [data-header-action],
+  .cq-draft-link {
+    @apply motion-row;
   }
 
   /* Where something stands, and what shows how far it is. */
@@ -489,20 +551,7 @@
         transition: opacity var(--motion-quick) var(--ease-out);
       }
       &:active > :is(.cq-thread-copy, .cq-recent-copy, [data-postcard-copy], [data-label]) {
-        opacity: 0.72;
-        transition-duration: 0ms;
-      }
-    }
-
-    [data-project-switcher] > div > button[aria-pressed],
-    [data-uc-tab],
-    [data-ri-filter],
-    [data-ri-tab],
-    [data-header-action],
-    .cq-draft-link {
-      transition: opacity var(--motion-quick) var(--ease-out);
-      &:active:not(:disabled, [aria-disabled="true"]) {
-        opacity: 0.72;
+        opacity: var(--motion-press-fade);
         transition-duration: 0ms;
       }
     }

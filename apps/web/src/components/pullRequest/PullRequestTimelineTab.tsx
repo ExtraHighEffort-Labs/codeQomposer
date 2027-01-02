@@ -68,6 +68,7 @@ import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import {
   PullRequestActorAvatar,
+  PullRequestCommentHeader,
   PullRequestDiffStat,
   PullRequestMetaLine,
   PullRequestReviewOutcomeIcon,
@@ -127,7 +128,11 @@ function TimelineBody({
 }
 
 function ActorName({ actor }: { actor: PullRequestActor | null }) {
-  return <span className="font-semibold text-foreground">{actor?.login ?? "ghost"}</span>;
+  return (
+    <span className="min-w-0 wrap-anywhere font-semibold text-foreground">
+      {actor?.login ?? "ghost"}
+    </span>
+  );
 }
 
 function TimelineMarker({
@@ -212,7 +217,6 @@ function AddToChatButton({
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          className="-mt-1 shrink-0"
           aria-label={gt`Add to chat`}
           onClick={() => onAddToChat(comment)}
         />
@@ -306,45 +310,48 @@ function ConversationCard({
         : { className: "group py-2" })}
     >
       <div className="px-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <h2 className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
-              {event.kind === "review" ? (
-                <T>
-                  <Var>
+        <PullRequestCommentHeader
+          identity={
+            <>
+              <h2 className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+                {event.kind === "review" ? (
+                  <T>
+                    <Var>
+                      <ActorName actor={event.actor} />
+                    </Var>{" "}
+                    <span className="text-muted-foreground">reviewed</span>
+                  </T>
+                ) : event.kind === "comment" ? (
+                  <T>
+                    <Var>
+                      <ActorName actor={event.actor} />
+                    </Var>{" "}
+                    <span className="text-muted-foreground">commented</span>
+                  </T>
+                ) : (
+                  <>
                     <ActorName actor={event.actor} />
-                  </Var>{" "}
-                  <span className="text-muted-foreground">reviewed</span>
-                </T>
-              ) : event.kind === "comment" ? (
-                <T>
-                  <Var>
-                    <ActorName actor={event.actor} />
-                  </Var>{" "}
-                  <span className="text-muted-foreground">commented</span>
-                </T>
-              ) : (
-                <>
-                  <ActorName actor={event.actor} />
-                  <span className="text-muted-foreground">{event.title}</span>
-                </>
-              )}
-              {event.reviewState ? <ReviewStateBadge state={event.reviewState} /> : null}
-            </h2>
-            <PullRequestMetaLine className="mt-1 flex-wrap text-2xs text-muted-foreground">
-              <span>
-                <RelativeTime timestamp={event.at} />
-              </span>
-              {showPath && event.path ? (
-                <span className="inline-flex min-w-0 items-center gap-1">
-                  <FileCode2Icon aria-hidden className="size-3 shrink-0" />
-                  <span dir="ltr" className="truncate">
-                    {event.path}
-                  </span>
+                    <span className="text-muted-foreground">{event.title}</span>
+                  </>
+                )}
+                {event.reviewState ? <ReviewStateBadge state={event.reviewState} /> : null}
+              </h2>
+              <PullRequestMetaLine className="mt-1 flex-wrap text-2xs text-muted-foreground">
+                <span>
+                  <RelativeTime timestamp={event.at} />
                 </span>
-              ) : null}
-            </PullRequestMetaLine>
-          </div>
+                {showPath && event.path ? (
+                  <span className="inline-flex min-w-0 items-center gap-1">
+                    <FileCode2Icon aria-hidden className="size-3 shrink-0" />
+                    <span dir="ltr" className="truncate">
+                      {event.path}
+                    </span>
+                  </span>
+                ) : null}
+              </PullRequestMetaLine>
+            </>
+          }
+        >
           {editable !== null && !editing ? (
             <PullRequestEditButton aria-label={gt`Edit comment`} onClick={() => setEditing(true)} />
           ) : null}
@@ -355,7 +362,7 @@ function ConversationCard({
           ) : null}
           {canReact || event.reactions.length > 0 ? (
             <PullRequestReactionBar
-              className="ml-auto justify-end"
+              className="justify-end"
               reactions={event.reactions}
               canReact={canReact}
               subjectId={event.id}
@@ -365,7 +372,7 @@ function ConversationCard({
             />
           ) : null}
           <OpenOnHostButton url={event.url} onOpen={onOpen} />
-        </div>
+        </PullRequestCommentHeader>
       </div>
       {editing && editable !== null ? (
         <div className="px-2 pb-2 pt-3">
@@ -563,55 +570,57 @@ function ReviewThreadEvent({
           disclosure.onChange(!expanded);
         }}
       >
-        {thread.path === null ? (
-          <span className="min-w-0 truncate">
-            <T context="review thread without a file">Overview</T>
-          </span>
-        ) : (
-          <>
-            <FileCode2Icon aria-hidden className="size-3 shrink-0" />
-            <span className="min-w-0 truncate font-mono">
-              {thread.line === null ? thread.path : `${thread.path}:${thread.line}`}
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+          {thread.path === null ? (
+            <span className="min-w-0 truncate">
+              <T context="review thread without a file">Overview</T>
             </span>
-          </>
-        )}
-        {thread.isResolved ? (
-          <span className="inline-flex shrink-0 items-center gap-1 font-medium text-success-foreground">
-            <CircleCheckIcon aria-hidden className="size-3" />
-            <T context="review thread state">Resolved</T>
-          </span>
-        ) : null}
-        {dismissed ? (
-          <span className="shrink-0 font-medium">
-            <T>Review dismissed</T>
-          </span>
-        ) : null}
-        {thread.isOutdated ? (
-          <span className="shrink-0 font-medium">
-            <T context="review thread state">Outdated</T>
-          </span>
-        ) : null}
-        {expanded ? null : (
-          <span className="shrink-0">
-            · {event.actor?.login ?? "ghost"}
-            {replyCount > 0 ? (
-              <>
-                {" "}
-                ·{" "}
-                {gt`${plural(
-                  { count: replyCount },
-                  {
-                    one: part`${{ formatted: formatCount(replyCount) }} reply`,
-                    other: part`${{ formatted: formatCount(replyCount) }} replies`,
-                  },
-                )}`}
-              </>
-            ) : null}
-          </span>
-        )}
+          ) : (
+            <span className="flex min-w-0 max-w-max grow basis-40 items-center gap-2">
+              <FileCode2Icon aria-hidden className="size-3 shrink-0" />
+              <span className="min-w-0 truncate font-mono">
+                {thread.line === null ? thread.path : `${thread.path}:${thread.line}`}
+              </span>
+            </span>
+          )}
+          {thread.isResolved ? (
+            <span className="inline-flex shrink-0 items-center gap-1 font-medium text-success-foreground">
+              <CircleCheckIcon aria-hidden className="size-3" />
+              <T context="review thread state">Resolved</T>
+            </span>
+          ) : null}
+          {dismissed ? (
+            <span className="shrink-0 font-medium">
+              <T>Review dismissed</T>
+            </span>
+          ) : null}
+          {thread.isOutdated ? (
+            <span className="shrink-0 font-medium">
+              <T context="review thread state">Outdated</T>
+            </span>
+          ) : null}
+          {expanded ? null : (
+            <span className="min-w-0 wrap-anywhere">
+              {event.actor?.login ?? "ghost"}
+              {replyCount > 0 ? (
+                <>
+                  {" "}
+                  ·{" "}
+                  {gt`${plural(
+                    { count: replyCount },
+                    {
+                      one: part`${{ formatted: formatCount(replyCount) }} reply`,
+                      other: part`${{ formatted: formatCount(replyCount) }} replies`,
+                    },
+                  )}`}
+                </>
+              ) : null}
+            </span>
+          )}
+        </span>
         <ChevronDownIcon
           aria-hidden
-          className={cn("ml-auto size-3.5 shrink-0 transition-transform", expanded && "rotate-180")}
+          className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-180")}
         />
       </button>
       {expanded ? (
@@ -819,57 +828,61 @@ function ReviewVerdictEvent({
         className={cn("top-6", isTarget && "-left-12")}
         fallback={<PullRequestReviewOutcomeIcon outcome={outcome} />}
       />
-      <div className="flex min-w-0 flex-wrap items-center gap-2 py-1.5">
-        <div className="min-w-0 flex-1">
-          <h2 className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
-            <ActorName actor={event.actor} />
-            <SharedTooltipTrigger
-              disabled={!stale}
-              render={
-                <span
-                  className={cn(
-                    "font-medium lowercase",
-                    stale
-                      ? "text-muted-foreground opacity-70"
-                      : pullRequestReviewOutcomeToneClassName(outcome),
-                  )}
-                />
-              }
-              label={pullRequestReviewOutcomeStaleLabel(outcome, resolve)}
-            >
-              {stale ? (
-                <>
-                  <span aria-hidden>{pullRequestReviewOutcomeLabel(outcome, resolve)}</span>
-                  <span className="sr-only">{staleReviewOutcomeLabel(outcome, gt)}</span>
-                </>
-              ) : (
-                pullRequestReviewOutcomeLabel(outcome, resolve)
-              )}
-            </SharedTooltipTrigger>
-          </h2>
-          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <PullRequestMetaLine className="flex-wrap text-2xs text-muted-foreground">
-              <span>
-                <RelativeTime timestamp={event.at} />
-              </span>
-              {event.path ? (
-                <span className="inline-flex min-w-0 items-center gap-1">
-                  <FileCode2Icon aria-hidden className="size-3 shrink-0" />
-                  <span dir="ltr" className="truncate">
-                    {event.path}
-                  </span>
+      <PullRequestCommentHeader
+        className="py-1.5"
+        identity={
+          <>
+            <h2 className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+              <ActorName actor={event.actor} />
+              <SharedTooltipTrigger
+                disabled={!stale}
+                render={
+                  <span
+                    className={cn(
+                      "font-medium lowercase",
+                      stale
+                        ? "text-muted-foreground opacity-70"
+                        : pullRequestReviewOutcomeToneClassName(outcome),
+                    )}
+                  />
+                }
+                label={pullRequestReviewOutcomeStaleLabel(outcome, resolve)}
+              >
+                {stale ? (
+                  <>
+                    <span aria-hidden>{pullRequestReviewOutcomeLabel(outcome, resolve)}</span>
+                    <span className="sr-only">{staleReviewOutcomeLabel(outcome, gt)}</span>
+                  </>
+                ) : (
+                  pullRequestReviewOutcomeLabel(outcome, resolve)
+                )}
+              </SharedTooltipTrigger>
+            </h2>
+            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <PullRequestMetaLine className="flex-wrap text-2xs text-muted-foreground">
+                <span>
+                  <RelativeTime timestamp={event.at} />
                 </span>
-              ) : null}
-            </PullRequestMetaLine>
-          </div>
-        </div>
+                {event.path ? (
+                  <span className="inline-flex min-w-0 items-center gap-1">
+                    <FileCode2Icon aria-hidden className="size-3 shrink-0" />
+                    <span dir="ltr" className="truncate">
+                      {event.path}
+                    </span>
+                  </span>
+                ) : null}
+              </PullRequestMetaLine>
+            </div>
+          </>
+        }
+      >
         {outcome !== "approved" ? <ReviewFixButton comment={event.comment} /> : null}
         {event.body && event.comment ? (
           <AddToChatButton comment={event.comment} reactions={reactions} />
         ) : null}
         {canReact || event.reactions.length > 0 ? (
           <PullRequestReactionBar
-            className="ml-auto justify-end"
+            className="justify-end"
             reactions={event.reactions}
             canReact={canReact}
             subjectId={event.id}
@@ -879,7 +892,7 @@ function ReviewVerdictEvent({
           />
         ) : null}
         <OpenOnHostButton url={event.url} onOpen={onOpen} />
-      </div>
+      </PullRequestCommentHeader>
       {event.body ? (
         <TimelineBody
           body={event.body}

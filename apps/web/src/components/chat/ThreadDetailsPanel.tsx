@@ -60,7 +60,7 @@ import { Menu, MenuPopup } from "../ui/menu";
 
 interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
-  "anchor" | "handle" | "covered"
+  "anchor" | "handle" | "covered" | "docked"
 > {
   forceNewWorktree?: boolean;
   environmentId: EnvironmentId;
@@ -324,6 +324,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       anchor={props.anchor}
       handle={props.handle}
       covered={props.covered}
+      docked={props.docked}
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
         // keep their own menus.

@@ -1,4 +1,5 @@
 import {
+  type ChatAttachment,
   type DesignSnapshot,
   type DesignState,
   isCompactionCommandMessage,
@@ -18,6 +19,7 @@ import {
   type StudioRoomState,
   type ThreadId,
 } from "@t3tools/contracts";
+import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -117,10 +119,25 @@ const isServerMessage = (message: OrchestrationV2ConversationMessage) =>
   message.workflowScript === true ||
   isCompactionCommandMessage(message);
 
+/** A run that began before the chat was shared stays private whole, with whatever continues it. */
+function privateRunsOf(view: ThreadView, binding: RoleBinding) {
+  const found = new Set<RunId>();
+  const isPrivate = ({ run, messages }: RunRecords) => {
+    const asked = messages.filter(({ role }) => role === "user");
+    if ([run, ...asked].some((item) => !isSharedAt(binding, startOf(item)))) return true;
+    if (binding.sharedFrom === undefined) return false;
+    const opening = asked.find(({ id }) => id === run.userMessageId);
+    const followed = opening && followedRun(opening, run);
+    // A run too old to be loaded may have been private.
+    return followed !== undefined && (found.has(followed) || !view.runs.has(followed));
+  };
+  for (const records of runsInOrder(view)) if (isPrivate(records)) found.add(records.run.id);
+  return found;
+}
+
 /**
  * Posts in order. Guests, schedules and unknown agents wrote for this chat, not for the room, so
- * neither their messages nor the answers to them become posts. A run that began before the chat was
- * shared stays private whole, with whatever continues it.
+ * neither their messages nor the answers to them become posts.
  */
 export function draftPosts(
   view: ThreadView,
@@ -130,16 +147,7 @@ export function draftPosts(
 ) {
   const drafts: Draft[] = [];
   const owners = new Map<RunId, Draft | null>();
-  const privateRuns = new Set<RunId>();
-  const isPrivate = ({ run, messages }: RunRecords) => {
-    const asked = messages.filter(({ role }) => role === "user");
-    if ([run, ...asked].some((item) => !isSharedAt(binding, startOf(item)))) return true;
-    if (binding.sharedFrom === undefined) return false;
-    const opening = asked.find(({ id }) => id === run.userMessageId);
-    const followed = opening && followedRun(opening, run);
-    // A run too old to be loaded may have been private.
-    return followed !== undefined && (privateRuns.has(followed) || !view.runs.has(followed));
-  };
+  const privateRuns = privateRunsOf(view, binding);
   let current: Draft | null = null;
   const start = (message: OrchestrationV2ConversationMessage): Draft | null => {
     const sender = message.senderThreadId && roleOf.get(message.senderThreadId);
@@ -156,8 +164,7 @@ export function draftPosts(
   };
   for (const records of runsInOrder(view)) {
     const { run } = records;
-    if (isPrivate(records)) {
-      privateRuns.add(run.id);
+    if (privateRuns.has(run.id)) {
       current = null;
       continue;
     }
@@ -183,21 +190,49 @@ export function draftPosts(
   return drafts;
 }
 
-/** A handoff names no run, so it joins the post whose turn was running when it was drafted. */
+/** When the role wrote what a handoff says now. A revision replaces all of it. */
+const writtenAt = ({ createdAt, updatedAt }: RoleHandoff) => Date.parse(updatedAt ?? createdAt);
+
+const isBy = (time: DateTime.Utc | null, limit: number) =>
+  time !== null && DateTime.toEpochMillis(time) <= limit;
+
+/** A handoff names no run, so its text is taken to be from the last one that had started. */
+const writingRun = (view: ThreadView, handoff: RoleHandoff) =>
+  runsInOrder(view).findLast(({ run }) => isBy(run.startedAt, writtenAt(handoff)));
+
+/**
+ * The pending handoffs the room may show. A private turn's text stays private, and a private draft
+ * is shown only once a shared turn has replaced it.
+ */
+function sharedHandoffs(
+  view: ThreadView,
+  binding: RoleBinding,
+  handoffs: readonly RoleHandoff[],
+): RoleHandoff[] {
+  const privateRuns = privateRunsOf(view, binding);
+  return handoffs.filter((handoff) => {
+    const source = writingRun(view, handoff)?.run;
+    if (source && privateRuns.has(source.id)) return false;
+    if (isSharedAt(binding, DateTime.makeUnsafe(handoff.createdAt))) return true;
+    // Text written between turns has no known origin.
+    const end = source?.completedAt;
+    return end === null || (end !== undefined && DateTime.toEpochMillis(end) >= writtenAt(handoff));
+  });
+}
+
+/** A handoff joins the post whose turn was running when its text was written. */
 function attachSuggestions(
   view: ThreadView,
   drafts: readonly Draft[],
   handoffs: readonly RoleHandoff[],
 ) {
-  const runs = runsInOrder(view);
   for (const handoff of handoffs) {
-    const draftedAt = Date.parse(handoff.createdAt);
-    const before = (time: DateTime.Utc | null) =>
-      time !== null && DateTime.toEpochMillis(time) <= draftedAt;
-    const source = runs.findLast(({ run }) => before(run.startedAt));
+    const source = writingRun(view, handoff);
     if (!source) continue;
     drafts
-      .findLast(({ message, runs: owned }) => before(message.createdAt) && owned.includes(source))
+      .findLast(
+        ({ message, runs }) => isBy(message.createdAt, writtenAt(handoff)) && runs.includes(source),
+      )
       ?.suggestions.push(handoff);
   }
 }
@@ -282,6 +317,13 @@ export const noteIdsOf = ({ context }: OrchestrationV2ConversationMessage) =>
     []
   ).filter((id) => !isRoleMemoryNote(id));
 
+/** A picture may name everything on the screen it shows, and every update carries the whole room. */
+function postAttachment(attachment: ChatAttachment): ChatAttachment {
+  if (attachment.type !== "image" || !("source" in attachment)) return attachment;
+  const { source: _, ...picture } = attachment;
+  return picture;
+}
+
 function toPost(
   draft: Draft,
   later: readonly Draft[],
@@ -313,7 +355,7 @@ function toPost(
     roleName,
     author,
     // A handoff's own text also holds the review steps its agent reads.
-    text: handoff?.summary ?? message.text,
+    text: handoff?.summary ?? stripAttachmentOnlyBootstrapPrompt(message.text),
     createdAt: DateTime.formatIso(message.createdAt),
     status,
     runId: last.run.id,
@@ -324,6 +366,9 @@ function toPost(
     ...(handoff?.receiptLeadId && { receiptLeadId: handoff.receiptLeadId }),
     ...(sourceRoleId !== undefined && { sourceRoleId }),
     ...(source && isSharedAt(source, message.createdAt) && { sourceThreadId: source.threadId }),
+    ...(message.attachments.length > 0 && {
+      attachments: message.attachments.map(postAttachment),
+    }),
     ...(noteIds.length > 0 && { noteIds }),
     ...(reply && { reply: reply.message.text }),
     ...(replyAt !== undefined && { replyAt }),
@@ -527,17 +572,13 @@ export function makeStudioProjection({ store, threads, tickets, designs }: Depen
       bindings: readonly RoleBinding[],
     ) {
       pending.clear();
-      for (const binding of bindings) {
-        const { threadId, pendingHandoffs } = binding;
+      for (const { threadId, pendingHandoffs } of bindings) {
         if (!pendingHandoffs) continue;
         const { handoffs } = yield* store.team({ projectId, threadId });
         pending.set(
           threadId,
           handoffs.filter(
-            (handoff) =>
-              handoff.status === "pending" &&
-              handoff.threadId === threadId &&
-              isSharedAt(binding, DateTime.makeUnsafe(handoff.createdAt)),
+            (handoff) => handoff.status === "pending" && handoff.threadId === threadId,
           ),
         );
       }
@@ -603,11 +644,15 @@ export function makeStudioProjection({ store, threads, tickets, designs }: Depen
           }),
         ),
       );
-      const waiting = (threadId: ThreadId) =>
-        (pending.get(threadId) ?? []).filter(({ id }) => !delivered.has(id));
+      const waiting: RoleHandoff[] = [];
       const posts: StudioPost[] = [];
       for (const { binding, view, drafts } of chats) {
-        attachSuggestions(view, drafts, waiting(binding.threadId));
+        const undelivered = (pending.get(binding.threadId) ?? []).filter(
+          ({ id }) => !delivered.has(id),
+        );
+        const shared = sharedHandoffs(view, binding, undelivered);
+        waiting.push(...shared);
+        attachSuggestions(view, drafts, shared);
         const name = names.get(binding.roleId) ?? binding.roleId;
         for (const [index, draft] of drafts.entries()) {
           posts.push(toPost(draft, drafts.slice(index + 1), binding, name, view, sources));
@@ -626,9 +671,7 @@ export function makeStudioProjection({ store, threads, tickets, designs }: Depen
       const carried = new Set(
         shownPosts.flatMap(({ suggestions }) => suggestions?.map(({ id }) => id) ?? []),
       );
-      const pendingHandoffs = bindings
-        .flatMap(({ threadId }) => waiting(threadId))
-        .filter(({ id }) => !carried.has(id));
+      const pendingHandoffs = waiting.filter(({ id }) => !carried.has(id));
       return {
         projectId,
         posts: shownPosts,

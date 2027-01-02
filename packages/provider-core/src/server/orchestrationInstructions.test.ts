@@ -1,6 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  DIRECT_REVIEW_HANDOFF_INSTRUCTIONS,
+  FIX_HANDOFF_INSTRUCTIONS,
+  HANDOFF_CARD_INSTRUCTIONS,
+  REVIEW_HANDOFF_INSTRUCTIONS,
+  STUDIO_ROOM_INSTRUCTIONS,
   stripT3PromptInstructions,
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
@@ -10,6 +15,37 @@ import {
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
+
+describe("role handoff instructions", () => {
+  it("separate a teammate's requested pass from a user's audit and a sign-off", () => {
+    const text = FIX_HANDOFF_INSTRUCTIONS;
+    assert.include(text, "If a teammate's handoff asked for the check and it passes");
+    assert.notInclude(text, "Do not propose when the work passes");
+    const limits = text.slice(text.indexOf("Do not propose"));
+    for (const limit of ["a pass the user asked for", "a reply to a sign-off", "only a report"]) {
+      assert.include(limits, limit);
+    }
+  });
+
+  it("send open checks to a tester after the rule against a second review", () => {
+    for (const text of [REVIEW_HANDOFF_INSTRUCTIONS, DIRECT_REVIEW_HANDOFF_INSTRUCTIONS]) {
+      const exception = text.indexOf("After your work passes review, still propose");
+      assert.isAbove(exception, text.indexOf("already handed off"));
+      assert.include(text.slice(exception), "another role that tests");
+    }
+  });
+
+  // These ride on role turns, outside agentContextBudget.json. Shorten a text before you add to it.
+  it.each([
+    ["fix", FIX_HANDOFF_INSTRUCTIONS, 585],
+    ["review", REVIEW_HANDOFF_INSTRUCTIONS, 873],
+    ["direct review", DIRECT_REVIEW_HANDOFF_INSTRUCTIONS, 859],
+    ["card", HANDOFF_CARD_INSTRUCTIONS, 545],
+    ["team chat", STUDIO_ROOM_INSTRUCTIONS, 917],
+  ] as const)("keep the %s text within its size", (_, text, bytes) => {
+    assert.isAtMost(new TextEncoder().encode(text).length, bytes);
+  });
+});
 
 describe("T3 device instructions", () => {
   it.each([

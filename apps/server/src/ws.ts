@@ -2341,6 +2341,7 @@ export const layerServerConfigWsRpc = (options: {
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const hostResources = yield* HostResources.HostResources;
+      const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
@@ -2823,6 +2824,16 @@ export const layerServerConfigWsRpc = (options: {
                       })),
                     )
                   : Stream.empty;
+              const desktopUpdateStateUpdates =
+                input.includeDesktopUpdateState === true
+                  ? serverSelfUpdate.desktopUpdateState.pipe(
+                      Stream.map((desktopUpdateState) => ({
+                        version: 1 as const,
+                        type: "desktopUpdateStateUpdated" as const,
+                        desktopUpdateState,
+                      })),
+                    )
+                  : Stream.empty;
               // A telemetry status change rides on a settings push, so every client version
               // reads it. The stream starts with the current status, compared with the snapshot
               // above: a change between the two, such as a shell that answered, is not lost.
@@ -2872,7 +2883,10 @@ export const layerServerConfigWsRpc = (options: {
                     settingsUpdates,
                     Stream.merge(
                       environmentThemeUpdates,
-                      Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
+                      Stream.merge(
+                        usageLimitSourceUpdates,
+                        Stream.merge(hostPressureUpdates, desktopUpdateStateUpdates),
+                      ),
                     ),
                   ),
                 ),

@@ -2,6 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  type ChatAttachment,
+  ChatAttachmentId,
   CommandId,
   DesignError,
   EventId,
@@ -28,6 +30,7 @@ import {
   type TicketState,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -42,6 +45,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as DesignFixtures from "../../testkit/DesignFixtures.ts";
 import { makeProviderSession, makeProviderThread } from "../../testkit/PersistenceFixtures.ts";
 import { gatewayLayer, layerMemory } from "../../testkit/RoleFixtures.ts";
+import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
 import * as KnowledgeIndex from "../knowledge/KnowledgeIndex.ts";
 import { internalDirectory } from "../knowledge/KnowledgeScope.ts";
@@ -56,6 +60,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { prepareTicketPrompt } from "../tickets/TicketPrompt.ts";
@@ -238,6 +243,7 @@ const layerFor = (world: World, maxRuntimeMode?: RuntimeMode) => {
           })),
         ).pipe(Layer.provide(TicketStore.layer)),
         KnowledgeVaultService.layer,
+        DocumentText.layer,
         layerWorkspace,
         DesignFixtures.layerPictures.pipe(
           Layer.provideMerge(world.design ?? DesignFixtures.layerUnused),
@@ -374,6 +380,23 @@ const setup = Effect.fn("RoleServiceTest.setup")(function* () {
       return roles.find(({ id }) => id === roleId)!.primaryThreadId!;
     }),
   };
+});
+
+/** An upload no chat has taken yet, as a composer leaves it. */
+const stageUpload = Effect.fn("RoleServiceTest.stageUpload")(function* (
+  file: Pick<ChatAttachment, "type" | "name" | "mimeType">,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const { attachmentsDir } = yield* ServerConfig;
+  const attachment: ChatAttachment = {
+    ...file,
+    id: ChatAttachmentId.make(createPendingAttachmentId()),
+    sizeBytes: file.name.length,
+  };
+  const path = resolveAttachmentPath({ attachmentsDir, attachment })!;
+  yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+  yield* fs.writeFileString(path, file.name);
+  return { attachment, path };
 });
 
 const message = <A, R>(effect: Effect.Effect<A, RoleError, R>) =>
@@ -760,7 +783,7 @@ it.live("holds an archived role's drafts until it is restored", () => {
     const [held, dropped, delivered] = yield* Effect.forEach(
       ["Review the importer.", "Review the exporter.", "Review the parser."],
       (summary) =>
-        service.propose({ projectId, threadId, targetRoleId: "reviewer", summary }, "agent"),
+        service.propose({ projectId, threadId, targetRoleId: "reviewer", summary }, "human"),
     );
     world.loseNextRecord = true;
     yield* Effect.flip(decide(delivered!, "approve"));
@@ -2192,6 +2215,59 @@ it.live("queues or steers a Studio post while its role works, whatever its card 
     expect(queued.runs.at(-1)?.explicitQueue).toBe(true);
     expect(yield* askedToQueue).toBe(false);
 
+    // This agent would have to stop its turn to take a file, so the post waits instead.
+    const { attachment } = yield* stageUpload({
+      type: "image",
+      name: "parser.png",
+      mimeType: "image/png",
+    });
+    const session = makeProviderSession(ProviderSessionId.make("session:lead"), now, {
+      providerInstanceId: modelSelection.instanceId,
+    });
+    const { capabilities } = session;
+    const providerThreadId = ProviderThreadId.make("provider:lead");
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:session"),
+          type: "provider-session.attached",
+          threadId: room,
+          occurredAt: now,
+          payload: {
+            ...session,
+            capabilities: {
+              ...capabilities,
+              turns: { ...capabilities.turns, activeSteeringAcceptsAttachments: false },
+            },
+          },
+        },
+        {
+          id: EventId.make("event:provider-thread"),
+          type: "provider-thread.updated",
+          threadId: room,
+          driver: adapter.driver,
+          providerInstanceId: adapter.instanceId,
+          occurredAt: now,
+          payload: makeProviderThread(room, providerThreadId, now, {
+            providerSessionId: session.id,
+          }),
+        },
+        {
+          id: EventId.make("event:busy-with-session"),
+          type: "run.updated",
+          threadId: room,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...run, status: "running", startedAt: now, providerThreadId },
+        },
+      ],
+    });
+    const steer = { delivery: "steer" } as const;
+    expect(yield* post("words", "Skip the old one", steer)).toBe(room);
+    expect(yield* askedToQueue).toBe(false);
+    expect(yield* post("file", "Like this", { ...steer, attachments: [attachment] })).toBe(room);
+    expect(yield* askedToQueue).toBe(true);
+
     // Joining a turn from before the chat was shared would hide the post from the team.
     const sql = yield* SqlClient.SqlClient;
     yield* sql`UPDATE cq_role_threads SET shared_from = '2999-01-01T00:00:00.000Z' WHERE thread_id = ${room}`;
@@ -2205,6 +2281,78 @@ it.live("queues or steers a Studio post while its role works, whatever its card 
       role: { ...lead, permissionMode: "approval-required" },
     });
     expect(yield* message(post("d", "And test it"))).toContain("still working");
+  }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
+});
+
+it.live("sends a Studio post's files once, as the role's own copies", () => {
+  const world: World = { board: null, loseNextRecord: false };
+  return Effect.gen(function* () {
+    const { chat, role, service } = yield* setup();
+    const fs = yield* FileSystem.FileSystem;
+    const { attachmentsDir } = yield* ServerConfig;
+    yield* role("lead");
+    yield* role("reviewer", { permissionMode: "read-only" });
+    const picture = { type: "image", name: "shot.png", mimeType: "image/png" };
+    const shot = yield* stageUpload(picture);
+    const notes = yield* stageUpload({ type: "file", name: "notes.bin", mimeType: "text/plain" });
+    const uploads = [shot.attachment, notes.attachment];
+    const post = (requestId: string, text: string, attachments: readonly ChatAttachment[]) =>
+      service.studioSend({ projectId, requestId, text, attachments });
+    const stored = Effect.map(fs.readDirectory(attachmentsDir), (names) => names.toSorted());
+    const staged = yield* stored;
+
+    const swept = { ...shot.attachment, id: ChatAttachmentId.make(createPendingAttachmentId()) };
+    const taken = {
+      ...shot.attachment,
+      id: ChatAttachmentId.make(swept.id.replace("pending", "another-chat")),
+    };
+    for (const [text, attachments, reason] of [
+      ["", [], "Write a message"],
+      ["@reviewer", [], "Write a message"],
+      ["Look", [shot.attachment, { ...swept, name: "gone.png" }], "'gone.png' cannot be sent"],
+      ["Look", [shot.attachment, shot.attachment], "Duplicate"],
+      ["Look", [shot.attachment, taken], "Attach 'shot.png' again"],
+    ] as const) {
+      expect(yield* message(post("a", text, attachments))).toContain(reason);
+      expect(yield* stored).toEqual(staged);
+    }
+
+    // A refused post keeps the uploads, so the same one goes out once it is fixed.
+    const sent = yield* Effect.all(
+      [post("a", "@reviewer", uploads), post("a", "@reviewer", uploads)],
+      { concurrency: "unbounded" },
+    );
+    const room = sent[0];
+    expect(sent).toEqual([room, room]);
+    const kept = yield* stored;
+    yield* fs.remove(shot.path);
+    yield* fs.remove(notes.path);
+    expect(yield* post("a", "@reviewer", uploads)).toBe(room);
+
+    const { messages } = yield* chat(room);
+    expect(messages).toMatchObject([
+      {
+        text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        attachments: uploads.map(({ type, name, sizeBytes }) => ({ type, name, sizeBytes })),
+      },
+    ]);
+    const copies = messages[0]!.attachments;
+    const paths = copies.map((attachment) =>
+      resolveAttachmentPath({ attachmentsDir, attachment })!,
+    );
+    expect(yield* Effect.forEach(paths, (path) => fs.readFileString(path))).toEqual([
+      "shot.png",
+      "notes.bin",
+    ]);
+    expect(kept).toHaveLength(staged.length + copies.length);
+    expect(yield* stored).toHaveLength(copies.length);
+
+    const next = yield* stageUpload(picture);
+    const lead = yield* post("b", "Match this", [next.attachment]);
+    expect(lead).not.toBe(room);
+    expect((yield* chat(lead)).messages).toMatchObject([
+      { text: "Match this", attachments: [{ name: "shot.png" }] },
+    ]);
   }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
 });
 
@@ -2315,7 +2463,7 @@ it.live.each(["deleted", "moved"] as const)(
             const propose = (text: string) =>
               service.propose(
                 { projectId, threadId, targetRoleId: "reviewer", summary: text },
-                "agent",
+                "human",
               );
             const draft = yield* propose("Review the importer.");
             yield* propose("Never approved.");
@@ -2485,7 +2633,11 @@ const collaborate = Effect.fn("RoleServiceTest.collaborate")(function* (
     hop: Effect.fn("RoleServiceTest.hop")(function* (
       from: ThreadId,
       summary: string,
-      evidence: { readonly commitSha?: string; readonly noteIds?: string[] } = {},
+      evidence: {
+        readonly commitSha?: string;
+        readonly noteIds?: string[];
+        readonly receiptId?: string;
+      } = {},
     ) {
       const targetRoleId = from === lead ? "reviewer" : "lead";
       return yield* service.propose(
@@ -2507,6 +2659,138 @@ const collaborate = Effect.fn("RoleServiceTest.collaborate")(function* (
         expectedSummary: handoff.summary,
       }),
   };
+});
+
+it.live("revises a role's waiting handoff in place, and no handoff a person has acted on", () => {
+  const world: World = { board: null, loseNextRecord: false };
+  return Effect.gen(function* () {
+    const { approve, commitSha, hop, lead, received, reviewer, service, store } =
+      yield* collaborate();
+    const waiting = Effect.map(store.team({ projectId, threadId: lead }), ({ handoffs }) =>
+      handoffs.filter(({ status }) => status === "pending"),
+    );
+    const first = yield* hop(lead, "Review the importer.", { commitSha });
+    const [, latest] = yield* Effect.all(
+      [hop(lead, "Review the importer with an empty file."), hop(lead, "Review the parser.")],
+      { concurrency: "unbounded" },
+    );
+    const [revised, ...others] = yield* waiting;
+    expect(others.map(({ summary }) => summary)).toEqual([]);
+    expect(latest.id).toBe(first.id);
+    expect(first.revision).toBe(1);
+    expect(first.updatedAt).toBeUndefined();
+    expect(revised).toMatchObject({
+      id: first.id,
+      revision: 3,
+      status: "pending",
+      createdAt: first.createdAt,
+      updatedAt: expect.any(String),
+    });
+    expect(revised).not.toHaveProperty("commitSha");
+    expect(yield* message(approve(first))).toContain("changed");
+
+    // Only the evidence changes here, so the summary alone can't tell the versions apart.
+    world.board = {
+      projectId,
+      threadId: lead,
+      spec: { version: 2, content: "Spec" },
+      tickets: [
+        {
+          id: "T-1",
+          status: "verified",
+          specVersion: 2,
+          verification: { headSha: commitSha },
+        },
+      ],
+    } as unknown as TicketState;
+    const evidence = { noteIds: [knownNote], receiptId: "T-1" };
+    const cited = yield* hop(lead, revised!.summary, evidence);
+    expect(cited).toMatchObject({
+      ...evidence,
+      id: first.id,
+      revision: 4,
+      receiptSpecVersion: 2,
+      commitSha,
+    });
+    expect(yield* hop(lead, cited.summary, evidence)).toEqual(cited);
+    const decision = (choice: "approve" | "dismiss", { revision }: RoleHandoff) => ({
+      projectId,
+      threadId: lead,
+      handoffId: first.id,
+      decision: choice,
+      expectedSummary: cited.summary,
+      expectedRevision: revision!,
+    });
+    for (const choice of ["approve", "dismiss"] as const) {
+      const stale = decision(choice, revised!);
+      expect(yield* message(service.decide(stale))).toContain("changed");
+      expect(yield* message(store.decide(stale, reviewer))).toContain("changed");
+    }
+    yield* Effect.flip(
+      store.saveApproval(revised!, { summary: "Edited.", targetRoleId: "reviewer" }),
+    );
+    expect(yield* waiting).toEqual([cited]);
+    expect(yield* received(reviewer)).toEqual([]);
+    // Only a revision moves `updatedAt`, never a decision.
+    expect(yield* service.decide(decision("approve", cited))).toMatchObject({
+      ...evidence,
+      status: "sent",
+      updatedAt: cited.updatedAt,
+    });
+    expect(yield* received(reviewer)).toEqual([cited.summary]);
+
+    // A revision that arrives while a person's approval goes out is new work.
+    const next = yield* hop(lead, "Review the exporter.");
+    expect(next).toMatchObject({ status: "pending", revision: 1 });
+    expect(next.id).not.toBe(first.id);
+    let late: Fiber.Fiber<RoleHandoff, Effect.Error<ReturnType<typeof hop>>> | undefined;
+    world.beforeApprovalSave = () =>
+      hop(lead, "Review the exporter's headers.").pipe(
+        Effect.forkDetach({ startImmediately: true }),
+        Effect.map((fiber) => {
+          late = fiber;
+        }),
+      );
+    const sent = yield* service.decide({
+      projectId,
+      threadId: lead,
+      handoffId: next.id,
+      decision: "approve",
+      expectedSummary: next.summary,
+      summary: "Review only the exporter.",
+    });
+    expect(sent).toMatchObject({ status: "sent", summary: "Review only the exporter." });
+    expect(sent.updatedAt).toBeUndefined();
+    delete world.beforeApprovalSave;
+    const added = yield* Fiber.join(late!);
+    expect(added).toMatchObject({ status: "pending", revision: 1 });
+    expect(added.id).not.toBe(next.id);
+
+    // Its message is out although saving that failed, so new text would never be delivered.
+    world.loseNextRecord = true;
+    yield* Effect.flip(approve(added));
+    const fresh = yield* hop(lead, "Review the release note.");
+    expect(fresh.id).not.toBe(added.id);
+    expect(yield* approve(added)).toMatchObject({ status: "sent", summary: added.summary });
+
+    // What a person wrote stays theirs, and repeating the text they edited adds nothing.
+    const edited = yield* store.saveApproval(fresh, {
+      summary: "Review the release note's links.",
+      targetRoleId: "reviewer",
+    });
+    expect(yield* hop(lead, fresh.summary)).toEqual(edited);
+    const drafted = yield* service.propose(
+      { projectId, threadId: lead, targetRoleId: "reviewer", summary: "Review the changelog." },
+      "human",
+    );
+    const own = yield* hop(lead, "Review the screenshots.");
+    expect((yield* waiting).map(({ id, summary }) => [id, summary])).toEqual([
+      [own.id, own.summary],
+      [drafted.id, drafted.summary],
+      [edited.id, edited.summary],
+    ]);
+    expect(yield* received(reviewer)).toEqual([cited.summary, sent.summary, added.summary]);
+  }).pipe(Effect.provide(layerFor(world)), Effect.scoped);
 });
 
 it.live("delivers teammates' handoffs live only while Auto-collaborate is on, with no cap", () =>
@@ -2559,6 +2843,13 @@ it.live("delivers teammates' handoffs live only while Auto-collaborate is on, wi
     yield* auto(true);
     expect(yield* hop(lead, held.summary)).toEqual(held);
     expect(yield* received(reviewer)).toHaveLength(6);
+    // A revised brief goes out by itself, and the version it replaces stops waiting.
+    expect(yield* hop(lead, "Write the release note for 0.3.")).toMatchObject({
+      id: held.id,
+      status: "sent",
+      autoApproved: true,
+    });
+    expect((yield* received(reviewer)).at(-1)).toBe("Write the release note for 0.3.");
   }).pipe(Effect.provide(layerFor({ board: null, loseNextRecord: false })), Effect.scoped),
 );
 

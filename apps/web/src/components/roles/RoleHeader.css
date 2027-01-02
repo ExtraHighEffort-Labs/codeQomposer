@@ -1,0 +1,209 @@
+/* One calm line, as tall as Team chat's own bar, with no project picture behind it. */
+[data-conversation-panorama="role"]::after {
+  content: none;
+}
+
+[data-role-bar] {
+  container: role-bar / inline-size;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: var(--cq-bar-height, 3.5rem);
+  color: var(--foreground);
+}
+
+[data-role-bar] :is(a, button, input, [data-role-bar-identity]) {
+  -webkit-app-region: no-drag;
+}
+
+[data-role-bar-identity] {
+  container: conversation-identity / inline-size;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+[data-role-bar-name],
+[data-role-bar-meta],
+[data-role-bar-tools],
+[data-chat-panes] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+[data-role-bar-tools] {
+  flex: none;
+  gap: 8px;
+}
+
+/* A shared chat's guest status gives way before the controls beside it do. */
+[data-role-bar-tools] > div > span {
+  max-inline-size: 12cqi;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+[data-role-bar-meta] {
+  flex: 0 1 auto;
+  color: var(--contrast-muted-foreground);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+[data-role-bar-meta] > * {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  color: inherit;
+  font: inherit;
+}
+
+[data-role-bar-meta] > .mh-context {
+  flex: 0 1 auto;
+  max-width: none;
+}
+
+[data-role-bar-meta] > *::before {
+  content: "·";
+  content: "·" / "";
+}
+
+/* Team chat says which project this is, until its name is down to an arrow. */
+[data-role-bar-meta] > [data-role-bar-project] {
+  display: none;
+  flex: 0 1 auto;
+}
+
+[data-role-bar-meta] .mh-context-branch {
+  min-block-size: 24px;
+  padding-inline: 4px;
+  border: 0;
+  color: inherit;
+  font: inherit;
+}
+
+[data-role-bar-meta] .mh-context-tag:not([data-worktree]) {
+  display: none;
+}
+
+/* The toggles say their names where those fit, and always do in their popover. */
+[data-pane-icon] {
+  display: none;
+}
+
+@container role-bar (width < 54rem) {
+  [data-pane-icon] {
+    display: block;
+  }
+  [data-pane-label] {
+    display: none;
+  }
+}
+
+@container role-bar (width < 41rem) {
+  [data-role-bar-identity] {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0;
+  }
+  [data-role-bar-name] {
+    max-inline-size: 100%;
+  }
+  [data-role-bar-identity] > input {
+    flex: none;
+    inline-size: 100%;
+  }
+  /* One clipped line: the project and branch shorten with an ellipsis, and a fact that still has
+     no room wraps out of sight whole. */
+  [data-role-bar-meta] {
+    align-self: stretch;
+    flex-wrap: wrap;
+    gap: 0 4px;
+    block-size: 1.5rem;
+    margin-block: -4px -2px;
+    padding-inline-start: 7px;
+    overflow: hidden;
+    font-size: 0.75rem;
+    line-height: 1.5rem;
+  }
+  [data-role-bar-meta] > * {
+    gap: 4px;
+  }
+  [data-role-bar-meta] > [data-role-bar-project] {
+    display: block;
+    flex: 1 1 2rem;
+    max-inline-size: max-content;
+  }
+  /* Room for a short branch such as "prod" in full, and for the project beside a long one. */
+  [data-role-bar-meta] > .mh-context {
+    flex: none;
+    max-inline-size: max(3.75rem, 100cqi - 8rem);
+  }
+  [data-role-bar-meta] .mh-context-branch {
+    padding-inline: 2px;
+  }
+  /* Above the role button, whose touch target reaches down over this line. */
+  [data-role-bar-meta] :is(a, button) {
+    position: relative;
+    outline-offset: -2px;
+  }
+  [data-role-bar-meta] > :first-child::before {
+    content: none;
+  }
+  [data-role-bar] > [data-studio-home] > span:last-child,
+  [data-role-bar-tools] [data-role-handoff-label] {
+    display: none;
+  }
+  [data-role-bar] > [data-studio-home] {
+    inline-size: 2rem;
+    padding: 0;
+  }
+  [data-role-bar-tools] {
+    gap: 4px;
+  }
+}
+
+@media (max-width: 767px) {
+  [data-role-bar] {
+    gap: 8px;
+  }
+  [data-role-bar-identity] {
+    padding-block: 5px;
+  }
+
+  /* One square for every button, so the pair before the name matches the tools after it. */
+  @container role-bar (width < 41rem) {
+    [data-role-bar] > [data-studio-home],
+    [data-role-bar] [data-conversations-trigger],
+    [data-role-bar-tools] > button {
+      inline-size: 2.25rem;
+      block-size: 2.25rem;
+      padding: 0;
+    }
+    [data-role-bar] > [data-studio-home] > svg,
+    [data-role-bar] [data-conversations-trigger] > svg,
+    [data-role-bar-tools] > button > svg {
+      inline-size: 1.125rem;
+      block-size: 1.125rem;
+    }
+    /* These have no outline, so their icons, not their boxes, line up with the page edge. */
+    [data-role-bar-tools] {
+      gap: 0;
+      margin-inline-end: -6px;
+    }
+  }
+}
+
+@media (pointer: coarse) {
+  [data-chat-panes] [data-slot="toggle"] {
+    min-block-size: 40px;
+    min-inline-size: 40px;
+  }
+}

@@ -61,7 +61,7 @@ test(
     holdRenderer = true;
     await togglePanel.tap();
     await screen.getByRole("button", /^Terminal/).tap();
-    const tab = screen.getByRole("button", "Close Terminal 1", { exact: true });
+    const tab = screen.getByRole("tab", "Terminal 1", { exact: true });
     await tab.waitFor();
     await expect
       .poll(() => browser.evaluate(() => (window as unknown as Observed).attached[0] ?? ""))

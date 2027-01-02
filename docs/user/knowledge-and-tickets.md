@@ -36,7 +36,7 @@ In Design, agents can capture new notes in the built-in vault only. If a note ch
 
 ## Give a project its own team
 
-Turn on **Agent Team** in **Settings → Features**, open a project and choose **+ Role** in the sidebar. Start from a template or write your own instructions, and pick an avatar or keep the role's initials. New roles, including the **Reviewer** template, start in **Auto**. Choose another permission in the Role Card, such as **Read-only** for a role that should never change files. Each project keeps its own roles. **New chat** still starts an ordinary conversation.
+Turn on **Agent Team** in **Settings → Features**, open a project and choose **+ Role** in the sidebar. Start from a template or write your own instructions, and pick an avatar or keep the role's initials. **Product & QA** starts with **Full access** so it can run the product and test it. If your agent or organization limits access, the template uses the highest permission both allow. Other new roles start in **Auto**. Check the permission before saving. For a role that should never change files, choose **Read-only**. Each project keeps its own roles. **New chat** still starts an ordinary conversation.
 
 Each role has one current one-on-one chat. Choose the role in Team to return to it. Its chats stay out of the project's chat list and appear in search. Model and workspace defaults apply when a role starts a new chat. The tool server list limits the project's configured connections.
 
@@ -58,19 +58,21 @@ Archive a role to take it off the roster. Its memory and waiting handoffs stay a
 
 ### Talk to the team in Studio Room
 
-Turn on **Studio Room** in **Settings → Features** or find it with **Ctrl+K**. This also enables Agent Team. Then choose **Studio · Team chat** under the project in the sidebar. It shows when a teammate needs you or has unread handoffs. For a project with several checkouts, it opens the team that needs you first. Switch to **Overview** to get back to the project's threads, worktrees and settings. **Focus** folds the sidebar away.
+Turn on **Studio Room** in **Settings → Features** or find it with **Ctrl+K**. This also enables Agent Team. Then choose **Studio · Team chat** under the project in the sidebar. It shows when a teammate needs you or has unread handoffs. For a project with several checkouts, it opens the team that needs you first. Switch to **Overview** to get back to the project's threads, worktrees and settings. Use **Ctrl+B** to hide or show the sidebar. **Compact room** folds the desks into a single row. On a phone, tap **Room** to expand them.
 
 Choose who answers in the **To** list under the message. Your choice stays until you change it. Until you choose, Lead Dev answers if available, followed in priority by the first role that can write. A role called a reviewer answers only if no other role can write. To send one message to someone else, start it with their name, such as “@designer make the header smaller”. A short name works if it fits only one teammate. A name later in the message only mentions that teammate, so “tell @designer to change it” still goes to the role in **To**. Read-only roles have to be chosen or named. Each role uses its own model, instructions, permissions and memory. When a role replies, it also gets what its teammates said since its last finished turn. Answers you stopped are marked as interrupted.
+
+To share a file or image in Team chat, choose the paperclip, drop a file into the composer or paste a screenshot. On a phone, use **+**. Check the recipient and remove anything you don't want to share before sending. The attachment goes to the selected teammate and appears on the post in Team chat.
 
 You can write to a teammate who is still working. **Queue** holds the message until the turn ends and **Steer** adds it to the turn. The first choice follows **Settings → Chat → Follow-ups**. A turn the room doesn't show can't be steered from it, so the message waits. **Stop** ends the turn from the message, the teammate's desk or the composer. If you lowered the role's access while it works, stop it or let it finish before you send more.
 
 Each role has one chat in the project. Messages from the room, handoffs and the role's own page all go to it, so you can start in one place and continue in another. If you used both a room chat and a one-on-one chat before 0.2.2, the room chat is now the role's chat. The other one is under **Earlier chats** in the Role panel and stays private. If you bring back a private chat, teammates see only what's written from then on. The role itself still remembers the rest. Teammates can read the messages in each other's chats and see which files changed. They can't message or change each other's chats. Work passes between them only through handoffs, which wait for your approval unless you turn on **Auto-collaborate**. Commands, tool output, instructions and memory stay private to the role.
 
-If a handoff is waiting for you, check the message and recipient. Change the recipient if needed, then choose **Approve & send** or **Dismiss**. Sent handoffs appear as cards in the team chat. Select **Handoff notes** to fold or reopen the message, and **Show more** to read a long one in full.
+If a handoff is waiting for you, check the message and recipient. Change the recipient if needed, then choose **Approve & send** or **Dismiss**. To change what it says, ask the role that wrote it. The same card then shows **Updated** with the new message, so there is only one to approve. Sent handoffs appear as cards in the team chat. Select **Handoff notes** to fold or reopen the message, and **Show more** to read a long one in full.
 
 If your team has a role that works in Design, only that role changes designs. When you ask another role for a design change, it hands the request to that role instead. That also applies when you choose Design in the other role's chat, and to tasks its Swarm runs.
 
-Designs, finished pages and the project's linked pull requests appear as cards in the team chat. **Open D1**, **Open Preview**, **Compare vs D1** and **Open PR** show them beside the chat, or over it on a narrow window. **Designs**, **Preview** and **PRs** above the messages open the same things without scrolling back, including work older than the messages shown. **Revise D1** and **Send to @Reviewer** only write a message for you to finish and send. **Implement** sends the design to a teammate who can build it. To pin notes on a design or page, choose **Open chat** first.
+Designs, finished pages and the project's linked pull requests appear as cards in the team chat. **Open D1**, **Open Preview**, **Compare vs D1** and **Open PR** show them beside the chat, or over it on a narrow window. **Designs**, **Preview** and **PRs** in the project header open the same things without scrolling back, including work older than the messages shown. **Revise D1** and **Send to @Reviewer** only write a message for you to finish and send. **Implement** sends the design to a teammate who can build it. To pin notes on a design or page, choose **Open chat** first.
 
 When a teammate needs a permission, has a question or waits for resources, it shows at the end of the team chat with the teammate's name. Answer it there and the reply goes to the chat that asked. Private values and machine links still open that chat.
 
@@ -78,9 +80,11 @@ Select a desk to see what the role is doing. **Message** addresses it in the roo
 
 ### Let teammates work together
 
-Turn on **Auto-collaborate** above the team chat to let roles hand work to each other without asking you each time. Then send one message, such as “@lead work with @designer to improve the settings page”. It's off by default. Turn it off again and new handoffs wait for your approval.
+Turn on **Auto-collaborate** in Team chat (under **+** on a phone) to let roles hand work to each other without asking you each time. Then send one message, such as “@lead work with @designer to improve the settings page”. It's off by default. Turn it off again and new handoffs wait for your approval.
 
 The switch in the team chat applies to that project. To set a default for the machine, use **Settings → Agents → Agent Team handoffs**. A project's own choice wins over that default. To follow the machine again, find **Use the machine's Auto-collaborate setting** with **Ctrl+K**.
+
+When one teammate asks another to review or test a change, the reviewer can hand a passing verdict and the evidence back to the requester. If browser or device checks remain, the lead can send those checks to a separate QA teammate. Asking for a report yourself doesn't start a sign-off exchange.
 
 Each role works with its own permissions, whoever sent the handoff. A read-only role can pass a fix to a role that can write, but gains no access itself. Only work shown in the team chat is sent automatically. Handoffs from a private chat still wait for you. So do repeated handoffs that add nothing new. Choose **Approve & send** if you want a paused one to continue.
 

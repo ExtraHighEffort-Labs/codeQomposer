@@ -20,6 +20,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { reportedVersion } from "@t3tools/shared/releaseResource";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
+import { PwaIntegration } from "../components/pwa/InstallAppButton";
 import { CommandPalette } from "../components/CommandPalette";
 import { ScratchProjectDialogHost } from "../components/sidebar/ScratchProjectDialog";
 import { UsageObservationHost } from "../components/usage/usageObservations";
@@ -266,6 +267,7 @@ function RootRouteBranch() {
   );
   const appShell = (
     <CommandPalette>
+      {primaryEnvironmentAuthenticated && !isElectron ? <PwaIntegration /> : null}
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
       <AppSidebarLayout showSidebar={!isWelcome}>
         <Outlet />

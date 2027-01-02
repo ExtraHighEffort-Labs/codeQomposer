@@ -338,6 +338,10 @@ export const DesktopUpdateReleaseNoteSchema = Schema.Struct({
   footer: Schema.optionalKey(Schema.String),
 });
 
+/**
+ * Also crosses versions: config subscribers on other releases decode it, so a new status literal or
+ * required key would end their subscription.
+ */
 export const DesktopUpdateStateSchema = Schema.Struct({
   enabled: Schema.Boolean,
   status: DesktopUpdateStatusSchema,

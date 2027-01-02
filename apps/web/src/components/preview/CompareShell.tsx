@@ -31,12 +31,14 @@ import {
 
 import { observeResize } from "~/lib/observeResize";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { placeWithoutAnchor, popoverOpen } from "./comparePopover";
 import { hasTurn, pairReveal, railChips, roveIndex, splitAddress } from "./CompareShell.logic";
+import { CompareVersions, useTurnLabel } from "./CompareVersions";
 import { designName } from "./designName";
-import { useVersionNames } from "./versionNames";
 import type { CompareDevice, CompareMode } from "./compareTypes";
 import { usePreviewVersionImage } from "./usePreviewVersions";
 import "./CompareShell.css";
+import "./CompareBar.css";
 
 const MODES: readonly CompareMode[] = ["swipe", "sizes", "pin"];
 const MODE_ICONS = {
@@ -49,6 +51,8 @@ const DEVICE_ICONS = { desktop: MonitorIcon, tablet: TabletIcon, phone: Smartpho
 
 // A modal dialog around the shell leaves the page body inert, so tooltips open inside the shell.
 const TipLayer = createContext<RefObject<HTMLDivElement | null> | null>(null);
+/** The control Tab lands on in the one toolbar of a shared pane. Null where each group is its own. */
+const BarStop = createContext<string | null>(null);
 
 function Tip({
   label,
@@ -74,7 +78,7 @@ function Tip({
 
 /**
  * The compare room: the chat folded into a rail of its versions beside a 48px bar, the canvas and
- * the film strip. Fills the modal box its parent supplies. `children` fill the canvas, and the
+ * the film strip. A shared pane has one slim bar instead, and its versions open from there. Fills the modal box its parent supplies. `children` fill the canvas, and the
  * strip takes the height it needs. Registers no keys outside its own controls.
  */
 export function CompareShell({
@@ -93,6 +97,8 @@ export function CompareShell({
   canPin,
   hasLive,
   returnsToLive,
+  unified,
+  onPair,
   onBackToChat,
   onClose,
   onJump,
@@ -115,6 +121,9 @@ export function CompareShell({
   hasLive: boolean;
   /** Closing shows the live page, rather than whatever is open behind. */
   returnsToLive: boolean;
+  /** Shown in a pane whose own bar, in view above this, names the page and closes the pane. */
+  unified: boolean;
+  onPair: (before: PreviewVersion, after: PreviewVersion) => void;
   onBackToChat: () => void;
   onClose: () => void;
   onJump: (version: PreviewVersion) => void;
@@ -124,73 +133,116 @@ export function CompareShell({
   const gt = useGT();
   const tipsRef = useRef<HTMLDivElement>(null);
   const address = splitAddress(urlLabel);
-  const exitLabel = returnsToLive ? gt`Back to live` : gt`Close`;
+  const exitLabel = returnsToLive ? gt`Back to live` : unified ? gt`Exit comparison` : gt`Close`;
   return (
-    <div data-pcs="shell">
+    <div data-pcs="shell" data-unified={unified ? "" : undefined}>
       <TipLayer value={tipsRef}>
         <div data-pcs="frame">
-          <ChatRail
-            versions={versions}
-            before={before}
-            after={after}
-            hasLive={hasLive}
-            onBackToChat={onBackToChat}
-            onJump={onJump}
-          />
+          {unified ? null : (
+            <ChatRail
+              versions={versions}
+              before={before}
+              after={after}
+              hasLive={hasLive}
+              onBackToChat={onBackToChat}
+              onJump={onJump}
+            />
+          )}
           <div data-pcs="room">
-            <header data-pcs="top">
-              <div data-pcs="lead">
-                <SiteStamp threadRef={threadRef} version={after.source ? before : after} />
-                {projectName && (
+            {unified ? (
+              <CompareBar>
+                {(stop) => (
                   <>
-                    <span data-pcs="project">{projectName}</span>
-                    <span data-pcs="slash" aria-hidden>
-                      /
-                    </span>
+                    <CompareVersions
+                      versions={versions}
+                      before={before}
+                      after={after}
+                      hasLive={hasLive}
+                      title={threadTitle}
+                      address={urlLabel}
+                      tabIndex={stop === "versions" ? 0 : -1}
+                      onPair={onPair}
+                      onJump={onJump}
+                      onBackToChat={onBackToChat}
+                    />
+                    <span data-pcs="gap" />
+                    <ModeBar mode={mode} onMode={onMode} pinCount={pinCount} canPin={canPin} />
+                    <DeviceMenu mode={mode} device={device} onDevice={onDevice} />
+                    <Tip
+                      label={exitLabel}
+                      side="bottom"
+                      trigger={
+                        <button
+                          type="button"
+                          data-pcs="exit"
+                          data-rove="exit"
+                          tabIndex={stop === "exit" ? 0 : -1}
+                          aria-keyshortcuts="Escape"
+                          onClick={onClose}
+                        />
+                      }
+                    >
+                      <Undo2Icon aria-hidden />
+                      <span data-pcs="leave">{exitLabel}</span>
+                    </Tip>
                   </>
                 )}
-                <h2 data-pcs="title">{threadTitle}</h2>
-                {urlLabel && (
-                  <span data-pcs="address">
-                    <GlobeIcon aria-hidden />
-                    <span data-pcs="url" dir="ltr">
-                      {address.host}
-                      {address.path && <span data-pcs="path">{address.path}</span>}
-                    </span>
-                  </span>
-                )}
-              </div>
-              <ModeBar mode={mode} onMode={onMode} pinCount={pinCount} canPin={canPin} />
-              <div data-pcs="trail">
-                <DeviceMenu mode={mode} device={device} onDevice={onDevice} />
-                <Tip
-                  label={exitLabel}
-                  side="bottom"
-                  trigger={
-                    <button
-                      type="button"
-                      data-pcs="exit"
-                      data-live={returnsToLive ? "" : undefined}
-                      aria-keyshortcuts="Escape"
-                      onClick={onClose}
-                    />
-                  }
-                >
-                  {returnsToLive ? (
+              </CompareBar>
+            ) : (
+              <header data-pcs="top">
+                <div data-pcs="lead">
+                  <SiteStamp threadRef={threadRef} version={after.source ? before : after} />
+                  {projectName && (
                     <>
-                      <span data-pcs="dot" aria-hidden />
-                      <Undo2Icon aria-hidden data-pcs="narrow" />
+                      <span data-pcs="project">{projectName}</span>
+                      <span data-pcs="slash" aria-hidden>
+                        /
+                      </span>
                     </>
-                  ) : (
-                    <XIcon aria-hidden />
                   )}
-                  <span data-pcs="text">{exitLabel}</span>
-                  <kbd data-pcs="key" aria-hidden>
-                    Esc
-                  </kbd>
-                </Tip>
-              </div>
-            </header>
+                  <h2 data-pcs="title">{threadTitle}</h2>
+                  {urlLabel && (
+                    <span data-pcs="address">
+                      <GlobeIcon aria-hidden />
+                      <span data-pcs="url" dir="ltr">
+                        {address.host}
+                        {address.path && <span data-pcs="path">{address.path}</span>}
+                      </span>
+                    </span>
+                  )}
+                </div>
+                <ModeBar mode={mode} onMode={onMode} pinCount={pinCount} canPin={canPin} />
+                <div data-pcs="trail">
+                  <DeviceMenu mode={mode} device={device} onDevice={onDevice} />
+                  <Tip
+                    label={exitLabel}
+                    side="bottom"
+                    trigger={
+                      <button
+                        type="button"
+                        data-pcs="exit"
+                        data-live={returnsToLive ? "" : undefined}
+                        aria-keyshortcuts="Escape"
+                        onClick={onClose}
+                      />
+                    }
+                  >
+                    {returnsToLive ? (
+                      <>
+                        <span data-pcs="dot" aria-hidden />
+                        <Undo2Icon aria-hidden data-pcs="narrow" />
+                      </>
+                    ) : (
+                      <XIcon aria-hidden />
+                    )}
+                    <span data-pcs="text">{exitLabel}</span>
+                    <kbd data-pcs="key" aria-hidden>
+                      Esc
+                    </kbd>
+                  </Tip>
+                </div>
+              </header>
+            )}
             <div data-pcs="stage">
               <span data-pcs="crop" data-corner="start-start" aria-hidden />
               <span data-pcs="crop" data-corner="start-end" aria-hidden />
@@ -219,6 +271,36 @@ function roveFocus(event: KeyboardEvent<HTMLElement>, orientation: "horizontal" 
   items[next]?.focus();
 }
 
+/**
+ * The one toolbar of a shared pane: a single tab stop, arrows between its controls. It takes the
+ * app's colors, like the bar above it, and leaves the dark surround to the pictures.
+ */
+function CompareBar({ children }: { children: (stop: string) => ReactNode }) {
+  const gt = useGT();
+  const [stop, setStop] = useState("versions");
+  const control = (target: EventTarget) =>
+    target instanceof Element ? target.closest<HTMLElement>("[data-rove]") : null;
+  return (
+    <BarStop value={stop}>
+      <div
+        role="toolbar"
+        aria-label={gt`Comparison`}
+        data-pcs="bar"
+        onFocus={(event) => {
+          const next = control(event.target)?.dataset.rove;
+          if (next) setStop(next);
+        }}
+        onKeyDown={(event) => {
+          // A menu opened from the bar handles its own keys.
+          if (control(event.target)) roveFocus(event, "horizontal");
+        }}
+      >
+        {children(stop)}
+      </div>
+    </BarStop>
+  );
+}
+
 function ChatRail({
   versions,
   before,
@@ -235,7 +317,7 @@ function ChatRail({
   onJump: (version: PreviewVersion) => void;
 }) {
   const gt = useGT();
-  const names = useVersionNames();
+  const turnLabel = useTurnLabel();
   const beforeId = useId();
   const afterId = useId();
   const liveId = useId();
@@ -296,15 +378,8 @@ function ChatRail({
               live ? liveId : null,
             ].filter((id) => id !== null);
             const design = version.source && designName(gt, version.source);
-            const from = names.designOf(version.runId);
             const jumps = hasTurn(version);
-            const label = design
-              ? jumps
-                ? gt`Jump to turn for design ${{ name: design }}`
-                : gt`Design ${{ name: design }}`
-              : from === null
-                ? gt`Jump to turn for Version ${{ number }}`
-                : gt`Jump to turn for ${{ version: names.name(version) }}`;
+            const label = turnLabel(version);
             return (
               <Fragment key={version.id}>
                 <span data-pcs="you" aria-hidden />
@@ -390,15 +465,16 @@ function ModeBar({
   const gt = useGT();
   const countId = useId();
   const reasonId = useId();
+  const stop = use(BarStop);
   const pinOff = !canPin && mode !== "pin";
   const labels = { swipe: gt`Swipe`, sizes: gt`Sizes`, pin: gt`Pin` };
   const reason = gt`Notes can't be pinned right now`;
   return (
     <div
       data-pcs="modes"
-      role="toolbar"
+      role={stop === null ? "toolbar" : "group"}
       aria-label={gt`Comparison mode`}
-      onKeyDown={(event) => roveFocus(event, "horizontal")}
+      onKeyDown={stop === null ? (event) => roveFocus(event, "horizontal") : undefined}
     >
       {MODES.map((value) => {
         const Icon = MODE_ICONS[value];
@@ -416,11 +492,11 @@ function ModeBar({
               <button
                 type="button"
                 data-pcs="mode"
-                data-rove=""
+                data-rove={value}
                 aria-pressed={value === mode}
                 aria-disabled={off || undefined}
                 aria-describedby={described.length > 0 ? described.join(" ") : undefined}
-                tabIndex={value === mode ? 0 : -1}
+                tabIndex={value === (stop ?? mode) ? 0 : -1}
                 onClick={() => {
                   if (!off && value !== mode) onMode(value);
                 }}
@@ -457,24 +533,6 @@ function ModeBar({
   );
 }
 
-function popoverOpen(element: HTMLElement | null) {
-  try {
-    return element?.matches(":popover-open") ?? false;
-  } catch {
-    return false;
-  }
-}
-
-/** Without anchor positioning the menu would sit centred in the window, so place it under its button. */
-function placeWithoutAnchor(menu: HTMLElement, trigger: HTMLElement) {
-  if (typeof CSS === "undefined" || CSS.supports("position-area", "block-end")) return;
-  const button = trigger.getBoundingClientRect();
-  const box = menu.getBoundingClientRect();
-  const below = button.bottom + 6 + box.height <= window.innerHeight;
-  menu.style.top = `${below ? button.bottom + 6 : Math.max(8, button.top - 6 - box.height)}px`;
-  menu.style.left = `${Math.max(8, Math.min(button.right - box.width, window.innerWidth - box.width - 8))}px`;
-}
-
 /**
  * The screen size to compare at. A native popover opens in the top layer, above a modal dialog
  * that would leave a menu portaled to the page body inert.
@@ -497,6 +555,7 @@ function DeviceMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const enterOnOpen = useRef(false);
   const [open, setOpen] = useState(false);
+  const stop = use(BarStop);
   const names = {
     desktop: gt({ context: "screen size a page is shown at" })`Desktop`,
     tablet: gt({ context: "screen size a page is shown at" })`Tablet`,
@@ -528,6 +587,8 @@ function DeviceMenu({
             ref={triggerRef}
             type="button"
             data-pcs="device"
+            data-rove="device"
+            tabIndex={stop === null || stop === "device" ? 0 : -1}
             popoverTarget={menuId}
             aria-haspopup="menu"
             aria-expanded={open}

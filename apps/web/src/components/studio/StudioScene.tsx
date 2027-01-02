@@ -9,14 +9,7 @@ import {
   PinIcon,
   XIcon,
 } from "lucide-react";
-import {
-  type CSSProperties,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type CSSProperties, type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import {
@@ -47,7 +40,6 @@ type StudioSceneProps = {
   onOpen: (id: string) => void;
   motion: boolean;
   delivery?: { from?: string; to: string; key: string } | undefined;
-  restoreDesk?: string | undefined;
   boardLabel?: string | undefined;
   knowledgeLabel?: string | undefined;
   headroomLabel?: string | undefined;
@@ -130,7 +122,7 @@ function subscribeToVisibility(notify: () => void) {
   return () => document.removeEventListener("visibilitychange", notify);
 }
 
-function useStatusLabel() {
+export function useStatusLabel() {
   const gt = useGT();
   return (status: StudioDesk["status"]) => {
     switch (status) {
@@ -148,7 +140,7 @@ function useStatusLabel() {
   };
 }
 
-function StatusMark({ status }: { readonly status: StudioDesk["status"] }) {
+export function StatusMark({ status }: { readonly status: StudioDesk["status"] }) {
   return (
     <span data-studio-status={status} aria-hidden="true">
       {status === "done" ? <CheckIcon /> : null}
@@ -190,14 +182,12 @@ export function StudioScene({
   onOpen,
   motion,
   delivery,
-  restoreDesk,
   boardLabel,
   knowledgeLabel,
   headroomLabel,
 }: StudioSceneProps) {
   const gt = useGT();
   const statusLabel = useStatusLabel();
-  const root = useRef<HTMLElement>(null);
   const lastPress = useRef<{ readonly id: string; readonly at: number } | null>(null);
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const visible = useSyncExternalStore(
@@ -251,20 +241,6 @@ export function StudioScene({
     onSelect(id);
   };
 
-  const canRestore =
-    restoreDesk !== undefined &&
-    (restoreDesk.startsWith(":") || roles.some((desk) => desk.role.id === restoreDesk));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves keyboard focus back to the desk the person left, once its role has loaded
-  useEffect(() => {
-    if (!canRestore || !root.current) return;
-    const focused = root.current.ownerDocument.activeElement;
-    if (focused?.matches("input, textarea, [contenteditable]")) return;
-    const pins = root.current.querySelectorAll<HTMLElement>("[data-studio-id]");
-    for (const pin of pins) {
-      if (pin.dataset.studioId === restoreDesk) pin.focus({ preventScroll: true });
-    }
-  }, [canRestore, restoreDesk]);
-
   const props = [
     {
       id: ":knowledge",
@@ -285,7 +261,6 @@ export function StudioScene({
 
   return (
     <section
-      ref={root}
       data-studio-scene=""
       data-studio-motion={canMove ? "on" : "off"}
       aria-label={gt({ context: "picture of the project's agents at their desks" })`Studio room`}

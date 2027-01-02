@@ -328,6 +328,7 @@ import { RequestQuestionFooter } from "./RequestQuestionFooter";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
@@ -353,9 +354,16 @@ import { toastManager } from "../ui/toast";
 import {
   AtSignIcon,
   BuildingIcon,
+  FolderIcon,
+  GlobeIcon,
   HistoryIcon,
+  KeyRoundIcon,
+  MicIcon,
+  PaperclipIcon,
+  PencilLineIcon,
   PlayIcon,
   ReplyIcon,
+  SquarePenIcon,
   XIcon,
   ArrowRightIcon,
 } from "lucide-react";
@@ -458,6 +466,19 @@ import {
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import type { ComposerPermissionDetails } from "./ComposerFooterControls";
+import {
+  mobileComposerLayout,
+  mobileComposerNotice,
+  voiceJoinsMobileRow,
+} from "@t3tools/client-runtime/state/mobile-composer-layout";
+import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import {
+  MobileComposerAction,
+  MobileComposerAddButton,
+  MobileComposerRoleSettings,
+  MobileComposerSetting,
+  MobileComposerSheet,
+} from "./MobileComposerSheet";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { isRoleProviderBlocked } from "@t3tools/client-runtime/state/roles";
@@ -723,6 +744,8 @@ export interface ChatComposerProps {
   /** Where the open question's answer would go. */
   answerRoute?: QuestionAnswerRoute | undefined;
   onOpenRequestPreview?: (() => void) | undefined;
+  /** The branch menu, for a parent that leaves the line under the composer out on a phone. */
+  mobileWorkContext?: React.ReactNode;
   onAdvanceActivePendingUserInput: () => void;
   onDismissActivePendingUserInput: (requestId: RuntimeRequestId) => void;
   onPreviousActivePendingUserInputQuestion: () => void;
@@ -1614,7 +1637,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   // Switching controls rows remounts the picker and drops its search and focus during rotation.
-  const [pickerHost, setPickerHost] = useState<"resting" | "footer" | null>(null);
+  // "sheet-alone" opened the sheet only to reach the picker, so they also close together.
+  const [pickerHost, setPickerHost] = useState<
+    "resting" | "footer" | "sheet" | "sheet-alone" | null
+  >(null);
   const isComposerModelPickerOpen = pickerHost !== null;
   const [comparePicker, setComparePicker] = useState(false);
   const isMobileViewport = useMediaQuery("max-sm");
@@ -1625,9 +1651,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
   const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
+  // The draft whose options sheet is open, so the sheet never follows a switch to another chat.
+  const [optionsDraftKey, setOptionsDraftKey] = useState<string | null>(null);
+  const mobileOptionsOpen = optionsDraftKey === composerDraftTargetKey;
+  const mobileLayout = mobileComposerLayout({
+    phoneWidth: isMobileViewport,
+    startedChat: routeKind === "server",
+    answeringQuestion: pendingUserInputs.length > 0,
+    comparingModels: multipleModelSelections !== null,
+    pickerInFooter: pickerHost === "footer",
+    sheetOpen: mobileOptionsOpen,
+  });
+  const openPickerInSheet = () => {
+    setOptionsDraftKey(composerDraftTargetKey);
+    setPickerHost(mobileOptionsOpen ? "sheet" : "sheet-alone");
+  };
+  const mobileOptionsRef = useRef<HTMLDivElement>(null);
+  const mobileAddButtonRef = useRef<HTMLButtonElement>(null);
   // A pending question stays expanded: its card moves into the banner dock,
   // so collapsing would leave the surface empty and squashed beneath it.
   const isComposerCollapsedMobile =
+    !mobileLayout.sheet &&
     (pickerHost === null ? isMobileViewport : pickerHost === "resting") &&
     multipleModelSelections === null &&
     !composerDraft.tickets &&
@@ -1770,6 +1814,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? composerDraft.tickets
       : undefined;
   const startTickets = choosesSwarm(swarm, ticketMode) ? ticketMode : undefined;
+  const swarmSelected = swarm?.after ? !!startTickets : !!ticketMode;
   const canPromoteSwarm =
     offerTickets &&
     swarm !== null &&
@@ -3007,7 +3052,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         if (applied) {
           setComposerHighlightedItemId(null);
-          setPickerHost("footer");
+          if (mobileLayout.sheet) openPickerInSheet();
+          else setPickerHost("footer");
         }
         return;
       }
@@ -3724,9 +3770,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
   const composerMenusClosed =
     composerControlsHidden || hiddenThread || showSettledBar || speechInput.freezesEditor;
-  if (composerMenusClosed && isComposerModelPickerOpen) {
+  if (
+    optionsDraftKey !== null &&
+    (composerMenusClosed || !mobileLayout.sheet || !mobileOptionsOpen)
+  ) {
+    setOptionsDraftKey(null);
+  }
+  if (
+    isComposerModelPickerOpen &&
+    (composerMenusClosed ||
+      ((pickerHost === "sheet" || pickerHost === "sheet-alone") && !mobileOptionsOpen))
+  ) {
     setPickerHost(null);
   }
+  const closeModelPicker = () => {
+    if (pickerHost === "sheet-alone") setOptionsDraftKey(null);
+    setPickerHost(null);
+  };
+  const closeModelPickerStable = useStableCallback(closeModelPicker);
   const collapsedComposerImagePreviews =
     standaloneComposerImages.length > 0 ? (
       <ComposerRestingImagePreviews
@@ -3750,7 +3811,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const restingHiddenBlockCount = showInlineRestingControls
     ? restingControlsHiddenBlockCount
-    : composerControlsCollapsed
+    : composerControlsCollapsed || mobileLayout.sheet
       ? 0
       : expandedControlsHiddenBlockCount;
   const iconOnlyBlockCount = showInlineRestingControls
@@ -3765,7 +3826,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         tickets={
           offerTickets
             ? {
-                selected: swarm?.after ? !!startTickets : !!ticketMode,
+                selected: swarmSelected,
                 select: (active) => setTickets(active ? true : undefined),
               }
             : undefined
@@ -3796,6 +3857,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         effortDisplay={settings.effortDisplay}
         permissionsShownInStrip={props.permissionsShownInStrip && !contextInCard}
         composerControlsHidden={composerMenusClosed}
+        inSheet={mobileLayout.sheet}
         restingHiddenBlockCount={restingHiddenBlockCount}
         iconOnlyBlockCount={iconOnlyBlockCount}
         showProviderUnavailable={showProviderUnavailable}
@@ -3824,8 +3886,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         terminalOpen={terminalOpen}
         modelPickerOpen={isComposerModelPickerOpen}
         onModelPickerOpenChange={(open) => {
-          setPickerHost(open ? (composerControlsCollapsed ? "resting" : "footer") : null);
-          if (!open) setComparePicker(false);
+          if (!open) {
+            closeModelPicker();
+            setComparePicker(false);
+          } else if (mobileLayout.sheet) setPickerHost("sheet");
+          else setPickerHost(composerControlsCollapsed ? "resting" : "footer");
         }}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
         getModelDisabledReason={roleReadOnly ? getRoleModelDisabledReason : getModelDisabledReason}
@@ -4921,6 +4986,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }, []);
 
   const openModelPicker = () => {
+    if (mobileLayout.sheet) {
+      openPickerInSheet();
+      return;
+    }
     if (composerControlsHidden) {
       if (composerBlurFrameRef.current !== null) {
         window.cancelAnimationFrame(composerBlurFrameRef.current);
@@ -5068,7 +5137,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       toggleModelPicker: () => {
         if (isComposerModelPickerOpen) {
-          setPickerHost(null);
+          closeModelPickerStable();
         } else {
           openModelPickerStable();
         }
@@ -5079,10 +5148,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           window.cancelAnimationFrame(composerBlurFrameRef.current);
           composerBlurFrameRef.current = null;
         }
-        flushSync(() => setIsComposerFocused(true));
-        const shell = composerFormRef.current?.closest('[data-slot="composer-shell"]');
+        const inSheet =
+          mobileLayout.sheet && (command === "composer.effort" || command === "composer.mode");
+        flushSync(() => {
+          setIsComposerFocused(true);
+          if (inSheet) setOptionsDraftKey(composerDraftTargetKey);
+        });
+        const controls = inSheet
+          ? mobileOptionsRef.current
+          : composerFormRef.current?.closest('[data-slot="composer-shell"]');
         const trigger = Array.from(
-          shell?.querySelectorAll<HTMLButtonElement>(
+          controls?.querySelectorAll<HTMLButtonElement>(
             `button[data-composer-shortcut~="${command}"]:not(:disabled)`,
           ) ?? [],
         ).find(
@@ -5287,6 +5363,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
       openModelPickerStable,
+      closeModelPickerStable,
       readComposerSnapshotStable,
       resetComposerTrigger,
       setComposerTrigger,
@@ -5305,6 +5382,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedProviderModels,
       compactThreadContextStable,
       isComposerCollapsedMobile,
+      mobileLayout.sheet,
+      composerDraftTargetKey,
       routeComposerPasteStable,
     ],
   );
@@ -5455,6 +5534,37 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       />
     );
   const delivery = <>{inlineDelivery && sendDetails}</>;
+  const offersSendMenu =
+    ((props.draftHome && contextSlotShown) ||
+      (conversationPage &&
+        showDelivery &&
+        phase !== "running" &&
+        phase !== "connecting" &&
+        !isSendBusy &&
+        !compactionTokens)) &&
+    multipleModelSelections === null &&
+    (!showResumeAction || dock?.resumeInDock === true) &&
+    !isEditingQueuedMessage &&
+    !draftRunsLocally;
+  const sendMenuReason =
+    primaryActionSendDisabledReason ??
+    environmentUnavailable?.label ??
+    (projectSelectionRequired
+      ? gt`Choose a project`
+      : showProviderUnavailable
+        ? gt`Enable a provider in Settings`
+        : null);
+  const sendMenuDisabled =
+    !canOperateThread ||
+    primaryActionEnvironmentUnavailable ||
+    isSendBusy ||
+    phase === "running" ||
+    phase === "connecting" ||
+    isPreparingWorktree ||
+    isComposerApprovalState ||
+    pendingUserInputs.length > 0 ||
+    composerSendHeld ||
+    (!hasMessageToSend && !voiceInputActive);
   const voiceControls = (
     <>
       {speechControls}
@@ -5474,6 +5584,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onStartRecording={startSetupRecording}
       />
     </>
+  );
+  const voiceInMobileRow = voiceJoinsMobileRow({
+    phase: speechInput.state.phase,
+    downloadingModel: speechDownload !== null,
+    settingUp: speechInput.setup.open,
+  });
+  const offersMention =
+    conversationPage && showDelivery && !reviewing && !speechInput.freezesEditor;
+  const startMention = useStableCallback(() => {
+    insertComposerText("@", "cursor", { ensureLeadingBoundary: true });
+  });
+  const startVoiceInput = useStableCallback(() => void speechInput.start());
+  const sendAndStartNew = useStableCallback(
+    () => void submitComposer(undefined, undefined, "send-new"),
+  );
+  const openPullRequests = useStableCallback(() =>
+    useRightPanelStore.getState().open(routeThreadRef, "pull-requests"),
+  );
+  const openFilePicker = useStableCallback(() => composerAttachInputRef.current?.click());
+  const changeMobileOptions = useStableCallback((open: boolean) =>
+    setOptionsDraftKey(open ? composerDraftTargetKey : null),
   );
   const stopShortcutLabel = backgroundThread
     ? null
@@ -5606,6 +5737,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ref={composerSurfaceRef}
             data-chat-composer-surface="true"
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
+            data-mobile-composer-row={mobileLayout.row ? "" : undefined}
             className={cn(
               "mh-composer-fill transition-[background-color] duration-(--motion-base)",
               "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",
@@ -5772,6 +5904,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 </CollapsedComposerStopAction>
               </div>
             ) : null}
+            {mobileLayout.row && (
+              <MobileComposerAddButton
+                ref={mobileAddButtonRef}
+                open={mobileOptionsOpen}
+                disabled={composerMenusClosed}
+                notice={mobileComposerNotice({
+                  providerUnavailable: showProviderUnavailable,
+                  // A role's own control explains its permissions.
+                  permissionsChanged:
+                    !props.role &&
+                    (props.permission?.explanation.blocked === true ||
+                      props.permission?.explanation.replaced === true),
+                  designing: studio?.mode === "design",
+                  swarming: swarmSelected,
+                })}
+                onOpen={() => changeMobileOptions(true)}
+              />
+            )}
 
             <div
               ref={(node) => {
@@ -6076,9 +6226,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 className="mh-composer-footer flex min-w-0 items-center overflow-visible"
               >
                 {homeSlot && <div data-home-picker="" ref={homeSlot} />}
-                {composerAttachButton}
+                {!mobileLayout.sheet && composerAttachButton}
                 {launchPicker && <ModelLaunchPickers {...launchPicker} />}
-                {conversationPage && showDelivery && !reviewing && !speechInput.freezesEditor && (
+                {offersMention && !mobileLayout.sheet && (
                   <Tooltip>
                     <TooltipTrigger
                       render={
@@ -6088,11 +6238,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           variant="ghost-muted"
                           data-composer-mention=""
                           aria-label={gt`Mention a file or add context`}
-                          onClick={() =>
-                            insertComposerTextStable("@", "cursor", {
-                              ensureLeadingBoundary: true,
-                            })
-                          }
+                          onClick={startMention}
                         />
                       }
                     >
@@ -6101,10 +6247,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     <TooltipPopup>{gt`Mention a file or add context`}</TooltipPopup>
                   </Tooltip>
                 )}
-                {!reviewing && !speechInput.freezesEditor && (
+                {!reviewing && !speechInput.freezesEditor && !mobileLayout.sheet && (
                   <KnowledgeNoteButton key={knowledge.key} model={knowledge} />
                 )}
-                {!inlineDelivery && sendDetails}
+                {!inlineDelivery && !mobileLayout.sheet && sendDetails}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
@@ -6113,19 +6259,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   }
                   className="relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1.5"
                 >
-                  <div
-                    ref={attachExpandedComposerControls}
-                    data-chat-composer-controls="footer"
-                    data-chat-composer-footer-controls="true"
-                    className={cn(
-                      "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
-                      // The compare footer sizes this from its contents, which the measurement then changes.
-                      launchPicker &&
-                        "min-w-16 contain-inline-size pointer-coarse:min-w-20 @min-[44rem]/composer-surface:min-w-52",
-                    )}
-                  >
-                    {composerControls}
-                  </div>
+                  {!mobileLayout.sheet && (
+                    <div
+                      ref={attachExpandedComposerControls}
+                      data-chat-composer-controls="footer"
+                      data-chat-composer-footer-controls="true"
+                      className={cn(
+                        "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
+                        // The compare footer sizes this from its contents, which the measurement then changes.
+                        launchPicker &&
+                          "min-w-16 contain-inline-size pointer-coarse:min-w-20 @min-[44rem]/composer-surface:min-w-52",
+                      )}
+                    >
+                      {composerControls}
+                    </div>
+                  )}
                   <ComposerPrimaryActions
                     agentRun={Boolean(targetRun)}
                     // Stop state belongs to one thread; the composer stays mounted across threads.
@@ -6162,47 +6310,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                     modelCount={multipleModelSelections?.length ?? null}
                   >
-                    {voiceControls}
+                    {!mobileLayout.sheet || voiceInMobileRow ? voiceControls : null}
                   </ComposerPrimaryActions>
-                  {((props.draftHome && contextSlotShown) ||
-                    (conversationPage &&
-                      showDelivery &&
-                      phase !== "running" &&
-                      phase !== "connecting" &&
-                      !isSendBusy &&
-                      !compactionTokens)) &&
-                    multipleModelSelections === null &&
-                    (!showResumeAction || dock?.resumeInDock) &&
-                    !isEditingQueuedMessage &&
-                    !draftRunsLocally && (
-                      <DraftSendMenu
-                        draft={routeKind === "draft"}
-                        keybindings={keybindings}
-                        requiresModifier={composerRequiresModifier(settings.sendShortcut, prompt)}
-                        reason={
-                          primaryActionSendDisabledReason ??
-                          environmentUnavailable?.label ??
-                          (projectSelectionRequired
-                            ? gt`Choose a project`
-                            : showProviderUnavailable
-                              ? gt`Enable a provider in Settings`
-                              : null)
-                        }
-                        disabled={
-                          !canOperateThread ||
-                          primaryActionEnvironmentUnavailable ||
-                          isSendBusy ||
-                          phase === "running" ||
-                          phase === "connecting" ||
-                          isPreparingWorktree ||
-                          isComposerApprovalState ||
-                          pendingUserInputs.length > 0 ||
-                          composerSendHeld ||
-                          (!hasMessageToSend && !voiceInputActive)
-                        }
-                        onSubmit={(intent) => submitComposerStable(undefined, undefined, intent)}
-                      />
-                    )}
+                  {offersSendMenu && !mobileLayout.sheet && (
+                    <DraftSendMenu
+                      draft={routeKind === "draft"}
+                      keybindings={keybindings}
+                      requiresModifier={composerRequiresModifier(settings.sendShortcut, prompt)}
+                      reason={sendMenuReason}
+                      disabled={sendMenuDisabled}
+                      onSubmit={(intent) => submitComposerStable(undefined, undefined, intent)}
+                    />
+                  )}
                 </div>
               </div>
             )}
@@ -6280,6 +6399,109 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         </>
       ) : null}
       {form}
+      {mobileLayout.sheet && (
+        <MobileComposerSheet
+          popupRef={mobileOptionsRef}
+          open={mobileOptionsOpen && !composerMenusClosed}
+          opener={mobileAddButtonRef}
+          onOpenChange={changeMobileOptions}
+        >
+          <div data-mobile-composer-settings="">
+            {composerControls}
+            {props.role && (
+              <MobileComposerRoleSettings threadRef={routeThreadRef} role={props.role} />
+            )}
+            {props.mobileWorkContext && (
+              <MobileComposerSetting label={gt`Where the agent works`}>
+                {props.mobileWorkContext}
+              </MobileComposerSetting>
+            )}
+            {!inlineDelivery && sendDetails && (
+              <MobileComposerSetting label={gt`Send details`}>{sendDetails}</MobileComposerSetting>
+            )}
+          </div>
+          <div data-mobile-composer-tiles="">
+            {showComposerAttachAction && !speechInput.freezesEditor && (
+              <>
+                <MobileComposerAction
+                  icon={PaperclipIcon}
+                  label={gt`Attach files`}
+                  onSelect={openFilePicker}
+                />
+                {canPickLocalFolder && (
+                  <MobileComposerAction
+                    icon={FolderIcon}
+                    label={gt`Attach a folder`}
+                    onSelect={pickComposerFolderStable}
+                  />
+                )}
+                {canStorePastedSecrets && !requiresSelections && (
+                  <MobileComposerAction
+                    icon={KeyRoundIcon}
+                    label={gt`Add a secret`}
+                    onSelect={openAddSecret}
+                  />
+                )}
+              </>
+            )}
+            {offersMention && (
+              <MobileComposerAction
+                icon={AtSignIcon}
+                label={gt`Mention a file or add context`}
+                onSelect={startMention}
+              />
+            )}
+            {!reviewing && !speechInput.freezesEditor && (
+              <KnowledgeNoteButton
+                key={knowledge.key}
+                model={knowledge}
+                tile
+                onPicked={() => changeMobileOptions(false)}
+              />
+            )}
+            {showMic && !voiceInMobileRow && (
+              <MobileComposerAction
+                icon={MicIcon}
+                label={gt`Start voice input`}
+                disabled={dictationDisabled || speechInput.busyElsewhere}
+                onPointerEnter={speechInput.prewarm}
+                onSelect={startVoiceInput}
+              />
+            )}
+            {offersSendMenu && (
+              <MobileComposerAction
+                icon={SquarePenIcon}
+                label={gt`Send and new thread`}
+                disabled={sendMenuDisabled || sendMenuReason !== null}
+                onSelect={sendAndStartNew}
+              />
+            )}
+            {conversationPage && studio?.available && (
+              <MobileComposerAction
+                icon={PencilLineIcon}
+                label={gt`Designs`}
+                detail={studio.state?.snapshots.length || undefined}
+                onSelect={studio.open}
+              />
+            )}
+            {props.onOpenRequestPreview && (
+              <MobileComposerAction
+                icon={GlobeIcon}
+                label={gt`Preview`}
+                onSelect={props.onOpenRequestPreview}
+              />
+            )}
+            {conversationPage && pullRequestProjectId !== null && (
+              <MobileComposerAction
+                icon={PullRequestGlyph.pullRequest}
+                label={gt`Pull requests`}
+                detail={visibleThreadPullRequests(threadPullRequests ?? []).length || undefined}
+                onSelect={openPullRequests}
+              />
+            )}
+          </div>
+        </MobileComposerSheet>
+      )}
       {props.draftHome ? (
         <div className="cq-draft-delivery">
           <div className="cq-draft-targets">

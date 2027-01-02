@@ -15,7 +15,7 @@ test(
     await screen.getByRole("textbox", "Search or enter URL").waitFor();
     await app.screenshot("browser-untouched-before-close");
 
-    await screen.getByRole("button", "Toggle right panel").tap();
+    await screen.getByRole("button", "Close panel").tap();
     await app.screenshot("after-close-untouched-browser");
     await expect(browser.locator('section[aria-label="Floating browser preview"]')).toBeHidden();
   },

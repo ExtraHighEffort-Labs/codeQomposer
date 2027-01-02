@@ -1091,14 +1091,13 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
         mode: Mode,
         steps: Step[],
       ) {
-        for (const [step, label] of [
-          ["to-pull-request", "#1"],
-          ["to-diff", "Diff"],
+        for (const [step, title] of [
+          ["to-pull-request", /^#1$/],
+          // The tab counts uncommitted files after its name.
+          ["to-diff", /^Diff\d*$/],
         ] as const) {
           const tab = h.page
-            .locator("[data-right-panel-tab-list] button", {
-              hasText: new RegExp(`^${label.replace("#", "\\#")}$`),
-            })
+            .locator("[data-right-panel-tab-list] button", { hasText: title })
             .first();
           yield* runStep(
             h,

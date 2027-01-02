@@ -55,6 +55,8 @@ interface Props {
   pickDisabledReason?: string | undefined;
   trailingActions?: ReactNode;
   leadingActions?: ReactNode;
+  /** Shares this row where there is room, and takes a line below it where there isn't. */
+  tools?: ReactNode;
 }
 
 function RecordingTime({ startedAt }: { startedAt: string }) {
@@ -95,6 +97,7 @@ export function PreviewChromeRow({
   pickDisabledReason,
   trailingActions,
   leadingActions,
+  tools,
 }: Props) {
   const gt = useGT();
   const [draft, setDraft] = useState(url);
@@ -337,6 +340,7 @@ export function PreviewChromeRow({
           </SharedTooltipTrigger>
         ) : null}
         {trailingActions}
+        {tools}
       </form>
       <div
         aria-hidden

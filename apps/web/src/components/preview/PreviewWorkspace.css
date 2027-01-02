@@ -24,6 +24,29 @@
   border-block-end: 1px solid var(--studio-line);
 }
 
+/* Joined to the browser's row, the tools are its last items: on the same line where the address
+   keeps a readable width, on a line of their own where it doesn't. */
+[data-preview-view] .cq-studio-head[data-preview-tools] {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+[data-preview-view] .cq-studio[data-joined] {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+[data-preview-view] .cq-studio[data-joined][data-ready]:has(> [data-live-tokens]) {
+  grid-template-rows: minmax(0, 1fr) fit-content(40%) auto;
+}
+[data-preview-view] .cq-studio[data-joined][data-ready] .cq-studio-window {
+  grid-row: 1;
+}
+[data-preview-view] .cq-studio[data-joined] [data-preview-chrome] > [data-slot="input-group"] {
+  flex-grow: 999;
+}
+
 [data-preview-view] .cq-studio-title h2 {
   line-height: 1.2;
   font-family: inherit;
@@ -250,6 +273,14 @@
     margin-inline-end: 4px;
   }
 }
+@container studio (44rem <= width < 90rem) {
+  [data-preview-view] .cq-studio[data-joined] [data-preview-chrome] > [data-slot="input-group"] {
+    min-width: 14rem;
+  }
+  [data-preview-view] .cq-studio[data-joined] [data-cq-preview-label] {
+    display: none;
+  }
+}
 @container studio (width < 35rem) {
   [data-preview-view] .cq-studio-head,
   [data-preview-view] .cq-studio-window [data-preview-chrome] {
@@ -284,5 +315,15 @@
   }
   [data-preview-view] [data-preview-chrome] [data-slot="input-group"] {
     height: 42px;
+  }
+  /* At these widths every control fits beside the address, so it gives way before the last
+     button drops to a line of its own. A profile badge needs that room, so there they still wrap. */
+  @container studio (22.25rem <= width < 26rem) {
+    [data-preview-view] [data-preview-chrome] > [role="group"] + [data-slot="input-group"] {
+      flex-basis: 0;
+    }
+    [data-preview-view] [data-preview-url-input] {
+      text-overflow: ellipsis;
+    }
   }
 }

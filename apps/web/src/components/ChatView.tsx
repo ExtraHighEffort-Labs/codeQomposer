@@ -442,9 +442,10 @@ import {
   DraftBreadcrumb,
   ThreadWorkContext,
 } from "./chat/ChatHeader";
+import { RoleChatHeader } from "./roles/RoleHeader";
+import { WorkspaceDrawerTrigger } from "./sidebar/WorkspaceDrawerTrigger";
 import { ChangesBar } from "./chat/ChangesBar";
 import { useHandledRequests } from "./chat/RequestFrame";
-import { PanelRightCloseIcon } from "lucide-react";
 import { Button } from "./ui/button";
 import { useRequestTray } from "./chat/RequestTray";
 import { ComparisonLink } from "./chat/ComparisonLinks";
@@ -1494,13 +1495,6 @@ export default function ChatView(props: ChatViewProps) {
     renderedRightPanelState?.changes?.docked === false;
   // A closing full-page review has no side panel to animate out, particularly on phones.
   const rightPanelPresent = rightPanelPresence.present && (rightPanelOpen || !renderedChangesPage);
-  // A maximized panel covers the header, whose fixed controls would paint over the panel's own.
-  const rightPanelControlsInPanel =
-    (shouldUsePanelSheet || changesPage || rightPanelState.maximized === true) &&
-    rightPanelPresent &&
-    rightPanelOpen;
-  const rightPanelControlsAtRoot =
-    rightPanelPresent && !shouldUsePanelSheet && !changesPage && !rightPanelState.maximized;
   const previewMiniPlayerVisible = shouldRenderPreviewMiniPlayer(
     activePreviewMiniPlayer?.source ?? null,
     renderedRightPanelSurface,
@@ -1862,6 +1856,10 @@ export default function ChatView(props: ChatViewProps) {
     serverThread &&
     resolveThreadRole(roleTeam, { projectId: serverThread.projectId, threadId: serverThread.id });
   const chatRole = threadRole?.role;
+  // A chat's role can arrive after the chat, so until then the header keeps the last one's shape.
+  const [lastHadRoleHeader, setLastHadRoleHeader] = useState(false);
+  const roleHeader = roleLoading ? lastHadRoleHeader : chatRole !== undefined;
+  if (roleHeader !== lastHadRoleHeader) setLastHadRoleHeader(roleHeader);
   const roleLockedReason =
     threadRole && !threadRole.editable && !threadRole.role.archived
       ? gt`This chat is archived. Open the role's current chat to change its permissions.`
@@ -4792,16 +4790,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
-    <WorkspaceTitlebarControls
-      showMaximizeControl={!shouldUsePanelSheet}
-      rightPanelOpen={rightPanelOpen}
-      animationsActive={panelAnimationsActive}
-      maximized={rightPanelMaximized}
-      onToggleMaximized={toggleRightPanelMaximizedStable}
-      maximizeShortcutLabel={rightPanelMaximizeShortcutLabel}
-    >
-      {panelToggleControls}
-    </WorkspaceTitlebarControls>
+    <WorkspaceTitlebarControls>{panelToggleControls}</WorkspaceTitlebarControls>
   );
   const workspaceFileDropHandlers = makeWorkspaceFileDropHandlers({
     setDragActive: setIsWorkspaceFileDragActive,
@@ -4868,6 +4857,14 @@ export default function ChatView(props: ChatViewProps) {
       toastManager.add({ type: "error", title: gt`Could not open a new comparison.` }),
     );
   };
+  const compareModels =
+    isGitRepo &&
+    activeThreadBranch &&
+    canOperateThread &&
+    !isProviderSubagent &&
+    comparisonAvailable
+      ? compareFromHere
+      : undefined;
   const conversationActions = conversationPage && activeThreadRef && (
     <ConversationActions
       threadRef={activeThreadRef}
@@ -4876,33 +4873,20 @@ export default function ChatView(props: ChatViewProps) {
       onFiles={activeProject ? addFilesSurfaceStable : undefined}
       onPreview={canOperatePreview && browserAvailable ? togglePreviewPanelStable : undefined}
       onChanges={diffAvailable ? onToggleDiffStable : undefined}
-      onCompare={
-        isGitRepo &&
-        activeThreadBranch &&
-        canOperateThread &&
-        !isProviderSubagent &&
-        comparisonAvailable
-          ? compareFromHere
-          : undefined
-      }
+      onCompare={compareModels}
     />
   );
+  const linkOriginLabel =
+    activeThreadShell?.linkOrigin == null
+      ? null
+      : (originEnvironmentLabel ?? activeThreadShell.linkOrigin.label);
   const conversationTitle = (
     <ChatHeader
       activeThreadEnvironmentId={activeThread.environmentId}
       activeThreadId={activeThread.id}
       isServerThread={isServerThread}
       activeThreadTitle={activeThread.title}
-      provisionalTitle={
-        !activeThreadShell?.source.titleRenamed &&
-        (activeThread.title === "New thread" ||
-          (!threadHasStarted(activeThread) && / thread \d+$/u.test(activeThread.title)))
-      }
-      activeThreadLinkOrigin={
-        activeThreadShell?.linkOrigin == null
-          ? null
-          : (originEnvironmentLabel ?? activeThreadShell.linkOrigin.label)
-      }
+      activeThreadLinkOrigin={linkOriginLabel}
       checkout={conversationBranch.checkout}
       activeProject={activeProject ?? null}
       originTitle={originLink?.title ?? null}
@@ -4960,7 +4944,6 @@ export default function ChatView(props: ChatViewProps) {
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
       )}
-      {rightPanelControlsAtRoot && !conversationPage && !embedded ? panelLayoutControls : null}
       <VersionConversation
         inlineSide={
           inlineSide && activeThreadRef
@@ -4999,7 +4982,7 @@ export default function ChatView(props: ChatViewProps) {
         inert={conversationCovered}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
-        {embedded || conversationPage ? null : (
+        {embedded || conversationPage || roleHeader ? null : (
           <header
             ref={threadPanelPopoverAnchorRef}
             data-chat-header
@@ -5014,15 +4997,14 @@ export default function ChatView(props: ChatViewProps) {
                   )
                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+              // On a phone the sidebar's button sits in this header instead of over it.
+              "max-md:[[data-sidebar-state]_&]:pl-(--workspace-gutter-start)",
             )}
           >
-            {isElectron && rightPanelControlsAtRoot ? (
-              <span
-                aria-hidden
-                className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
-              />
-            ) : null}
-            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
+            <span className="me-3 flex shrink-0 empty:hidden">
+              <WorkspaceDrawerTrigger />
+            </span>
+            {rightPanelOpen ? null : panelLayoutControls}
             {inlineRightPanelOwnsTitleBar && !workspaceSplit && !rightPanelMaximized
               ? threadPanelHeaderControl
               : null}
@@ -5048,7 +5030,57 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        {conversationPage && activeThreadRef && (
+        {roleHeader && !embedded && activeThreadRef && (
+          <header
+            data-chat-header
+            data-conversation-panorama="role"
+            ref={threadPanelPopoverAnchorRef}
+          >
+            <RoleChatHeader
+              threadRef={activeThreadRef}
+              role={chatRole ?? null}
+              project={activeProject ?? null}
+              title={activeThread.title}
+              provisionalTitle={
+                !activeThreadShell?.source.titleRenamed &&
+                (activeThread.title === "New thread" ||
+                  (!threadHasStarted(activeThread) && / thread \d+$/u.test(activeThread.title)))
+              }
+              linkOrigin={linkOriginLabel}
+              origin={originLink}
+              onOpenOrigin={openOriginStable}
+              work={conversationBranch}
+              panes={{
+                design: design.studio?.available
+                  ? {
+                      open: activeRightPanelSurface?.kind === "design",
+                      onToggle:
+                        activeRightPanelSurface?.kind === "design"
+                          ? closePreviewPanelStable
+                          : design.studio.open,
+                    }
+                  : undefined,
+                preview: {
+                  open: previewPanelOpen,
+                  onToggle:
+                    canOperatePreview && browserAvailable ? togglePreviewPanelStable : undefined,
+                },
+                diff: {
+                  open: diffOpen,
+                  onToggle: diffAvailable || diffOpen ? onToggleDiffStable : undefined,
+                },
+                layout: panelToggleControlProps,
+                split: workspaceSplit,
+              }}
+              onAgents={() => liveDetails.openAgents()}
+              onFiles={activeProject ? addFilesSurfaceStable : undefined}
+              onCompare={compareModels}
+              onNewThread={poppedOut ? undefined : handleNewThreadInActiveProjectStable}
+              onFind={threadFindEnabled ? openThreadFindStable : undefined}
+            />
+          </header>
+        )}
+        {conversationPage && !roleHeader && activeThreadRef && (
           <header data-chat-header data-conversation-panorama="" ref={threadPanelPopoverAnchorRef}>
             {showProjectPicture && (
               <ProjectPicture
@@ -5083,6 +5115,7 @@ export default function ChatView(props: ChatViewProps) {
             }}
             store={chatCanvasStore}
             detailsPopoverOnly={detailsPopoverOnly}
+            detailsDocked={roleHeader}
             rightPanelOpen={rightPanelOpen}
             threadRef={detailsCardThread}
             preview={canvasPreview}
@@ -5958,6 +5991,7 @@ export default function ChatView(props: ChatViewProps) {
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
                   covered={rightPanelOpen && shouldUsePanelSheet}
+                  docked={roleHeader}
                   forceNewWorktree={multipleModelSelections !== null}
                   environmentId={detailsEnvironmentId}
                   threadId={detailsThreadId}
@@ -6086,11 +6120,9 @@ export default function ChatView(props: ChatViewProps) {
           workspace={
             isServerThread
               ? {
-                  threadKey: scopedThreadKey(activeThreadRef),
                   branch: conversationBranch.branch,
                   status: gitStatusAtom,
                   terminalRunning: runningTerminalIds.length > 0,
-                  pullRequest: conversationBranch.pullRequest?.number ?? null,
                 }
               : undefined
           }
@@ -6124,29 +6156,29 @@ export default function ChatView(props: ChatViewProps) {
           getShortcutContext={getShortcutContextStable}
           maximized={rightPanelMaximized}
           layoutControls={
-            rightPanelOpen ? (
-              <div className="mr-px flex items-center gap-1">
-                {shouldUsePanelSheet || rightPanelMaximized ? (
-                  <Button
-                    size={shouldUsePanelSheet ? "icon" : "sm"}
-                    variant="ghost"
-                    aria-label={gt`Return to chat`}
-                    onClick={rightPanelMaximized ? returnToSplitStable : closePreviewPanelStable}
-                  >
-                    {shouldUsePanelSheet ? <PanelRightCloseIcon aria-hidden /> : gt`Return to chat`}
-                  </Button>
-                ) : (
-                  <>
-                    <RightPanelMaximizeControl
-                      maximized={false}
-                      onToggle={toggleRightPanelMaximizedStable}
-                      shortcutLabel={rightPanelMaximizeShortcutLabel}
-                    />
-                    {panelToggleControls}
-                  </>
-                )}
-              </div>
-            ) : null
+            rightPanelMaximized ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={gt`Return to chat`}
+                onClick={returnToSplitStable}
+              >
+                {gt`Return to chat`}
+              </Button>
+            ) : (
+              <>
+                <RightPanelMaximizeControl
+                  maximized={false}
+                  onToggle={toggleRightPanelMaximizedStable}
+                  shortcutLabel={rightPanelMaximizeShortcutLabel}
+                />
+                <PanelLayoutControls
+                  {...panelToggleControlProps}
+                  showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+                  showRightPanelControl={false}
+                />
+              </>
+            )
           }
           surfaces={renderedRightPanelSurfaces}
           selectionScope={activeThreadKey}

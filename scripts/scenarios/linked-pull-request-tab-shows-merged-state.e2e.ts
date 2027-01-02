@@ -168,7 +168,7 @@ test(
     await mergedIcon.waitFor({ timeout: 3_000 }).catch(() => {});
     await app.screenshot("merged-pr-detail-and-tab");
     const tabShowsMerged = await mergedIcon.isVisible();
-    await screen.getByRole("button", "Linked items", { exact: true }).tap();
+    await screen.getByRole("tab", "Linked items", { exact: true }).tap();
     const linkedRow = screen.getByRole("link", new RegExp(`^#42 ${title}`));
     await linkedRow.waitFor();
     await browser.keyboard.down("Shift");

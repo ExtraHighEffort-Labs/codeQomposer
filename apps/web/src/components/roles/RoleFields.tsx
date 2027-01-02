@@ -1,8 +1,4 @@
-import {
-  roleAvatar,
-  type roleDraftProblems,
-  type RolePatch,
-} from "@t3tools/client-runtime/state/role-cards";
+import type { roleDraftProblems, RolePatch } from "@t3tools/client-runtime/state/role-cards";
 import {
   type EnvironmentId,
   knowledgeRoleNoteId,
@@ -13,7 +9,7 @@ import {
   type RoleCardDraft,
 } from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
-import { ChevronRightIcon, EyeIcon, UserRoundIcon } from "lucide-react";
+import { ChevronRightIcon, EyeIcon, FileTextIcon } from "lucide-react";
 import { type ReactNode, useId } from "react";
 
 import { useFeatures } from "~/state/features";
@@ -30,12 +26,12 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { RoleAvatarPicker } from "./RoleAvatarPicker";
-import { RoleAvatar } from "./RoleIdentity";
 import { RoleModelPicker } from "./RoleModelPicker";
 
 type PermissionMode = RoleCardDraft["permissionMode"];
 
-const fieldLabel = "text-sm font-medium";
+// As tall as the Label beside it, which is larger on a phone.
+const fieldLabel = "text-base/4.5 font-medium sm:text-sm/4";
 const hint = "text-xs text-muted-foreground";
 const choice =
   "flex min-h-8 cursor-pointer items-center gap-2.5 text-sm pointer-coarse:min-h-11 has-data-disabled:cursor-default has-data-disabled:text-muted-foreground";
@@ -164,13 +160,13 @@ function RoleSegments<Value extends string>({
 }) {
   const labelId = useId();
   return (
-    <div className="grid min-w-0 grid-cols-1 items-center gap-2 sm:grid-cols-[5.5rem_minmax(0,1fr)] sm:gap-4">
+    <div className="grid min-w-0 grid-cols-1 gap-1.5">
       <span id={labelId} className={fieldLabel}>
         {label}
       </span>
       <ToggleGroup
         size="sm"
-        className="w-full flex-wrap *:grow sm:*:flex-1"
+        className="w-full *:flex-1"
         aria-labelledby={labelId}
         disabled={disabled}
         value={[value]}
@@ -221,7 +217,7 @@ function McpServerChoices({
   const error = shared.error ?? own.error;
   const atLimit = allowed.length >= ROLE_MCP_SERVER_LIMIT;
   return (
-    <div className="grid grid-cols-1 gap-1 sm:ps-26">
+    <div className="grid grid-cols-1 gap-1">
       {atLimit && (
         <p role="status" className={hint}>
           {gt`You can choose up to ${{ limit: ROLE_MCP_SERVER_LIMIT }} servers. Uncheck one to choose another.`}
@@ -294,6 +290,9 @@ export function RoleFields({
   const workspaces = (["code", "design", "swarm"] as const).filter(
     (mode) => mode === "code" || mode === draft.workspaceMode || features[mode],
   );
+  const permission = useRolePermissions(environmentId, undefined).find(
+    ({ mode }) => mode === draft.permissionMode,
+  );
   const { allowedMcpServers } = draft;
   const path = draft.slug ? knowledgeRoleNoteId(draft.slug) : null;
   const nameError = invalid?.name
@@ -312,20 +311,24 @@ export function RoleFields({
   return (
     <>
       <div className="grid min-w-0 grid-cols-1 gap-1.5">
-        <Label htmlFor={`${id}-name`}>{gt`Name`}</Label>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <Label htmlFor={`${id}-name`}>
+            {canChooseAvatar ? gt`Role name & avatar` : gt`Role name`}
+          </Label>
+          {canChooseAvatar && <span className={hint}>{gt`Use the icon to pick an avatar`}</span>}
+        </div>
         <div className="flex min-w-0 items-center gap-2.5">
-          {draft.shortLabel || roleAvatar(draft) ? (
-            <RoleAvatar role={draft} />
-          ) : (
-            <UserRoundIcon
-              aria-hidden="true"
-              className="size-6 shrink-0 p-0.5 text-muted-foreground"
-            />
-          )}
+          <RoleAvatarPicker
+            role={draft}
+            canChoose={canChooseAvatar}
+            disabled={readOnly}
+            onChange={(avatar) => onChange({ avatar })}
+          />
           <div className="min-w-0 flex-1">
             <Input
               id={`${id}-name`}
               name="name"
+              aria-label={gt`Role name`}
               required
               maxLength={64}
               autoComplete="off"
@@ -333,33 +336,13 @@ export function RoleFields({
               readOnly={readOnly}
               value={draft.name}
               aria-invalid={nameError ? true : undefined}
-              aria-describedby={`${id}-path${nameError ? ` ${id}-name-error` : ""}`}
+              aria-describedby={nameError ? `${id}-name-error` : undefined}
               onChange={(event) => onChange({ name: event.target.value })}
             />
           </div>
         </div>
         {nameError && <FieldError id={`${id}-name-error`}>{nameError}</FieldError>}
-        <p id={`${id}-path`} className={hint}>
-          {path === null ? (
-            gt`Instructions are saved as a project note.`
-          ) : (
-            <>
-              {creating ? gt`Project note (file name is permanent)` : gt`Project note`}{" "}
-              <code dir="ltr" className="font-mono wrap-anywhere">
-                {path}
-              </code>
-            </>
-          )}
-        </p>
       </div>
-
-      {canChooseAvatar && (
-        <RoleAvatarPicker
-          role={draft}
-          disabled={readOnly}
-          onChange={(avatar) => onChange({ avatar })}
-        />
-      )}
 
       <div className="grid min-w-0 grid-cols-1 gap-1.5 [&_textarea]:field-sizing-fixed [&_textarea]:resize-none">
         <div className="flex flex-wrap items-center justify-between gap-1">
@@ -376,17 +359,17 @@ export function RoleFields({
           rows={4}
           required
           maxLength={ROLE_INSTRUCTIONS_LIMIT}
-          placeholder={gt`What this role is responsible for, and how it should work.`}
+          placeholder={gt`What this role owns, how it works, and when it hands off to teammates.`}
           readOnly={readOnly}
           value={draft.instructions}
           aria-invalid={invalid?.instructions || undefined}
-          aria-describedby={
-            invalid?.instructions
-              ? `${id}-instructions-error`
-              : showCount
-                ? `${id}-count`
-                : undefined
-          }
+          aria-describedby={[
+            invalid?.instructions ? `${id}-instructions-error` : "",
+            showCount ? `${id}-count` : "",
+            `${id}-path`,
+          ]
+            .filter(Boolean)
+            .join(" ")}
           onChange={(event) => onChange({ instructions: event.target.value })}
         />
         {invalid?.instructions && (
@@ -394,47 +377,78 @@ export function RoleFields({
             {gt`Enter instructions for this role.`}
           </FieldError>
         )}
+        <p
+          id={`${id}-path`}
+          className="flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground"
+        >
+          <FileTextIcon aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+          <span className="min-w-0">
+            {path === null ? (
+              gt`Saved as a project note`
+            ) : (
+              <>
+                {gt`Saved to`}{" "}
+                <code dir="ltr" className="font-mono wrap-anywhere">
+                  {path}
+                </code>
+                {creating && (
+                  <>
+                    {" · "}
+                    {gt`The file name is permanent`}
+                  </>
+                )}
+              </>
+            )}
+          </span>
+        </p>
       </div>
 
-      <div className="grid min-w-0 grid-cols-1 items-start gap-4 sm:grid-cols-2">
-        <div
-          role="group"
-          aria-labelledby={`${id}-model`}
-          className="grid min-w-0 grid-cols-1 gap-1.5"
-        >
-          <span id={`${id}-model`} className={fieldLabel}>{gt`Model`}</span>
-          <RoleModelPicker
-            layout="editor"
-            environmentId={environmentId}
-            projectId={projectId}
-            selection={draft.modelSelection}
-            access={draft}
-            disabled={readOnly}
-            onPick={(modelSelection) => onChange({ modelSelection })}
-          />
+      <div className="grid min-w-0 grid-cols-1 gap-4 rounded-xl border bg-muted/40 p-3">
+        <div className="grid min-w-0 grid-cols-1 items-start gap-4 sm:grid-cols-2">
+          <div
+            role="group"
+            aria-labelledby={`${id}-model`}
+            className="grid min-w-0 grid-cols-1 gap-1.5"
+          >
+            <span id={`${id}-model`} className={fieldLabel}>{gt`Model`}</span>
+            <RoleModelPicker
+              layout="editor"
+              environmentId={environmentId}
+              projectId={projectId}
+              selection={draft.modelSelection}
+              access={draft}
+              disabled={readOnly}
+              onPick={(modelSelection) => onChange({ modelSelection })}
+            />
+          </div>
+          <div
+            role="group"
+            aria-labelledby={`${id}-permissions`}
+            aria-describedby={`${id}-permission`}
+            className="grid min-w-0 grid-cols-1 gap-1.5"
+          >
+            <span id={`${id}-permissions`} className={fieldLabel}>{gt`Permissions`}</span>
+            <div className="grid min-w-0 grid-cols-1 gap-1">
+              <RolePermissionSelect
+                environmentId={environmentId}
+                value={draft.permissionMode}
+                disabled={readOnly}
+                onChange={(permissionMode) => onChange({ permissionMode })}
+              />
+              <p id={`${id}-permission`} className={hint}>
+                {permission?.disabledReason ?? permission?.description}
+              </p>
+            </div>
+          </div>
         </div>
-        <div
-          role="group"
-          aria-labelledby={`${id}-permissions`}
-          className="grid min-w-0 grid-cols-1 gap-1.5"
-        >
-          <span id={`${id}-permissions`} className={fieldLabel}>{gt`Permissions`}</span>
-          <RolePermissionSelect
-            environmentId={environmentId}
-            value={draft.permissionMode}
-            disabled={readOnly}
-            onChange={(permissionMode) => onChange({ permissionMode })}
-          />
-        </div>
+        <RoleSegments
+          label={gt`Works in`}
+          value={draft.workspaceMode}
+          options={workspaces.map((value) => ({ value, label: m(WORKSPACE_LABELS[value]) }))}
+          disabled={readOnly}
+          onChange={(workspaceMode) => onChange({ workspaceMode })}
+        />
       </div>
-
-      <RoleSegments
-        label={gt`Works in`}
-        value={draft.workspaceMode}
-        options={workspaces.map((value) => ({ value, label: m(WORKSPACE_LABELS[value]) }))}
-        disabled={readOnly}
-        onChange={(workspaceMode) => onChange({ workspaceMode })}
-      />
 
       <Collapsible>
         <div className="border-t pt-2">
@@ -447,7 +461,7 @@ export function RoleFields({
               aria-hidden="true"
               className="size-4 text-muted-foreground motion-chevron group-data-panel-open:rotate-90"
             />
-            <span id={`${id}-options`} className={fieldLabel}>{gt`More options`}</span>
+            <span id={`${id}-options`} className={fieldLabel}>{gt`Memory & tools`}</span>
             <span
               id={`${id}-summary`}
               className="col-start-2 min-w-0 truncate text-xs text-muted-foreground group-data-panel-open:hidden sm:col-start-3 sm:text-end"

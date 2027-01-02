@@ -10,6 +10,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -41,6 +42,8 @@ export class DesktopAppUpdate extends Context.Service<
   DesktopAppUpdate,
   {
     readonly available: boolean;
+    /** The desktop app's update state, then each change; null while no desktop app reports one. */
+    readonly state: Stream.Stream<DesktopUpdateState | null>;
     readonly run: (
       reportProgress: (
         stage: ServerSelfUpdateProgressStage,
@@ -66,6 +69,27 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
     cause === undefined
       ? new ServerSelfUpdateError({ reason })
       : new ServerSelfUpdateError({ reason, cause });
+
+  // Only `report.state` leaves the host: a report's request id is the token that commits an update.
+  const state: DesktopAppUpdate["Service"]["state"] = Stream.unwrap(
+    Effect.map(receiver.desktopUpdates, ({ latest, changes }) =>
+      Stream.concat(
+        Stream.succeed(
+          Option.match(latest, { onNone: () => null, onSome: (report) => report.state }),
+        ),
+        Stream.concat(
+          changes.pipe(
+            Stream.map((report) => report.state),
+            Stream.interruptWhen(receiver.desktopUpdatesEnded),
+          ),
+          Stream.succeed(null),
+        ),
+      ),
+    ),
+  ).pipe(
+    // A terminal report repeats the state the previous one carried.
+    Stream.changesWith((previous, next) => Equal.equals(previous, next)),
+  );
 
   const consumeReports = Effect.fn("DesktopAppUpdate.consumeReports")(function* (
     requestId: string,
@@ -242,7 +266,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
     );
   });
 
-  return DesktopAppUpdate.of({ available, run, commit });
+  return DesktopAppUpdate.of({ available, state, run, commit });
 });
 
 export const layer = Layer.effect(DesktopAppUpdate, make());

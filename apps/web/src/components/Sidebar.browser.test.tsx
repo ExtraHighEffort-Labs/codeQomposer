@@ -150,7 +150,13 @@ function mockThreadContext(
   });
 }
 
-describe("sidebar header new chat", () => {
+/** Narrows the list from its display menu, whose live filters end with their count. */
+async function showOnly(filter: "Needs you" | "Working") {
+  await page.getByRole("button", { name: "Display and sorting" }).click();
+  await page.getByRole("menuitemradio", { name: new RegExp(`^${filter}`) }).click();
+}
+
+describe("sidebar new chat", () => {
   it.each([
     { mode: "normal", count: 2, shift: false, picker: true },
     { mode: "boring", count: 1, shift: false, picker: false },
@@ -1251,9 +1257,9 @@ describe("sidebar settled pagination", () => {
 
     await expect.poll(settledRows).toBe(35);
 
-    // An activity tab closes the drawer, so it must stop reading pages.
+    // An activity filter closes the drawer, so it must stop reading pages.
     expect(shelfSpy.mock.lastCall![0].expanded).toBe(true);
-    await screen.getByText("Working", { exact: true }).first().click();
+    await showOnly("Working");
     await expect.poll(() => shelfSpy.mock.lastCall![0].expanded).toBe(false);
   });
 
@@ -1277,7 +1283,7 @@ describe("sidebar settled pagination", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    await screen.getByText("Needs you", { exact: true }).first().click();
+    await showOnly("Needs you");
     const count = () =>
       screen.container.querySelector('[data-sidebar-row="shelf:snoozed"] small')?.textContent;
     await expect.poll(count).toBe("1");
@@ -1340,12 +1346,11 @@ describe("project filters", () => {
     folder.element().focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(folder).toHaveAttribute("aria-expanded", "false");
-    const filter = (name: string) => screen.getByText(name, { exact: true }).first().click();
-    await filter("Working");
+    await showOnly("Working");
     await expect.element(folder).toHaveAttribute("aria-expanded", "true");
     await expect.element(screen.getByText(busy.title, { exact: true })).toBeVisible();
     await expect.element(screen.getByText(open.title, { exact: true })).not.toBeInTheDocument();
-    await filter("Needs you");
+    await showOnly("Needs you");
     await expect.element(screen.getByText("Show all projects", { exact: true })).toBeVisible();
     await screen.getByText("Show all projects", { exact: true }).click();
     await expect.element(folder).toHaveAttribute("aria-expanded", "false");

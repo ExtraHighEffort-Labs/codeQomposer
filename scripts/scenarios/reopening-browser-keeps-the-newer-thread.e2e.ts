@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
+import { closeActiveTab } from "./panel-tabs.ts";
 import { test, WEB } from "./t3.ts";
 
 interface ReopenGate {
@@ -76,7 +77,8 @@ test(
     await t3.open(owner);
     await screen.getByRole("button", "Toggle right panel").tap();
     await screen.getByRole("button", "Browser B").tap();
-    await screen.getByRole("button", "Close Browser", { exact: true }).tap();
+    await screen.getByRole("tab", "Browser", { exact: true }).waitFor();
+    await closeActiveTab(browser);
     await browser.evaluate(async () => {
       await window.reopenGate.closed;
       window.reopenGate.arm();

@@ -1,7 +1,10 @@
 import {
   canBuildWithSwarm,
   designBuilders,
+  handoffDecision,
   inactiveHandoffRole,
+  latestHandoff,
+  waitingHandoffs,
 } from "@t3tools/client-runtime/state/role-handoffs";
 import type { ProjectRole, RoleHandoff, StudioPost } from "@t3tools/contracts";
 import { useGT } from "gt-react";
@@ -14,7 +17,7 @@ import { useServerConfigs } from "~/state/entities";
 import { useFeatures } from "~/state/features";
 import { type DesignSwarm, DesignSwarmChoice, DesignSwarmNote } from "../design/DesignSwarmChoice";
 import { ApproveHandoffButton, HandoffProtectionNotice } from "../roles/HandoffApproval";
-import { HandoffPausedNote } from "../roles/RoleHandoffs";
+import { HandoffPausedNote, HandoffUpdatedBadge, useMessageFold } from "../roles/RoleHandoffs";
 import { RoleRecipient, RoleRecipientSelect } from "../roles/RoleRecipientSelect";
 import { useRoles } from "../roles/useRoles";
 import { Button } from "../ui/button";
@@ -181,7 +184,6 @@ export function StudioSuggestion({
   });
   // Two clicks can land before a render.
   const inFlight = useRef(false);
-  const [expanded, setExpanded] = useState(false);
   const [redirect, setRedirect] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [decided, setDecided] = useState<RoleHandoff | null>(null);
@@ -194,11 +196,8 @@ export function StudioSuggestion({
   });
   const { team } = control;
   const live = team?.handoffs.find((handoff) => handoff.id === posted.id);
-  // The room, the team and the answer arrive separately, and a decision is final.
-  const handoff =
-    [decided, live, posted].find((version) => version && version.status !== "pending") ??
-    live ??
-    posted;
+  const handoff = latestHandoff(posted, live, decided);
+  const [expanded, setExpanded] = useMessageFold(handoff);
   const roles = team?.roles ?? listed;
 
   const stripProps = {
@@ -247,17 +246,7 @@ export function StudioSuggestion({
     setFailed(false);
     const pressed = holdFocus(strip.current);
     const result = await control
-      .decide({
-        projectId: handoff.projectId,
-        threadId: handoff.threadId,
-        handoffId: handoff.id,
-        decision,
-        ...(decision === "approve" && {
-          expectedSummary: handoff.summary,
-          expectedTargetRoleId: handoff.targetRoleId,
-          ...(canRedirect && targetRoleId !== handoff.targetRoleId && { targetRoleId }),
-        }),
-      })
+      .decide(handoffDecision(handoff, decision, canRedirect ? { targetRoleId } : {}))
       .finally(() => {
         inFlight.current = false;
       });
@@ -293,6 +282,7 @@ export function StudioSuggestion({
           disabled={disabled}
           onChange={setRedirect}
         />
+        <HandoffUpdatedBadge handoff={handoff} role={nameOf(roles, targetRoleId)} />
         <div className="ms-auto flex shrink-0 items-center gap-1 pointer-coarse:gap-3">
           <ApproveHandoffButton
             {...recipient}
@@ -378,7 +368,7 @@ export function StudioPending({
       <h3 className="text-xs font-medium text-muted-foreground">
         {gt`Earlier messages waiting for you`}
       </h3>
-      {pending.map((handoff) => (
+      {waitingHandoffs(pending).map((handoff) => (
         <div key={handoff.id} className="shrink-0">
           <StudioSuggestion
             source={{ environmentId, projectId, threadId: handoff.threadId, onOpenThread }}

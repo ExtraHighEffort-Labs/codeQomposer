@@ -49,7 +49,7 @@ test(
     await expect.poll(lastRowInView).toBe(true);
 
     await openFile("notes.txt");
-    await screen.getByRole("button", "events.csv", { exact: true }).tap();
+    await screen.getByRole("tab", "events.csv", { exact: true }).tap();
     try {
       await expect.poll(lastRowInView).toBe(true);
     } finally {

@@ -5,6 +5,7 @@ import { CircleCheckIcon, TriangleAlertIcon } from "lucide-react";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { DesignTool } from "./DesignToolbar";
 
 /** What the design checks found in the draft. */
 export function DesignFindings({
@@ -29,21 +30,16 @@ export function DesignFindings({
   return (
     <Popover>
       <PopoverTrigger
-        render={
-          <button
-            type="button"
-            className="cq-design-lint"
-            data-clear={count === 0 || undefined}
-            aria-label={label}
-          />
-        }
+        render={<DesignTool size="compact" variant="ghost-muted" hint={label} aria-label={label} />}
       >
         {count === 0 ? (
-          <CircleCheckIcon aria-hidden="true" />
+          <CircleCheckIcon aria-hidden="true" className="text-success-foreground" />
         ) : (
-          <TriangleAlertIcon aria-hidden="true" />
+          <TriangleAlertIcon aria-hidden="true" className="text-warning-foreground" />
         )}
-        <span aria-hidden="true">{count}</span>
+        <span aria-hidden="true" className="tabular-nums">
+          {count}
+        </span>
       </PopoverTrigger>
       <PopoverPopup align="end" width="md">
         <PopoverTitle>{label}</PopoverTitle>

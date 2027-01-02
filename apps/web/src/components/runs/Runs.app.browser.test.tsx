@@ -133,10 +133,15 @@ it("keeps compared runs separate through an explicit account change and reopens 
     })),
     picked: null,
   });
+  // A window this narrow starts with the sidebar away; put it back so the page keeps its width.
+  const sidebar = page.getByRole("button", { name: "Toggle main sidebar", exact: true });
+  await sidebar.click();
   await page
     .getByRole("navigation", { name: "Navigation", exact: true })
-    .getByRole("button", { name: "Conversations", exact: true })
+    .getByRole("button", { name: "Needs you", exact: true })
     .click();
+  await sidebar.click();
+  await expect.element(sidebar).toHaveAttribute("aria-expanded", "false");
   await page.getByRole("link", { name: /^Live\b/ }).click();
   await expect
     .element(page.getByRole("heading", { name: "Conversations", exact: true }))

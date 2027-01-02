@@ -112,6 +112,8 @@ export interface TimelineRowSharedState {
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
+  /** An open group mounted, so the timeline can size it to the height left over. */
+  onWorkGroupOpen: () => void;
 }
 
 export interface TimelineRowActivityState {

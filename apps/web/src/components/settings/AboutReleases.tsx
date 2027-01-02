@@ -14,6 +14,11 @@ export function AboutReleases() {
   const gt = useGT();
   const milestones = [
     [
+      "0.2.3",
+      gt`One sidebar and more room on phones`,
+      gt`Find projects, Needs you and PRs & Issues in one sidebar. Add codeQomposer to your phone’s Home Screen, share files in Team Chat and review desktop updates from a paired browser.`,
+    ],
+    [
       "0.2.2",
       gt`One chat per role and live handoffs`,
       gt`Continue the same conversation in Studio Room or at a teammate’s desk. Turn on Auto-collaborate to let teammates pass work to each other. Stop one teammate or the whole team at any time.`,

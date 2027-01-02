@@ -1,23 +1,28 @@
-import { EnvironmentId, type DesktopUpdateState } from "@t3tools/contracts";
+import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { type DesktopBridge, type DesktopUpdateState, EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
 import { usePendingUserInputAnswers } from "../../questionAttachments";
+import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
+import { desktopUpdateStateAtom } from "../../state/desktopUpdate";
+import { environmentPresentations } from "../../state/presentation";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
+import { HostUpdateBanner } from "../updates/HostUpdate";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
-import type { UpdateEverythingMachine, UpdateEverythingRow } from "./updateEverything.logic";
+import type { UpdateEverythingRow } from "./updateEverything.logic";
 
 const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   return {
     version: 0,
     isElectron: true,
-    update: null as DesktopUpdateState | null,
     hasUpdates: false,
     rows: [] as ReadonlyArray<UpdateEverythingRow>,
-    machines: [] as ReadonlyArray<Partial<UpdateEverythingMachine>>,
+    environments: new Map<string, object>(),
     threads: [] as ReadonlyArray<object>,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -29,14 +34,17 @@ const mocks = vi.hoisted(() => {
     },
   };
 });
-vi.mock("../../state/desktopUpdate", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../state/desktopUpdate")>()),
-  useDesktopUpdateState: (await import("react")).useSyncExternalStore.bind(
-    null,
-    mocks.subscribe,
-    () => mocks.update,
-  ),
-}));
+vi.mock("../../state/presentation", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../state/presentation")>();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...original,
+    environmentPresentations: {
+      ...original.environmentPresentations,
+      presentationsAtom: Atom.make(() => mocks.environments),
+    },
+  };
+});
 vi.mock("../../env", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../env")>()),
   get isElectron() {
@@ -46,6 +54,7 @@ vi.mock("../../env", async (importOriginal) => ({
 vi.mock("./useUpdateEverything", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
+    isHostedByThisApp: () => true,
     useUpdateEverything: () => {
       useSyncExternalStore(mocks.subscribe, () => mocks.version);
       return {
@@ -54,7 +63,7 @@ vi.mock("./useUpdateEverything", async () => {
         version: null,
         providerCount: 0,
         rows: mocks.rows,
-        machines: mocks.machines,
+        machines: [],
         restarts: [],
       };
     },
@@ -100,22 +109,31 @@ function setup(
     isElectron = true,
     hasUpdates = false,
     rows = [],
-    machines = [],
+    environments = new Map(),
     threads = [],
+    bridge = {},
   }: {
     isElectron?: boolean;
     hasUpdates?: boolean;
     rows?: ReadonlyArray<UpdateEverythingRow>;
-    machines?: typeof mocks.machines;
+    environments?: typeof mocks.environments;
     threads?: typeof mocks.threads;
+    bridge?: Partial<DesktopBridge>;
   } = {},
 ) {
   mocks.isElectron = isElectron;
-  mocks.update = update;
   mocks.hasUpdates = hasUpdates;
   mocks.rows = rows;
-  mocks.machines = machines;
+  mocks.environments = environments;
   mocks.threads = threads;
+  const stub = stubGlobal(
+    "desktopBridge",
+    update && { getUpdateState: async () => update, onUpdateState: () => () => {}, ...bridge },
+  );
+  // Both outlive a test, and would hand the next one this state.
+  appAtomRegistry.refresh(desktopUpdateStateAtom);
+  appAtomRegistry.refresh(environmentPresentations.presentationsAtom);
+  return stub;
 }
 
 describe("SidebarUpdatePill update everything", () => {
@@ -126,9 +144,12 @@ describe("SidebarUpdatePill update everything", () => {
       availableVersion: null,
     };
     const checkForUpdate = vi.fn(async () => ({ checked: true, state: upToDate }));
-    using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
-    setup(upToDate, { hasUpdates: true });
-    await using screen = await render(<SidebarUpdatePill />);
+    using _bridge = setup(upToDate, { hasUpdates: true, bridge: { checkForUpdate } });
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarUpdatePill />
+      </AppAtomRegistryProvider>,
+    );
     await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
 
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
@@ -136,7 +157,7 @@ describe("SidebarUpdatePill update everything", () => {
   });
 
   it("avoids an empty 0-machine table and disables Update when only skipped machines remain", async () => {
-    setup(null, {
+    using _bridge = setup(null, {
       hasUpdates: true,
       rows: [
         {
@@ -148,7 +169,11 @@ describe("SidebarUpdatePill update everything", () => {
         },
       ],
     });
-    await using screen = await render(<SidebarUpdatePill />);
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarUpdatePill />
+      </AppAtomRegistryProvider>,
+    );
     await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
 
     await expect.element(page.getByText("Nothing to update")).toBeVisible();
@@ -167,9 +192,16 @@ describe("SidebarUpdatePill update everything", () => {
       message: "Automatic updates on Linux require the AppImage or the .deb package.",
     };
     const checkForUpdate = vi.fn(async () => ({ checked: false, state: disabled }));
-    using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
-    setup(disabled, { isElectron: true, hasUpdates: true });
-    await using screen = await render(<SidebarUpdatePill />);
+    using _bridge = setup(disabled, {
+      isElectron: true,
+      hasUpdates: true,
+      bridge: { checkForUpdate },
+    });
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <SidebarUpdatePill />
+      </AppAtomRegistryProvider>,
+    );
 
     const button = screen.getByRole("button", { name: "Update everything" });
     await expect.element(button).toBeVisible();
@@ -200,18 +232,28 @@ describe("SidebarUpdatePill update everything", () => {
       completed: true,
       state: downloaded,
     }));
-    using _bridge = stubGlobal("desktopBridge", { installUpdate, onUpdateState: () => () => {} });
-    setup(downloaded, {
-      machines: [
-        {
-          environmentId: EnvironmentId.make("this-computer"),
-          connected: true,
-          hostedByThisApp: true,
-          serverConfig: {
-            settings: { continueThreadsAfterServerUpdate: false },
-          } as UpdateEverythingMachine["serverConfig"],
-        },
-      ],
+    const environmentId = EnvironmentId.make("this-computer");
+    using _bridge = setup(downloaded, {
+      bridge: { installUpdate },
+      environments: new Map([
+        [
+          environmentId,
+          {
+            entry: {
+              target: new PrimaryConnectionTarget({
+                environmentId,
+                label: "This computer",
+                httpBaseUrl: "http://localhost:1",
+                wsBaseUrl: "ws://localhost:1",
+              }),
+              profile: Option.none(),
+              enabled: true,
+            },
+            connection: { phase: "connected", error: null, traceId: null },
+            serverConfig: { settings: { continueThreadsAfterServerUpdate: false } },
+          },
+        ],
+      ]),
       threads: [
         thread("running"),
         thread("completed", { runningSubagentCount: 1 }),
@@ -224,13 +266,16 @@ describe("SidebarUpdatePill update everything", () => {
     usePendingUserInputAnswers.setState({ request: { question: { customAnswer: "Yes" } } }, true);
     onTestFinished(() => usePendingUserInputAnswers.setState({}, true));
     await using screen = await render(
-      <>
+      <AppAtomRegistryProvider>
         <SidebarUpdatePill />
+        <HostUpdateBanner />
         <ConfirmDialogHost />
-      </>,
+      </AppAtomRegistryProvider>,
     );
-    const button = screen.getByRole("button", { name: /0\.1\.1 downloaded/ });
-    await userEvent.click(button);
+    await userEvent.click(screen.getByRole("button", { name: "0.1.1 ready" }));
+    const review = page.getByRole("dialog");
+    await expect.element(review.getByText("Before updating, back up your data")).toBeVisible();
+    await userEvent.click(review.getByRole("button", { name: "Restart & install" }));
     await expect
       .element(page.getByText(/3 chats are working\. Restarting stops them\./))
       .toBeVisible();
@@ -242,7 +287,11 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
     expect(installUpdate).not.toHaveBeenCalled();
 
-    await userEvent.click(button);
+    await userEvent.click(
+      screen
+        .getByRole("region", { name: "codeQomposer update" })
+        .getByRole("button", { name: "Restart & install" }),
+    );
     await userEvent.click(page.getByRole("button", { name: "Restart now" }));
     await vi.waitFor(() => expect(installUpdate).toHaveBeenCalledWith("0.1.1"));
   });

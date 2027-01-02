@@ -47,6 +47,12 @@ import {
   workspaceAreaProps,
 } from "../../lib/workspaceFocus";
 import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import "./ThreadDetailsCard.css";
+
+const DETAILS_AREA_SELECTOR = '[data-workspace-area="details"]';
+const DOCKED_ESCAPE_SELECTOR = `${DETAILS_AREA_SELECTOR}, [data-thread-panel-toggle]`;
+/** The popover takes its width from its anchor, up to the details' own 22rem and its padding. */
+const DOCKED_ANCHOR_WIDTH = 384;
 
 const KEY_STEPS: Partial<Record<string, { x: number; y: number }>> = {
   ArrowLeft: { x: -16, y: 0 },
@@ -104,6 +110,7 @@ export function ThreadDetailsCard({
   handle,
   onContextMenu,
   covered = false,
+  docked = false,
   children,
 }: {
   threadRef: ScopedThreadRef;
@@ -112,6 +119,11 @@ export function ThreadDetailsCard({
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
   /** The right panel covers the window, so the floating card waits underneath. */
   covered?: boolean | undefined;
+  /**
+   * Keeps the details to one place: a column beside the chat, or a popover under the header's
+   * toggle where that has no room. Nothing floats, so there is no card to move or resize.
+   */
+  docked?: boolean | undefined;
   children: ReactNode;
 }) {
   const gt = useGT();
@@ -134,7 +146,7 @@ export function ThreadDetailsCard({
   );
   const measureDetailsCard = canvas?.measureDetailsCard;
   // A phone has the card across the screen, so there it always sits in its normal place.
-  const movable = !phone;
+  const movable = !phone && !docked;
   const [position, setPosition] = useThreadDetailsCardPosition(ownerWindow);
   const [lifted, setLifted] = useState(false);
   const moved = movable && (lifted || position !== null);
@@ -281,6 +293,24 @@ export function ThreadDetailsCard({
     if (target.closest("button") && !target.closest("[data-thread-details-move]")) return;
     reset();
   };
+  // The card hangs from the header's lower edge. Its far side meets the toggle that opens it, or
+  // the header's end where the header is too narrow to hold it.
+  const underToggle = () => {
+    const header = anchor.current;
+    if (!header) return null;
+    return {
+      contextElement: header,
+      getBoundingClientRect: () => {
+        const bar = header.getBoundingClientRect();
+        const toggle = header.querySelector("[data-thread-panel-toggle]")?.getBoundingClientRect();
+        const end =
+          toggle && toggle.right - bar.left >= DOCKED_ANCHOR_WIDTH
+            ? toggle.right
+            : bar.right - THREAD_DETAILS_CARD_GAP;
+        return new DOMRect(bar.left, bar.top, end - bar.left, bar.height);
+      },
+    };
+  };
   const close = () => {
     useRightPanelStore.getState().setThreadPanelOpen(threadRef, false);
     if (mode === "inline" || moved) requestWorkspaceContentFocus(ownerDocument);
@@ -296,7 +326,7 @@ export function ThreadDetailsCard({
       style={
         moved
           ? { maxHeight: "min(var(--td-height), var(--td-max-height))" }
-          : placement
+          : placement && !docked
             ? { maxHeight: placement.height }
             : undefined
       }
@@ -323,7 +353,7 @@ export function ThreadDetailsCard({
             </button>
           ) : null}
           <h2 className="td-title">{gt`Thread details`}</h2>
-          {mode === "inline" ? (
+          {mode === "inline" && !docked ? (
             <span className="td-pinned">
               <PinIcon aria-hidden />
               <span>{gt`Pinned`}</span>
@@ -392,7 +422,7 @@ export function ThreadDetailsCard({
           !open &&
           details.reason === "escape-key" &&
           (target?.closest("[aria-roledescription='sortable'][aria-pressed='true']") ||
-            !target?.closest('[data-workspace-area="details"]') ||
+            !target?.closest(docked ? DOCKED_ESCAPE_SELECTOR : DETAILS_AREA_SELECTOR) ||
             ownerDocument.querySelector(
               '[data-slot="popover-popup"][data-open]:not([data-persistent])',
             ))
@@ -401,12 +431,12 @@ export function ThreadDetailsCard({
           details.allowPropagation();
           return;
         }
-        // The floating card stays until it is closed. On a phone, where it covers the
-        // conversation, a tap outside puts it away and leaves the pinned card open.
+        // The floating card stays until it is closed. Under its toggle, and on a phone, where it
+        // covers the conversation, a press outside puts it away and leaves the pinned card open.
         if (!open && (details.reason === "focus-out" || details.reason === "outside-press")) {
           if (
             details.reason === "outside-press" &&
-            phone &&
+            (phone || docked) &&
             !target?.closest("[data-thread-find-bar]")
           )
             useRightPanelStore.getState().hideFloatingThreadPanel(threadRef);
@@ -425,15 +455,29 @@ export function ThreadDetailsCard({
           className={cn(
             "absolute z-20",
             topInset > 0 &&
+              !docked &&
               "transition-[top] duration-(--motion-quick) ease-out motion-reduce:transition-none",
           )}
-          style={{
-            right: placement.right,
-            top: placement.y,
-            width: placement.width,
-            maxHeight: placement.height,
-          }}
+          style={
+            docked
+              ? {
+                  right: 0,
+                  top: 0,
+                  width: placement.width + placement.right,
+                  // Short of the canvas only where a preview player sits below the details.
+                  height: placement.y + placement.height + THREAD_DETAILS_CARD_GAP,
+                  // The find bar lies over the top of the column.
+                  paddingTop: topInset,
+                }
+              : {
+                  right: placement.right,
+                  top: placement.y,
+                  width: placement.width,
+                  maxHeight: placement.height,
+                }
+          }
           data-thread-details-panel="inline"
+          data-thread-details-docked={docked || undefined}
           ref={cardSlot}
         />
       ) : null}
@@ -499,10 +543,10 @@ export function ThreadDetailsCard({
         // Hiding under a sheet must not pull focus back to the header.
         finalFocus={!underSheet}
         persistent
-        anchor={anchor}
+        anchor={docked && !phone ? underToggle : anchor}
         align="end"
         // Account for the find panel's 8px card padding.
-        alignOffset={THREAD_DETAILS_CARD_GAP - 8}
+        alignOffset={docked && !phone ? -8 : THREAD_DETAILS_CARD_GAP - 8}
         collisionAvoidance={{ side: "shift", align: "shift", fallbackAxisSide: "none" }}
         side="bottom"
         sideOffset={topInset}

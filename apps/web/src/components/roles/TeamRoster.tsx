@@ -318,7 +318,7 @@ function RoleCard({
         }
         aria-disabled={busy || undefined}
         disabled={!threadId && !canOperate}
-        className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg py-1 ps-2 text-start transition-[scale] duration-(--motion-quick) after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring active:scale-(--motion-press) disabled:cursor-default pointer-coarse:min-h-11"
+        className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg py-1 ps-2 text-start motion-row after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring disabled:cursor-default pointer-coarse:min-h-11"
         onClick={openChat}
       >
         <RoleAvatar role={role} current={current} />

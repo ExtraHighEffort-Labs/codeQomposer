@@ -54,6 +54,8 @@ import {
   expandProviderModelCapabilities,
   serverConfigSnapshotDigest,
   type AuthAccessStreamEvent,
+  type DesktopUpdateState,
+  ServerSelfUpdateError,
   type OrchestrationV2AppThread,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
@@ -124,6 +126,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as ServerSettings from "./serverSettings.ts";
@@ -437,6 +440,15 @@ const makeLayerConfigSources = () => {
         }),
         pressure: Stream.never,
         readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+      }),
+    ),
+    Layer.succeed(
+      ServerSelfUpdate.ServerSelfUpdate,
+      ServerSelfUpdate.ServerSelfUpdate.of({
+        update: () => Effect.fail(new ServerSelfUpdateError({ reason: "No managed updater" })),
+        commitDesktopUpdate: () =>
+          Effect.fail(new ServerSelfUpdateError({ reason: "No desktop host" })),
+        desktopUpdateState: Stream.make(null),
       }),
     ),
     Layer.succeed(
@@ -4648,8 +4660,30 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
+      const desktopUpdateState: DesktopUpdateState = {
+        enabled: true,
+        status: "available",
+        channel: "latest",
+        currentVersion: "1.0.0",
+        hostArch: "x64",
+        appArch: "x64",
+        runningUnderArm64Translation: false,
+        availableVersion: "1.0.1",
+        downloadedVersion: null,
+        releaseNotes: [],
+        omittedReleaseCount: 0,
+        downloadPercent: null,
+        checkedAt: null,
+        message: null,
+        errorContext: null,
+        canRetry: false,
+      };
       const services = Layer.mergeAll(
         layerServerConfigRpcServices("known-config-digest-test"),
+        // Older clients reject the event, so the subscriptions below that do not ask must never see it.
+        overrideService(ServerSelfUpdate.ServerSelfUpdate, {
+          desktopUpdateState: Stream.concat(Stream.make(null, desktopUpdateState), Stream.never),
+        }),
         overrideService(ProviderRegistry.ProviderRegistry, {
           getProviders: Effect.succeed([]),
           streamChanges: Stream.never,
@@ -4658,8 +4692,10 @@ it.effect(
       const coldId = RpcMessage.RequestId("config-cold");
       const unchangedId = RpcMessage.RequestId("config-unchanged");
       const changedId = RpcMessage.RequestId("config-changed");
+      const desktopId = RpcMessage.RequestId("config-desktop-update");
       const makeEvents = () => Queue.unbounded<ServerConfigStreamEvent, CompactConfigRpcError>();
-      const [coldEvents, unchangedEvents, changedEvents] = yield* Effect.all([
+      const [coldEvents, unchangedEvents, changedEvents, desktopEvents] = yield* Effect.all([
+        makeEvents(),
         makeEvents(),
         makeEvents(),
         makeEvents(),
@@ -4672,6 +4708,7 @@ it.effect(
         [coldId, coldEvents],
         [unchangedId, unchangedEvents],
         [changedId, changedEvents],
+        [desktopId, desktopEvents],
       ]);
       const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
         ...WS_RPC_SERVER_OPTIONS,
@@ -4694,12 +4731,18 @@ it.effect(
         checkStampDeltas: true,
         discoveryDeltas: true,
       };
-      const subscribe = (id: RpcMessage.RequestId, knownConfigDigest?: string) =>
+      const subscribe = (
+        id: RpcMessage.RequestId,
+        options: {
+          readonly knownConfigDigest?: string;
+          readonly includeDesktopUpdateState?: boolean;
+        } = {},
+      ) =>
         server.write(0, {
           _tag: "Request",
           id,
           tag: WS_METHODS.subscribeServerConfig,
-          payload: knownConfigDigest ? { ...compactOptions, knownConfigDigest } : compactOptions,
+          payload: { ...compactOptions, ...options },
           headers: Headers.empty,
         });
 
@@ -4714,7 +4757,7 @@ it.effect(
       yield* server.write(0, { _tag: "Interrupt", requestId: coldId, interruptors: [] });
 
       const digest = serverConfigSnapshotDigest(heldConfig);
-      yield* subscribe(unchangedId, digest);
+      yield* subscribe(unchangedId, { knownConfigDigest: digest });
       const unchangedBootstrap = yield* Queue.take(unchangedEvents);
       assert.equal(unchangedBootstrap.type, "snapshotUnchanged");
       if (unchangedBootstrap.type !== "snapshotUnchanged") return;
@@ -4742,12 +4785,27 @@ it.effect(
       }
       yield* server.write(0, { _tag: "Interrupt", requestId: unchangedId, interruptors: [] });
 
-      yield* subscribe(changedId, digest);
+      yield* subscribe(changedId, { knownConfigDigest: digest });
       const changedBootstrap = yield* Queue.take(changedEvents);
       assert.equal(changedBootstrap.type, "compactSnapshot");
       if (changedBootstrap.type !== "compactSnapshot") return;
       assert.isTrue(expandCompactServerConfig(changedBootstrap.config).settings.defaultAutoPull);
       yield* server.write(0, { _tag: "Interrupt", requestId: changedId, interruptors: [] });
+
+      yield* subscribe(desktopId, { includeDesktopUpdateState: true });
+      const desktopBootstrap = yield* Queue.take(desktopEvents);
+      assert.equal(desktopBootstrap.type, "compactSnapshot");
+      if (desktopBootstrap.type !== "compactSnapshot") return;
+      assert.notProperty(desktopBootstrap.config, "desktopUpdateState");
+      for (const state of [null, desktopUpdateState]) {
+        yield* server.write(0, { _tag: "Ack", requestId: desktopId });
+        assert.deepEqual(yield* Queue.take(desktopEvents), {
+          version: 1,
+          type: "desktopUpdateStateUpdated",
+          desktopUpdateState: state,
+        });
+      }
+      yield* server.write(0, { _tag: "Interrupt", requestId: desktopId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 

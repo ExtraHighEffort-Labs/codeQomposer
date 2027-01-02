@@ -80,7 +80,10 @@ export class RoleStore extends Context.Service<
      * stay bound to it.
      */
     readonly bind: (input: RoleThreadRef & { readonly roleId: string }) => StoreResult<void>;
-    /** Repeating a proposal that is still pending returns the pending one. */
+    /**
+     * Repeating a proposal that is still pending returns the pending one. An agent's new text for a
+     * role replaces what its chat already has waiting there, unless a person wrote or edited that.
+     */
     readonly propose: (
       input: StoredProposal,
       origin: RoleHandoff["origin"],
@@ -153,6 +156,9 @@ interface HandoffRow {
   /** `auto` was claimed for an automatic send, `paused` was held by the loop guard. */
   readonly auto_state: "auto" | "paused" | null;
   readonly progress: number | null;
+  /** Null until its role revises it. */
+  readonly revision: number | null;
+  readonly updated_at: string | null;
 }
 
 /** How far back the loop guard looks. It limits what is read, never how often roles hand off. */
@@ -175,6 +181,8 @@ const unsaved = () => refuse("Could not save the team. Reload it and retry.");
 const missingRole = () => refuse("This role is not in this project.");
 const staleRole = () => refuse("This role changed. Reload it and retry.");
 const archivedRole = () => refuse("This role is archived. Restore it first.");
+
+export const REVISED_HANDOFF = "This handoff changed. Review its current version, then decide.";
 
 const validInstructions = Schema.is(RoleCardDraft.fields.instructions);
 type GuidanceIssue = NonNullable<ProjectRole["guidanceStatus"]>;
@@ -296,6 +304,10 @@ const make = Effect.gen(function* () {
     UPDATE cq_role_handoffs SET status = 'sent', target_thread_id = ${deliveredTo}
     WHERE status = 'pending' AND auto_state = 'auto' AND ${deliveredTo} IS NOT NULL
   `.pipe(Effect.ignore({ log: true }));
+
+  const revisionIs = (revision: number) => sql`COALESCE(revision, 1) = ${revision}`;
+  /** When a handoff's current text was proposed. */
+  const proposedAt = sql`COALESCE(cq_role_handoffs.updated_at, cq_role_handoffs.created_at)`;
 
   const boundThreads = sql`
     cq_role_threads binding JOIN orchestration_v2_projection_threads thread
@@ -455,6 +467,8 @@ const make = Effect.gen(function* () {
       status: row.status,
       targetThreadId: row.target_thread_id,
       createdAt: row.created_at,
+      ...(row.updated_at === null ? {} : { updatedAt: row.updated_at }),
+      revision: row.revision ?? 1,
       read: row.read === 1 || row.withdrawn === 1,
       ...(row.auto_state === "auto" && row.status === "sent"
         ? { autoApproved: true as const }
@@ -490,7 +504,7 @@ const make = Effect.gen(function* () {
           ? []
           : yield* sql<HandoffRow>`
               SELECT * FROM (
-                SELECT *, rowid AS position,
+                SELECT *, rowid AS position, ${proposedAt} AS proposed_at,
                   read = 0 AND ${withdrawn(sql`cq_role_handoffs`)} AS withdrawn
                 FROM cq_role_handoffs
                 WHERE project_id = ${projectId}
@@ -499,14 +513,14 @@ const make = Effect.gen(function* () {
                   WHEN rowid IN (
                     SELECT rowid FROM cq_role_handoffs
                     WHERE project_id = ${projectId} AND thread_id = ${threadId} AND status = 'pending'
-                    ORDER BY created_at DESC, rowid DESC LIMIT ${ROLE_HANDOFF_PAGE_SIZE / 2}
+                    ORDER BY ${proposedAt} DESC, rowid DESC LIMIT ${ROLE_HANDOFF_PAGE_SIZE / 2}
                   ) THEN 0
                   WHEN target_thread_id = ${threadId} AND read = 0 AND withdrawn = 0 THEN 1
                   WHEN status = 'pending' THEN 2
                   ELSE 3
-                END, created_at DESC, rowid DESC
+                END, proposed_at DESC, rowid DESC
                 LIMIT ${ROLE_HANDOFF_PAGE_SIZE}
-              ) ORDER BY status = 'pending' DESC, created_at DESC, position DESC
+              ) ORDER BY status = 'pending' DESC, proposed_at DESC, position DESC
             `;
       const team: RoleTeam = {
         projectId,
@@ -529,6 +543,7 @@ const make = Effect.gen(function* () {
         handoffRedirect: true,
         designSwarm: true,
         studioTarget: true,
+        studioAttachments: true,
         roleAvatars: true,
       };
       // A chat that moved to another machine is not offered, but its return still has to show.
@@ -771,17 +786,17 @@ const make = Effect.gen(function* () {
   /** Runs in the proposal's transaction, once its row exists. */
   const claim = Effect.fn("RoleStore.claim")(function* (row: HandoffRow, run: ProposingRun) {
     const { projectId } = yield* toHandoff(row);
-    const [previous] = yield* sql<{ created_at: string }>`
-      SELECT created_at FROM cq_role_handoffs
+    const [previous] = yield* sql<{ proposed_at: string }>`
+      SELECT ${proposedAt} AS proposed_at FROM cq_role_handoffs
       WHERE project_id = ${projectId} AND source_run_id = ${run.runId} AND id <> ${row.id}
-      ORDER BY created_at DESC, rowid DESC LIMIT 1
+      ORDER BY proposed_at DESC, rowid DESC LIMIT 1
     `;
     const progress =
       run.progressAt !== null &&
-      (previous === undefined || run.progressAt > Date.parse(previous.created_at));
+      (previous === undefined || run.progressAt > Date.parse(previous.proposed_at));
     const recent = yield* sql<HandoffRow>`
       SELECT * FROM cq_role_handoffs WHERE project_id = ${projectId} AND id <> ${row.id}
-      ORDER BY created_at DESC, rowid DESC LIMIT ${LOOP_WINDOW}
+      ORDER BY ${proposedAt} DESC, rowid DESC LIMIT ${LOOP_WINDOW}
     `;
     const progressed = new Set(recent.flatMap(({ id, progress }) => (progress === 1 ? [id] : [])));
     if (progress) progressed.add(row.id);
@@ -805,8 +820,8 @@ const make = Effect.gen(function* () {
         Effect.mapError(() => refuse("Invalid handoff. Check the fields and retry.")),
       );
       const id = yield* random.uuidV4().pipe(Effect.mapError(unsaved));
-      const createdAt = DateTime.formatIso(yield* DateTime.now);
-      const row = yield* sql.withTransaction(
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const { row, saved } = yield* sql.withTransaction(
         Effect.gen(function* () {
           const source = yield* lookupThread(input);
           if (!source) return yield* refuse("Only a role's thread can hand off work.");
@@ -817,12 +832,15 @@ const make = Effect.gen(function* () {
           const target = yield* find(projectId, targetRoleId);
           if (!target) return yield* missingRole();
           if (target.archived) return yield* archivedRole();
+          // A person may have edited the agent's text since, and their version stands.
           const [pending] = yield* sql<HandoffRow>`
             SELECT * FROM cq_role_handoffs
-            WHERE thread_id = ${threadId} AND project_id = ${projectId}
-              AND status = 'pending' AND request_json = ${request}
+            WHERE thread_id = ${threadId} AND project_id = ${projectId} AND status = 'pending'
+              AND (request_json = ${request}
+                OR (${origin} = 'agent' AND source_request_json = ${request}))
+            ORDER BY request_json = ${request} DESC, rowid LIMIT 1
           `;
-          if (pending) return pending;
+          if (pending) return { row: pending, saved: false };
           let automatic = run?.automatic === true;
           if (run) {
             // A retry must not send again, even once a person edited, sent or dismissed the first.
@@ -839,7 +857,7 @@ const make = Effect.gen(function* () {
               WHERE thread_id = ${threadId} AND project_id = ${projectId}
                 AND source_run_id = ${run.runId} AND source_request_json = ${request}
                 AND (${run.automatic ? 1 : 0} = 1 OR (status = 'sent' AND auto_state = 'auto'))
-              ORDER BY rowid DESC LIMIT 1
+              ORDER BY ${proposedAt} DESC, rowid DESC LIMIT 1
             `;
             if (earlier) {
               const after = (time: number | null, since: string) =>
@@ -848,30 +866,55 @@ const make = Effect.gen(function* () {
               if (sentAlone && earlier.withdrawn === 1) {
                 // Someone took the message back. Only their next word can send it again unasked.
                 automatic &&= earlier.removed_at !== null && after(run.askedAt, earlier.removed_at);
-              } else if (!sentAlone || !after(run.progressAt, earlier.created_at)) {
-                return earlier;
+              } else if (
+                !sentAlone ||
+                !after(run.progressAt, earlier.updated_at ?? earlier.created_at)
+              ) {
+                return { row: earlier, saved: false };
               }
             }
           }
-          const [created] = yield* sql<HandoffRow>`
-            INSERT INTO cq_role_handoffs (
-              id, project_id, thread_id, source_role_id, target_role_id,
-              request_json, origin, status, created_at, source_run_id,
-              source_request_json
-            ) VALUES (
-              ${id}, ${projectId}, ${threadId}, ${source.id}, ${targetRoleId},
-              ${request}, ${origin}, 'pending', ${createdAt}, ${run?.runId ?? null},
-              ${run ? request : null}
-            )
-            RETURNING *
-          `;
+          // Skips one being sent, one already delivered whose record was lost, and a person's edit.
+          const revised =
+            origin === "agent"
+              ? (yield* sql<HandoffRow>`
+                  UPDATE cq_role_handoffs SET
+                    request_json = ${request}, source_request_json = ${request},
+                    source_run_id = ${run?.runId ?? null}, auto_state = NULL, progress = NULL,
+                    revision = COALESCE(revision, 1) + 1, updated_at = ${now}
+                  WHERE id = (
+                    SELECT id FROM cq_role_handoffs
+                    WHERE thread_id = ${threadId} AND project_id = ${projectId}
+                      AND source_role_id = ${source.id} AND target_role_id = ${targetRoleId}
+                      AND status = 'pending' AND origin = 'agent' AND auto_state IS NOT 'auto'
+                      AND COALESCE(source_request_json, request_json) = request_json
+                      AND ${deliveredTo} IS NULL
+                    ORDER BY ${proposedAt} DESC, rowid DESC LIMIT 1
+                  )
+                  RETURNING *
+                `)[0]
+              : undefined;
+          const created =
+            revised ??
+            (yield* sql<HandoffRow>`
+              INSERT INTO cq_role_handoffs (
+                id, project_id, thread_id, source_role_id, target_role_id,
+                request_json, origin, status, created_at, source_run_id,
+                source_request_json
+              ) VALUES (
+                ${id}, ${projectId}, ${threadId}, ${source.id}, ${targetRoleId},
+                ${request}, ${origin}, 'pending', ${now}, ${run?.runId ?? null},
+                ${origin === "agent" ? request : null}
+              )
+              RETURNING *
+            `)[0];
           if (!created) return yield* unsaved();
-          return run && automatic ? yield* claim(created, run) : created;
+          return { row: run && automatic ? yield* claim(created, run) : created, saved: true };
         }),
       );
       const claimed = row.auto_state === "auto" && row.status === "pending";
       // A claimed handoff is about to be sent, so nobody is asked to approve it meanwhile.
-      if (row.id === id && !claimed) yield* PubSub.publish(changes, projectId);
+      if (saved && !claimed) yield* PubSub.publish(changes, projectId);
       return { handoff: yield* toHandoff(row), claimed };
     },
     Effect.uninterruptible,
@@ -950,6 +993,7 @@ const make = Effect.gen(function* () {
         UPDATE cq_role_handoffs SET request_json = ${request}, target_role_id = ${targetRoleId}
         WHERE id = ${handoff.id} AND project_id = ${handoff.projectId}
           AND thread_id = ${handoff.threadId} AND status = 'pending'
+          AND ${revisionIs(handoff.revision ?? 1)}
           AND json_extract(request_json, '$.summary') = ${handoff.summary}
           AND target_role_id = ${handoff.targetRoleId}
           AND source_role_id <> ${targetRoleId}
@@ -987,7 +1031,7 @@ const make = Effect.gen(function* () {
 
   const decide = Effect.fn("RoleStore.decide")(
     function* (input: DecideRoleHandoffInput, targetThreadId: ThreadId | null) {
-      const { projectId, threadId, handoffId, decision, summary } = input;
+      const { projectId, threadId, handoffId, decision, summary, expectedRevision } = input;
       const row = yield* sql.withTransaction(
         Effect.gen(function* () {
           const [saved] = yield* sql<HandoffRow>`
@@ -1000,6 +1044,9 @@ const make = Effect.gen(function* () {
           }
           const approved = decision === "approve";
           const handoff = yield* toHandoff(saved);
+          if (expectedRevision !== undefined && expectedRevision !== handoff.revision) {
+            return yield* refuse(REVISED_HANDOFF);
+          }
           if (approved) {
             const target = yield* find(projectId, handoff.targetRoleId);
             if (!target) return yield* missingRole();
@@ -1019,7 +1066,7 @@ const make = Effect.gen(function* () {
               status = ${approved ? "sent" : "dismissed"},
               target_thread_id = ${approved ? targetThreadId : null},
               request_json = ${request}
-            WHERE id = ${handoffId} AND status = 'pending'
+            WHERE id = ${handoffId} AND status = 'pending' AND ${revisionIs(handoff.revision)}
             RETURNING *
           `;
           return decided ?? (yield* unsaved());

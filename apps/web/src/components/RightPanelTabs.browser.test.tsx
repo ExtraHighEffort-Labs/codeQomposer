@@ -60,7 +60,7 @@ describe("RightPanelTabs", () => {
         {null}
       </RightPanelTabs>,
     );
-    const tab = screen.getByRole("button", { name: "app/index.ts", exact: true });
+    const tab = screen.getByRole("tab", { name: "app/index.ts", exact: true });
     await userEvent.hover(tab);
     await vi.waitFor(() =>
       expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain(
@@ -258,10 +258,8 @@ describe("add surface launcher", () => {
   });
 });
 
-it("returns to a page whose tool has no tab through the overflow menu", async () => {
+it("opens, switches and closes every page from one row of tabs by keyboard", async () => {
   const swarm: RightPanelSurface = { id: "tickets", kind: "tickets" };
-  const knowledge: RightPanelSurface = { id: "knowledge", kind: "knowledge" };
-  const role: RightPanelSurface = { id: "role", kind: "role" };
   const notes: RightPanelSurface = {
     id: "file:docs/notes.md",
     kind: "file",
@@ -270,47 +268,67 @@ it("returns to a page whose tool has no tab through the overflow menu", async ()
     revealRequestId: 1,
   };
   const onActivate = vi.fn();
-  const view = (active: RightPanelSurface) =>
-    panel(active, [notes, swarm, knowledge, role], {
-      workspace: {
-        threadKey: "environment-local:harbor",
-        branch: null,
-        status: null,
-        terminalRunning: false,
-        pullRequest: null,
-      },
+  const onAddDiff = vi.fn();
+  const onCloseSurface = vi.fn();
+  const onClosePanel = vi.fn();
+  const view = (active: RightPanelSurface, surfaces: RightPanelSurface[]) =>
+    panel(active, surfaces, {
+      workspace: { branch: null, status: null, terminalRunning: false },
       onAddTickets: vi.fn(),
       onAddKnowledge: vi.fn(),
-      onAddRole: vi.fn(),
       onActivate,
+      onAddDiff,
+      onCloseSurface,
+      onClosePanel,
     });
-  await using screen = await render(view(swarm));
-  const tools = screen.getByRole("toolbar", { name: "Workspace tools" });
-  expect(
-    tools
-      .getByRole("button")
-      .elements()
-      .map((button) => button.getAttribute("aria-label")),
-  ).toEqual(["Swarm", "Knowledge", "Role"]);
-  await screen.getByRole("button", { name: "Add panel surface", exact: true }).click();
-  await page.getByRole("menuitem", { name: "notes.md", exact: true }).click();
+  await using screen = await render(view(swarm, [notes, swarm]));
+  const tabs = screen.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab");
+  // Open pages come first, then a tab for each tool that has none.
+  expect(tabs.elements().map((tab) => tab.textContent)).toEqual([
+    "notes.md",
+    "Swarm",
+    "Preview",
+    "PR",
+    "Diff",
+    "Knowledge",
+  ]);
+  const tab = (name: string) => screen.getByRole("tab", { name, exact: true });
+  await expect.element(tab("Swarm")).toHaveAttribute("aria-selected", "true");
+
+  // The Tab key lands on the selected page. Moving along the row opens nothing by itself.
+  await act(() => (tab("Swarm").element() as HTMLElement).focus());
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(tab("notes.md")).toHaveFocus();
+  expect(onActivate).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
   expect(onActivate).toHaveBeenCalledExactlyOnceWith(notes);
-  await screen.getByRole("button", { name: "Show open tabs" }).click();
-  for (const surface of [knowledge, role, swarm]) {
-    await screen.rerender(view(surface));
-    await expect.element(screen.getByRole("button", { name: "Close notes.md" })).toBeVisible();
-  }
+
+  // The tab that had the focus is gone, so the selected one takes it.
+  await userEvent.keyboard("{Delete}");
+  expect(onCloseSurface).toHaveBeenCalledExactlyOnceWith(notes);
+  await screen.rerender(view(swarm, [swarm]));
+  await expect.element(tab("Swarm")).toHaveFocus();
+
+  await tab("Diff").click();
+  expect(onAddDiff).toHaveBeenCalledOnce();
+
+  // Touch has no Delete key, and closing the panel is a button of its own.
+  await screen.getByRole("button", { name: "Add panel surface", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Close Swarm/ }).click();
+  expect(onCloseSurface).toHaveBeenLastCalledWith(swarm);
+  await screen.getByRole("button", { name: /^Close/ }).click();
+  expect(onClosePanel).toHaveBeenCalledOnce();
 });
 
 it("keeps an open Role tab out of sight while its feature is off", async () => {
   using _features = { [Symbol.dispose]: () => void (featuresOn.current = true) };
   const role: RightPanelSurface = { id: "role", kind: "role" };
   const content = page.getByTestId("surface-content");
-  const tab = page.getByRole("button", { name: "Role", exact: true });
+  const tab = page.getByRole("tab", { name: "Role", exact: true });
   featuresOn.current = false;
   {
     await using _off = await render(panel(role, [role, DIFF_SURFACE], { onAddRole: vi.fn() }));
-    await expect.element(page.getByRole("button", { name: "Diff", exact: true })).toBeVisible();
+    await expect.element(page.getByRole("tab", { name: "Diff", exact: true })).toBeVisible();
     expect(tab.query()).toBeNull();
     expect(content.query()).toBeNull();
   }
@@ -353,7 +371,7 @@ describe("preview file tab context menu", () => {
     showContextMenu.mockResolvedValueOnce("keep-open");
     await act(async () => {
       screen
-        .getByRole("button", { name: "preview.ts" })
+        .getByRole("tab", { name: "preview.ts" })
         .element()
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
@@ -366,7 +384,7 @@ describe("preview file tab context menu", () => {
     showContextMenu.mockResolvedValueOnce(null);
     await act(async () => {
       screen
-        .getByRole("button", { name: "kept.ts" })
+        .getByRole("tab", { name: "kept.ts" })
         .element()
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
@@ -404,7 +422,7 @@ it("closes the tab even when the pointer moves past the drag threshold", async (
   await using screen = await render(
     panel(BROWSER_SURFACE, undefined, { onCloseSurface, onMoveSurfaces }),
   );
-  const close = screen.getByRole("button", { name: "Close Diff" }).element();
+  const close = screen.container.querySelector('[data-active-tab="false"] [data-panel-tab-close]')!;
   const pointer = (type: string, clientX: number) =>
     close.dispatchEvent(
       new PointerEvent(type, {

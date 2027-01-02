@@ -6,15 +6,30 @@ import type * as React from "react";
 import { cn } from "~/lib/utils";
 
 const mediaActionClassName =
-  "[--control-icon-color:currentColor] border-transparent text-white/90 [:hover,[data-pressed]]:bg-white/10 [:hover,[data-pressed]]:text-white focus-visible:ring-white focus-visible:ring-offset-transparent";
+  "[--control-icon-color:currentColor] border-transparent text-white/90 engaged:bg-white/10 engaged:text-white focus-visible:ring-white focus-visible:ring-offset-transparent";
 
 const buttonVariants = cva(
-  "[--control-icon-color:currentColor] [&_svg]:-mx-0.5 relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[var(--control-radius)] border font-medium text-base outline-none transition-[opacity,scale] [&:active:not([aria-haspopup]):not([aria-disabled=true])]:scale-(--motion-press) [&:active:not([aria-haspopup]):not([aria-disabled=true])]:duration-(--motion-press-in) before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--control-radius)-1px)] pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 aria-disabled:cursor-not-allowed aria-disabled:opacity-64 sm:text-sm [&_svg:not([class*='text-'])]:text-[var(--control-icon-color)] [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "[--control-icon-color:currentColor] [&_svg]:-mx-0.5 relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[var(--control-radius)] border font-medium text-base outline-none motion-press before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--control-radius)-1px)] pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 aria-disabled:cursor-not-allowed aria-disabled:opacity-64 sm:text-sm [&_svg:not([class*='text-'])]:text-[var(--control-icon-color)] [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     defaultVariants: {
       size: "default",
       variant: "default",
     },
+    compoundVariants: [
+      {
+        // A button with a body rises a little under a mouse and settles when pressed.
+        variant: [
+          "default",
+          "destructive",
+          "destructive-outline",
+          "outline",
+          "secondary",
+          "warning-outline",
+          "you",
+        ],
+        className: "hover:not-active:not-aria-disabled:shadow-sm",
+      },
+    ],
     variants: {
       size: {
         compact:
@@ -54,35 +69,34 @@ const buttonVariants = cva(
       },
       variant: {
         default:
-          "border-primary bg-primary text-primary-foreground focus-visible:ring-primary-foreground focus-visible:ring-offset-primary [:hover,[data-pressed]]:bg-primary/86",
+          "border-primary bg-primary text-primary-foreground focus-visible:ring-primary-foreground focus-visible:ring-offset-primary engaged:bg-primary/86",
         destructive:
-          "border-destructive bg-destructive text-white dark:text-background [:hover,[data-pressed]]:bg-destructive/90",
+          "border-destructive bg-destructive text-white dark:text-background engaged:bg-destructive/90",
         "destructive-outline":
-          "border-input bg-popover text-destructive-foreground [:hover,[data-pressed]]:border-destructive/32 [:hover,[data-pressed]]:bg-destructive/4",
+          "border-input bg-popover text-destructive-foreground engaged:border-destructive/32 engaged:bg-destructive/4",
         ghost:
-          "[--control-icon-color:var(--contrast-muted-foreground)] border-transparent text-foreground data-pressed:bg-accent [:hover,[data-pressed]]:bg-accent",
+          "[--control-icon-color:var(--contrast-muted-foreground)] border-transparent text-foreground data-pressed:bg-accent engaged:bg-accent",
         "ghost-muted":
-          "[--control-icon-color:currentColor] border-transparent text-muted-foreground data-pressed:bg-accent [:hover,[data-pressed]]:bg-accent [:hover,[data-pressed]]:text-foreground",
+          "[--control-icon-color:currentColor] border-transparent text-muted-foreground data-pressed:bg-accent engaged:bg-accent engaged:text-foreground",
         "ghost-destructive":
-          "[--control-icon-color:currentColor] border-transparent text-muted-foreground data-pressed:bg-accent [:hover,[data-pressed]]:bg-accent [:hover,[data-pressed]]:text-destructive",
+          "[--control-icon-color:currentColor] border-transparent text-muted-foreground data-pressed:bg-accent engaged:bg-accent engaged:text-destructive",
         "ghost-warning":
-          "[--control-icon-color:currentColor] border-transparent text-warning-foreground/64 [:hover,[data-pressed]]:bg-warning/24 [:hover,[data-pressed]]:text-warning-foreground",
+          "[--control-icon-color:currentColor] border-transparent text-warning-foreground/64 engaged:bg-warning/24 engaged:text-warning-foreground",
         glass:
-          "surface-glass [--control-icon-color:var(--contrast-muted-foreground)] rounded-full border-border/60 text-foreground shadow-sm before:rounded-full [:hover,[data-pressed]]:border-border",
-        link: "border-transparent underline-offset-4 [:hover,[data-pressed]]:underline",
+          "surface-glass [--control-icon-color:var(--contrast-muted-foreground)] rounded-full border-border/60 text-foreground shadow-sm before:rounded-full engaged:border-border",
+        link: "border-transparent underline-offset-4 engaged:underline",
         "media-action": mediaActionClassName,
         "media-close":
-          "[--control-icon-color:currentColor] border-transparent bg-black/65 text-white shadow-sm ring-1 ring-white/20 [:hover,[data-pressed]]:bg-black/80 focus-visible:ring-white",
+          "[--control-icon-color:currentColor] border-transparent bg-black/65 text-white shadow-sm ring-1 ring-white/20 engaged:bg-black/80 focus-visible:ring-white",
         "media-navigation": [mediaActionClassName, "absolute top-1/2 z-20 -translate-y-1/2"],
         outline:
-          "[--control-icon-color:var(--contrast-muted-foreground)] border-input bg-popover text-foreground [:hover,[data-pressed]]:bg-muted [:active]:bg-accent",
-        overlay: "border-transparent bg-black/70 text-white/65 [:hover,[data-pressed]]:bg-black/90",
+          "[--control-icon-color:var(--contrast-muted-foreground)] border-input bg-popover text-foreground engaged:bg-muted [:active]:bg-accent",
+        overlay: "border-transparent bg-black/70 text-white/65 engaged:bg-black/90",
         secondary:
-          "border-transparent bg-secondary text-secondary-foreground [:active,[data-pressed]]:bg-secondary/80 [:hover,[data-pressed]]:bg-secondary/90",
-        "warning-outline":
-          "border-you-line/60 bg-you-soft text-you-text [:hover,[data-pressed]]:border-you-line",
+          "border-transparent bg-secondary text-secondary-foreground [:active,[data-pressed]]:bg-secondary/80 engaged:bg-secondary/90",
+        "warning-outline": "border-you-line/60 bg-you-soft text-you-text engaged:border-you-line",
         /** Answers something that waits for the person. The only yellow control, one per surface. */
-        you: "border-you-line bg-you text-you-ink [:hover,[data-pressed]]:bg-you/88",
+        you: "border-you-line bg-you text-you-ink engaged:bg-you/88",
       },
     },
   },
@@ -117,7 +131,7 @@ function Button({ className, variant, size, render, ...props }: ButtonProps) {
 export { Button, buttonVariants, type ButtonSize, type ButtonVariant };
 
 const inlineButtonVariants = cva(
-  "inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-medium underline-offset-2 [text-align:var(--inline-button-text-align,center)] [white-space:var(--inline-button-white-space,nowrap)] hover:underline focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64",
+  "inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-medium underline-offset-2 [text-align:var(--inline-button-text-align,center)] [white-space:var(--inline-button-white-space,nowrap)] motion-row hover:underline focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64",
   {
     defaultVariants: { tone: "default" },
     variants: {

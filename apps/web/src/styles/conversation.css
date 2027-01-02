@@ -256,6 +256,27 @@
     padding-inline-start: 1.125rem;
     border-inline-start: 1px solid var(--contrast-input);
   }
+  /* A narrow lane fills the list, which cuts off anything past its end. The header stops where the
+     rows it opens to stop, and the rail sits on the middle of its icon. */
+  @container cq-conversation (width < 600px) {
+    .messages-timeline-row-frame .mh-act {
+      width: calc(100% + 6px);
+      margin-inline-end: 0;
+    }
+    .mh-act-group {
+      margin-inline-start: calc(0.5rem - 0.5px);
+    }
+    /* Reserves the same scrollbar space as the list it opens, which is none on a touch screen. */
+    .mh-act-head {
+      margin-inline-start: -6px;
+      padding-inline-start: 6px;
+      overflow: hidden;
+      scrollbar-gutter: stable;
+    }
+    .mh-act-head .mh-live:focus-visible {
+      outline-offset: -2px;
+    }
+  }
   /* Rows inside the group's own scroller cannot reach outside it. */
   .mh-act-group .mh-act {
     width: 100%;

@@ -12,7 +12,7 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
-import { THREAD_SIDEBAR_WIDTH_STORAGE_KEY } from "../threadSidebarWidth";
+import { THREAD_SIDEBAR_WIDTH_STORAGE_KEY } from "@t3tools/client-runtime/state/thread-sidebar-width";
 import { DEFAULT_THREAD_TERMINAL_HEIGHT } from "../../types";
 import type { ResolvedSettingsScope } from "./settingsScope";
 

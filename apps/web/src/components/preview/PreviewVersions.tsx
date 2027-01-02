@@ -117,7 +117,7 @@ export function PreviewVersionsProvider({
   const [compareFrom, setCompareFrom] = useState<string | null>(null);
   const [jump, setTimelineJump] = useState<TimelineJump | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
-  const designOpener = useRef<HTMLElement | null>(null);
+  const compareOpener = useRef<HTMLElement | null>(null);
   if (key !== owner) {
     setOwner(key);
     setHistory(null);
@@ -171,8 +171,24 @@ export function PreviewVersionsProvider({
     }
   };
 
+  const rememberOpener = () => {
+    compareOpener.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  };
+  const focusOpener = () => {
+    const target = compareOpener.current;
+    compareOpener.current = null;
+    requestAnimationFrame(() => {
+      if (target?.isConnected) target.focus({ preventScroll: true });
+      // The button can still be off while its page wakes, so the pane takes focus instead of nothing.
+      if (document.activeElement === document.body)
+        compareHost?.closest<HTMLElement>("[tabindex]")?.focus({ preventScroll: true });
+    });
+  };
+
   const showVersion: Versions["showVersion"] = (version, action) => {
     if (action === "compare") {
+      rememberOpener();
       setCompareFrom(null);
       setCompareId(version.id);
       refresh();
@@ -215,9 +231,7 @@ export function PreviewVersionsProvider({
   const comparing = Boolean(compare && site && site.length > 1);
   const closeDesignCompare = () => {
     setDesignCompare(null);
-    const target = designOpener.current;
-    designOpener.current = null;
-    requestAnimationFrame(() => target?.isConnected && target.focus({ preventScroll: true }));
+    focusOpener();
   };
   const backToChat = () => {
     setCompareId(null);
@@ -255,14 +269,14 @@ export function PreviewVersionsProvider({
         showVersion,
         comparePair: (before, after) => {
           if (before.siteKey !== after.siteKey || before.id === after.id) return;
+          rememberOpener();
           setCompareFrom(before.id);
           setCompareId(after.id);
           refresh();
         },
         design: design.reference,
         compareDesign: (snapshotId, from) => {
-          designOpener.current =
-            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          rememberOpener();
           setCompareId(null);
           setDesignCompare({ snapshotId, page: from ?? null });
           refresh();
@@ -330,6 +344,7 @@ export function PreviewVersionsProvider({
                   if (history) showHistory(null);
                   showVersion(live, "live");
                 }
+                focusOpener();
               }}
               onJump={(entry) => {
                 backToChat();

@@ -38,8 +38,10 @@ import {
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+import { MobileComposerSetting } from "./MobileComposerSheet";
 import { RolePermissionControl } from "../roles/RolePermissionControl";
 import type { GetProviderNotice } from "../roles/roleProtection.logic";
+import "./ComposerControlsBar.css";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -81,6 +83,8 @@ export function ComposerControlsBar(props: {
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
   composerControlsCollapsed: boolean;
   composerControlsHidden: boolean;
+  /** A phone lists every control by name in its options sheet, so none overflows. */
+  inSheet?: boolean;
   restingHiddenBlockCount: number;
   iconOnlyBlockCount: number;
   showProviderUnavailable: boolean;
@@ -271,7 +275,7 @@ export function ComposerControlsBar(props: {
       triggerClassName={cn(
         "group/model-trigger",
         MODEL_TRIGGER_STATES,
-        composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
+        composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-9",
       )}
       triggerSuffix={effort.suffix}
       currentEffort={effort.effortLabel}
@@ -309,7 +313,9 @@ export function ComposerControlsBar(props: {
       instanceIndicatorBackground={
         composerControlsCollapsed
           ? "color-mix(in srgb, var(--chat-composer-glass-surface) var(--glass-opacity), transparent)"
-          : "var(--contrast-input)"
+          : props.inSheet
+            ? "var(--popover)"
+            : "var(--contrast-input)"
       }
       {...(modelPickerIconClassName
         ? { activeProviderIconClassName: modelPickerIconClassName }
@@ -321,33 +327,57 @@ export function ComposerControlsBar(props: {
       {...(onAddProvider ? { onAddProvider } : {})}
     />
   );
-  return showProviderUnavailable ? (
-    <ComposerControl
-      type="button"
-      disabled={!providerSetupInstanceId}
-      onClick={() => {
-        if (providerSetupInstanceId) {
-          onOpenProviderSetup(providerSetupInstanceId);
-        }
-      }}
-      data-chat-provider-unavailable="true"
-      className="shrink-0"
-    >
-      <CircleAlertIcon className="size-4" />
-      {providerSetupInstanceId ? gt`Open Providers & models` : gt`No provider available`}
-    </ComposerControl>
-  ) : (
+  if (showProviderUnavailable) {
+    const providerSetup = (
+      <ComposerControl
+        type="button"
+        disabled={!providerSetupInstanceId}
+        onClick={() => {
+          if (providerSetupInstanceId) {
+            onOpenProviderSetup(providerSetupInstanceId);
+          }
+        }}
+        data-chat-provider-unavailable="true"
+        className="shrink-0"
+      >
+        <CircleAlertIcon className="size-4" />
+        {providerSetupInstanceId ? gt`Open Providers & models` : gt`No provider available`}
+      </ComposerControl>
+    );
+    return props.inSheet ? (
+      <MobileComposerSetting label={gt`Model`}>{providerSetup}</MobileComposerSetting>
+    ) : (
+      providerSetup
+    );
+  }
+  const modeSwitch = (
+    <DesignModeSwitch
+      threadRef={routeThreadRef}
+      size={controlSize}
+      tickets={props.tickets}
+      hidden={composerControlsHidden}
+      cycleModeRef={props.cycleModeRef}
+      shortcut={shortcutLabelForCommand(keybindings, "composer.cycleMode", {
+        context: { composerFocus: true, editableFocus: true },
+      })}
+    />
+  );
+  if (props.inSheet) {
+    return (
+      <>
+        <MobileComposerSetting label={gt`Model`}>{composerModelPicker}</MobileComposerSetting>
+        <MobileComposerSetting label={gt`Composer mode`}>{modeSwitch}</MobileComposerSetting>
+        {restingBlockDefs.map((def) => (
+          <MobileComposerSetting key={def.id} label={gt`Permissions`}>
+            {def.content}
+          </MobileComposerSetting>
+        ))}
+      </>
+    );
+  }
+  return (
     <>
-      <DesignModeSwitch
-        threadRef={routeThreadRef}
-        size={controlSize}
-        tickets={props.tickets}
-        hidden={composerControlsHidden}
-        cycleModeRef={props.cycleModeRef}
-        shortcut={shortcutLabelForCommand(keybindings, "composer.cycleMode", {
-          context: { composerFocus: true, editableFocus: true },
-        })}
-      />
+      {modeSwitch}
       {composerModelPicker}
 
       <>

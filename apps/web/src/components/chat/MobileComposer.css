@@ -1,0 +1,207 @@
+/* The phone composer: one row in the card, and the sheet that holds its other controls. */
+
+/* The fill and its backdrop take their corners from the same variable. */
+.mh-composer-card[data-chat-composer-main-surface]:has(
+    > .mh-composer-fill[data-chat-composer-surface][data-mobile-composer-row]
+  ) {
+  --pcf-radius: 1.4375rem;
+  border-radius: var(--pcf-radius);
+}
+
+/* Notes, attachments and errors take whole lines above the row. */
+.mh-composer-card[data-chat-composer-main-surface]
+  > .mh-composer-fill[data-chat-composer-surface][data-mobile-composer-row] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+
+  > * {
+    flex: 0 0 100%;
+    min-inline-size: 0;
+  }
+  > :is([data-mobile-composer-add], [data-chat-composer-body], [data-chat-composer-footer]) {
+    order: 1;
+  }
+  > [data-mobile-composer-add] {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+  }
+  > [data-chat-composer-body] {
+    flex: 1 1 5rem;
+    min-block-size: 2.75rem;
+    padding: 0.5625rem 0.25rem;
+  }
+  > [data-chat-composer-footer] {
+    flex: none;
+    min-block-size: 2.75rem;
+    padding: 0 0.1875rem;
+  }
+  .composer-tiptap {
+    min-block-size: calc(1lh + 0.5rem);
+  }
+  /* The voice notice floats over the whole card, not over Send. */
+  [data-chat-composer-actions] {
+    position: static;
+    gap: 0.25rem;
+  }
+  .cq-live-send-tools {
+    gap: 0.25rem;
+    padding: 0;
+    border: 0;
+  }
+  .mh-send {
+    inline-size: 2.375rem;
+    min-inline-size: 2.375rem;
+    block-size: 2.375rem;
+    min-block-size: 0;
+    margin: 0;
+    padding: 0;
+    border-radius: 50%;
+  }
+  .mh-send > .mh-send-word,
+  .mh-send > [data-conversation-stop] {
+    display: none;
+  }
+}
+
+/* A choice in the sheet changes the next message. */
+[data-mobile-composer-add][data-notice]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 0.4375rem;
+  inset-inline-end: 0.4375rem;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: 50%;
+  background: var(--warning-foreground);
+  box-shadow: 0 0 0 2px var(--card);
+  pointer-events: none;
+}
+[data-mobile-composer-add][data-notice="swarm"]::after {
+  background: var(--info-foreground);
+}
+
+/* `dvh` shrinks with Android's keyboard. The viewport keeps 3rem of the chat in sight above. */
+[data-mobile-composer-sheet] {
+  max-block-size: calc(100dvh - 3rem);
+  border-start-start-radius: 1.25rem;
+  border-start-end-radius: 1.25rem;
+
+  > [data-slot="sheet-header"] {
+    flex: none;
+    padding: 0.875rem 3.5rem 0.5rem max(1rem, env(safe-area-inset-left));
+  }
+  > [data-slot="sheet-header"] > [data-slot="sheet-title"] {
+    font-size: 1rem;
+    outline: none;
+  }
+}
+[data-mobile-composer-options] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 0 1 auto;
+  gap: 0.75rem;
+  min-block-size: 0;
+  padding: 0 max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom))
+    max(1rem, env(safe-area-inset-left));
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+[data-mobile-composer-settings] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+
+  &:not(:has(button, [role="switch"])) {
+    display: none;
+  }
+}
+[data-mobile-composer-setting] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-block-size: 2.875rem;
+  padding: 0.25rem 0.625rem 0.25rem 0.875rem;
+  font-size: 0.9375rem;
+
+  &:not(:has(button, [role="switch"])) {
+    display: none;
+  }
+  + [data-mobile-composer-setting] {
+    border-block-start: 1px solid var(--border);
+  }
+  > :first-child {
+    flex: 0 1 auto;
+    min-inline-size: 4rem;
+  }
+  > :not(:first-child) {
+    min-inline-size: 0;
+  }
+  small {
+    display: block;
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+  }
+}
+
+[data-mobile-composer-tiles] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(9.5rem, 100%), 1fr));
+  gap: 0.5rem;
+}
+[data-mobile-composer-tile] {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-inline-size: 0;
+  min-block-size: 3rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+  background: var(--card);
+  color: var(--card-foreground);
+  font-size: 0.9375rem;
+  line-height: 1.25;
+  text-align: start;
+  cursor: pointer;
+
+  > svg {
+    flex: none;
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    color: var(--muted-foreground);
+  }
+  > span {
+    flex: 1;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  > small {
+    flex: none;
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+  }
+  &:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  &:active:enabled {
+    background: var(--accent);
+  }
+}
+@media (hover: hover) {
+  [data-mobile-composer-tile]:enabled:hover {
+    background: var(--accent);
+  }
+}

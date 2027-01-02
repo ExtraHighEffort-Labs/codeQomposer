@@ -59,12 +59,15 @@ import {
   RECENT_VERSIONS,
   type HistoryDay,
 } from "./PreviewVersionHistory.logic";
+import {
+  COMPARISON_ANNOUNCE_SOURCE as ANNOUNCE_SOURCE,
+  useAnnounceComparison,
+} from "./useAnnounceComparison";
 import { type EarlierRequests, useVersionRequests } from "./useVersionRequests";
 import { useVersionNames } from "./versionNames";
 import { usePreviewVersionImage } from "./usePreviewVersions";
 import "./CompareFilmstrip.css";
 
-const ANNOUNCE_SOURCE = "compare-filmstrip";
 const RESIZE_THRESHOLD_PX = 24;
 const REVEAL_MARGIN_PX = 20;
 
@@ -257,13 +260,7 @@ export function CompareFilmstrip({
   const names = useVersionNames();
   const time = (version: PreviewVersion) =>
     formatShortTimestamp(version.createdAt, timestampFormat);
-  const comparing = (first: PreviewVersion, second: PreviewVersion) =>
-    announce(
-      names.special(first) || names.special(second)
-        ? gt`Comparing ${{ before: names.name(first) }} with ${{ after: names.name(second) }}`
-        : gt`Comparing Version ${{ before: first.version }} with Version ${{ after: second.version }}`,
-      ANNOUNCE_SOURCE,
-    );
+  const comparing = useAnnounceComparison();
 
   const choose = (next: FilmPair, role: FilmRole) => {
     setArmed(null);

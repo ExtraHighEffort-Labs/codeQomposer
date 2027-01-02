@@ -39,6 +39,7 @@ const pauses = (hops: readonly Hop[], madeProgress?: (handoff: RoleHandoff) => b
 const byPerson = { autoApproved: undefined } as unknown as Partial<RoleHandoff>;
 const review: Hop = ["lead>design", "Please review the header."];
 const fix: Hop = ["design>lead", "Fix the spacing, then hand back."];
+const passed: Hop = ["design>lead", "The D2 build is good to go."];
 const commit = (commitSha: string): Partial<RoleHandoff> => ({ commitSha });
 const note = (id: string): Partial<RoleHandoff> => ({ noteIds: [KnowledgeNoteId.make(id)] });
 
@@ -98,6 +99,23 @@ it.each<readonly [string, readonly Hop[]]>([
     ],
   ],
   ["a loop beside other roles' progress", [review, fix, review, ["qa>docs", "New results."], fix]],
+  ["a request its recipient just passed", [review, passed, review]],
+  [
+    "a bare second look after a pass",
+    [
+      review,
+      ["design>lead", "Review passed, no defects found. 42/42 tests pass."],
+      ["lead>design", "Thanks! Please review it again."],
+    ],
+  ],
+  [
+    "a second look at a commit that passed with evidence",
+    [
+      ["lead>qa", "Test the header.", commit("abcdef1")],
+      ["qa>lead", "QA passed. Focus and spacing hold at 390px.", commit("abcdef1")],
+      ["lead>qa", "Please re-test the header.", commit("ABCDEF1234")],
+    ],
+  ],
 ])("pauses %s", (_, hops) => {
   expect(pauses(hops)).toBe(true);
 });
@@ -155,6 +173,55 @@ it.each<readonly [string, readonly Hop[]]>([
     "new work that arrived through a third role",
     [review, fix, ["qa>lead", "Two tests fail."], review, fix],
   ],
+  [
+    "QA's first pass after a reviewer's, on one commit",
+    [
+      ["lead>design", review[1], commit("abcdef1")],
+      ["design>lead", "Review passed.", commit("abcdef1")],
+      ["lead>qa", "Test the header.", commit("abcdef1")],
+      ["qa>lead", "QA passed. Focus and spacing hold.", commit("abcdef1")],
+    ],
+  ],
+  ["the same pass for a later request", [review, passed, ["lead>design", "D3 is ready."], passed]],
+  [
+    "the same pass after the sender calls it ready",
+    [review, passed, ["lead>design", "D2 is good to go."], passed],
+  ],
+  ["the remaining checks to another role after a pass", [review, passed, ["lead>qa", review[1]]]],
+  [
+    "new checks to the role that passed",
+    [review, passed, ["lead>design", "Check touch sizes too."]],
+  ],
+  [
+    "a passed request with a new commit",
+    [
+      ["lead>design", review[1], commit("abcdef1")],
+      ["design>lead", "Approved.", commit("abcdef1")],
+      ["lead>design", review[1], commit("1234567")],
+    ],
+  ],
+  [
+    "a second look at checks a pass left open",
+    [
+      ["lead>qa", "Test the header.", commit("abcdef1")],
+      ["qa>lead", "QA passed. Mobile is open, no device is connected.", commit("abcdef1")],
+      ["lead>qa", "Please test it again.", commit("abcdef1")],
+    ],
+  ],
+  ["a request again after other news", [review, passed, ["qa>lead", "Two tests fail."], review]],
+  [
+    "a request again after a pass a person sent",
+    [review, ["design>lead", passed[1], byPerson], review],
+  ],
+  ...[
+    "Review passed. Add a test for long titles.",
+    "Review passed. No tests pass.",
+    "Review passed. 12/42 tests pass.",
+    "Good to go?",
+  ].map((reply): readonly [string, readonly Hop[]] => [
+    `a request again after "${reply}"`,
+    [review, ["design>lead", reply], review],
+  ]),
 ])("sends %s", (_, hops) => {
   expect(pauses(hops)).toBe(false);
 });
@@ -182,4 +249,9 @@ it("counts progress that no handoff cites", () => {
   const thanks: Hop = ["lead>design", "Thanks!"];
   const courtesies: Hop[] = [thanks, ["design>lead", "You are welcome."], thanks];
   expect(pauses(courtesies, ({ id }) => id === "handoff:0")).toBe(true);
+
+  const passedTwice = [review, passed, review];
+  expect(pauses(passedTwice, ({ id }) => id === "handoff:2")).toBe(false);
+  expect(pauses(passedTwice, ({ id }) => id === "handoff:1")).toBe(false);
+  expect(pauses(passedTwice, ({ id }) => id === "handoff:0")).toBe(true);
 });

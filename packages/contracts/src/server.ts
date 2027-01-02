@@ -44,7 +44,7 @@ import {
   TelemetryTier,
   decodeSparseServerSettings,
 } from "./settings.ts";
-import { DesktopUpdateChannelSchema } from "./ipc.ts";
+import { DesktopUpdateChannelSchema, DesktopUpdateStateSchema } from "./ipc.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.malformed-config"),
@@ -1331,6 +1331,8 @@ export const ServerConfig = Schema.Struct({
   usageLimitSources: Schema.optional(UsageLimitSourceSnapshots),
   /** Stream-only and opt-in, like `usageLimitSources`; absent while there is none. */
   hostPressure: Schema.optional(HostPressure),
+  /** Stream-only and opt-in; absent while no desktop app reports to this server. */
+  desktopUpdateState: Schema.optional(DesktopUpdateStateSchema),
 });
 export type ServerConfig = typeof ServerConfig.Type;
 
@@ -1513,6 +1515,7 @@ export function serverConfigSnapshotDigest(config: ServerConfig): string {
     environmentThemes: _environmentThemes,
     usageLimitSources: _usageLimitSources,
     hostPressure: _hostPressure,
+    desktopUpdateState: _desktopUpdateState,
     providers,
     settings,
     ...rest
@@ -1564,6 +1567,7 @@ export function expandSnapshotUnchangedConfig(
     environmentThemes: _themes,
     usageLimitSources: _sources,
     hostPressure: _pressure,
+    desktopUpdateState: _desktopUpdateState,
     lastEventLoopStall: _stall,
     serverTime: _serverTime,
     ...base
@@ -1658,6 +1662,15 @@ export const ServerConfigStreamHostPressureUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamHostPressureUpdatedEvent =
   typeof ServerConfigStreamHostPressureUpdatedEvent.Type;
 
+export const ServerConfigStreamDesktopUpdateStateUpdatedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("desktopUpdateStateUpdated"),
+  /** Null clears a held state: no desktop app reports to this server. */
+  desktopUpdateState: Schema.NullOr(DesktopUpdateStateSchema),
+});
+export type ServerConfigStreamDesktopUpdateStateUpdatedEvent =
+  typeof ServerConfigStreamDesktopUpdateStateUpdatedEvent.Type;
+
 export const ServerConfigDiscoveryUpdatedPayload = Schema.Struct({
   availableEditors: Schema.optionalKey(ForwardCompatibleArray(EditorId)),
   shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
@@ -1702,6 +1715,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,
   ServerConfigStreamHostPressureUpdatedEvent,
+  ServerConfigStreamDesktopUpdateStateUpdatedEvent,
   ServerConfigStreamDiscoveryUpdatedEvent,
   ServerConfigStreamCheckStampsUpdatedEvent,
 ]);

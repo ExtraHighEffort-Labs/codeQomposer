@@ -164,7 +164,7 @@ function removeWebPush(registry: AtomRegistry.AtomRegistry, drop: DropFromServer
       const endpoint = saved ?? subscription?.endpoint;
       if (endpoint !== undefined) rememberEndpoint(endpoint);
       await subscription?.unsubscribe().catch(() => false);
-      await registration?.unregister().catch(() => false);
+      // The worker also handles offline navigation. Turning off alerts only drops the subscription.
       if (endpoint !== undefined) {
         await drop(registry, endpoint)?.then(
           () => rememberEndpoint(undefined),

@@ -158,10 +158,15 @@ export function describeComposerEffort(
     ...(glyph ? { effortLabel: glyph.label } : {}),
     suffix: (
       <span
+        data-composer-model-traits=""
         className={cn(
-          "flex shrink-0 items-center gap-1.5 text-muted-foreground group-hover/model-trigger:text-foreground group-data-pressed/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground",
+          // One clipped line: a trait without room wraps out of sight whole, so none is cut through
+          // or runs under the next control.
+          "flex h-6 min-w-0 flex-wrap items-center gap-1.5 overflow-clip text-muted-foreground group-hover/model-trigger:text-foreground group-data-pressed/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground",
           // A word space after the model name: the regular trigger's gap is wider than one.
           size === "sm" && "-ms-0.5",
+          // Bars cannot shorten like a word, so an empty first item lets them wrap too.
+          glyph && !glyph.special && "before:-ms-1.5 before:h-full",
         )}
       >
         {word && glyph && !glyph.special && (

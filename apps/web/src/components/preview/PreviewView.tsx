@@ -37,7 +37,7 @@ import {
 } from "@t3tools/shared/preview";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Moon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
   BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
@@ -1366,7 +1366,7 @@ export function PreviewView({
     </>
   );
 
-  const renderBrowser = (frozen: boolean) => (
+  const renderBrowser = (frozen: boolean, tools: ReactNode) => (
     <>
       {pickActive && runtimeTabId && annotationVoice ? (
         <PreviewAnnotationSpeech
@@ -1378,6 +1378,7 @@ export function PreviewView({
         />
       ) : null}
       <PreviewChromeRow
+        tools={tools}
         url={url}
         loading={loading || serverStreamPending}
         canGoBack={canGoBack && !serverInputDisabled}

@@ -417,20 +417,65 @@ export function UsagePage({
       : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
   const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
+  // Rendered twice, one copy hidden by width: a narrow header has them in its first row, and the
+  // tab order has to match.
+  const compactSelects = limitsOnly ? null : (
+    <>
+      <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
+        <SelectTrigger
+          aria-label={gt`Usage period`}
+          size="compact"
+          variant="ghost"
+          className="w-auto min-w-0 pointer-coarse:min-h-11"
+        >
+          <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
+        </SelectTrigger>
+        <SelectPopup align="end" alignItemWithTrigger={false}>
+          {WINDOW_OPTIONS.map((option) => (
+            <SelectItem key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
+              {m(option.label)}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+      <Select
+        value={metric}
+        onValueChange={(value) => {
+          if (isUsageMetric(value)) selectMetric(value);
+        }}
+      >
+        <SelectTrigger
+          aria-label={gt`Usage metric`}
+          size="compact"
+          variant="ghost"
+          className="w-auto min-w-0 pointer-coarse:min-h-11"
+        >
+          <SelectValue>{metricOptionLabel && m(metricOptionLabel)}</SelectValue>
+        </SelectTrigger>
+        <SelectPopup align="end" alignItemWithTrigger={false}>
+          {REPORT_METRIC_OPTIONS.map((option) => (
+            <SelectItem key={option.value} value={option.value} title={shortcutTitle(option)}>
+              {m(option.label)}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+    </>
+  );
   const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
+    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 pointer-coarse:py-0.5 @max-2xl/usage-header:py-0 @4xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel={gt`Usage breadcrumb`} className="min-w-0">
         {limitsOnly ? null : (
           <>
-            <WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbItem className="@max-2xl/usage-header:sr-only">
               <h1>
                 <T>Report</T>
               </h1>
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator />
+            <WorkspaceBreadcrumbSeparator className="@max-2xl/usage-header:hidden" />
           </>
         )}
-        <WorkspaceBreadcrumbItem className="min-w-10 shrink">
+        <WorkspaceBreadcrumbItem className="min-w-10 shrink pointer-coarse:-mx-1.5">
           <UsageEnvironmentFilter
             environments={environments}
             selectedEnvironments={selectedEnvironments}
@@ -445,7 +490,7 @@ export function UsagePage({
           />
         </WorkspaceBreadcrumbItem>
         <WorkspaceBreadcrumbSeparator />
-        <WorkspaceBreadcrumbItem current className="min-w-10">
+        <WorkspaceBreadcrumbItem current className="min-w-10 pointer-coarse:-mx-1.5">
           <UsageProviderFilter
             hiddenProviders={hiddenProviders}
             onChange={(next) => updatePreferences({ hiddenProviders: next })}
@@ -506,52 +551,8 @@ export function UsagePage({
         </Button>
       </div>
       <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
-        {showingLimits ? null : (
-          <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
-            <SelectTrigger
-              aria-label={gt`Usage period`}
-              size="compact"
-              variant="ghost"
-              className="w-auto min-w-0"
-            >
-              <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {WINDOW_OPTIONS.map((option) => (
-                <SelectItem
-                  key={option.days}
-                  value={String(option.days)}
-                  title={shortcutTitle(option)}
-                >
-                  {m(option.label)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        )}
-        {limitsOnly ? null : (
-          <Select
-            value={metric}
-            onValueChange={(value) => {
-              if (isUsageMetric(value)) selectMetric(value);
-            }}
-          >
-            <SelectTrigger
-              aria-label={gt`Usage metric`}
-              size="compact"
-              variant="ghost"
-              className="w-auto min-w-0"
-            >
-              <SelectValue>{metricOptionLabel && m(metricOptionLabel)}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {REPORT_METRIC_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value} title={shortcutTitle(option)}>
-                  {m(option.label)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
+        {compactSelects && (
+          <div className="hidden items-center gap-1 @2xl/usage-header:flex">{compactSelects}</div>
         )}
         <Button
           onClick={refreshWindow}
@@ -574,13 +575,20 @@ export function UsagePage({
         data-uc-all={limitsOnly ? "" : undefined}
         className="flex min-h-0 min-w-0 flex-1 flex-col"
       >
-        <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
-          {limitsOnly ? null : (
-            <Button size="sm" variant="outline" onClick={onBack}>
-              {gt`Back to usage`}
-            </Button>
-          )}
-          {topbarContent}
+        <header className="@container/usage-header shrink-0 border-b ps-3 pe-2 sm:ps-5">
+          <div className="flex min-h-12 items-center gap-x-3 gap-y-1 @max-2xl/usage-header:flex-wrap @max-2xl/usage-header:py-1">
+            {limitsOnly ? null : (
+              <>
+                <Button size="sm" variant="outline" onClick={onBack}>
+                  {gt`Back to usage`}
+                </Button>
+                <div className="ms-auto flex shrink-0 items-center gap-1 @2xl/usage-header:hidden">
+                  {compactSelects}
+                </div>
+              </>
+            )}
+            {topbarContent}
+          </div>
         </header>
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
@@ -1301,7 +1309,10 @@ function UsageEnvironmentFilter({
 
   return (
     <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-      <MenuTrigger render={<InlineButton />} className="group/usage-environment min-w-0 max-w-full">
+      <MenuTrigger
+        render={<InlineButton touchTarget="padded" />}
+        className="group/usage-environment min-w-0 max-w-full"
+      >
         <WorkspaceBreadcrumbText>{label}</WorkspaceBreadcrumbText>
         <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
           {showUsageStatus && hasIssue ? (
@@ -1463,7 +1474,10 @@ function UsageProviderFilter({
 
   return (
     <Menu>
-      <MenuTrigger render={<InlineButton />} className="group/usage-provider min-w-0 max-w-full">
+      <MenuTrigger
+        render={<InlineButton touchTarget="padded" />}
+        className="group/usage-provider min-w-0 max-w-full"
+      >
         <span className="min-w-0 truncate">{label}</span>
         <ChevronDownIcon
           className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/usage-provider:opacity-100 group-focus-visible/usage-provider:opacity-100 group-data-popup-open/usage-provider:opacity-100"

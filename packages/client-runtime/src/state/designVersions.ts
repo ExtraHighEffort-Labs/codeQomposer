@@ -1,7 +1,5 @@
 import type { DesignSnapshot } from "@t3tools/contracts";
 
-export const INLINE_VERSIONS = 3;
-
 /** The latest version and those a build uses stay listed even if this device archived them. */
 export function archivedVersions(
   snapshots: readonly DesignSnapshot[],
@@ -15,21 +13,14 @@ export function archivedVersions(
   );
 }
 
-/** The versions beside the draft, newest first: the latest few, the one on screen and any in a build. */
-export function inlineVersions(
-  snapshots: readonly DesignSnapshot[],
+/** Keep search order and the current selection, even when it was archived on this device. */
+export function visibleDesignVersions(
+  matches: readonly DesignSnapshot[],
   viewingId: string | null,
   archived: ReadonlySet<string>,
-  inBuild: (id: string) => boolean,
+  showArchived: boolean,
 ): DesignSnapshot[] {
-  const newest = [...snapshots].reverse();
-  const recent = new Set(
-    newest
-      .filter(({ id }) => !archived.has(id))
-      .slice(0, INLINE_VERSIONS)
-      .map(({ id }) => id),
-  );
-  return newest.filter(({ id }) => recent.has(id) || id === viewingId || inBuild(id));
+  return matches.filter(({ id }) => showArchived || !archived.has(id) || id === viewingId);
 }
 
 /** Newest first. A number finds versions by number or name, with that exact version on top. */

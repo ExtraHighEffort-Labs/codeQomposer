@@ -49,6 +49,7 @@ import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
+import * as ServerSelfUpdate from "../src/cloud/selfUpdate.ts";
 import * as ServerConfigModule from "../src/config.ts";
 import * as DirectEndpoints from "../src/environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "../src/environment/RemoteOpenTargets.ts";
@@ -335,6 +336,18 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         }),
         pressure: Stream.never,
         readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+      }),
+    ),
+    Layer.succeed(
+      ServerSelfUpdate.ServerSelfUpdate,
+      ServerSelfUpdate.ServerSelfUpdate.of({
+        update: Effect.fn("wireBench.ServerSelfUpdate.update")(() =>
+          Effect.die("No updates in wire benchmark"),
+        ),
+        commitDesktopUpdate: Effect.fn("wireBench.ServerSelfUpdate.commitDesktopUpdate")(() =>
+          Effect.die("No updates in wire benchmark"),
+        ),
+        desktopUpdateState: Stream.never,
       }),
     ),
     Layer.succeed(

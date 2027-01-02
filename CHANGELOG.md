@@ -1,5 +1,17 @@
 # codeQomposer release highlights
 
+## 0.2.3
+
+**Before upgrading**, back up your codeQomposer data. This update changes the local database to track handoff revisions. In-app rollback to 0.2.2 is unavailable.
+
+- Find projects, **Needs you** and **PRs & Issues** in one sidebar. Press **Ctrl+B** to show or hide it. Open **Library** and **Automations** from **Ctrl+K**.
+- Add codeQomposer to your phone’s Home Screen from the Projects drawer. On iPhone or iPad, use **Share → Add to Home Screen** in Safari. Keep the host computer awake and connected.
+- In **Team Chat**, attach, paste or drop files and images for a teammate. On phones, tap **+** while typing to switch recipients, show the Room or stop the team.
+- Revised handoffs update the request you already have. Reviewers can return a passing verdict with evidence to the requester, and leads can send remaining browser checks to QA.
+- Choose a template and avatar when creating a role. New **Product & QA** roles start with **Full access** where permitted, or the highest allowed mode. Check the permissions before saving.
+- Switch between Design, Preview, PR and Diff in one tab bar. Fixes a designer makes during the same turn keep the same version number.
+- When the next desktop update is ready, open **What’s new** from the app or a paired browser. Choose **Later** to dismiss the banner for that version and return to **Settings → About** when you’re ready.
+
 ## 0.2.2
 
 - See the whole team in the panoramic **Studio Room**. Each role now has one conversation across Team Chat and its own desk. If you had two chats for a role, find its earlier private conversation under **Earlier chats** in the Role panel.

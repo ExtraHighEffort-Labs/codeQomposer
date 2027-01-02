@@ -3,6 +3,9 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { type M, msg } from "gt-react";
 
+/** Set by the timeline on its last open group, in px, when a narrow chat has height to spare. */
+export const WORK_GROUP_ROOM_VAR = "--work-group-room";
+
 export function formatWorkingTimerNow(
   startIso: string,
   environmentId: EnvironmentId,

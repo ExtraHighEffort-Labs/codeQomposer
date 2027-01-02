@@ -19,7 +19,7 @@ import { CHAT_COLUMN_MIN_WIDTH, PREVIEW_PANEL_MIN_WIDTH } from "../../rightPanel
 import { useQuietThreadShell } from "../../state/entities";
 import { DEFAULT_THREAD_TERMINAL_HEIGHT } from "../../types";
 import { getAppModalReturnThreadTarget } from "../sidebar/mainAppLocation";
-import { resolveThreadSidebarLayout } from "../threadSidebarWidth";
+import { resolveThreadSidebarLayout } from "@t3tools/client-runtime/state/thread-sidebar-width";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { useSidebar } from "../ui/sidebar";
@@ -82,7 +82,7 @@ function LayoutEditor({ threadRef, title }: { threadRef: ScopedThreadRef | null;
   const viewport = width < 768 ? 1120 : width;
   const sidebarBounds = resolveThreadSidebarLayout(viewport, null, scale);
   const projectsWidth = layout.projectsWidth ?? sidebarBounds.width;
-  const available = viewport - sidebarBounds.railWidth - (layout.projectsOpen ? projectsWidth : 0);
+  const available = viewport - (layout.projectsOpen ? projectsWidth : 0);
   const beside = available >= CHAT_COLUMN_MIN_WIDTH + PREVIEW_PANEL_MIN_WIDTH;
   const toolsMax = getPreviewPanelMaxWidth(viewport, beside ? available : undefined);
   const requestedWidth =

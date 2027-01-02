@@ -9,19 +9,18 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
-/** Only the minimum follows the text scale. The rail and saved widths use actual CSS pixels. */
+/** Only the minimum follows the text scale. Saved widths use actual CSS pixels. */
 export function resolveThreadSidebarLayout(
   viewportWidth: number,
   storedWidth: number | null,
   scale: number,
 ) {
-  const railWidth = 44;
   const minWidth = Math.round(THREAD_SIDEBAR_MIN_WIDTH * scale);
   const maxWidth = clamp(
-    viewportWidth - railWidth - THREAD_MAIN_CONTENT_MIN_WIDTH,
+    viewportWidth - THREAD_MAIN_CONTENT_MIN_WIDTH,
     minWidth,
     THREAD_SIDEBAR_MAX_WIDTH,
   );
   const preferred = storedWidth ?? Math.round(clamp(viewportWidth * 0.2, 240, 264));
-  return { railWidth, minWidth, maxWidth, width: clamp(preferred, minWidth, maxWidth) };
+  return { minWidth, maxWidth, width: clamp(preferred, minWidth, maxWidth) };
 }

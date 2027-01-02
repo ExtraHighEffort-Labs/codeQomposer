@@ -6,6 +6,7 @@ import { use, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
 import { DesignStudioContext } from "../design/designStudio";
+import { UnifiedPanelContext } from "../UnifiedPanelContext";
 import { CompareFilmstrip } from "./CompareFilmstrip";
 import { useComparePins } from "./ComparePins";
 import { CompareReference, useCompareReference } from "./CompareReference";
@@ -76,6 +77,8 @@ function useFrame(threadRef: ScopedThreadRef, frame: CompareFrame | null) {
 export default function PreviewCompare(props: Props) {
   const { versions, threadRef, requested, host, onClose } = props;
   const gt = useGT();
+  // Over the whole window it hides the shared bar, so there it keeps its own header and close button.
+  const unified = use(UnifiedPanelContext) && host !== undefined;
   const { reference, save } = useCompareReference(threadRef, versions);
   const [editingReference, setEditingReference] = useState(false);
   const [pair, setPair] = useState(() =>
@@ -99,6 +102,7 @@ export default function PreviewCompare(props: Props) {
       ref={host ? presentBeside : present}
       data-preview-compare=""
       data-beside={host ? "" : undefined}
+      data-unified={unified ? "" : undefined}
       data-keybinding-capture=""
       aria-label={gt`Compare site versions`}
       onCancel={(event) => {
@@ -118,6 +122,7 @@ export default function PreviewCompare(props: Props) {
       {before && after ? (
         <Workspace
           {...props}
+          unified={unified}
           before={before}
           after={after}
           onPair={(left, right) => {
@@ -167,6 +172,7 @@ function Workspace({
   threadTitle,
   agentLabel,
   returnsToLive,
+  unified,
   onBackToDesign,
   onBackToChat,
   onClose,
@@ -178,6 +184,7 @@ function Workspace({
   onReference,
   referencePanel,
 }: Props & {
+  unified: boolean;
   before: PreviewVersion;
   after: PreviewVersion;
   onPair: (before: PreviewVersion, after: PreviewVersion) => void;
@@ -349,6 +356,8 @@ function Workspace({
       canPin={Boolean(right.image && onFeedback)}
       hasLive={liveId !== null}
       returnsToLive={returnsToLive}
+      unified={unified}
+      onPair={onPair}
       onBackToChat={onBackToChat}
       onClose={onClose}
       onJump={onJump}

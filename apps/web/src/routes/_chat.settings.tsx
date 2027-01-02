@@ -6,7 +6,7 @@ import {
   useMatches,
   useRouter,
 } from "@tanstack/react-router";
-import { use, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { supportsAutoCollaborate } from "@t3tools/client-runtime/state/auto-collaborate";
 import type { ServerConfig } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -14,7 +14,6 @@ import { ArrowLeftIcon, MenuIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 
 import { AppRouteModal, AppRouteModalBack, AppRouteModalClose } from "../components/AppRouteModal";
-import { WorkspaceNavigation } from "../components/sidebar/WorkspaceNavigationContext";
 import { getAppModalReturnThreadTarget } from "../components/sidebar/mainAppLocation";
 import { useQuietThreadShell } from "../state/entities";
 import { SettingsFeatureGate } from "../components/settings/SettingsFeatureGate";
@@ -179,7 +178,6 @@ function SettingsBack() {
 }
 
 function SettingsContentLayout() {
-  const navigation = use(WorkspaceNavigation);
   const gt = useGT();
   const m = useMessages();
   const contentArea = workspaceAreaProps("settings", 1, gt`Settings content`);
@@ -225,7 +223,6 @@ function SettingsContentLayout() {
 
   return (
     <AppRouteModal label={gt`Settings`} presentation="page">
-      {navigation}
       <div className="mh-set">
         <SettingsSidebarNav
           resultsHost={resultsHost}

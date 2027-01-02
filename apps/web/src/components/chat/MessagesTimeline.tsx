@@ -64,6 +64,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
+import { resolveWorkGroupRoom } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import {
   memo,
@@ -179,6 +180,7 @@ import {
   LiveWorkEntryTimelineRow,
   WorkGroupToggleTimelineRow,
 } from "./TimelineWorkGroupRows";
+import { WORK_GROUP_ROOM_VAR } from "./TimelineWorkGroupRows.logic";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
@@ -286,6 +288,8 @@ function TimelineListFooter({
   );
 }
 
+/** Matches the narrow step of the chat column's container queries. */
+const NARROW_TIMELINE_WIDTH = 600;
 const EMPTY_TIMELINE_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 const TIMELINE_MAINTAIN_SCROLL_AT_END = {
   animated: false,
@@ -1467,6 +1471,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   // Cached list header and viewport dimensions keep per-scroll anchor capture free of layout reads.
   const headerSizeRef = useRef(0);
+  const footerSizeRef = useRef<number | null>(null);
   const viewportWidthRef = useRef<number | undefined>(undefined);
   const liveFollowRef = useRef(liveFollowEnabled);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors liveFollowEnabled into a ref so scroll events fired right after synchronous follow release do not re-mark atEnd
@@ -1550,10 +1555,79 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const autoLoadThreadKeyRef = useRef(listIdentityKey);
   const autoLoadSettleFrameRef = useRef<number | null>(null);
-  const handleListMetricsChange = useStableCallback((metrics: { readonly headerSize: number }) => {
-    headerSizeRef.current = Number.isFinite(metrics.headerSize) ? metrics.headerSize : 0;
-    scheduleMinimapRefresh();
+  // Only the last open group grows: two would each claim the same spare height.
+  const openWorkGroupIndex = rows.findLastIndex(
+    (row) => row.kind === "work" && row.isExpandedToolGroup,
+  );
+  // Without an anchor the footer holds this space, and reports its own size.
+  const anchoredEndInset = anchoredEndSpace ? contentInsetEndAdjustment : 0;
+  const fittedWorkGroupRef = useRef<HTMLElement | null>(null);
+  const fitOpenWorkGroup = useStableCallback(() => {
+    const openRow = rows[openWorkGroupIndex];
+    if (!openRow && !fittedWorkGroupRef.current) return;
+    const list = listRef.current;
+    const state = list?.getState();
+    const scroller: HTMLElement | null | undefined = list?.getScrollableNode();
+    // The footer holds the composer's space and reports its size only after the first paint.
+    const footerSize = footerSizeRef.current;
+    if (!state || !scroller || footerSize === null || state.data !== rows) return;
+    const group =
+      openRow && scroller.clientWidth < NARROW_TIMELINE_WIDTH
+        ? scroller.querySelector<HTMLElement>(
+            `[data-timeline-row-id="${CSS.escape(openRow.id)}"] [data-tool-group-scroll]`,
+          )
+        : null;
+    if (fittedWorkGroupRef.current !== group) {
+      fittedWorkGroupRef.current?.style.removeProperty(WORK_GROUP_ROOM_VAR);
+      fittedWorkGroupRef.current = group;
+    }
+    const item = group?.closest(".messages-timeline-row-frame")?.parentElement;
+    if (!group || !item) return;
+    const room = resolveWorkGroupRoom({
+      viewportHeight: state.scrollLength,
+      headerSize: headerSizeRef.current,
+      footerSize,
+      endInset: anchoredEndInset,
+      index: openWorkGroupIndex,
+      rowCount: rows.length,
+      rowChrome: item.offsetHeight - group.offsetHeight,
+      anchor: anchoredEndSpace && {
+        index: anchoredEndSpace.anchorIndex,
+        offset: anchoredEndSpace.anchorOffset,
+      },
+      positionAtIndex: state.positionAtIndex,
+      sizeAtIndex: state.sizeAtIndex,
+    });
+    if (room === undefined) return;
+    const value = `${room}px`;
+    if (group.style.getPropertyValue(WORK_GROUP_ROOM_VAR) !== value) {
+      group.style.setProperty(WORK_GROUP_ROOM_VAR, value);
+    }
   });
+  const workGroupFitQueuedRef = useRef(false);
+  const queueWorkGroupFit = useStableCallback(() => {
+    if (workGroupFitQueuedRef.current || (openWorkGroupIndex < 0 && !fittedWorkGroupRef.current)) {
+      return;
+    }
+    workGroupFitQueuedRef.current = true;
+    queueMicrotask(() => {
+      workGroupFitQueuedRef.current = false;
+      fitOpenWorkGroup();
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an anchored list reports no size change when the composer covers more or less of it
+  useLayoutEffect(() => {
+    fitOpenWorkGroup();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The callback reads the inset and anchor from the latest render.
+  }, [anchoredEndInset, anchorMessageId, fitOpenWorkGroup]);
+  const handleListMetricsChange = useStableCallback(
+    (metrics: { readonly headerSize: number; readonly footerSize: number }) => {
+      headerSizeRef.current = Number.isFinite(metrics.headerSize) ? metrics.headerSize : 0;
+      footerSizeRef.current = Number.isFinite(metrics.footerSize) ? metrics.footerSize : 0;
+      fitOpenWorkGroup();
+      scheduleMinimapRefresh();
+    },
+  );
   const cancelAutoLoadSettleFrame = () => {
     if (autoLoadSettleFrameRef.current !== null) {
       cancelAnimationFrame(autoLoadSettleFrameRef.current);
@@ -1802,6 +1876,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       listViewportSizeRef.current = { width, height };
       if (previous === null || (previous.width === width && previous.height === height)) return;
       markLayoutResized();
+      fitOpenWorkGroup();
       pinEndOnResize(previous.height);
     },
   );
@@ -1912,6 +1987,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     workGroupViewState,
+    onWorkGroupOpen: fitOpenWorkGroup,
   };
   const compactionAwaitingRow =
     isCompacting &&
@@ -2067,9 +2143,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       });
     };
 
-    const stopListeningToContentSize = list
-      ?.getState()
-      .listen("totalSize", () => scheduleContentSizeChanged());
+    const stopListeningToContentSize = list?.getState().listen("totalSize", () => {
+      // After LegendList stores the new row sizes, and before the browser paints them.
+      queueWorkGroupFit();
+      scheduleContentSizeChanged();
+    });
     const stopListeningToHeaderSize = list?.getState().listen("headerSize", (size) => {
       headerSizeRef.current = Number.isFinite(size) ? size : 0;
     });
@@ -2083,6 +2161,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       flushTimelinePositionPersistence();
       cancelAutoLoadSettleFrame();
       headerSizeRef.current = 0;
+      footerSizeRef.current = null;
       if (contentSizeFrame !== null) cancelAnimationFrame(contentSizeFrame);
       detachViewport?.();
       viewport?.dispose();

@@ -49,7 +49,7 @@ test(
       }).pipe(Effect.scoped),
     );
 
-    const terminalTab = screen.getByRole("button", label, { exact: true });
+    const terminalTab = screen.getByRole("tab", label, { exact: true });
     if (await terminalTab.isVisible()) await terminalTab.tap();
     try {
       await expect(terminalTab).toBeHidden();

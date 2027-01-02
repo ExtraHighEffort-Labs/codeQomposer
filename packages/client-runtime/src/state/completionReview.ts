@@ -210,17 +210,18 @@ export function completionReviews(
   since: string,
   reviewers: readonly Pick<ProjectRole, "id">[],
 ) {
+  const requestTime = (handoff: RoleHandoff) => Date.parse(handoff.updatedAt ?? handoff.createdAt);
   return handoffs
     .filter(
-      ({ status, origin, summary, targetRoleId, designSnapshotId, createdAt, ...handoff }) =>
+      (handoff) =>
         handoff.threadId === threadId &&
-        status !== "dismissed" &&
-        designSnapshotId === undefined &&
-        Date.parse(createdAt) >= Date.parse(since) &&
-        reviewers.some((role) => role.id === targetRoleId) &&
-        (origin === "agent" || summary.startsWith(REVIEW_REQUEST)),
+        handoff.status !== "dismissed" &&
+        handoff.designSnapshotId === undefined &&
+        requestTime(handoff) >= Date.parse(since) &&
+        reviewers.some((role) => role.id === handoff.targetRoleId) &&
+        (handoff.origin === "agent" || handoff.summary.startsWith(REVIEW_REQUEST)),
     )
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    .sort((a, b) => requestTime(b) - requestTime(a));
 }
 
 const ENDED: ReadonlySet<OrchestrationV2Run["status"] | StudioPost["status"]> = new Set([

@@ -67,16 +67,29 @@ vi.mock(import("../../state/features"), async (original) => {
   };
 });
 vi.mock(import("../studio/StudioRoom"), () => ({
-  StudioRoom: ({ projectId, restoreDesk, onNewChat, onFocusRole }) => (
+  StudioRoom: ({ projectId, restoreDesk, onFocusRole }) => (
     <section aria-label="Studio" data-desk={restoreDesk}>
-      <button type="button" onClick={onNewChat}>
-        New chat
-      </button>
       <button type="button" onClick={() => onFocusRole({ ...role("lead", "Lead"), projectId })}>
         Lead’s desk
       </button>
     </section>
   ),
+}));
+// The widest bar: every kind of work, each with a list to choose from.
+vi.mock(import("../studio/useStudioBrowse"), () => ({
+  useStudioBrowse: () => {
+    const two = (tag: string) =>
+      ["1", "2"].map((number) => ({
+        key: tag + number,
+        threadId: "done" as ThreadId,
+        tag: tag + number,
+        title: "Receipt",
+        address: false,
+        from: "Lead",
+        select: () => undefined,
+      }));
+    return { design: two("D"), preview: two("V"), "pull-request": two("#"), earlier: null };
+  },
 }));
 vi.mock(import("../../hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
@@ -114,6 +127,7 @@ vi.mock(import("../../state/roles"), async (original) => {
   const Effect = await import("effect/Effect");
   const permitted = Atom.make(true);
   const { roleEnvironment } = actual;
+  const studio = Atom.make(AsyncResult.success({ projectId: "receipts" as ProjectId, posts: [] }));
   let shown = {
     team: fixture.team,
     atom: Atom.make(AsyncResult.success(fixture.team as RoleTeam)),
@@ -129,6 +143,7 @@ vi.mock(import("../../state/roles"), async (original) => {
         }
         return shown.atom;
       },
+      studio: () => studio,
       save: { ...roleEnvironment.save, permissionAtom: () => permitted },
       open: {
         ...roleEnvironment.open,
@@ -415,7 +430,7 @@ it("opens on the Room, keeps the choice of Overview and still follows section li
     } satisfies RoleOpenInput);
 
     // The project's name and both pages stay readable, and the other tools stay in reach.
-    for (const width of [390, 980]) {
+    for (const width of [390, 768, 980]) {
       await page.viewport(width, 844);
       const bar = document.querySelector(".cq-overview-bar")!;
       const name = bar.querySelector<HTMLElement>(".cq-overview-project > span:last-of-type")!;
@@ -435,6 +450,13 @@ it("opens on the Room, keeps the choice of Overview and still follows section li
       .toBeVisible();
     await page.getByRole("menuitem", { name: "Explore workspace" }).click();
     expect(fixture.workspace).toHaveBeenCalledOnce();
+    // A phone's bar has no place for the pages, so they are in the same menu.
+    await screen.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitemradio", { name: "Overview" }).click();
+    await expect.element(room).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitemradio", { name: "Room" }).click();
+    await expect.element(room).toBeVisible();
     await page.viewport(1280, 720);
 
     await toggle("Overview").click();
@@ -764,7 +786,7 @@ it("lists what a grouped folder lists, including conversations under a project's
     to: "/$environmentId/$threadId",
     params: { environmentId: REMOTE, threadId: "studio" },
   });
-  await screen.getByRole("button", { name: "Usage and timing" }).click();
+  await screen.getByRole("button", { name: "More actions", exact: true }).click();
   await expect.element(page.getByText("Usage on studio")).toBeVisible();
   await expect.element(page.getByText("Usage on local")).toBeVisible();
   await userEvent.keyboard("{Escape}");

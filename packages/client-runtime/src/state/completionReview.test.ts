@@ -136,6 +136,19 @@ it("offers a review again once newer work replaces what was reviewed", () => {
     completionReviews(handoffs, threadId, since, [reviewer]).map(({ id }) => id);
   expect(reviews("2026-12-30T10:00:00.000Z")).toEqual(["sent"]);
   expect(reviews("2026-12-30T10:10:00.000Z")).toEqual([]);
+  handoffs.push({
+    ...sent,
+    id: "revised",
+    origin: "agent",
+    status: "pending",
+    targetThreadId: null,
+    createdAt: "2026-12-30T10:01:00.000Z",
+    updatedAt: "2026-12-30T10:12:00.000Z",
+    revision: 2,
+  });
+  expect(reviews("2026-12-30T10:00:00.000Z")).toEqual(["revised", "sent"]);
+  expect(reviews("2026-12-30T10:10:00.000Z")).toEqual(["revised"]);
+  expect(reviews("2026-12-30T10:15:00.000Z")).toEqual([]);
 });
 
 it("finds the newest finished work, and none while a later change is unfinished", () => {

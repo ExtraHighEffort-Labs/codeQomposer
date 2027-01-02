@@ -26,7 +26,7 @@ test(
 
     await t3.open(thread);
     await screen.getByRole("button", "Toggle right panel").tap();
-    await screen.getByText("Diff", { exact: true }).tap();
+    await screen.getByRole("button", "Diff D").tap();
     await screen.getByRole("button", "Expand notes.txt").tap();
 
     // The diff viewer puts the gutters and the comment control in a shadow root.

@@ -38,7 +38,11 @@ import {
   trimCommentBody,
   visibleBody,
 } from "./pullRequestDetail.logic";
-import { PullRequestActorAvatar, PullRequestActorLabel } from "./pullRequestPresentation";
+import {
+  PullRequestActorAvatar,
+  PullRequestActorLabel,
+  PullRequestCommentHeader,
+} from "./pullRequestPresentation";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
@@ -354,35 +358,41 @@ export function ReviewThreadCard({
       contentEditable={false}
       onPointerDown={(event) => event.stopPropagation()}
     >
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        {thread.isResolved ? (
-          <CircleCheckIcon className="size-3.5 text-success-foreground" />
-        ) : (
-          <CircleIcon className="size-3.5" />
-        )}
-        <button
-          type="button"
-          className="hover:text-foreground"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((current) => !current)}
-        >
-          {thread.isResolved
-            ? gt({ context: "review thread state" })`Resolved`
-            : gt({ context: "review thread state" })`Open`}{" "}
-          ·{" "}
-          {gt`${plural(
-            { count: commentCount },
-            {
-              one: part`${{ count: commentCount }} comment`,
-              other: part`${{ count: commentCount }} comments`,
-            },
-          )}`}
-        </button>
-        {thread.isOutdated ? (
-          <span>
-            <T context="review thread state">Outdated</T>
-          </span>
-        ) : null}
+      <PullRequestCommentHeader
+        className="text-xs text-muted-foreground"
+        identity={
+          <div className="flex flex-wrap items-center gap-2">
+            {thread.isResolved ? (
+              <CircleCheckIcon className="size-3.5 text-success-foreground" />
+            ) : (
+              <CircleIcon className="size-3.5" />
+            )}
+            <button
+              type="button"
+              className="hover:text-foreground"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((current) => !current)}
+            >
+              {thread.isResolved
+                ? gt({ context: "review thread state" })`Resolved`
+                : gt({ context: "review thread state" })`Open`}{" "}
+              ·{" "}
+              {gt`${plural(
+                { count: commentCount },
+                {
+                  one: part`${{ count: commentCount }} comment`,
+                  other: part`${{ count: commentCount }} comments`,
+                },
+              )}`}
+            </button>
+            {thread.isOutdated ? (
+              <span>
+                <T context="review thread state">Outdated</T>
+              </span>
+            ) : null}
+          </div>
+        }
+      >
         {!expanded || !canReply || replying ? (
           <ReviewFixButton comment={comments[0]} thread={thread} disabled={pending} />
         ) : null}
@@ -390,7 +400,6 @@ export function ReviewThreadCard({
           <Button
             size="compact"
             variant="ghost"
-            className="ml-auto"
             onClick={() => onAddToChat({ ...thread, comments })}
           >
             <MessageSquarePlusIcon className="size-3" />
@@ -398,33 +407,33 @@ export function ReviewThreadCard({
           </Button>
         ) : null}
         {canResolve ? (
-          <Button
-            size="compact"
-            variant="ghost"
-            className={onAddToChat ? undefined : "ml-auto"}
-            disabled={pending}
-            onClick={onToggleResolved}
-          >
+          <Button size="compact" variant="ghost" disabled={pending} onClick={onToggleResolved}>
             {thread.isResolved ? gt`Unresolve` : gt`Resolve`}
           </Button>
         ) : null}
-      </div>
+      </PullRequestCommentHeader>
 
       {expanded ? (
         <>
           <div className="mt-2 space-y-3">
             {comments.map((comment, index) => (
               <article key={comment.id} className="group min-w-0">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <PullRequestActorLabel actor={comment.author} />
-                  <span>
-                    <RelativeTime timestamp={comment.createdAt} />
-                  </span>
+                <PullRequestCommentHeader
+                  className="text-xs text-muted-foreground"
+                  identity={
+                    <div className="flex flex-wrap items-center gap-2">
+                      <PullRequestActorLabel actor={comment.author} />
+                      <span>
+                        <RelativeTime timestamp={comment.createdAt} />
+                      </span>
+                    </div>
+                  }
+                >
                   {index > 0 ? (
                     <ReviewFixButton comment={comment} thread={thread} disabled={pending} />
                   ) : null}
                   <PullRequestReactionBar
-                    className="ml-auto justify-end"
+                    className="justify-end"
                     reactions={comment.reactions ?? []}
                     canReact={canReact}
                     subjectId={comment.id}
@@ -432,7 +441,7 @@ export function ReviewThreadCard({
                     reference={reference}
                     onRefresh={onReacted}
                   />
-                </div>
+                </PullRequestCommentHeader>
                 {editingId === comment.id ? (
                   <PullRequestMarkdownEditor
                     className="mt-1"

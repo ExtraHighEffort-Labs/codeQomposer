@@ -27,12 +27,18 @@ import {
 import {
   canBuildWithSwarm,
   designBuilders,
+  discardHandoffMessage,
+  editHandoffMessage,
   EMPTY_HANDOFF_DRAFT,
+  handoffDecision,
   handoffProposal,
   handoffRecipient,
   inactiveHandoffRole,
   completeReference,
   type HeldRoleMessage,
+  isOutdatedEdit,
+  isRevisedHandoff,
+  latestHandoff,
   openReference,
   referenceNotes,
   sendRoleMessage,
@@ -357,6 +363,58 @@ it("asks only the source chat to approve, and leaves what arrived to the timelin
   expect(unreadHandoffs(handoffs, reviewer).map(({ id }) => id)).toEqual(["sent"]);
   const older = handoff("older", { status: "sent", targetThreadId: reviewer });
   expect(visibleHandoffs([], lead, new Map([[older.id, older]]))).toEqual([older]);
+
+  // The host lists a revised message first, but its card keeps its place.
+  const revised = handoff("revised", { revision: 2, createdAt: "2026-12-28T09:00:00.000Z" });
+  expect(visibleHandoffs([revised, handoff("newer")], lead, new Map()).map(({ id }) => id)).toEqual(
+    ["newer", "revised"],
+  );
+});
+
+it("answers only the revision a person was shown, and keeps their edit when the role revises it", () => {
+  const first = handoff("h1", { revision: 1 });
+  // Only its evidence changed, so the text alone can't tell the two apart.
+  const revised = handoff("h1", { revision: 2, commitSha: "8f41c2a" });
+  const sent = handoff("h1", { revision: 1, status: "sent", targetThreadId: reviewer });
+  expect([first, revised, sent, handoff("old")].map(isRevisedHandoff)).toEqual([
+    false,
+    true,
+    false,
+    false,
+  ]);
+
+  // The room and the team update separately, in either order.
+  expect(latestHandoff(first, revised, null)).toBe(revised);
+  expect(latestHandoff(revised, first, undefined)).toBe(revised);
+  expect(latestHandoff(revised, first, sent)).toBe(sent);
+  expect(latestHandoff(sent, revised)).toBe(sent);
+
+  const answer = { projectId, threadId: lead, handoffId: "h1", expectedRevision: 2 };
+  expect(handoffDecision(revised, "dismiss", { summary: "Mine" })).toEqual({
+    ...answer,
+    decision: "dismiss",
+  });
+  expect(handoffDecision(revised, "approve", { targetRoleId: "reviewer" })).toEqual({
+    ...answer,
+    decision: "approve",
+    expectedSummary: "Ready for review",
+    expectedTargetRoleId: "reviewer",
+  });
+  // An older host never names a revision, so it is never asked to check one.
+  expect(handoffDecision(handoff("old"), "approve")).not.toHaveProperty("expectedRevision");
+
+  const started = editHandoffMessage({ targetRoleId: "writer" }, first);
+  expect(started.summary).toBe(first.summary);
+  const edit = { ...started, summary: "Mine" };
+  expect(isOutdatedEdit(edit, first)).toBe(false);
+  expect(isOutdatedEdit(edit, revised)).toBe(true);
+  expect(isOutdatedEdit({ targetRoleId: "writer" }, revised)).toBe(false);
+  const kept = editHandoffMessage(edit, revised);
+  expect(kept).toMatchObject({ summary: "Mine", targetRoleId: "writer" });
+  expect(isOutdatedEdit(kept, revised)).toBe(false);
+  expect(isOutdatedEdit(kept, handoff("h1", { revision: 3 }))).toBe(true);
+  expect(discardHandoffMessage(edit)).toEqual({ targetRoleId: "writer" });
+  expect(isOutdatedEdit(editHandoffMessage(undefined, handoff("old")), handoff("old"))).toBe(false);
 });
 
 it("picks a recipient only for a draft that never had one", () => {
@@ -493,7 +551,11 @@ function messageHost() {
       handoffs: listed,
       hold: (messages) => (held = messages),
       propose: async (proposal) => {
-        const created = handoff(`h${saved.length + 1}`, { ...proposal, origin: "human" });
+        const created = handoff(`h${saved.length + 1}`, {
+          ...proposal,
+          origin: "human",
+          revision: 1,
+        });
         saved.push(created);
         return created;
       },
@@ -569,6 +631,14 @@ it("replaces an unsent message only with a new version of the same draft", async
     ["Ready", "reviewer", "dismissed"],
     ["Implement D2", "reviewer", "sent"],
     ["Ready now", "reviewer", "sent"],
+  ]);
+  expect(
+    host.decisions.map(({ decision, expectedRevision }) => [decision, expectedRevision]),
+  ).toEqual([
+    ["approve", 1],
+    ["approve", 1],
+    ["dismiss", 1],
+    ["approve", 1],
   ]);
 });
 

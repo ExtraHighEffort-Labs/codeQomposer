@@ -1,4 +1,10 @@
-import { ProjectId, ProjectRole, RoleCardDraft, type RoleTeam } from "@t3tools/contracts";
+import {
+  ProjectId,
+  ProjectRole,
+  RoleCardDraft,
+  type RoleTeam,
+  type RuntimeMode,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
@@ -7,6 +13,7 @@ import {
   BLANK_ROLE,
   isCitableNote,
   patchRole,
+  presetPermission,
   readableRoleMemory,
   ROLE_TEMPLATES,
   roleAvatar,
@@ -73,18 +80,47 @@ it("keeps the chosen avatar and gives a preset saved before avatars its own", ()
   expect(encodeCard(patchRole(newer, { name: "Auditor" })).avatar).toBe("sea-otter");
 });
 
-it("starts every new role in Auto and keeps the permission saved on an existing one", () => {
+it("starts new roles in Auto, except a QA preset that runs the product with Full access", () => {
   expect(BLANK_ROLE.permissionMode).toBe("auto");
   expect(ROLE_TEMPLATES.map(({ id, draft }) => [id, draft.permissionMode])).toEqual([
     ["lead-dev", "auto"],
-    ["product-qa", "auto"],
+    ["product-qa", "full-access"],
     ["ui-designer", "auto"],
     ["reviewer", "auto"],
   ]);
-  for (const permissionMode of ["read-only", "approval-required", "full-access"] as const) {
-    const saved = roleDraft(decodeRole({ ...reviewer, permissionMode }));
+  for (const permissionMode of ["read-only", "approval-required", "auto", "full-access"] as const) {
+    const wire = { ...reviewer, id: "product-qa", slug: "product-qa", permissionMode };
+    const saved = roleDraft(decodeRole(wire));
     expect(patchRole(saved, { name: "Auditor" }).permissionMode).toBe(permissionMode);
   }
+});
+
+it("never starts a preset above what its agent and organization allow", () => {
+  const starts = (
+    wanted: RoleCardDraft["permissionMode"],
+    supportedRuntimeModes?: ReadonlyArray<RuntimeMode>,
+    maxRuntimeMode?: RuntimeMode,
+  ) =>
+    presetPermission(wanted, {
+      provider: supportedRuntimeModes && { supportedRuntimeModes },
+      managedPolicy: maxRuntimeMode && {
+        organization: "Northwind",
+        lockedSettings: [],
+        limits: { maxRuntimeMode },
+      },
+    });
+  expect(starts("full-access")).toBe("full-access");
+  // An agent that lists no modes offers all of them.
+  expect(starts("full-access", [])).toBe("full-access");
+  expect(starts("full-access", ["approval-required", "auto"])).toBe("auto");
+  expect(starts("full-access", undefined, "auto-accept-edits")).toBe("auto-accept-edits");
+  // Nothing it offers fits under the ceiling but Supervised, or nothing does.
+  expect(starts("full-access", ["approval-required", "full-access"], "auto")).toBe(
+    "approval-required",
+  );
+  expect(starts("full-access", ["full-access"], "auto")).toBe("approval-required");
+  // Every other preset keeps the permission it names.
+  expect(starts("auto", ["approval-required"], "auto-accept-edits")).toBe("auto");
 });
 
 it("asks about a role that changed underneath an edit, unless the change is that same edit", () => {

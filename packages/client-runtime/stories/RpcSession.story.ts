@@ -565,18 +565,26 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         ),
 
         Rpc.sendConfig(compactHost, {
-          chunks: [{ version: 1, type: "usageLimitSourcesUpdated", payload: { sources: [] } }],
+          chunks: [
+            { version: 1, type: "usageLimitSourcesUpdated", payload: { sources: [] } },
+            { version: 1, type: "desktopUpdateStateUpdated", desktopUpdateState: null },
+          ],
         }),
         Story.settle(1),
         Rpc.expectConfigReplay(
           compactHost,
-          { count: 2, subscribeOptions: COMPACT_CONFIG_OPTS },
-          "replays cleared usageLimitSources",
+          { count: 3, subscribeOptions: COMPACT_CONFIG_OPTS },
+          "replays cleared usageLimitSources and desktopUpdateState",
           (replayed) => {
             expect(replayed[1]).toEqual({
               version: 1,
               type: "usageLimitSourcesUpdated",
               payload: { sources: [] },
+            });
+            expect(replayed[2]).toEqual({
+              version: 1,
+              type: "desktopUpdateStateUpdated",
+              desktopUpdateState: null,
             });
           },
         ),

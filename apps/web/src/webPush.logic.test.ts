@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeVM from "node:vm";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 import { AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -169,11 +170,12 @@ describe("web push on this device", () => {
     writeWebPushPreference({ on: true, completions: true, endpoint });
     await disableWebPush(registry, drop);
     expect(readWebPushPreference()).toEqual({ on: false, completions: true, endpoint });
-    expect(unregister).toHaveBeenCalled();
+    expect(unregister).not.toHaveBeenCalled();
 
     // The browser let go on the next try, but the server still could not be told.
     await syncWebPush(registry, drop);
     expect(held).toBeNull();
+    expect(unregister).not.toHaveBeenCalled();
     expect(readWebPushPreference().endpoint).toBe(endpoint);
 
     reachable = true;
@@ -184,12 +186,23 @@ describe("web push on this device", () => {
 });
 
 /** The service worker as the browser runs it, with its page hooks recorded. */
-function serviceWorker(windows: ReadonlyArray<unknown> = []) {
+function serviceWorker(
+  windows: ReadonlyArray<unknown> = [],
+  host: (request: unknown) => Promise<unknown> = async () => new Response(),
+) {
   const listeners = new Map<string, (event: unknown) => void>();
+  const fetched = vi.fn(host);
   const shown = vi.fn(async (_title: string, _options: unknown) => {});
   const opened = vi.fn(async (_path: string) => {});
   NodeVM.runInNewContext(NodeFS.readFileSync(new URL("../public/sw.js", import.meta.url), "utf8"), {
     URL,
+    Response,
+    crypto,
+    fetch: fetched,
+    // Time passes at once, so a host that never answers is given up on.
+    setTimeout: (run: (value: unknown) => void, _ms: number, value: unknown) =>
+      setImmediate(run, value),
+    clearTimeout: clearImmediate,
     self: {
       addEventListener: (type: string, listener: (event: unknown) => void) =>
         listeners.set(type, listener),
@@ -203,7 +216,22 @@ function serviceWorker(windows: ReadonlyArray<unknown> = []) {
     listeners.get(type)!({ ...event, waitUntil: (promise: Promise<unknown>) => (work = promise) });
     await work;
   };
-  return { dispatch, shown, opened };
+  /** What the worker answers a request with, or null when it leaves the request to the browser. */
+  const open = async (path: string, request: object = {}) => {
+    let answer: Promise<Response> | null = null;
+    listeners.get("fetch")!({
+      request: {
+        url: new URL(path, "https://host.example").href,
+        method: "GET",
+        mode: "navigate",
+        destination: "document",
+        ...request,
+      },
+      respondWith: (response: Promise<Response>) => (answer = response),
+    });
+    return answer as Promise<Response> | null;
+  };
+  return { dispatch, shown, opened, fetched, open };
 }
 
 describe("the service worker", () => {
@@ -275,5 +303,92 @@ describe("the service worker", () => {
     await worker.dispatch("notificationclick", { notification: { close() {}, data: { url } } });
 
     expect(worker.opened).toHaveBeenCalledWith(`https://host.example${path}`);
+  });
+
+  it.each([
+    ...DEV_PROXIED_PATH_PREFIXES.flatMap((prefix) => [
+      { path: prefix, request: {} },
+      { path: `${prefix}/callback?code=secret`, request: {} },
+    ]),
+    { path: "/assets/main-abcd1234.js", request: { mode: "cors", destination: "script" } },
+    { path: "/primary/thread", request: { destination: "iframe" } },
+    { path: "/primary/thread", request: { method: "POST" } },
+    { path: "/guest", request: {} },
+    { path: "https://elsewhere.example/primary/thread", request: {} },
+  ])("leaves $path to the browser for $request", async ({ path, request }) => {
+    const worker = serviceWorker();
+
+    expect(await worker.open(path, request)).toBeNull();
+    expect(worker.fetched).not.toHaveBeenCalled();
+  });
+
+  // 0 is a redirect, which the browser follows itself.
+  it.each([0, 200, 404, 500])("hands over the host's own answer (%i)", async (status) => {
+    const page = { status };
+    const worker = serviceWorker([], async () => page);
+
+    expect(await worker.open("/primary/thread")).toBe(page);
+  });
+
+  it.each([
+    { case: "refuses", host: () => Promise.reject(new TypeError("Failed to fetch")) },
+    { case: "never answers", host: () => new Promise<never>(() => {}) },
+    { case: "is away behind a proxy", host: async () => new Response("", { status: 502 }) },
+    { case: "is not ready", host: async () => new Response("", { status: 503 }) },
+  ])("waits for a host that $case without repeating the address", async ({ host }) => {
+    const worker = serviceWorker([], host);
+
+    const response = (await worker.open("/pair?token=secret-token"))!;
+    const html = await response.text();
+
+    expect(html).toContain("Reconnecting to your host…");
+    expect(html).not.toContain("secret-token");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    const policy = response.headers.get("content-security-policy")!;
+    const nonce = /script-src 'nonce-([^']+)'/.exec(policy)![1];
+    expect(policy).toContain("default-src 'none'");
+    expect(html).toContain(`<script nonce="${nonce}">`);
+  });
+
+  it("reloads the page only once the app itself answers", async () => {
+    const worker = serviceWorker([], async () => new Response("", { status: 502 }));
+    const html = await (await worker.open("/primary/thread"))!.text();
+    const manifest = NodeFS.readFileSync(
+      new URL("../public/manifest.webmanifest", import.meta.url),
+      "utf8",
+    );
+    const notTheApp = [
+      async () => new Response("", { status: 502 }),
+      async () => new Response(manifest, { status: 503 }),
+      async () => new Response(manifest),
+      async () => new Response("", { status: 404 }),
+      async () => new Response("<!doctype html><title>Sign in</title>"),
+      async () => new Response('{"status":"starting"}'),
+      async () => Promise.reject(new TypeError("unexpected redirect")),
+    ];
+    const page = NodeFS.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    const answers = [...notTheApp, async () => new Response(page)];
+    const fetched = vi.fn(async (_path: string, _options: RequestInit) => answers.shift()!());
+    const reload = vi.fn();
+    let check: (() => Promise<void>) | undefined;
+    NodeVM.runInNewContext(/<script[^>]*>([^]*)<\/script>/.exec(html)![1]!, {
+      AbortSignal,
+      fetch: fetched,
+      location: { reload },
+      document: { hidden: false, getElementById: () => new EventTarget(), addEventListener() {} },
+      addEventListener() {},
+      setTimeout: (run: () => Promise<void>) => (check = run),
+      clearTimeout() {},
+    });
+
+    for (const _ of notTheApp) await check!();
+    expect(reload).not.toHaveBeenCalled();
+    await check!();
+    expect(reload).toHaveBeenCalledOnce();
+    for (const [path, options] of fetched.mock.calls) {
+      expect(path).toBe("/");
+      expect(options).toMatchObject({ cache: "no-store", redirect: "error" });
+    }
   });
 });

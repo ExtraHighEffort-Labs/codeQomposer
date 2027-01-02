@@ -6,17 +6,19 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   FolderIcon,
-  InboxIcon,
   ListIcon,
   ListFilterIcon,
+  PlusIcon,
   SearchIcon,
   SlidersHorizontalIcon,
   SquareCheckIcon,
+  SquarePenIcon,
   XIcon,
 } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { useStore } from "zustand";
@@ -38,9 +40,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useSidebarMobile } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
-import { inbox } from "./conversationNavigatorState";
 import { openWorkspaceExplorer } from "./WorkspaceExplorer";
 import "./PostcardChrome.css";
 import {
@@ -54,11 +54,13 @@ export type ConversationFilter = "all" | "unread" | "attention" | "working" | "d
 interface SidebarListOptionsProps {
   filter: ConversationFilter;
   onFilter: (filter: ConversationFilter) => void;
+  attentionCount: number;
+  workingCount: number;
   /** Given while the list shows project folders. */
   onExpandProjects?: ((open: boolean) => void) | undefined;
 }
 
-export interface SidebarThreadHeaderProps extends SidebarListOptionsProps {
+export interface SidebarThreadHeaderProps {
   searchButtonRef?: RefObject<HTMLButtonElement | null>;
   searchInputRef: RefObject<HTMLInputElement | null>;
   searchQuery: string;
@@ -82,10 +84,8 @@ export function SidebarThreadHeader({
   searchResultKeys,
   searchHighlight,
   onClearSearch,
-  ...options
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
-  const { isMobile } = useSidebarMobile();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const shortcut = shortcutLabelForCommand(keybindings, "commandPalette.toggle");
   return (
@@ -100,7 +100,7 @@ export function SidebarThreadHeader({
           onClick={openWorkspaceExplorer}
         >
           <SearchIcon aria-hidden />
-          <span>{gt`Search…`}</span>
+          <span>{gt`Search or jump…`}</span>
           {shortcut && <kbd aria-hidden>{shortcut}</kbd>}
         </button>
         <div data-thread-filter="">
@@ -129,24 +129,28 @@ export function SidebarThreadHeader({
           </button>
         ) : null}
       </div>
-      <SidebarListOptions {...options} />
-      {isMobile && (
-        <button
-          type="button"
-          className="cq-library-icon"
-          aria-label={gt`Inbox`}
-          aria-haspopup="dialog"
-          onClick={(event) => inbox.openWithPayload(event.currentTarget)}
-        >
-          <InboxIcon aria-hidden />
-        </button>
-      )}
     </search>
   );
 }
 
-function SidebarListOptions({ filter, onFilter, onExpandProjects }: SidebarListOptionsProps) {
+/** Every way to narrow the list, with how much each of the live ones holds. */
+function useFilterLabels({
+  attentionCount,
+  workingCount,
+}: Pick<SidebarListOptionsProps, "attentionCount" | "workingCount">) {
   const gt = useGT();
+  return [
+    { id: "all", label: gt`All`, count: 0 },
+    { id: "attention", label: gt`Needs you`, count: attentionCount },
+    { id: "working", label: gt`Working`, count: workingCount },
+    { id: "unread", label: gt`Unread`, count: 0 },
+    { id: "draft", label: gt`Drafts`, count: 0 },
+  ] as const satisfies ReadonlyArray<{ id: ConversationFilter; label: string; count: number }>;
+}
+
+function SidebarListOptions({ onExpandProjects, ...filters }: SidebarListOptionsProps) {
+  const gt = useGT();
+  const filterLabels = useFilterLabels(filters);
   const grouped = useClientSettings((s) => s.projectFoldersEnabled);
   const working = useClientSettings((s) => s.sidebarWorkingShelfEnabled);
   const order = useClientSettings((s) => s.sidebarProjectSortOrder);
@@ -231,67 +235,62 @@ function SidebarListOptions({ filter, onFilter, onExpandProjects }: SidebarListO
         <MenuSeparator />
         <MenuGroup>
           <MenuGroupLabel>{gt`Show`}</MenuGroupLabel>
-          <MenuCheckboxItem
-            closeOnClick
-            checked={filter === "unread"}
-            onCheckedChange={(checked) => onFilter(checked ? "unread" : "all")}
+          <MenuRadioGroup
+            value={filters.filter}
+            onValueChange={(value: ConversationFilter) => filters.onFilter(value)}
           >
-            {gt`Unread`}
-          </MenuCheckboxItem>
-          <MenuCheckboxItem
-            closeOnClick
-            checked={filter === "draft"}
-            onCheckedChange={(checked) => onFilter(checked ? "draft" : "all")}
-          >
-            {gt`Drafts`}
-          </MenuCheckboxItem>
+            {filterLabels.map(({ id, label, count }) => (
+              <MenuRadioItem key={id} value={id} closeOnClick>
+                <span className="flex min-w-0 items-center justify-between gap-2">
+                  {label}
+                  {count > 0 && <span className="text-muted-foreground tabular-nums">{count}</span>}
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
         </MenuGroup>
       </MenuPopup>
     </Menu>
   );
 }
 
+/** Names the list and holds what acts on all of it. An active filter shows here until cleared. */
 export function SidebarListHeading({
-  filter,
-  onFilter,
-  attentionCount,
-  workingCount,
+  projectScope,
+  projectScopeLabel,
+  onNewChat,
+  newChatShortcutLabel,
+  newChatInProjectShortcutLabel,
+  showNewChatInProjectHint,
+  onAddProject,
   selectionMode,
   onSelect,
   canSelect,
-}: {
-  filter: ConversationFilter;
-  onFilter: (filter: ConversationFilter) => void;
-  attentionCount?: number | undefined;
-  workingCount?: number | undefined;
+  ...options
+}: SidebarListOptionsProps & {
+  /** The project filter's trigger. Beside the title only its chevron shows. */
+  projectScope: ReactNode;
+  /** The projects the list is filtered to, shown in place of the title. */
+  projectScopeLabel: string;
+  /** Given while the list shows no projects to start a chat in. */
+  onNewChat: ((event: ReactMouseEvent) => void) | undefined;
+  newChatShortcutLabel: string | null | undefined;
+  newChatInProjectShortcutLabel: string | null | undefined;
+  showNewChatInProjectHint: boolean;
+  onAddProject: () => void;
   selectionMode: boolean;
   onSelect: () => void;
   canSelect: boolean;
 }) {
   const gt = useGT();
-  // Turned on in the options menu, Unread or Drafts takes the place of All until it is cleared.
-  const other = filter === "unread" ? gt`Unread` : filter === "draft" ? gt`Drafts` : null;
-  const pressed = other ? "all" : filter;
-  const segments = [
-    { id: "all", label: other ?? gt`All`, count: 0 },
-    { id: "attention", label: gt`Needs you`, count: other ? 0 : attentionCount },
-    { id: "working", label: gt`Working`, count: other ? 0 : workingCount },
-  ] as const;
+  const grouped = useClientSettings((s) => s.projectFoldersEnabled);
+  const active = useFilterLabels(options).find(({ id }) => id !== "all" && id === options.filter);
+  const newChat = gt`New chat`;
   return (
     <div className="cq-library-controls" data-postcard-chrome="list" data-thread-selection-safe="">
-      <div role="group" aria-label={gt`Filter threads`} data-chrome-filter="">
-        {segments.map(({ id, label, count }) => (
-          <button key={id} type="button" aria-pressed={pressed === id} onClick={() => onFilter(id)}>
-            <span data-label={label}>{label}</span>
-            {count ? (
-              <>
-                {" "}
-                <b data-count={id}>{count}</b>
-              </>
-            ) : null}
-            {other && id === "all" ? <XIcon aria-hidden /> : null}
-          </button>
-        ))}
+      <div data-chrome-title="">
+        <h2>{projectScopeLabel || (grouped ? gt`Projects` : gt`Threads`)}</h2>
+        {projectScope}
       </div>
       <SharedTooltipTrigger
         render={
@@ -309,6 +308,61 @@ export function SidebarListHeading({
       >
         <SquareCheckIcon aria-hidden />
       </SharedTooltipTrigger>
+      {onNewChat && (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              className="cq-library-icon"
+              aria-label={newChat}
+              onClick={onNewChat}
+            />
+          }
+          label={
+            <>
+              {newChat}
+              {newChatShortcutLabel && <kbd className="ml-2">{newChatShortcutLabel}</kbd>}
+              {showNewChatInProjectHint && (
+                <span className="block">
+                  {newChatInProjectShortcutLabel
+                    ? gt`New chat in current project: Shift+click (${{ shortcut: newChatInProjectShortcutLabel }})`
+                    : gt`New chat in current project: Shift+click`}
+                </span>
+              )}
+            </>
+          }
+          side="bottom"
+        >
+          <SquarePenIcon aria-hidden />
+        </SharedTooltipTrigger>
+      )}
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            className="cq-library-icon"
+            aria-label={gt`Add project`}
+            onClick={onAddProject}
+          />
+        }
+        label={gt`Add project`}
+        side="bottom"
+      >
+        <PlusIcon aria-hidden />
+      </SharedTooltipTrigger>
+      <SidebarListOptions {...options} />
+      {active && (
+        <button
+          type="button"
+          data-chrome-filter={active.id}
+          aria-description={gt`Clear filters`}
+          onClick={() => options.onFilter("all")}
+        >
+          <span>{active.label}</span>
+          {active.count > 0 && <b>{active.count}</b>}
+          <XIcon aria-hidden />
+        </button>
+      )}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import {
   FOCUSED_FEATURES,
   ProviderInstanceId,
   UsageDay,
+  type DesktopUpdateState,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type UsageSummary,
@@ -26,6 +27,7 @@ import * as Socket from "effect/socket/Socket";
 import {
   allowedFeaturePatch,
   diagnosticsHistorySinceTimestamp,
+  hostUpdateRefusal,
   hydrateUsageSummary,
   isFeatureManaged,
   isLegacyUpdateHandoffLoss,
@@ -159,6 +161,39 @@ describe("update restart reconnect nudges", () => {
       expect(yield* Ref.get(retries)).toBe(1);
     }),
   );
+});
+
+describe("host update refusal", () => {
+  const desktop = { serverSelfUpdate: "desktop-managed", desktopAppUpdate: true } as const;
+  const available = { availableVersion: "0.0.31", downloadedVersion: null };
+  const downloaded = { availableVersion: "0.0.31", downloadedVersion: "0.0.31" };
+  const newer = { availableVersion: "0.0.32", downloadedVersion: "0.0.32" };
+
+  it.each([
+    ["download", desktop, available, true],
+    ["install", desktop, downloaded, true],
+    ["install", desktop, available, false],
+    ["download", desktop, newer, false],
+    ["install", desktop, newer, false],
+    ["download", desktop, null, false],
+    ["download", { ...desktop, desktopAppUpdate: false }, available, false],
+    // A service host answers the same request by replacing its server.
+    [
+      "download",
+      { ...desktop, serverSelfUpdate: "boot-service", serverUpdateStaging: true },
+      available,
+      false,
+    ],
+    ["install", undefined, downloaded, false],
+  ] as const)("%s with %j and %j allowed: %s", (step, capabilities, state, allowed) => {
+    const refusal = hostUpdateRefusal(
+      step,
+      { environmentId: ENVIRONMENT_ID, targetVersion: "0.0.31" },
+      capabilities as ServerConfig["environment"]["capabilities"] | undefined,
+      state as DesktopUpdateState | null,
+    );
+    expect(refusal === null).toBe(allowed);
+  });
 });
 
 it("keeps a running server update after the screen showing it closes", () => {

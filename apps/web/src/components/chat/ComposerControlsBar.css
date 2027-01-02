@@ -1,0 +1,37 @@
+/* This row compacts by its own width, not the composer's: voice, Stop and the send menu beside it
+   take different amounts of the same card. What gives way here is still named in its own menu. */
+[data-chat-composer-footer-controls] {
+  container: composer-controls / inline-size;
+}
+
+/* The agent's icon stands for its name. */
+@container composer-controls (width < 27rem) {
+  [data-chat-composer-footer-controls] .mh-model-agent {
+    display: none;
+  }
+}
+
+/* Bars stand for the effort level's name, so the model keeps its own. */
+@container composer-controls (width < 21rem) {
+  [data-chat-composer-footer-controls] .cq-effort-meter {
+    display: inline-flex;
+  }
+  [data-chat-composer-footer-controls] .cq-effort-meter + [data-composer-control-label],
+  [data-chat-composer-footer-controls] [data-composer-secondary-trait] {
+    display: none;
+  }
+}
+
+/* The mode's icon and color stand for its name, which screen readers still announce. */
+@container composer-controls (width < 15rem) {
+  [data-chat-composer-footer-controls] [data-composer-mode-label] {
+    position: absolute;
+    clip-path: inset(50%);
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+  }
+  [data-chat-composer-footer-controls] .mh-mode-chevron {
+    display: none;
+  }
+}

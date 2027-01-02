@@ -16,7 +16,7 @@ test(
     const thread = await t3.thread({ project, title: "Routes", messages: ["Inspect the routes"] });
     await t3.open(thread);
     await screen.getByRole("button", "Toggle right panel").tap();
-    await screen.getByText("Files", { exact: true }).tap();
+    await screen.getByRole("button", "Files F").tap();
 
     await screen.getByRole("treeitem", "[id]", { exact: true }).tap();
     // The tree's rendered Git status is inside its shadow root.

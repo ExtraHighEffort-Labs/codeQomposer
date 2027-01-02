@@ -160,19 +160,21 @@ it("keeps the draft and last file when switching workspace tools and stages only
   const panels = useRightPanelStore.getState();
   panels.openFile(ref, "booking.ts");
   panels.openFile(ref, "rooms.ts");
-  const tools = page.getByRole("toolbar", { name: "Workspace tools" });
-  const tool = (name: string) => tools.getByRole("button", { name, exact: true });
-  await expect.element(tool("Files")).toHaveAttribute("aria-pressed", "true");
+  const tools = page.getByRole("tablist", { name: "Panel tabs" });
+  const tool = (name: string) => tools.getByRole("tab", { name, exact: true });
+  const diffTab = tools.getByRole("tab", { name: /^Diff(?: 2 changed files)?$/ });
+  await expect.element(tool("rooms.ts")).toHaveAttribute("aria-selected", "true");
   panels.activateSurface(ref, "file:booking.ts");
   await vi.waitFor(() =>
     expect(document.querySelector('[data-active-tab="true"]')?.textContent).toContain("booking.ts"),
   );
-  tool("Files").element().focus();
-  await userEvent.keyboard("{End}");
-  await expect.element(tool("Changes")).toHaveFocus();
-  await expect.element(tool("Files")).toHaveAttribute("aria-pressed", "true");
+  tool("booking.ts").element().focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(tool("rooms.ts")).toHaveFocus();
+  await expect.element(tool("booking.ts")).toHaveAttribute("aria-selected", "true");
+  diffTab.element().focus();
   await userEvent.keyboard("{Enter}");
-  await expect.element(tool("Changes")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(diffTab).toHaveAttribute("aria-selected", "true");
   await expect.element(editor).toBeInViewport();
   useDiffPanelStore.getState().selectGitScope(ref, "unstaged");
   await page.getByRole("button", { name: "Mark booking.ts reviewed", exact: true }).click();
@@ -189,12 +191,12 @@ it("keeps the draft and last file when switching workspace tools and stages only
   );
   const message = page.getByRole("textbox", { name: "Commit message", exact: true });
   await message.fill("Preserve guest count");
-  await tool("Files").click();
+  await tool("booking.ts").click();
   await vi.waitFor(() =>
     expect(document.querySelector('[data-active-tab="true"]')?.textContent).toContain("booking.ts"),
   );
   await expect.element(editor).toHaveTextContent("Keep the guest count");
-  await tool("Changes").click();
+  await diffTab.click();
   await expect.element(message).toHaveValue("Preserve guest count");
 });
 
@@ -443,7 +445,8 @@ async function newNorthwindDraft(app: Awaited<ReturnType<typeof openApp>>) {
 
 it("keeps model search and focus across the mobile composer breakpoint", async () => {
   await using _app = await openApp(375);
-  await expect.element(page.getByRole("button", { name: "Expand composer" })).toBeVisible();
+  await page.getByRole("button", { name: "Chat options" }).click();
+  const options = page.getByRole("dialog", { name: "Chat options" });
   const trigger = page.getByRole("button", { name: /^GPT-5\.4/ });
   await trigger.click();
   const search = page.getByPlaceholder("Search by model or task");
@@ -465,6 +468,9 @@ it("keeps model search and focus across the mobile composer breakpoint", async (
   await expect.element(search).toHaveValue("");
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
+  await expect.element(options).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(options).not.toBeInTheDocument();
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   await expect.element(trigger).toBeVisible();
 });

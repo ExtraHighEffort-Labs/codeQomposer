@@ -49,7 +49,7 @@ const UPDATE_RESTART_DELAY_MS = 5_000;
 
 /** Servers this desktop app runs; they update with it. */
 export function isHostedByThisApp(
-  environment: ReturnType<typeof useEnvironments>["environments"][number],
+  environment: Pick<ReturnType<typeof useEnvironments>["environments"][number], "entry">,
 ) {
   return (
     isElectron &&

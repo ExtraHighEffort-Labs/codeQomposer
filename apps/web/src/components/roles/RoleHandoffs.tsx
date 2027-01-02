@@ -1,7 +1,13 @@
 import { currentRoleChat } from "@t3tools/client-runtime/state/role-cards";
 import {
+  discardHandoffMessage,
+  editHandoffMessage,
   HANDOFF_SUMMARY_LIMIT,
+  handoffDecision,
+  type HandoffEdit,
   inactiveHandoffRole,
+  isOutdatedEdit,
+  isRevisedHandoff,
   visibleHandoffs,
 } from "@t3tools/client-runtime/state/role-handoffs";
 import type { ProjectId, RoleHandoff, RoleTeam, ScopedThreadRef } from "@t3tools/contracts";
@@ -33,15 +39,10 @@ export interface RoleChatProps {
 
 type Roles = ReturnType<typeof useRoles>;
 
-interface SuggestionEdit {
-  readonly summary?: string;
-  readonly targetRoleId?: string;
-}
-
 // Switching chats unmounts the card, so its edits are kept outside it.
-const useSuggestionEdits = create<ReadonlyMap<string, SuggestionEdit>>(() => new Map());
+const useSuggestionEdits = create<ReadonlyMap<string, HandoffEdit>>(() => new Map());
 
-function setSuggestionEdit(key: string, edit: SuggestionEdit | null) {
+function setSuggestionEdit(key: string, edit: HandoffEdit | null) {
   useSuggestionEdits.setState((current) => {
     const next = new Map(current);
     if (edit === null) next.delete(key);
@@ -69,6 +70,43 @@ export function HandoffPausedNote({ id }: { readonly id: string }) {
       </span>
     </p>
   );
+}
+
+/** Marks a waiting message its role has revised. Stays mounted, so a later revision is announced. */
+export function HandoffUpdatedBadge({
+  handoff,
+  role,
+}: {
+  readonly handoff: RoleHandoff;
+  /** The name of who would get it. */
+  readonly role: string;
+}) {
+  const gt = useGT();
+  const revised = isRevisedHandoff(handoff);
+  return (
+    <>
+      <span role="status" className="sr-only">
+        {revised && <span key={handoff.revision}>{gt`Updated message to @${{ role }}`}</span>}
+      </span>
+      {revised && (
+        <Badge variant="info" size="sm" aria-hidden>
+          {gt({ context: "badge on a proposed message that its agent has revised" })`Updated`}
+        </Badge>
+      )}
+    </>
+  );
+}
+
+/** Whether the whole message shows. Each revision opens it, since a folded one can hide the change. */
+export function useMessageFold(handoff: RoleHandoff) {
+  const { revision } = handoff;
+  const [chosen, setChosen] = useState<{
+    readonly open: boolean;
+    readonly revision: number | undefined;
+  } | null>(null);
+  const open =
+    chosen !== null && chosen.revision === revision ? chosen.open : isRevisedHandoff(handoff);
+  return [open, (next: boolean) => setChosen({ open: next, revision })] as const;
 }
 
 /** Messages to teammates that wait for the person's answer, and those they just approved. */
@@ -148,11 +186,11 @@ function SuggestionCard({
   const cardRef = useRef<HTMLElement>(null);
   // Two clicks can land before a render.
   const inFlight = useRef(false);
-  const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   // The answer can arrive before the team update that carries it.
   const [decided, setDecided] = useState<RoleHandoff | null>(null);
   const handoff = stored.status === "pending" && decided ? decided : stored;
+  const [open, setOpen] = useMessageFold(handoff);
   const editKey = `${threadRef.environmentId}:${handoff.id}`;
   const edit = useSuggestionEdits((edits) => edits.get(editKey));
   const notes = useNoteReferences(
@@ -210,6 +248,7 @@ function SuggestionCard({
   const inactiveRoleId = inactiveHandoffRole({ ...handoff, targetRoleId }, team.roles);
   const summary = edit?.summary ?? handoff.summary;
   const editing = edit?.summary !== undefined;
+  const outdated = isOutdatedEdit(edit, handoff);
   const disabled = roles.busy || !roles.canOperate;
   // An older host ignores the new recipient and would send to the first one.
   const canRedirect = team.handoffRedirect === true;
@@ -223,18 +262,12 @@ function SuggestionCard({
     const ownerDocument = card?.ownerDocument;
     const hadFocus = card?.contains(ownerDocument?.activeElement ?? null) ?? false;
     const result = await roles
-      .decide({
-        projectId: handoff.projectId,
-        threadId: handoff.threadId,
-        handoffId: handoff.id,
-        decision,
-        ...(decision === "approve" && {
-          expectedSummary: handoff.summary,
+      .decide(
+        handoffDecision(handoff, decision, {
           summary: summary.trim(),
-          expectedTargetRoleId: handoff.targetRoleId,
-          ...(canRedirect && targetRoleId !== handoff.targetRoleId && { targetRoleId }),
+          ...(canRedirect && { targetRoleId }),
         }),
-      })
+      )
       .finally(() => {
         inFlight.current = false;
       });
@@ -247,6 +280,19 @@ function SuggestionCard({
     flushSync(() => setDecided(result));
     // The pressed button is gone, so focus stays with the card unless the person moved on.
     if (hadFocus && ownerDocument?.activeElement === ownerDocument?.body) card?.focus();
+  }
+
+  /** Edits the message, or keeps the edits made over an earlier revision. False drops them. */
+  function changeMessage(edited: boolean) {
+    flushSync(() => {
+      setFailed(false);
+      setOpen(true);
+      setSuggestionEdit(
+        editKey,
+        edited ? editHandoffMessage(edit, handoff) : discardHandoffMessage(edit),
+      );
+    });
+    if (edited) cardRef.current?.querySelector("textarea")?.focus();
   }
 
   return (
@@ -281,12 +327,15 @@ function SuggestionCard({
             ? gt`Suggested by agent`
             : gt({ context: "a message that waits to be sent" })`Not sent yet`}
         </Badge>
+        <HandoffUpdatedBadge handoff={handoff} role={targetName} />
         <div className="ms-auto flex shrink-0 items-center gap-1 pointer-coarse:gap-3">
           <ApproveHandoffButton
             {...recipient}
-            disabled={disabled || inactiveRoleId !== null || summary.trim() === ""}
+            disabled={disabled || outdated || inactiveRoleId !== null || summary.trim() === ""}
             noticeId={`${id}-protection`}
-            describedBy={handoff.autoPaused ? `${id}-paused` : undefined}
+            describedBy={
+              outdated ? `${id}-outdated` : handoff.autoPaused ? `${id}-paused` : undefined
+            }
             onApprove={() => void decide("approve")}
           />
           <Button
@@ -321,9 +370,19 @@ function SuggestionCard({
       )}
       <div id={`${id}-details`} hidden={!expanded}>
         <div className="flex min-w-0 flex-col gap-2 pb-1">
+          {outdated && (
+            <div className="flex min-w-0 flex-col gap-1">
+              <p id={`${id}-outdated`} className="text-xs text-warning-foreground wrap-anywhere">
+                {gt`This message was updated while you were editing it. Choose which version to send.`}
+              </p>
+              <p dir="auto" className="whitespace-pre-wrap wrap-anywhere">
+                {handoff.summary}
+              </p>
+            </div>
+          )}
           {editing ? (
             <Textarea
-              aria-label={gt`Message`}
+              aria-label={outdated ? gt`Your edited message` : gt`Message`}
               rows={3}
               maxLength={HANDOFF_SUMMARY_LIMIT}
               readOnly={disabled}
@@ -338,25 +397,25 @@ function SuggestionCard({
             </p>
           )}
           <RoleReferences references={{ ...handoff, notes }} threadRef={threadRef} />
-          <div>
+          <div className="flex min-w-0 flex-wrap gap-1.5 pointer-coarse:gap-3">
             <Button
               size="xs"
               variant="outline"
               disabled={disabled}
-              onClick={() => {
-                const { summary: _, ...rest } = edit ?? {};
-                flushSync(() => {
-                  setOpen(true);
-                  setSuggestionEdit(
-                    editKey,
-                    editing ? rest : { ...rest, summary: handoff.summary },
-                  );
-                });
-                if (!editing) cardRef.current?.querySelector("textarea")?.focus();
-              }}
+              onClick={() => changeMessage(!editing)}
             >
-              {editing ? gt`Discard edits` : gt`Edit message`}
+              {outdated ? gt`Use updated message` : editing ? gt`Discard edits` : gt`Edit message`}
             </Button>
+            {outdated && (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => changeMessage(true)}
+              >
+                {gt`Keep my edits`}
+              </Button>
+            )}
           </div>
         </div>
       </div>

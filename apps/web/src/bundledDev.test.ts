@@ -25,10 +25,13 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
 
   try {
     await NodeFSP.mkdir(NodePath.join(root, "src/lib"), { recursive: true });
+    await NodeFSP.mkdir(NodePath.join(root, "src/components/pwa"), { recursive: true });
     await NodeFSP.writeFile(NodePath.join(root, "package.json"), '{"type":"module"}');
     for (const file of [
       "index.html",
       "src/bootstrap.ts",
+      "src/env.ts",
+      "src/components/pwa/installPrompt.ts",
       "src/lib/bootError.ts",
       "src/lib/chunkReloadGuard.ts",
     ]) {
@@ -52,7 +55,10 @@ export const startup = Promise.resolve().then(() => globalThis.onStarted(Shared(
       resolve: {
         alias: {
           react: NodePath.dirname(NodeURL.fileURLToPath(import.meta.resolve("react"))),
-          // The copied boot files import this workspace module, which a temporary root can't see.
+          // The copied boot files import these workspace modules, which a temporary root can't see.
+          "@t3tools/client-runtime/state/pwa": NodeURL.fileURLToPath(
+            import.meta.resolve("@t3tools/client-runtime/state/pwa"),
+          ),
           "@t3tools/shared/releaseResource": NodeURL.fileURLToPath(
             import.meta.resolve("@t3tools/shared/releaseResource"),
           ),
@@ -106,6 +112,7 @@ export const startup = Promise.resolve().then(() => globalThis.onStarted(Shared(
 const started = Promise.withResolvers();
 globalThis.window = globalThis;
 globalThis.addEventListener = () => {};
+globalThis.location = new URL("http://localhost/");
 globalThis.document = {
   createElement: () => ({ relList: { supports: () => true } }),
   getElementById: () => null,

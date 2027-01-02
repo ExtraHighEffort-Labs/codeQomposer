@@ -10,8 +10,9 @@ import {
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
+  TrimmedString,
 } from "./baseSchemas.ts";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "./chatAttachment.ts";
+import { ChatAttachment, PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "./chatAttachment.ts";
 import { DesignSnapshotId } from "./design.ts";
 import { KnowledgeNoteId, validKnowledgeSegment } from "./knowledge.ts";
 import { ModelSelection } from "./modelSelection.ts";
@@ -183,6 +184,10 @@ export const RoleHandoff = Schema.Struct({
   status: Schema.Literals(["pending", "sent", "dismissed"]),
   targetThreadId: Schema.NullOr(ThreadId),
   createdAt: IsoDateTime,
+  /** When its role last revised it while it waited. Absent when it never did. */
+  updatedAt: Schema.optionalKey(IsoDateTime),
+  /** Starts at 1 and grows with each of those revisions. Absent from older hosts. */
+  revision: Schema.optionalKey(PositiveInt),
   read: Schema.Boolean,
   /** Auto-collaborate sent it without a person's decision. Only the host sets this. */
   autoApproved: Schema.optionalKey(Schema.Literal(true)),
@@ -212,6 +217,8 @@ export const DecideRoleHandoffInput = Schema.Struct({
   targetRoleId: Schema.optionalKey(RoleSlug),
   /** The recipient the person was shown. An approval fails when the saved one differs. */
   expectedTargetRoleId: Schema.optionalKey(RoleSlug),
+  /** The revision the person was shown. Either decision fails once the role revised it since. */
+  expectedRevision: RoleHandoff.fields.revision,
 });
 export type DecideRoleHandoffInput = typeof DecideRoleHandoffInput.Type;
 
@@ -231,6 +238,8 @@ export const RoleTeam = Schema.Struct({
   designSwarm: Schema.optionalKey(Schema.Literal(true)),
   /** The host honors a post's `targetRoleId` and `delivery`. Older hosts route on its text alone. */
   studioTarget: Schema.optionalKey(Schema.Literal(true)),
+  /** The host sends a post's `attachments`. Older hosts would drop them without a word. */
+  studioAttachments: Schema.optionalKey(Schema.Literal(true)),
   /** Older hosts accept a role edit but discard the avatar field. */
   roleAvatars: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -242,7 +251,10 @@ export const StudioSendInput = Schema.Struct({
   projectId: ProjectId,
   /** Reused when a client retries the same post. */
   requestId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
-  text: TrimmedNonEmptyString.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
+  /** The host refuses an empty message without attachments. */
+  text: TrimmedString.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
+  /** Pending uploads. The host copies them into the chat of the role that answers. */
+  attachments: Schema.optionalKey(Schema.Array(ChatAttachment)),
   noteIds: ProposeRoleHandoffInput.fields.noteIds,
   /** Who answers unless the text opens with a mention. The lead when absent. */
   targetRoleId: Schema.optionalKey(RoleSlug),
@@ -271,7 +283,9 @@ export const StudioPost = Schema.Struct({
   sourceRoleId: Schema.optionalKey(RoleSlug),
   /** The chat a handoff came from, which its commit and receipt belong to. */
   sourceThreadId: Schema.optionalKey(ThreadId),
+  /** Empty when only files were sent. */
   text: Schema.String,
+  attachments: Schema.optionalKey(Schema.Array(ChatAttachment)),
   createdAt: IsoDateTime,
   noteIds: Schema.optionalKey(Schema.Array(KnowledgeNoteId)),
   handoffId: Schema.optionalKey(RoleHandoff.fields.id),

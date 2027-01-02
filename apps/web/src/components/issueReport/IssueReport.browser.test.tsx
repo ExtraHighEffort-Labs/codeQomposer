@@ -23,10 +23,9 @@ import { render } from "../../../test/render";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { IssueReportDialogHost } from "../LazyRootDialogs";
 import { AboutHelp } from "../settings/AboutReleases";
-import { SidebarRailNav } from "../sidebar/SidebarRailNav";
 import { SidebarProvider } from "../ui/sidebar";
 import { ToastProvider } from "../ui/toast";
-import { closeIssueReport, writeIssueReportDraft } from "./issueReportState";
+import { closeIssueReport, openIssueReport, writeIssueReportDraft } from "./issueReportState";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the socket is the only fake layer, as in every fakeEnvironment test
 vi.mock(
@@ -51,7 +50,10 @@ const openApp = () =>
     <AppAtomRegistryProvider>
       <ToastProvider>
         <SidebarProvider>
-          <SidebarRailNav threads={[]} isElectron={false} />
+          {/* As the command palette opens it. */}
+          <button type="button" onClick={openIssueReport}>
+            Report from palette
+          </button>
           <AboutHelp />
         </SidebarProvider>
         <IssueReportDialogHost />
@@ -103,11 +105,7 @@ function setup(options: {
 
 const dialog = page.getByRole("dialog");
 const button = (name: string) => dialog.getByRole("button", { name, exact: true });
-const openFromRail = () =>
-  page
-    .getByRole("navigation", { name: "Navigation" })
-    .getByRole("button", { name: "Report an issue" })
-    .click();
+const openFromPalette = () => page.getByRole("button", { name: "Report from palette" }).click();
 const previewText = () => dialog.element().querySelector("pre")?.textContent ?? "";
 
 it("sends exactly the previewed text once and shows the issue", async () => {
@@ -118,7 +116,7 @@ it("sends exactly the previewed text once and shows the issue", async () => {
     submit: () => Deferred.await(release).pipe(Effect.as({ url: ISSUE })),
   });
   await using _app = await openApp();
-  await openFromRail();
+  await openFromPalette();
   await button("Preview report").click();
   await expect.element(dialog.getByText("Add a title.")).toBeVisible();
 
@@ -148,7 +146,7 @@ it("sends exactly the previewed text once and shows the issue", async () => {
   ]);
 
   await button("Done").click();
-  await openFromRail();
+  await openFromPalette();
   await expect.element(dialog.getByLabelText("Title")).toHaveValue("");
 });
 
@@ -159,14 +157,14 @@ it("keeps the draft through Cancel and a refused post, and brings a discarded on
     submit: () => Effect.fail(new IssueReportError({ reason: "failed", detail: "Try later." })),
   });
   await using _app = await openApp();
-  await openFromRail();
+  await openFromPalette();
   await dialog.getByLabelText("Title").fill("Kept");
   await dialog.getByLabelText("What happened?").fill("Details");
   await button("Cancel").click();
   await expect.element(dialog).not.toBeInTheDocument();
   expect(fake.sent).toEqual([]);
 
-  await openFromRail();
+  await openFromPalette();
   await expect.element(dialog.getByLabelText("What happened?")).toHaveValue("Details");
   await button("Preview report").click();
   await button("Submit report").click();
@@ -187,7 +185,7 @@ it("holds a report cut off mid-post to the server that sent it, through a reload
   const toGitHub = dialog.getByRole("link", { name: "Continue on GitHub" });
   {
     await using _app = await openApp();
-    await openFromRail();
+    await openFromPalette();
     await dialog.getByLabelText("Title").fill("Lost answer");
     await dialog.getByLabelText("What happened?").fill("Details");
     await button("Preview report").click();
@@ -216,7 +214,7 @@ it("holds a report cut off mid-post to the server that sent it, through a reload
   // As a reload: only what is stored on this device is left.
   closeIssueReport();
   await using _app = await openApp();
-  await openFromRail();
+  await openFromPalette();
   await expect.element(dialog.getByText(/will not post it twice/)).toBeVisible();
   answer = Effect.fail(new IssueReportError({ reason: "signed-out", detail: "Not connected." }));
   await button("Submit report").click();

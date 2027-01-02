@@ -10,7 +10,7 @@ import { page } from "vite-plus/test/browser";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { AppRoot } from "~/AppRoot";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { THREAD_SIDEBAR_WIDTH_STORAGE_KEY } from "~/components/threadSidebarWidth";
+import { THREAD_SIDEBAR_WIDTH_STORAGE_KEY } from "@t3tools/client-runtime/state/thread-sidebar-width";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import { removeLocalStorageItem } from "~/hooks/useLocalStorage";

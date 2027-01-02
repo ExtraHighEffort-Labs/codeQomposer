@@ -43,7 +43,7 @@ import { interfaceFontSizeAtom, interfaceScale } from "../../appearanceFonts";
 import {
   resolveThreadSidebarLayout,
   THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-} from "../threadSidebarWidth";
+} from "@t3tools/client-runtime/state/thread-sidebar-width";
 import {
   useEnvironmentIdentities,
   useEnvironmentMachines,

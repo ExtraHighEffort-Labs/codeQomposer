@@ -141,10 +141,12 @@ export function StudioStopTeam({
   environmentId,
   projectId,
   turns: all,
+  size = "xs",
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly turns: readonly StudioTeamTurn[];
+  readonly size?: "xs" | "sm-touch";
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -188,7 +190,7 @@ export function StudioStopTeam({
   return (
     <Button
       ref={passFocusOnRemoval}
-      size="xs"
+      size={size}
       variant="outline"
       aria-label={stopping ? gt`Stopping the team` : gt`Stop team`}
       onClick={() => void stop()}

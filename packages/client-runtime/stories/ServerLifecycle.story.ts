@@ -368,6 +368,43 @@ describe("Spec: Server Self-Update Recovery", () => {
   );
 
   it.effect(
+    "downloads a desktop host's update without restarting it, then installs only that version",
+    () => {
+      const host = Server.updateHost("env-host-update", "desktop-managed");
+      const version = "0.0.31";
+      const prepare = WS_METHODS.serverUpdateServerWithProgress;
+      const commit = WS_METHODS.serverCommitDesktopUpdate;
+
+      return Story.make({ name: "host-update-download-install", hosts: [host] })(
+        Server.connect(host),
+        Server.serveDesktopUpdates(host, [version, "0.0.32", version]),
+        Server.runHostUpdate(host, "download", version, null),
+        Server.pushDesktopUpdate(host, {
+          status: "available",
+          availableVersion: version,
+          downloadedVersion: null,
+        }),
+        Server.runHostUpdate(host, "install", version, null),
+        Server.expectRpc(host, { [prepare]: 0, [commit]: 0 }),
+
+        Server.runHostUpdate(host, "download", version, { targetVersion: version }),
+        Server.expectRpc(host, { [prepare]: 1, [commit]: 0 }),
+        Server.pushDesktopUpdate(host, {
+          status: "downloaded",
+          availableVersion: version,
+          downloadedVersion: version,
+        }),
+
+        // The host prepares a newer download than the one the user agreed to restart into.
+        Server.runHostUpdate(host, "install", version, null),
+        Server.expectRpc(host, { [prepare]: 2, [commit]: 0 }),
+        Server.runHostUpdate(host, "install", version, { targetVersion: version }),
+        Server.expectRpc(host, { method: commit, requests: [{ requestId: "token-3" }] }),
+      );
+    },
+  );
+
+  it.effect(
     "fails a launcher update promptly when the replacement server resumes without a matching outcome",
     () => {
       const host = Server.updateHost("env-launcher-uncommitted", "boot-service");

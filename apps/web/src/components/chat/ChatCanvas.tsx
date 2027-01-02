@@ -69,6 +69,7 @@ export function ChatCanvas({
   composerOverlayElement,
   detailsCardTopInset = 0,
   detailsPopoverOnly = false,
+  detailsDocked = false,
   rightPanelOpen,
   children,
   ...props
@@ -83,6 +84,8 @@ export function ChatCanvas({
   composerOverlayElement: HTMLElement | null;
   detailsCardTopInset?: number;
   detailsPopoverOnly?: boolean;
+  /** The details are a one-column dock here, wherever the user left the card in other chats. */
+  detailsDocked?: boolean;
 }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const widthProbeRef = useRef<HTMLDivElement | null>(null);
@@ -207,12 +210,14 @@ export function ChatCanvas({
   // A card the user moved elsewhere no longer takes room beside the conversation.
   const [detailsCardPosition] = useThreadDetailsCardPosition(useOwnerWindow());
   const model = resolveChatCanvasModel({
-    measurements,
+    measurements: detailsDocked ? { ...measurements, detailsCardWideWidth: 0 } : measurements,
     detailsCardMeasurement,
     threadRef,
     preview,
     detailsCardInlineOpen:
-      !detailsPopoverOnly && detailsCardInlineOpen && detailsCardPosition === null,
+      !detailsPopoverOnly &&
+      detailsCardInlineOpen &&
+      (detailsDocked || detailsCardPosition === null),
   });
   const context = {
     container: model.container,

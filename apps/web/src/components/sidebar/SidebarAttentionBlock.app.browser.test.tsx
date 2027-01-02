@@ -246,26 +246,35 @@ async function viewport(width: number, height: number): Promise<AsyncDisposable>
   return { [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height) };
 }
 
-const rail = () => page.getByRole("navigation", { name: "Navigation", exact: true });
+const sidebar = () => page.getByRole("navigation", { name: "Threads", exact: true });
+const toggle = () => page.getByRole("button", { name: "Toggle main sidebar", exact: true });
+
+/** Narrows the list from its display menu, whose live filters end with their count. */
+async function showOnly(filter: "Needs you" | "Working") {
+  await sidebar().getByRole("button", { name: "Display and sorting" }).click();
+  await page.getByRole("menuitemradio", { name: new RegExp(`^${filter}`) }).click();
+}
 
 async function openInbox() {
-  const trigger = rail().getByRole("button", { name: "Conversations", exact: true });
+  const trigger = toggle();
   await expect.element(trigger).toBeVisible();
   contextualInbox.openWithPayload(trigger.element() as HTMLButtonElement);
 }
 
 async function expectAttentionCounts(decisions: number) {
-  await expect
-    .element(rail().getByRole("button", { name: "Conversations", exact: true }))
-    .toHaveAttribute("aria-description", `Conversations · ${decisions} decisions waiting`);
+  const description = `Needs you: ${decisions} items`;
+  // A narrower window starts with the sidebar away.
+  if (window.innerWidth >= 1280)
+    await expect
+      .element(sidebar().getByRole("button", { name: "Needs you", exact: true }))
+      .toHaveAttribute("aria-description", description);
   await using _phone = await viewport(390, 844);
-  const tabs = page.getByRole("navigation", { name: "Workspace", exact: true });
   await expect
-    .element(tabs.getByRole("button", { name: "Needs you", exact: true }))
-    .toHaveAttribute("aria-description", `Needs you: ${decisions} items`);
+    .element(page.getByRole("button", { name: "Open projects", exact: true }))
+    .toHaveAttribute("aria-description", description);
 }
 
-it("keeps Home and both rails in sync when one of two inline approvals is snoozed", async () => {
+it("keeps Home, the sidebar and the phone menu button in sync when one of two inline approvals is snoozed", async () => {
   await using _viewport = await viewport(1280, 800);
   // Other cases reuse the environment ID with a different set of pending requests.
   using _registry = { [Symbol.dispose]: () => appAtomRegistry.reset() };
@@ -283,7 +292,9 @@ it("keeps Home and both rails in sync when one of two inline approvals is snooze
   using _reminders = { [Symbol.dispose]: () => removeLocalStorageItem("cq:inbox:reminders:v1") };
   await using _app = await openApp(`/${ENVIRONMENT_ID}/home`);
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  await rail().getByRole("button", { name: "Home", exact: true }).click();
+  await sidebar()
+    .getByRole("button", { name: /\bHome$/ })
+    .click();
   await expect.element(page.getByRole("link", { name: "3 need you" })).toBeVisible();
   await expectAttentionCounts(3);
   await openInbox();
@@ -303,13 +314,13 @@ it("shows the question in the conversation when that thread's diff panel was max
   useRightPanelStore.getState().open(asks, "diff");
   useRightPanelStore.getState().setMaximized(asks, true);
   await using _app = await openApp(`/${ENVIRONMENT_ID}/home`);
-  await expect
-    .element(rail().getByRole("button", { name: "Projects", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(toggle()).toHaveAttribute("aria-pressed", "true");
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  const filters = page.getByRole("group", { name: "Filter threads" });
-  await filters.getByRole("button", { name: /^Working/ }).click();
-  await filters.getByRole("button", { name: "All", exact: true }).click();
+  await showOnly("Working");
+  // The filter in force shows below the heading, and clears from there.
+  await sidebar()
+    .getByRole("button", { name: /^Working/ })
+    .click();
   await page
     .getByRole("navigation", { name: "Threads", exact: true })
     .getByRole("button", { name: /^Show \d+ more$/ })
@@ -323,10 +334,7 @@ it("shows the question in the conversation when that thread's diff panel was max
   inline.element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(inline).toHaveAttribute("aria-expanded", "false");
-  await page
-    .getByRole("group", { name: "Filter threads" })
-    .getByRole("button", { name: /^Needs you/ })
-    .click();
+  await showOnly("Needs you");
   await page
     .getByRole("button", { name: /Thread asks/ })
     .first()
@@ -342,10 +350,7 @@ it("closes the panel sheet over the conversation in a narrow window", async () =
   await using _app = await openApp(`/${ENVIRONMENT_ID}/home`);
   await expectAttentionCounts(7);
   // Beside the open list the panel no longer fits next to the chat, so it becomes a sheet.
-  await page
-    .getByRole("navigation", { name: "Navigation", exact: true })
-    .getByRole("button", { name: "Projects", exact: true })
-    .click();
+  await toggle().click();
   await openInbox();
   const dialog = page.getByRole("dialog", { name: "Inbox" });
   const search = dialog.getByRole("textbox", { name: "Search inbox" });

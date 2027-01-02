@@ -1,3 +1,8 @@
+import {
+  type StudioAttempt,
+  studioPost,
+  type StudioSentFile,
+} from "@t3tools/client-runtime/state/studio-draft";
 import type { EnvironmentId, KnowledgeNote, ProjectId, StudioSendInput } from "@t3tools/contracts";
 import { create } from "zustand";
 
@@ -11,13 +16,22 @@ export interface StudioDraftContent {
 }
 
 interface StudioDraft extends StudioDraftContent {
-  /** The last message sent from here. It keeps its ID until it arrives or its content changes. */
-  readonly attempt?: { readonly requestId: string; readonly content: string } | undefined;
+  readonly attempt?: StudioAttempt | undefined;
   readonly sending?: boolean | undefined;
+  /** The send still waits for its files. Taking one out calls it off. */
+  readonly uploading?: boolean | undefined;
   /** The composer that sent the message that failed. The room around it shows the reason. */
   readonly failedIn?: object | undefined;
   /** The draft as the last prefill left it, and what it held before. */
   readonly prefilled?: { readonly text: string; readonly body: string } | undefined;
+}
+
+/** The files that go with a draft. They are kept apart from it, with the chats' own. */
+export interface StudioDraftFiles {
+  /** Waits until the host holds them all. `cancelled` when one left the draft meanwhile. */
+  readonly collect: () => Promise<readonly StudioSentFile[] | "cancelled" | "failed">;
+  /** Takes the files that were sent out of the draft. */
+  readonly sent: (draftIds: readonly string[]) => void;
 }
 
 const EMPTY: StudioDraft = { text: "", notes: [] };
@@ -35,9 +49,11 @@ export const useStudioDraft = (key: string) => useDrafts((drafts) => drafts.get(
 function save(key: string, draft: StudioDraft) {
   useDrafts.setState((drafts) => {
     const next = new Map(drafts);
-    if (draft.text || draft.notes.length > 0 || draft.targetRoleId || draft.sending) {
-      next.set(key, draft);
-    } else next.delete(key);
+    const { text, notes, targetRoleId, sending, attempt, failedIn } = draft;
+    // A message of files alone keeps nothing else here between its tries.
+    const unsent = sending || attempt || failedIn;
+    if (text || notes.length > 0 || targetRoleId || unsent) next.set(key, draft);
+    else next.delete(key);
     return next;
   }, true);
 }
@@ -79,6 +95,7 @@ export async function sendStudioDraft(
     composer,
     targetRoleId,
     delivery,
+    files,
     onSend,
   }: {
     readonly projectId: ProjectId;
@@ -86,32 +103,47 @@ export async function sendStudioDraft(
     /** The role the composer showed as the recipient. */
     readonly targetRoleId: string;
     readonly delivery?: StudioSendInput["delivery"];
+    /** Absent for a message without files. */
+    readonly files?: StudioDraftFiles | undefined;
     readonly onSend: (input: StudioSendInput) => Promise<boolean>;
   },
 ): Promise<boolean> {
   const draft = readStudioDraft(key);
   if (draft.sending) return false;
-  const text = draft.text.trim();
-  const noteIds = draft.notes.map((note) => note.id);
-  const content = JSON.stringify([text, noteIds, targetRoleId]);
-  // An edited or redirected message is a new one. The same message must not arrive twice.
-  const attempt =
-    draft.attempt?.content === content ? draft.attempt : { requestId: randomUUID(), content };
   // Sending makes the words the person's own, so a failed message is never replaced.
-  save(key, { ...draft, attempt, sending: true, failedIn: undefined, prefilled: undefined });
-  const sent = await onSend({
+  save(key, {
+    ...draft,
+    sending: true,
+    uploading: files !== undefined,
+    failedIn: undefined,
+    prefilled: undefined,
+  });
+  const collected = files ? await files.collect().catch(() => "failed" as const) : [];
+  if (typeof collected === "string") {
+    save(key, {
+      ...readStudioDraft(key),
+      sending: false,
+      uploading: false,
+      failedIn: collected === "failed" ? composer : undefined,
+    });
+    return false;
+  }
+  const { attempt, input } = studioPost({
     projectId,
-    requestId: attempt.requestId,
-    text,
+    draft,
     targetRoleId,
+    files: collected,
+    newId: randomUUID,
     ...(delivery && { delivery }),
-    ...(noteIds.length > 0 && { noteIds }),
-  }).catch(() => false);
+  });
+  save(key, { ...readStudioDraft(key), attempt, uploading: false });
+  const sent = await onSend(input).catch(() => false);
   const latest = readStudioDraft(key);
   if (!sent) {
     save(key, { ...latest, sending: false, failedIn: composer });
     return false;
   }
+  files?.sent(collected.map(({ draftId }) => draftId));
   const unchanged = latest.text === draft.text && latest.notes === draft.notes;
   save(key, {
     ...(unchanged ? EMPTY : { text: latest.text, notes: latest.notes }),

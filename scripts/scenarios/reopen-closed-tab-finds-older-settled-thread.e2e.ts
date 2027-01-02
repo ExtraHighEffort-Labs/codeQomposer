@@ -5,6 +5,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { closeActiveTab } from "./panel-tabs.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 // A shell keeps an environment's 25 newest settled threads; older ones are paged in.
@@ -50,9 +51,11 @@ test(
     await screen.getByText("Ancient work", { exact: true }).waitFor();
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByRole("button", "Files F", { exact: true }).tap();
-    const closeFiles = screen.getByRole("button", "Close Files", { exact: true });
-    await closeFiles.tap();
-    await closeFiles.waitFor({ state: "hidden" });
+    // Selected, since Files without an open page has a tab that only offers to open it.
+    const filesTab = screen.getByRole("tab", { name: "Files", selected: true });
+    await filesTab.waitFor();
+    await closeActiveTab(browser);
+    await filesTab.waitFor({ state: "hidden" });
 
     await t3.open(newer.at(-1)!);
     await screen.getByText("first", { exact: true }).waitFor();
@@ -83,7 +86,7 @@ test(
       await expect(screen.getByText("Ancient work", { exact: true })).toBeVisible({
         timeout: 10_000,
       });
-      await expect(closeFiles).toBeVisible();
+      await expect(filesTab).toBeVisible();
     } finally {
       await app.screenshot("after-reopen-closed-tab");
     }

@@ -57,6 +57,7 @@ import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { useAvailableSettingsSearchItems } from "./useAvailableSettingsSearchItems";
 import { useSettingsFeatures } from "./useSettingsFeatures";
 import { useSettingsSectionPrefetch } from "./useSettingsSectionPrefetch";
+import { useHostUpdateReview } from "../updates/HostUpdate";
 import "./SettingsSidebarNav.css";
 
 const T3ConnectSidebarSignIn = lazy(() =>
@@ -186,6 +187,7 @@ export function SettingsSidebarNav({
   const gt = useGT();
   const m = useMessages();
   const navArea = workspaceAreaProps("settings-nav", 0);
+  const hostUpdate = useHostUpdateReview();
   const navigate = useNavigate();
   const router = useRouter();
   const preloadSection = useSettingsSectionPrefetch();
@@ -487,6 +489,8 @@ export function SettingsSidebarNav({
         <span data-settings-nav-label="">{m(SETTINGS_SECTION_LABELS[to])}</span>
         {count > 0 ? (
           <MatchCount count={count} />
+        ) : to === "/settings/about" && hostUpdate.version ? (
+          <span data-settings-nav-dot="update" role="img" aria-label={gt`Update available`} />
         ) : changed ? (
           <span aria-hidden data-settings-nav-dot="" />
         ) : null}

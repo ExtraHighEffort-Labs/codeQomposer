@@ -24,17 +24,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Its own line on a phone, under the title in the chat and under the name in the panel. */
-[data-studio-beside-bar] > [data-studio-browse] {
-  order: 1;
-  flex-basis: 100%;
-}
-@container studio-pane (width < 46rem) {
-  [data-studio-talk-title] > [data-studio-browse] {
-    order: 2;
-    flex-basis: 100%;
-  }
-}
 @media (pointer: coarse) {
   [data-studio-browse] {
     gap: 0.5rem;

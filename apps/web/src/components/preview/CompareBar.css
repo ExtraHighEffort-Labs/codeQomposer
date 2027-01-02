@@ -1,0 +1,314 @@
+/* A shared pane shows the comparison under its own bar: one slim toolbar in the app's colors, no
+   rail beside it, and the dark surround only behind the pictures. Its rules name the shell and the
+   bar, so they win over CompareShell.css in either order. */
+dialog[data-preview-compare][data-unified],
+[data-pcs="shell"][data-unified] {
+  color-scheme: inherit;
+}
+[data-pcs="shell"][data-unified] {
+  & :is([data-pcs="stage"], [data-pcs="film"]) {
+    color-scheme: dark;
+  }
+  & [data-pcs="frame"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+[data-pcs="shell"] [data-pcs="bar"] {
+  --pcs-text: var(--foreground);
+  --pcs-sub: var(--muted-foreground);
+  --pcs-ring: var(--border);
+  --pcs-focus: var(--ring);
+  --pcs-well: var(--background);
+  --pcs-on: var(--accent);
+  --pcs-on-text: var(--accent-foreground);
+  /* The fill alone is too close to the bar to show which mode is on. */
+  --pcs-on-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 50%, transparent);
+  --pcs-off: color-mix(in oklab, var(--muted-foreground) 65%, transparent);
+  --pcs-hover: color-mix(in oklab, var(--accent) 60%, transparent);
+  --pcs-hover-text: var(--accent-foreground);
+  --pcs-control: var(--foreground);
+  --pcs-icon: var(--muted-foreground);
+  --pcs-raised: var(--accent);
+  --pcs-menu: var(--popover);
+  --pcs-menu-line: var(--border);
+  --pcs-menu-shadow: var(--shadow-float);
+  --pcs-item: var(--popover-foreground);
+  --pcs-item-icon: var(--muted-foreground);
+  --pcs-item-on: var(--accent);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.286rem;
+  block-size: 2.714rem;
+  padding-inline: 0.571rem;
+  border-block-end: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  white-space: nowrap;
+
+  & [data-pcs="gap"] {
+    flex: 1 1 0;
+  }
+
+  & [data-pcs="pair"] {
+    position: relative;
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 0.357rem;
+    min-inline-size: 0;
+    block-size: 2.143rem;
+    padding-inline: 0.571rem;
+    border: 1px solid var(--border);
+    border-radius: 0.571rem;
+    background: transparent;
+    color: var(--foreground);
+    font-size: 0.886rem;
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+  & [data-pcs="pair"][aria-expanded="true"] {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+  & [data-pcs="pair"] > svg {
+    inline-size: 0.929rem;
+    block-size: 0.929rem;
+    color: var(--muted-foreground);
+  }
+  & [data-pcs="pair"] > b {
+    min-inline-size: 0;
+    overflow: hidden;
+    font-weight: 650;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+  }
+  & [data-pcs="word"] {
+    color: var(--muted-foreground);
+  }
+  & [data-pcs="sr"] {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  & [data-pcs="exit"] {
+    gap: 0.429rem;
+    padding-inline: 0.571rem;
+    border-radius: 0.571rem;
+    background: transparent;
+    color: var(--foreground);
+    font-size: 0.886rem;
+    font-weight: 600;
+    box-shadow: none;
+  }
+  & [data-pcs="exit"] > svg {
+    color: var(--muted-foreground);
+  }
+
+  & [data-pcs="menu"][data-versions] {
+    inline-size: min(25rem, 100vw - 1rem);
+    max-block-size: min(28rem, 100dvh - 6rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    white-space: normal;
+  }
+  & [data-pcs="where"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.571rem;
+    margin: 0;
+    padding: 0.357rem 0.571rem 0.5rem;
+    color: var(--muted-foreground);
+    font-size: 0.857rem;
+    overflow-wrap: anywhere;
+  }
+  & [data-pcs="where"] > bdi {
+    color: var(--popover-foreground);
+    font-weight: 600;
+  }
+  & [data-pcs="rows"] {
+    display: grid;
+    gap: 2px;
+    margin-block-end: 0.286rem;
+    padding-block-end: 0.286rem;
+    border-block-end: 1px solid var(--border);
+  }
+  & [data-pcs="row"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 0.286rem;
+  }
+  & :is([data-pcs="turn"], [data-pcs="pick"]) {
+    min-block-size: 2.143rem;
+    border: 1px solid transparent;
+    border-radius: 0.5rem;
+    background: transparent;
+    font-size: 0.886rem;
+    cursor: pointer;
+  }
+  & [data-pcs="turn"] {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-inline-size: 0;
+    padding-inline: 0.571rem;
+    color: var(--popover-foreground);
+    font-weight: 600;
+    text-align: start;
+  }
+  & [data-pcs="turn"] > span {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  & [data-pcs="turn"] > small {
+    flex: none;
+    color: var(--ok);
+    font-size: 0.786rem;
+  }
+  & [data-pcs="turn"] > svg {
+    inline-size: 0.929rem;
+    block-size: 0.929rem;
+    margin-inline-start: auto;
+    color: var(--muted-foreground);
+  }
+  & [data-pcs="turn"][aria-disabled="true"] {
+    cursor: default;
+  }
+  & [data-pcs="pick"] {
+    padding-inline: 0.643rem;
+    border-color: var(--border);
+    color: var(--muted-foreground);
+    font-weight: 600;
+  }
+  & [data-pcs="pick"][aria-pressed="true"] {
+    border-color: transparent;
+    background: var(--accent);
+    color: var(--accent-foreground);
+    box-shadow: var(--pcs-on-shadow);
+  }
+  & [data-pcs="item"] {
+    inline-size: 100%;
+  }
+  & [data-pcs="item"] > [data-pcs="check"] {
+    color: var(--ok);
+  }
+}
+
+@supports (position-area: block-end) {
+  [data-pcs="shell"] [data-pcs="bar"] [data-pcs="menu"][data-versions] {
+    position-area: block-end span-inline-end;
+  }
+}
+
+@media (hover: hover) {
+  [data-pcs="shell"] [data-pcs="bar"] {
+    & [data-pcs="pair"]:hover,
+    & [data-pcs="exit"]:hover,
+    & [data-pcs="turn"]:not([aria-disabled="true"]):hover,
+    & [data-pcs="pick"][aria-pressed="false"]:hover {
+      background: var(--accent);
+      color: var(--accent-foreground);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-pcs="bar"] :is([data-pcs="pair"], [data-pcs="turn"], [data-pcs="pick"]) {
+    transition:
+      background-color 0.12s,
+      color 0.12s;
+  }
+}
+
+/* Labels give way to icons, still the controls' names. The way out keeps its words the longest. */
+@container pcs-room (inline-size < 54rem) {
+  [data-pcs="bar"] :is([data-pcs="mode"], [data-pcs="device"]) > [data-pcs="text"] {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  [data-pcs="shell"] [data-pcs="bar"] [data-pcs="mode"] {
+    padding-inline: 0.571rem;
+  }
+}
+@container pcs-room (inline-size < 40rem) {
+  [data-pcs="bar"] [data-pcs="leave"] {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@container pcs-room (inline-size < 30rem) {
+  [data-pcs="shell"] [data-pcs="bar"] {
+    gap: 2px;
+    padding-inline: 0.357rem;
+
+    & [data-pcs="word"] {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    & [data-pcs="pair"] {
+      gap: 0.286rem;
+      padding-inline: 0.429rem;
+    }
+    & [data-pcs="device"] > [data-pcs="chevron"] {
+      display: none;
+    }
+  }
+}
+@container pcs-room (inline-size < 24rem) {
+  [data-pcs="shell"] [data-pcs="bar"] [data-pcs="pair"] > [data-pcs="chevron"] {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  [data-pcs="shell"] [data-pcs="bar"] {
+    block-size: 3.25rem;
+
+    & [data-pcs="modes"],
+    & [data-pcs="mode"],
+    & [data-pcs="pair"],
+    & [data-pcs="device"],
+    & [data-pcs="exit"],
+    & [data-pcs="turn"],
+    & [data-pcs="pick"] {
+      min-block-size: 44px;
+    }
+    & :is([data-pcs="device"], [data-pcs="exit"]) {
+      min-inline-size: 44px;
+      justify-content: center;
+    }
+    & [data-pcs="modes"] {
+      padding-block: 0;
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  [data-pcs="shell"] [data-pcs="bar"] {
+    & [data-pcs="pair"][aria-expanded="true"] {
+      border-color: Highlight;
+    }
+    & [data-pcs="pick"][aria-pressed="true"] {
+      forced-color-adjust: none;
+      border-color: Highlight;
+      background: Highlight;
+      color: HighlightText;
+    }
+  }
+}

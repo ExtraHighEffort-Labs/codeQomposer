@@ -20,10 +20,12 @@ import { FetchHttpClient } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer, Tool } from "effect/ai";
 
+import * as DesignFixtures from "../../../../testkit/DesignFixtures.ts";
 import * as DesignMemory from "../../../../testkit/DesignMemory.ts";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import { makeRun, runEvent, threadCreatedEvent } from "../../../../testkit/PersistenceFixtures.ts";
 import * as RoleFixtures from "../../../../testkit/RoleFixtures.ts";
+import * as DesignSandbox from "../../../design/DesignSandbox.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../../../orchestration-v2/ThreadViewers.ts";
@@ -83,7 +85,8 @@ const run = (
 });
 
 const layerServer = (input: {
-  readonly memory: DesignMemory.DesignMemory;
+  /** Absent for the real store. */
+  readonly memory?: DesignMemory.DesignMemory;
   readonly commands?: Array<OrchestrationV2Command>;
   readonly wrapThreads?: Partial<ThreadManagement.ThreadManagementService["Service"]>;
   readonly teamOff?: boolean;
@@ -121,12 +124,17 @@ const layerServer = (input: {
   const layerSupport = Layer.mergeAll(
     layerBase,
     layerThreads,
-    DesignMemory.layer(input.memory, {
-      inspect: (id, operation) => {
-        expect(id).toBe(threadId);
-        return Effect.succeed({ operation, lines: ["src"], truncated: false });
-      },
-    }),
+    input.memory === undefined
+      ? DesignFixtures.layerPictures.pipe(
+          Layer.provideMerge(DesignSandbox.layer),
+          Layer.provide(layerBase),
+        )
+      : DesignMemory.layer(input.memory, {
+          inspect: (id, operation) => {
+            expect(id).toBe(threadId);
+            return Effect.succeed({ operation, lines: ["src"], truncated: false });
+          },
+        }),
     PreviewVersionsTestkit.layerEmpty(),
     DocumentText.layer.pipe(Layer.provide(layerBase)),
     // Keeps the team in its own database, which only the store sees.
@@ -308,6 +316,36 @@ it.effect("a Code turn opens Design for the next message and only then writes th
     expect(saved.structuredContent).toMatchObject({ number: 1, name: "First" });
   }).pipe(Effect.provide(layerServer({ memory: DesignMemory.makeDesignMemory(), commands })));
 });
+
+it.effect("saving again in a turn updates its version, unless it is another direction", () =>
+  Effect.gen(function* () {
+    yield* seed({ mode: "design" }, "design");
+    let revision = 0;
+    const save = Effect.fn("save")(function* (args: object) {
+      yield* call("design_write_artifact", {
+        file: "index.html",
+        content: `<main><h1>Draft ${revision}</h1></main>`,
+        expectedRevision: revision++,
+      });
+      const { snapshotId, ...saved } = (yield* call("design_snapshot", args))
+        .structuredContent as Record<string, unknown>;
+      const read = yield* call("design_read", { file: "index.html", snapshotId });
+      return { ...saved, page: /Draft \d/.exec(textOf(read))?.[0] };
+    });
+    expect(yield* save({ name: "Spend" })).toMatchObject({ number: 1, page: "Draft 0" });
+    expect(yield* save({ name: "Spend, fixed" })).toMatchObject({
+      number: 1,
+      name: "Spend, fixed",
+      page: "Draft 1",
+    });
+    expect(yield* save({ newVersion: true })).toMatchObject({ number: 2, page: "Draft 2" });
+    const opened = (yield* call("design_open")).structuredContent as { snapshots: unknown };
+    expect(opened.snapshots).toMatchObject([
+      { number: 1, name: "Spend, fixed" },
+      { number: 2, name: "Draft 2" },
+    ]);
+  }).pipe(Effect.provide(layerServer({}))),
+);
 
 const joinTeam = Effect.fn("joinTeam")(function* (
   own: "lead-dev" | "ui-designer" | null,

@@ -149,12 +149,13 @@
   padding-inline-start: 0.7rem;
   max-inline-size: 45%;
 }
+/* Hidden, not clip: a clipped flex item keeps its full text width and runs past the row. */
 [data-ib-topic] > *,
 [data-ib-excerpt] {
   display: block;
   white-space: nowrap;
   text-overflow: ellipsis;
-  overflow: clip;
+  overflow: hidden;
 }
 [data-ib-request-type],
 [data-ib-review] {

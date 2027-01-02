@@ -11,6 +11,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { STUDIO_ROOM_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
@@ -139,10 +140,15 @@ function draftEntries(
     {
       speaker: author ?? "User",
       to: name,
-      links: noteIdsOf(message).filter(isPublicNote).map(knowledgeCitation),
+      links: [
+        ...noteIdsOf(message).filter(isPublicNote).map(knowledgeCitation),
+        ...message.attachments.map((file) => `${withoutPrivateValues(file.name)} (attached file)`),
+      ],
     },
     // A handoff's own text also holds the review steps its agent reads.
-    withoutPrivateValues((handoff?.summary ?? message.text).trim()),
+    withoutPrivateValues(
+      (handoff?.summary ?? stripAttachmentOnlyBootstrapPrompt(message.text)).trim(),
+    ),
   );
 
   const links = [

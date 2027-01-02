@@ -1,6 +1,10 @@
+import {
+  type ComparedSide,
+  placeComparedVersion,
+} from "@t3tools/client-runtime/state/preview-toolbar";
 import type { PreviewVersion } from "@t3tools/contracts";
 
-export type FilmRole = "before" | "after";
+export type FilmRole = ComparedSide;
 
 /** Where the two handles sit, as indexes into the strip, which reads oldest to newest. */
 export interface FilmPair {
@@ -35,11 +39,7 @@ export function filmPair(
 }
 
 /** Moves one handle onto a version. Landing on the other handle swaps them, so no drop is refused. */
-export function placeHandle(pair: FilmPair, role: FilmRole, slot: number): FilmPair {
-  if (pair[role] === slot) return pair;
-  const other = slot === pair[otherRole(role)] ? pair[role] : pair[otherRole(role)];
-  return role === "before" ? { before: slot, after: other } : { before: other, after: slot };
-}
+export const placeHandle = placeComparedVersion<number>;
 
 /**
  * A keyboard move of one handle. An arrow onto the other handle hops over it; a longer jump that

@@ -8,7 +8,7 @@ Open the command palette (`Cmd/Ctrl+K`) and run **Triage an issue**. A no-projec
 
 ## Report it yourself
 
-Choose **Report an issue** beside Settings, or find it in the command palette, to write a short public report without an agent. You see the exact text before anything is sent, including a few lines about your app and system that you can switch off. Logs and screenshots are never attached.
+Choose **Report an issue** in the command palette to write a short public report without an agent. You see the exact text before anything is sent, including a few lines about your app and system that you can switch off. Logs and screenshots are never attached.
 
 With GitHub connected in **Settings → Source Control**, the report is posted from codeQomposer as that account. Otherwise it opens on GitHub in your browser with the report filled in, and you submit it there. Report security problems [privately](https://github.com/ExtraHighEffort-Labs/codeQomposer/security/advisories/new) instead.
 

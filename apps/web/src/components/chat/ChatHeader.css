@@ -13,12 +13,6 @@
   padding-inline-end: max(var(--workspace-gutter-end), var(--workspace-native-controls-inset));
 }
 
-@media (width < 768px) {
-  [data-conversation-panorama] {
-    padding-inline-start: calc(var(--workspace-controls-left, 12px) + 2.25rem);
-  }
-}
-
 [data-conversation-panorama] > [data-panorama-picture][data-postcard] {
   position: absolute;
   inset: 0;
@@ -165,8 +159,7 @@
   text-overflow: ellipsis;
 }
 
-[data-header-actions],
-[data-role-actions] {
+[data-header-actions] {
   display: flex;
   align-items: center;
   padding: 5px 6px;
@@ -238,6 +231,21 @@
 @container conversation-identity (width < 300px) {
   [data-conversation-bar-meta] .mh-context-tag {
     display: none;
+  }
+  /* A long branch keeps its last words whole, which takes more room than this. Here it is one run
+     of text that ends in an ellipsis. */
+  :is([data-conversation-bar-meta], [data-role-bar-meta])
+    .mh-context-branch
+    > span:not(.mh-context-tag) {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  :is([data-conversation-bar-meta], [data-role-bar-meta])
+    .mh-context-branch
+    > span:not(.mh-context-tag)
+    > span {
+    display: inline;
   }
 }
 

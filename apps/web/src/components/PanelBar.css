@@ -1,0 +1,29 @@
+/* The one bar over a side panel, beside a chat and beside the Team chat. Important, because the
+   split chat's own stylesheet still sizes the taller row this bar replaced. */
+[data-panel-bar] {
+  block-size: 2.5rem !important;
+  min-block-size: 2.5rem !important;
+}
+/* Maximized, the start of the bar clears the window buttons macOS draws. */
+[data-preview-panel-maximized="false"] [data-panel-bar] {
+  padding-inline: 0.5rem !important;
+}
+/* Here the bar shares its row with the buttons Windows draws, and matches their height. */
+.wco [data-preview-split] > [data-preview-panel-mode="inline"] [data-panel-bar],
+.wco [data-preview-panel-maximized="true"] [data-panel-bar] {
+  block-size: var(--workspace-topbar-height) !important;
+  min-block-size: var(--workspace-topbar-height) !important;
+  padding-inline-end: calc(var(--workspace-native-controls-inset) + 0.75rem) !important;
+}
+/* On a phone the panel is the whole screen, clear of the notch and the home bar. */
+@media (max-width: 767px) {
+  [data-mh-panel-sheet]:has([data-panel-bar]) {
+    inline-size: 100vw;
+    block-size: 100dvh;
+    margin: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+    border: 0;
+    border-radius: 0;
+  }
+}

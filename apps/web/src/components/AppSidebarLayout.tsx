@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { needsSidebarStrip } from "@t3tools/client-runtime/state/workspaceNavigation";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
@@ -23,6 +24,7 @@ import {
 } from "../hooks/showThreadUndoNotice";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { paneSeparatorProps } from "../hooks/useResizableWidth";
+import { useEnvironmentIdentificationMode } from "../hooks/useSettings";
 import {
   isRichTextBoldShortcut,
   isSidebarToggleShortcut,
@@ -35,8 +37,7 @@ import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
-import { cn, isMacPlatform } from "../lib/utils";
-import { useQuietThreadShells } from "../state/entities";
+import { isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import {
   PanelAnimationSuppressionProvider,
@@ -55,9 +56,13 @@ import { RequestHistory } from "./chat/RequestFrame";
 import { ConversationNavigatorOpen } from "./sidebar/conversationNavigatorState";
 import { isAppModalPage, isUsageLocation } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
-import { SidebarRailNav, WorkspaceTabBar } from "./sidebar/SidebarRailNav";
-import { WorkspaceNavigation } from "./sidebar/WorkspaceNavigationContext";
+import {
+  FloatingDrawerTrigger,
+  useDrawerTriggerHosted,
+  WorkspaceDrawerProvider,
+} from "./sidebar/WorkspaceDrawerTrigger";
 import { useWorkspaceExplorerOpen } from "./sidebar/WorkspaceExplorer";
+import { WorkspaceTabBar } from "./sidebar/WorkspaceTabBar";
 import { backToSearch } from "./QuickPaletteHistory";
 import { useOpenComparison } from "./chat/modelComparisonStore";
 import {
@@ -65,7 +70,7 @@ import {
   THREAD_SIDEBAR_COMPACT_QUERY,
   THREAD_MAIN_CONTENT_MIN_WIDTH,
   THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-} from "./threadSidebarWidth";
+} from "@t3tools/client-runtime/state/thread-sidebar-width";
 import {
   Sidebar,
   SidebarProvider,
@@ -78,6 +83,9 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { observeResize } from "../lib/observeResize";
+import { CollapsedUpdatePill, HostUpdateBanner } from "./updates/HostUpdate";
+import "./AppSidebarLayout.css";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 const SidebarWidth = Schema.NullOr(Schema.Finite);
@@ -324,12 +332,64 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
   };
 }
 
+/**
+ * Mirrors a part's size onto the layout, for the parts placed clear of it. Only a notice coming or
+ * going changes either size, so the whole-app restyle an inherited variable causes stays rare.
+ */
+function mirrorSize(name: string, side: "blockSize" | "inlineSize") {
+  return (node: HTMLElement | null) => {
+    const wrapper = node?.closest<HTMLElement>('[data-slot="sidebar-wrapper"]');
+    if (!node || !wrapper) return undefined;
+    const stop = observeResize(node, (entries) => {
+      const size = entries.at(-1)?.borderBoxSize[0]?.[side];
+      if (size !== undefined) wrapper.style.setProperty(name, `${size}px`);
+    });
+    return () => {
+      stop();
+      wrapper.style.removeProperty(name);
+    };
+  };
+}
+
+const mirrorControlWidth = mirrorSize("--workspace-toggle-width", "inlineSize");
+const mirrorBannerHeight = mirrorSize("--workspace-banner-height", "blockSize");
+
+/** The one button that shows and hides the desktop sidebar. It stays mounted, so it keeps focus. */
+function DesktopSidebarToggle({ shortcutLabel }: { shortcutLabel: string | null }) {
+  const gt = useGT();
+  const { open } = useSidebar();
+  const mode = useEnvironmentIdentificationMode();
+  // The sidebar's title row, which this sits over, is then a picture.
+  const onArtwork = open && (mode === "nightly-artwork" || mode === "dev-artwork");
+  return (
+    <div ref={mirrorControlWidth} data-sidebar-toggle="" data-on-artwork={onArtwork || undefined}>
+      <SharedTooltipTrigger
+        render={
+          <SidebarTrigger
+            data-conversations-trigger=""
+            aria-label={gt`Toggle main sidebar`}
+            aria-controls="conversation-sidebar"
+            aria-expanded={open}
+          />
+        }
+        label={
+          shortcutLabel
+            ? gt`Toggle main sidebar (${{ shortcut: shortcutLabel }})`
+            : gt`Toggle main sidebar`
+        }
+        side="bottom"
+      />
+      {open ? null : <CollapsedUpdatePill />}
+    </div>
+  );
+}
+
 function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: isUsageLocation });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { toggleSidebar, isMobile } = useSidebar();
+  const { toggleSidebar, isMobile, open } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
     context: { usagePageOpen },
@@ -393,48 +453,55 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   return (
     <div
       ref={appShellCommandsRef}
-      className={cn(
-        "mh-sidebar-control pointer-events-none fixed z-50 flex items-center",
-        mobileSidebarSheetMounted && "hidden",
-      )}
+      // With the sidebar away, F6 stops here instead.
+      {...(showSidebar && !isMobile && !open
+        ? workspaceAreaProps("sidebar", 0, gt`Navigation`)
+        : {})}
       data-sidebar-control=""
+      data-covered={mobileSidebarSheetMounted || undefined}
     >
-      {showSidebar && isMobile ? (
-        <SharedTooltipTrigger
-          render={
-            <SidebarTrigger className="pointer-events-auto" aria-label={gt`Toggle main sidebar`} />
-          }
-          label={
-            shortcutLabel
-              ? gt`Toggle main sidebar (${{ shortcut: shortcutLabel }})`
-              : gt`Toggle main sidebar`
-          }
-          side="bottom"
-        />
-      ) : null}
+      {!showSidebar ? null : isMobile ? (
+        <FloatingDrawerTrigger />
+      ) : (
+        <DesktopSidebarToggle shortcutLabel={shortcutLabel} />
+      )}
     </div>
   );
 }
 
-/** On phones the rail's main destinations become a tab bar under the page. */
+/** The column beside the sidebar: an update notice over the page. */
+function WorkspaceMain({ showSidebar, children }: { showSidebar: boolean; children: ReactNode }) {
+  const hosted = useDrawerTriggerHosted();
+  return (
+    <div data-workspace-main="" data-drawer-hosted={hosted || undefined}>
+      {showSidebar ? (
+        <>
+          <div
+            ref={mirrorBannerHeight}
+            data-workspace-banner=""
+            className={isElectron ? "drag-region" : undefined}
+          >
+            <HostUpdateBanner />
+          </div>
+          <CollapsedSidebarStrip />
+        </>
+      ) : null}
+      {children}
+    </div>
+  );
+}
+
+/** Keeps the collapsed sidebar's button off pages whose own header leaves no room for it. */
+function CollapsedSidebarStrip() {
+  const needed = useLocation({ select: ({ pathname }) => needsSidebarStrip(pathname) });
+  return needed ? (
+    <div data-sidebar-strip="" className={isElectron ? "drag-region" : undefined} />
+  ) : null;
+}
+
 function PhoneTabBar() {
   const { isMobile } = useSidebar();
   return isMobile ? <WorkspaceTabBar /> : null;
-}
-
-function PageNavigation({ railWidth }: { railWidth: number }) {
-  const { isMobile } = useSidebar();
-  const threads = useQuietThreadShells();
-  if (isMobile) return <WorkspaceTabBar />;
-  // Full-page dialogs portal outside the workspace and lose its rail sizing.
-  return (
-    <div
-      data-browser-workspace=""
-      style={{ "--sidebar-width-icon": `${railWidth}px` } as CSSProperties}
-    >
-      <SidebarRailNav threads={threads} isElectron={isElectron} />
-    </div>
-  );
 }
 
 const ModelComparison = lazy(() => import("./chat/ModelComparison"));
@@ -449,7 +516,6 @@ export function AppSidebarLayout({
   const gt = useGT();
   const comparison = useOpenComparison();
   const explorerOpen = useWorkspaceExplorerOpen();
-  const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -472,8 +538,10 @@ export function AppSidebarLayout({
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const resetWidth = () => setSavedWidth(null);
   const showSidebar = sidebarEnabled;
+  const phone = viewportWidth < 768;
+  const sidebarArea = workspaceAreaProps("sidebar", 0, phone ? gt`Projects` : gt`Threads`);
   const interfaceFontSize = useAtomValue(interfaceFontSizeAtom);
-  const { railWidth, minWidth, maxWidth, width } = resolveThreadSidebarLayout(
+  const { minWidth, maxWidth, width } = resolveThreadSidebarLayout(
     viewportWidth,
     savedWidth,
     interfaceScale(interfaceFontSize),
@@ -487,10 +555,10 @@ export function AppSidebarLayout({
       ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
       : {}
   ) as CSSProperties;
-  const [railHost, setRailHost] = useState<HTMLElement | null>(null);
   const [navigatorOpen, setNavigatorOpen] = useState(false);
   const sidebarProviderStyle = {
-    "--sidebar-width-icon": `${railWidth}px`,
+    // No rail stays beside the sidebar or in its place.
+    "--sidebar-width-icon": "0px",
     "--sidebar-width": `${width}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
@@ -505,84 +573,76 @@ export function AppSidebarLayout({
           data-window-fullscreen={isWindowFullscreen ? "" : undefined}
           storageKey="chat_thread_sidebar_open"
           compactQuery={THREAD_SIDEBAR_COMPACT_QUERY}
-          data-browser-workspace={showSidebar && viewportWidth >= 768 ? "" : undefined}
+          data-browser-workspace={showSidebar && !phone ? "" : undefined}
           data-workspace-tabs={showSidebar ? "" : undefined}
           style={sidebarProviderStyle}
         >
-          {showSidebar ? (
-            <>
-              <div ref={setRailHost} className="mh-siderail-host" />
-              <Sidebar
-                id="conversation-sidebar"
-                side="left"
-                collapsible="offcanvas"
-                data-app-sidebar=""
-                {...sidebarArea}
-                role="navigation"
-                aria-label={gt`Threads`}
-                resizable={{
-                  collapseOnResize: true,
-                  maxWidth,
-                  minWidth,
-                  shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                    nextWidth <= currentWidth ||
-                    wrapper.clientWidth - railWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                  onResize: setSavedWidth,
-                }}
-                style={
-                  isMacosDesktop && !isWindowFullscreen && viewportWidth >= 768
-                    ? ({
-                        "--workspace-controls-left": `max(0px, calc(${MACOS_TRAFFIC_LIGHTS_LEFT_INSET} - var(--sidebar-width-icon)))`,
-                      } as CSSProperties)
-                    : windowControlsInsetStyle
-                }
-              >
-                <ThreadSidebar routeReveal={sidebarRouteReveal} railHost={railHost} />
-                <SidebarRail
-                  role="separator"
-                  aria-controls="conversation-sidebar"
-                  aria-orientation="vertical"
-                  {...paneSeparatorProps({
-                    edge: "right",
-                    width,
-                    minWidth,
-                    maxWidth,
-                    setWidth: setSavedWidth,
-                    resetWidth,
-                  })}
-                />
-                <PaneWidthReset
-                  edge="right"
-                  label={gt`Reset Projects width`}
-                  onReset={resetWidth}
-                />
-              </Sidebar>
-              <ConversationNavigator onOpenChange={setNavigatorOpen} />
-            </>
-          ) : null}
-          <InboxHandoff>
-            {showSidebar && <InboxDialog onOpenChange={setNavigatorOpen} />}
-            <ConversationNavigatorOpen value={(navigatorOpen || explorerOpen) && showSidebar}>
-              <WorkspaceNavigation
-                value={showSidebar ? <PageNavigation railWidth={railWidth} /> : null}
-              >
-                {children}
-              </WorkspaceNavigation>
-            </ConversationNavigatorOpen>
+          <WorkspaceDrawerProvider>
+            {/* First, so Tab reaches it before the sidebar whose title row it sits in. */}
+            <SidebarControl showSidebar={showSidebar} />
             {showSidebar ? (
               <>
-                <PhoneTabBar />
-                {comparison && (
-                  <Suspense fallback={null}>
-                    <ModelComparison key={comparison} groupKey={comparison} />
-                  </Suspense>
-                )}
+                <Sidebar
+                  id="conversation-sidebar"
+                  side="left"
+                  collapsible="offcanvas"
+                  className="max-md:w-[min(21rem,84vw)]"
+                  data-app-sidebar=""
+                  {...sidebarArea}
+                  role="navigation"
+                  resizable={{
+                    collapseOnResize: true,
+                    maxWidth,
+                    minWidth,
+                    shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                      nextWidth <= currentWidth ||
+                      wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                    onResize: setSavedWidth,
+                  }}
+                  style={windowControlsInsetStyle}
+                >
+                  <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                  <SidebarRail
+                    role="separator"
+                    aria-controls="conversation-sidebar"
+                    aria-orientation="vertical"
+                    {...paneSeparatorProps({
+                      edge: "right",
+                      width,
+                      minWidth,
+                      maxWidth,
+                      setWidth: setSavedWidth,
+                      resetWidth,
+                    })}
+                  />
+                  <PaneWidthReset
+                    edge="right"
+                    label={gt`Reset Projects width`}
+                    onReset={resetWidth}
+                  />
+                </Sidebar>
+                <ConversationNavigator onOpenChange={setNavigatorOpen} />
               </>
             ) : null}
-          </InboxHandoff>
+            <InboxHandoff>
+              {showSidebar && <InboxDialog onOpenChange={setNavigatorOpen} />}
+              <ConversationNavigatorOpen value={(navigatorOpen || explorerOpen) && showSidebar}>
+                <WorkspaceMain showSidebar={showSidebar}>{children}</WorkspaceMain>
+              </ConversationNavigatorOpen>
+              {showSidebar ? (
+                <>
+                  <PhoneTabBar />
+                  {comparison && (
+                    <Suspense fallback={null}>
+                      <ModelComparison key={comparison} groupKey={comparison} />
+                    </Suspense>
+                  )}
+                </>
+              ) : null}
+            </InboxHandoff>
+          </WorkspaceDrawerProvider>
           <BackgroundThreadAnnouncer />
           <RecentThreadSwitcher />
-          <SidebarControl showSidebar={showSidebar} />
           {isElectron ? <HistorySwipeNavigation /> : null}
         </SidebarProvider>
       </RequestHistory>

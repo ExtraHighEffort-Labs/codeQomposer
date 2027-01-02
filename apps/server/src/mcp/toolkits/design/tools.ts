@@ -192,8 +192,11 @@ export const DesignSnapshotTool = designTool(
     failure: common.failure,
     dependencies: [...dependencies, DesignPictures, PreviewVersions],
     description:
-      "Save the current design as the next numbered version (D1, D2, ...) the user can compare or build. Returns its number and picture. Once per finished direction, or when asked. Never an unchanged starter page.",
-    parameters: Schema.Struct({ name: DesignSnapshot.fields.name }),
+      "Save the design as D1, D2, ... and return its picture. Once per direction, or when asked. A repeat this turn updates it; newVersion adds one. Never an unchanged starter page.",
+    parameters: Schema.Struct({
+      name: DesignSnapshot.fields.name,
+      newVersion: Schema.optionalKey(Schema.Boolean),
+    }),
     success: Schema.Struct({
       ...snapshot.fields,
       message: Schema.String,

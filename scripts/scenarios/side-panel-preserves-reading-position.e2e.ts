@@ -83,7 +83,7 @@ test(
     await screen.getByRole("button", "Toggle right panel").tap();
     const timelineAfter = await position(false, false);
     await app.screenshot("conversation-panel-open");
-    await screen.getByRole("button", "Toggle right panel").tap();
+    await screen.getByRole("button", "Close panel").tap();
 
     await screen.getByRole("textbox").fill(text);
     const draftBefore = await position(true, true);

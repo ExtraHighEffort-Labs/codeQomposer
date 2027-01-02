@@ -993,6 +993,24 @@ describe("sparse ServerSettings wire encoding", () => {
       ...baseConfig,
       serverTime: "2026-06-01T12:05:00.000Z",
       lastEventLoopStall: { detectedAt: "2026-06-01T12:04:00.000Z", durationMs: 2500, cpuCount: 8 },
+      desktopUpdateState: {
+        enabled: true,
+        status: "available",
+        channel: "latest",
+        currentVersion: "1.0.0",
+        hostArch: "x64",
+        appArch: "x64",
+        runningUnderArm64Translation: false,
+        availableVersion: "1.0.1",
+        downloadedVersion: null,
+        releaseNotes: [],
+        omittedReleaseCount: 0,
+        downloadPercent: null,
+        checkedAt: null,
+        message: null,
+        errorContext: null,
+        canRetry: false,
+      },
       settings: { ...baseConfig.settings, automaticGitFetchInterval: Duration.millis(30_000) },
       providers: [
         {
@@ -1031,6 +1049,7 @@ describe("sparse ServerSettings wire encoding", () => {
     );
     expect(rebuilt.serverTime).toBe("2026-06-01T12:10:00.000Z");
     expect(rebuilt.lastEventLoopStall).toBeUndefined();
+    expect(rebuilt).not.toHaveProperty("desktopUpdateState");
     expect(rebuilt.providers[0]).toMatchObject({
       checkedAt: "2026-06-01T12:10:00.000Z",
       loadedCatalogDigest: "cat-digest-1",

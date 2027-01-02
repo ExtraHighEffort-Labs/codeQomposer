@@ -2,6 +2,7 @@
 import { expect } from "e2e";
 import * as FileSystem from "effect/FileSystem";
 
+import { closeActiveTab } from "./panel-tabs.ts";
 import { runPromise, test, WEB } from "./t3.ts";
 
 declare global {
@@ -89,9 +90,10 @@ test(
       .waitFor({ state: "attached" });
     await browser.keyboard.press("ControlOrMeta+a");
     await browser.keyboard.type("Final draft");
-    const close = screen.getByRole("button", "Close notes.txt", { exact: true });
-    await close.tap();
-    await close.waitFor({ state: "hidden" });
+    const notesTab = screen.getByRole("tab", "notes.txt", { exact: true });
+    await notesTab.waitFor();
+    await closeActiveTab(browser);
+    await notesTab.waitFor({ state: "hidden" });
     await browser.evaluate(() => {
       window.releaseFirstNotesSave();
       return null;
@@ -103,7 +105,7 @@ test(
     const savedNotes = () =>
       runPromise(FileSystem.FileSystem.use((fs) => fs.readFileString(`${project}/notes.txt`)));
     try {
-      const diffTab = screen.getByText("Diff", { exact: true });
+      const diffTab = screen.getByRole("tab", /^Diff/);
       if (!(await diffTab.isVisible())) {
         await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
       }

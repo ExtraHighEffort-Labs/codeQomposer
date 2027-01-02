@@ -102,6 +102,7 @@ import { PlanStateGlyph, type PlanState } from "../chat/PlanStateGlyph";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { useInboxReminders } from "../sidebar/InboxReminders";
 import { ProjectSymbol } from "../sidebar/ProjectSymbol";
+import { WorkspaceDrawerTrigger } from "../sidebar/WorkspaceDrawerTrigger";
 import { historyScope } from "../sidebar/ConversationHistory.logic";
 import { useResultsDrawer } from "../sidebar/useResultsDrawer";
 import {
@@ -113,7 +114,7 @@ import {
 } from "../sidebar/SidebarAttentionBlock";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { SidebarInset } from "../ui/sidebar";
+import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { useAgentNames, type AgentName } from "../usage/agentNames";
 import { openUsageDialog } from "../usage/usageDialogState";
 import {
@@ -137,7 +138,9 @@ import {
   projectHostName,
   type ProjectCheckout,
 } from "./ProjectOverviewPage.logic";
-import { StudioFocusButton, StudioRoomPane, StudioViewSwitch } from "../studio/StudioRoomPane";
+import { StudioNav, StudioNavMenu, type StudioNavProps, StudioPageName } from "../studio/StudioNav";
+import { StudioRoomPane } from "../studio/StudioRoomPane";
+import { StudioWorkProvider } from "../studio/StudioWorkProvider";
 import { useStudioView, type StudioView } from "../studio/studioView";
 import { ProjectSite } from "./ProjectSite";
 import { ProjectTools, projectToolSection, type ProjectToolSection } from "./ProjectTools";
@@ -164,6 +167,7 @@ type OlderSettled = { count: number; hidingTags: boolean; open: () => void };
 export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
   const gt = useGT();
   const navigate = useNavigate();
+  const { isMobile } = useSidebar();
   const openNewThread = useNewThreadHandler();
   // The sidebar's own groups, so a folder's overview is that folder: grouped workspaces, No
   // project and conversations kept under a project's older id all resolve alike.
@@ -300,8 +304,8 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
     view: "overview",
   });
   const view = section ?? (page.key === projectKey ? page.view : "overview");
-  const openView = (hash: ProjectToolSection | undefined, choice?: ProjectCheckout) => {
-    void navigate({
+  const openView = (hash: ProjectToolSection | undefined, choice?: ProjectCheckout) =>
+    navigate({
       to: "/projects/$projectKey",
       params: { projectKey: projectKeyToPath(projectKey) },
       hash: hash ?? "",
@@ -312,20 +316,19 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
         return checkout ? { ...old, projectOverview: { projectKey, checkout } } : old;
       },
     });
-  };
   const setView = (view: typeof page.view) => {
     setPage({ key: projectKey, view });
     if (room) setStudioView("overview");
-    if (linkedSection) openView(undefined);
+    if (linkedSection) void openView(undefined);
   };
-  const chooseStudioView = (next: StudioView) => {
+  const chooseStudioView = async (next: StudioView) => {
     setStudioView(next);
     if (next === "overview") setLeftRoom(projectKey);
-    else if (linkedSection) openView(undefined);
+    else if (linkedSection) await openView(undefined);
   };
   const choose = (choice: ProjectCheckout) => {
     if (!section) setPage({ key: projectKey, view: "overview" });
-    openView(linkedSection, choice);
+    void openView(linkedSection, choice);
   };
   const locationOf = (thread: EnvironmentThreadShell) => {
     const owner = memberOf(thread);
@@ -398,18 +401,26 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
   const recent = overview.conversations.filter((thread) => !busy.has(thread));
   const showActivity =
     pending.count > 0 || overview.working.length > 0 || overview.results.length > 0;
+  const studioNav: StudioNavProps | null = room && {
+    view: inRoom ? "room" : "overview",
+    paused: !roomLive,
+    onView: chooseStudioView,
+  };
 
-  return (
+  const content = (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="cq-overview flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
         <WorkspacePageHeader electron={isElectron} className="cq-overview-bar">
-          <button
-            type="button"
-            className="cq-draft-brand"
-            onClick={() => void navigate({ to: "/" })}
-          >
-            {APP_BASE_NAME}
-          </button>
+          <WorkspaceDrawerTrigger />
+          {!room && (
+            <button
+              type="button"
+              className="cq-draft-brand"
+              onClick={() => void navigate({ to: "/" })}
+            >
+              {APP_BASE_NAME}
+            </button>
+          )}
           <WorkspaceBreadcrumb ariaLabel={gt`Project overview`} className="cq-overview-crumbs">
             {group ? (
               <>
@@ -430,37 +441,28 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
               </>
             ) : null}
             <WorkspaceBreadcrumbItem current className="min-w-0">
-              <WorkspaceBreadcrumbText>{gt`Project overview`}</WorkspaceBreadcrumbText>
+              <WorkspaceBreadcrumbText>
+                {room ? (
+                  <StudioPageName
+                    environmentId={room.environmentId}
+                    projectId={room.id}
+                    view={inRoom ? "room" : "overview"}
+                  />
+                ) : (
+                  gt`Project overview`
+                )}
+              </WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
           {group && (
-            <div className="cq-overview-tools" data-studio={room ? "" : undefined}>
-              {inRoom && <StudioFocusButton />}
-              {room && (
-                <StudioViewSwitch view={inRoom ? "room" : "overview"} onChange={chooseStudioView} />
-              )}
-              <ProjectUsage members={group.memberProjects} project={group.displayName} />
-              <button
-                type="button"
-                className="cq-overview-explore"
-                aria-label={gt`Explore workspace`}
-                onClick={() => go("explore", latestRef)}
-              >
-                <LayoutGridIcon aria-hidden />
-                <span data-label="long" aria-hidden>
-                  {gt`Explore workspace`}
-                </span>
-                <span data-label="short" aria-hidden>
-                  {gt`Explore`}
-                </span>
-              </button>
-              {room && (
-                <ProjectMoreMenu
-                  project={group.displayName}
-                  members={group.memberProjects}
-                  onExplore={() => go("explore", latestRef)}
-                />
-              )}
+            <div className="cq-overview-tools" data-studio={studioNav ? "" : undefined}>
+              {!isMobile && studioNav && <StudioNav {...studioNav} />}
+              <ProjectMoreMenu
+                project={group.displayName}
+                members={group.memberProjects}
+                pages={isMobile ? studioNav : null}
+                onExplore={() => go("explore", latestRef)}
+              />
             </div>
           )}
         </WorkspacePageHeader>
@@ -474,7 +476,6 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
             projectTitle={group?.displayName ?? room.title}
             branch={git?.refName ?? undefined}
             host={host(room)}
-            onNewChat={canOperate ? start : undefined}
             restoreDesk={
               remembered?.projectKey === projectKey && leftRoom !== projectKey
                 ? remembered.desk
@@ -732,7 +733,7 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
                     <button
                       type="button"
                       aria-pressed={view === "agent-setup"}
-                      onClick={() => openView("agent-setup")}
+                      onClick={() => void openView("agent-setup")}
                     >
                       {gt`Agent Setup`}
                     </button>
@@ -741,14 +742,14 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
                         <button
                           type="button"
                           aria-pressed={view === "production"}
-                          onClick={() => openView("production")}
+                          onClick={() => void openView("production")}
                         >
                           {gt`Production`}
                         </button>
                         <button
                           type="button"
                           aria-pressed={view === "releases"}
-                          onClick={() => openView("releases")}
+                          onClick={() => void openView("releases")}
                         >
                           {gt`Releases`}
                         </button>
@@ -961,41 +962,19 @@ export function ProjectOverviewPage({ projectKey }: { projectKey: string }) {
       </div>
     </SidebarInset>
   );
+  return room ? (
+    <StudioWorkProvider key={roomKey} environmentId={room.environmentId} projectId={room.id}>
+      {content}
+    </StudioWorkProvider>
+  ) : (
+    content
+  );
 }
 
 /**
  * Usage opens on demand, one report per server: a project on two machines has two records that
  * are never added together.
  */
-function ProjectUsage({
-  project,
-  members,
-}: {
-  project: string;
-  members: ReadonlyArray<SidebarProjectGroupMember>;
-}) {
-  const gt = useGT();
-  const title = gt`Usage and timing`;
-  if (!members.length) return null;
-  return (
-    <Menu>
-      <Tooltip>
-        <TooltipTrigger
-          render={<MenuTrigger render={<button type="button" aria-label={title} />} />}
-        >
-          <GaugeIcon aria-hidden />
-          <span>{title}</span>
-          <ChevronDownIcon aria-hidden />
-        </TooltipTrigger>
-        <TooltipPopup side="bottom">{title}</TooltipPopup>
-      </Tooltip>
-      <MenuPopup align="end">
-        <ProjectUsageItems project={project} members={members} />
-      </MenuPopup>
-    </Menu>
-  );
-}
-
 function ProjectUsageItems({
   project,
   members,
@@ -1042,25 +1021,39 @@ function ProjectUsageItems({
   );
 }
 
-/** The bar's other tools, for a page too narrow to show them beside the Room switch. */
+/** Project-specific reports and, on a phone, navigation between pages. */
 function ProjectMoreMenu({
   project,
   members,
+  pages,
   onExplore,
 }: {
   project: string;
   members: ReadonlyArray<SidebarProjectGroupMember>;
+  pages: StudioNavProps | null;
   onExplore: () => void;
 }) {
   const gt = useGT();
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <Menu>
       <MenuTrigger
-        render={<button type="button" data-studio-more="" aria-label={gt`More actions`} />}
+        render={
+          <button ref={trigger} type="button" data-studio-more="" aria-label={gt`More actions`} />
+        }
       >
         <EllipsisVerticalIcon aria-hidden />
       </MenuTrigger>
-      <MenuPopup align="end">
+      <MenuPopup
+        align="end"
+        // A panel opened from here took focus already, and its Escape needs it.
+        finalFocus={() =>
+          trigger.current?.ownerDocument.activeElement?.closest("[data-studio-beside]")
+            ? false
+            : trigger.current
+        }
+      >
+        {pages && <StudioNavMenu {...pages} trigger={trigger} />}
         <MenuItem onClick={onExplore}>
           <LayoutGridIcon aria-hidden />
           {gt`Explore workspace`}

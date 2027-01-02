@@ -109,7 +109,7 @@ export function WizardSteps({
             className={cn(
               "flex min-w-0 max-w-full items-center gap-1.5 rounded-sm py-1 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               onStepChange &&
-                "cursor-pointer enabled:hover:text-foreground enabled:hover:underline disabled:cursor-default",
+                "cursor-pointer motion-row enabled:hover:text-foreground enabled:hover:underline disabled:cursor-default",
               index === currentStep
                 ? "font-semibold text-foreground forced-colors:bg-[Highlight]! forced-colors:text-[HighlightText]! forced-colors:forced-color-adjust-none"
                 : "text-muted-foreground",

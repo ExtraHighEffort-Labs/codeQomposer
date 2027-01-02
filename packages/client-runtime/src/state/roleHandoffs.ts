@@ -40,12 +40,96 @@ export const EMPTY_HANDOFF_DRAFT: HandoffDraft = {
   noteIds: [],
 };
 
+/** A person's unsent changes to a pending handoff. */
+export interface HandoffEdit {
+  readonly summary?: string;
+  /** The revision `summary` was written over. */
+  readonly revision?: number;
+  readonly targetRoleId?: string;
+}
+
+const revisionOf = ({ revision = 1 }: Pick<RoleHandoff, "revision">) => revision;
+
+/** Whether the role changed this message after it first asked for an answer. */
+export function isRevisedHandoff(handoff: Pick<RoleHandoff, "status" | "revision">) {
+  return handoff.status === "pending" && revisionOf(handoff) > 1;
+}
+
+/**
+ * The copy of a handoff to show. The room, the team and a decision's answer arrive separately, so an
+ * older copy never hides a later revision, and a decision is final. Later arguments win a tie.
+ */
+export function latestHandoff(
+  posted: RoleHandoff,
+  ...others: readonly (RoleHandoff | null | undefined)[]
+) {
+  const version = (handoff: RoleHandoff) =>
+    handoff.status === "pending" ? revisionOf(handoff) : Number.POSITIVE_INFINITY;
+  return others.reduce<RoleHandoff>(
+    (latest, other) => (other && version(other) >= version(latest) ? other : latest),
+    posted,
+  );
+}
+
+/** Whether the role revised the message under this edit. Sending it would drop that unseen. */
+export function isOutdatedEdit(
+  edit: HandoffEdit | undefined,
+  handoff: Pick<RoleHandoff, "revision">,
+) {
+  return edit?.summary !== undefined && edit.revision !== revisionOf(handoff);
+}
+
+/** Starts an edit of the message shown, or keeps the edited text over a revision now seen. */
+export function editHandoffMessage(
+  edit: HandoffEdit | undefined,
+  handoff: Pick<RoleHandoff, "summary" | "revision">,
+): HandoffEdit {
+  return { ...edit, summary: edit?.summary ?? handoff.summary, revision: revisionOf(handoff) };
+}
+
+/** Goes back to the role's own text. A changed recipient stays. */
+export function discardHandoffMessage({ targetRoleId }: HandoffEdit = {}): HandoffEdit {
+  return targetRoleId === undefined ? {} : { targetRoleId };
+}
+
+/** Answers the handoff a person was shown. The host refuses it once the role has revised that one. */
+export function handoffDecision(
+  shown: RoleHandoff,
+  decision: DecideRoleHandoffInput["decision"],
+  { summary, targetRoleId }: Pick<HandoffEdit, "summary" | "targetRoleId"> = {},
+): DecideRoleHandoffInput {
+  return {
+    projectId: shown.projectId,
+    threadId: shown.threadId,
+    handoffId: shown.id,
+    decision,
+    ...(shown.revision !== undefined && { expectedRevision: shown.revision }),
+    ...(decision === "approve" && {
+      expectedSummary: shown.summary,
+      expectedTargetRoleId: shown.targetRoleId,
+      ...(summary !== undefined && { summary }),
+      ...(targetRoleId !== undefined && targetRoleId !== shown.targetRoleId && { targetRoleId }),
+    }),
+  };
+}
+
 function isIncomingHandoff(handoff: RoleHandoff, threadId: ThreadId) {
   return handoff.status === "sent" && handoff.targetThreadId === threadId;
 }
 
 export function unreadHandoffs(handoffs: readonly RoleHandoff[], threadId: ThreadId) {
   return handoffs.filter((handoff) => isIncomingHandoff(handoff, threadId) && !handoff.read);
+}
+
+const newestFirst = (left: RoleHandoff, right: RoleHandoff) =>
+  Date.parse(right.createdAt) - Date.parse(left.createdAt);
+
+/**
+ * Handoffs that wait for an answer, each in the place it first took. The host lists a revised one
+ * first, which would move another card's buttons under the pointer.
+ */
+export function waitingHandoffs(handoffs: readonly RoleHandoff[]) {
+  return handoffs.filter(({ status }) => status === "pending").sort(newestFirst);
 }
 
 /**
@@ -59,12 +143,12 @@ export function visibleHandoffs(
 ) {
   const current = new Map(handoffs.map((handoff) => [handoff.id, handoff]));
   return [
-    ...handoffs.filter((h) => h.threadId === threadId && h.status === "pending"),
+    ...waitingHandoffs(handoffs.filter((handoff) => handoff.threadId === threadId)),
     // An older sent message can fall off the server page while its receipt is still on screen.
     ...[...kept.values()]
       .map((handoff) => current.get(handoff.id) ?? handoff)
       .filter((handoff) => handoff.status === "sent")
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
+      .sort(newestFirst),
   ];
 }
 
@@ -376,8 +460,7 @@ export async function sendRoleMessage({
     if (saved.status === "pending") {
       if (unchanged) handoff = saved;
       else if (draftId !== undefined && earlier.draftId === draftId) {
-        const { projectId, threadId, id: handoffId } = saved;
-        if (!(await decide({ projectId, threadId, handoffId, decision: "dismiss" }))) return null;
+        if (!(await decide(handoffDecision(saved, "dismiss")))) return null;
       }
     }
     if (!handoff) hold(others);
@@ -385,14 +468,7 @@ export async function sendRoleMessage({
   handoff ??= await propose(input);
   if (!handoff) return null;
   hold([...others, { input, handoff, draftId }]);
-  const sent = await decide({
-    projectId: handoff.projectId,
-    threadId: handoff.threadId,
-    handoffId: handoff.id,
-    decision: "approve",
-    expectedSummary: handoff.summary,
-    expectedTargetRoleId: handoff.targetRoleId,
-  });
+  const sent = await decide(handoffDecision(handoff, "approve"));
   if (sent) hold(others);
   return sent;
 }

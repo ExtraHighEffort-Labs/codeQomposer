@@ -55,7 +55,7 @@ test(
     await t3.open(thread);
     await expect(screen.getByText("first fixture turn complete", { exact: false })).toBeVisible();
     await screen.getByRole("button", "Toggle right panel").tap();
-    await screen.getByText("Diff").tap();
+    await screen.getByRole("button", "Diff D").tap();
     await screen.getByRole("button", "Expand notes.txt").tap();
     await expect.poll(diffLines).toContain("edited 2");
     await expect.poll(expandBelowHunk).toBe(true);

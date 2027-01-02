@@ -15,12 +15,10 @@ const FILES = ["DESIGN.md", "tokens.css"] as const satisfies readonly DesignFile
 
 /** The style behind the design on screen, to read. Agents write it. */
 export function DesignSystemFiles({
-  id,
   studio,
   projectStyle,
   canSave,
 }: {
-  readonly id: string;
   readonly studio: Pick<DesignStudio, "threadRef" | "state" | "viewing">;
   /** The draft's style files are the project's own. */
   readonly projectStyle: boolean;
@@ -42,7 +40,7 @@ export function DesignSystemFiles({
   );
   const colors = viewing ? [] : (state?.tokens.filter(({ kind }) => kind === "color") ?? []);
   return (
-    <section id={id} className="cq-design-files" aria-label={gt`Design system`}>
+    <section className="cq-design-files" aria-label={gt`Design system`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ToggleGroup
           size="segmented-sm"

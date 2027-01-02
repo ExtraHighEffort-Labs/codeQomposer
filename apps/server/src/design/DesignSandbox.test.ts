@@ -6,7 +6,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   type DesignEditAction,
+  type DesignError,
   type DesignFileName,
+  MessageId,
   ProjectId,
   RunId,
   ThreadId,
@@ -20,9 +22,15 @@ import * as Path from "effect/Path";
 import { ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as DesignStore from "../../testkit/DesignStore.ts";
-import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeMessage,
+  makeRun,
+  messageUpdatedEvent,
+  runEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -285,6 +293,170 @@ describe("DesignSandbox", () => {
           expect((yield* editNow({ _tag: "redo" })).files).toEqual([]);
         }),
       ),
+  );
+
+  it.effect("updates a run's own version in place until the user has a hand in it", () =>
+    scenario(
+      Effect.gen(function* () {
+        const sandbox = yield* DesignSandbox;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const fs = yield* FileSystem.FileSystem;
+        const file = "index.html";
+        const run = RunId.make("run-1");
+        const request = { threadId, appearance: "light", createdBy: "agent" } as const;
+        let pages = 0;
+        const save = Effect.fn("test.save")(function* (
+          options: { readonly name?: string; readonly newVersion?: boolean } = {},
+          runId: RunId | null = run,
+        ) {
+          yield* TestClock.adjust("1 second");
+          pages += 1;
+          const { revision } = yield* sandbox.state(threadId);
+          const { revision: expectedRevision } = yield* sandbox.write({
+            threadId,
+            file,
+            expectedRevision: revision,
+            content: `<h1>Page ${pages}</h1>`,
+          });
+          return yield* sandbox.saveSnapshot({ ...request, expectedRevision, runId, ...options });
+        });
+        const pageOf = (snapshotId: string) =>
+          sandbox.read({ threadId, file, snapshotId }).pipe(Effect.map(({ content }) => content));
+        const versions = sandbox
+          .state(threadId)
+          .pipe(
+            Effect.map(({ snapshots }) =>
+              snapshots.map(({ number, name }) => `D${number} ${name}`),
+            ),
+          );
+
+        const draft = yield* save({ name: "Spend" });
+        const fixed = yield* save({ name: "Spend, fixed" });
+        expect(yield* versions).toEqual(["D1 Spend, fixed"]);
+        expect(yield* pageOf(fixed.id)).toContain("Page 2");
+        // Clients keep what they loaded for an ID, so other files need another one.
+        expect(fixed.id).not.toBe(draft.id);
+        expect(yield* reasonOf(pageOf(draft.id))).toBe("not-found");
+        const root = `${(yield* ServerConfig.ServerConfig).stateDir}/design-sandboxes`;
+        const [folder] = yield* fs.readDirectory(root);
+        expect(yield* fs.readDirectory(`${root}/${folder}/snapshots`)).toEqual([fixed.id]);
+
+        // Another direction keeps the one before it, and is then the one a fix updates.
+        yield* save({ newVersion: true });
+        yield* save();
+        expect(yield* versions).toEqual(["D1 Spend, fixed", "D2 Page 4"]);
+        yield* save({}, RunId.make("run-2"));
+        yield* save({}, null);
+        yield* save({}, null);
+        expect((yield* versions).slice(2)).toEqual(["D3 Page 5", "D4 Page 6", "D5 Page 7"]);
+
+        const say = (createdBy: "user" | "agent") =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("1 second");
+            const id = MessageId.make(`message-${pages}`);
+            const message = makeMessage(threadId, id, yield* DateTime.now, {
+              role: "user",
+              createdBy,
+              runId: run,
+            });
+            yield* store.apply(messageUpdatedEvent(`event-${id}`, message)).pipe(Effect.orDie);
+          });
+        yield* save({}, run);
+        yield* say("agent");
+        expect((yield* save()).number, "a server's note is no reply").toBe(6);
+
+        const hands: Record<string, (snapshotId: string) => Effect.Effect<unknown, DesignError>> = {
+          "renames it": (snapshotId) =>
+            editNow({ _tag: "rename-snapshot", snapshotId, name: "Mine" }).pipe(
+              Effect.provideService(DesignSandbox, sandbox),
+            ),
+          "edits the draft": () =>
+            editNow({ _tag: "undo" }).pipe(Effect.provideService(DesignSandbox, sandbox)),
+          "saves it as it is": () =>
+            sandbox.state(threadId).pipe(
+              Effect.flatMap(({ revision: expectedRevision }) =>
+                sandbox.saveSnapshot({
+                  ...request,
+                  expectedRevision,
+                  createdBy: "user",
+                  runId: null,
+                }),
+              ),
+            ),
+          "builds it": (snapshotId) => sandbox.setReference({ threadId, snapshotId }),
+          "sends it to a teammate": (snapshotId) =>
+            sandbox.ensureKnowledgeNote({
+              projectId: DesignStore.designProjectId,
+              threadId,
+              snapshotId,
+            }),
+          "answers it": () => say("user"),
+        };
+        for (const [hand, touch] of Object.entries(hands)) {
+          const seen = yield* save();
+          const page = yield* pageOf(seen.id);
+          yield* touch(seen.id);
+          expect((yield* save()).number, hand).toBe(seen.number + 1);
+          expect(yield* pageOf(seen.id), hand).toBe(page);
+        }
+      }),
+    ),
+  );
+
+  it.effect("answers the version that already holds a run's page, and overwrites no other", () =>
+    scenario(
+      Effect.gen(function* () {
+        const sandbox = yield* DesignSandbox;
+        const save = Effect.fn("test.save")(function* (
+          page: string,
+          name: string,
+          options: { readonly runId?: string; readonly newVersion?: boolean } = {},
+        ) {
+          const { runId = "run-1", ...rest } = options;
+          const { revision } = yield* sandbox.state(threadId);
+          const { revision: expectedRevision } = yield* sandbox.write({
+            threadId,
+            file: "index.html",
+            expectedRevision: revision,
+            content: `<h1>${page}</h1>`,
+          });
+          return yield* sandbox.saveSnapshot({
+            threadId,
+            expectedRevision,
+            appearance: "light",
+            createdBy: "agent",
+            runId: RunId.make(runId),
+            name,
+            ...rest,
+          });
+        });
+        const versions = sandbox
+          .state(threadId)
+          .pipe(
+            Effect.map(({ snapshots }) =>
+              snapshots.map(({ number, name }) => `D${number} ${name}`),
+            ),
+          );
+        const calm = yield* save("Calm", "Calm");
+        const named = yield* save("Calm", "Calm list", { newVersion: true });
+        expect(named, "the same page is no other direction").toEqual({
+          ...calm,
+          name: "Calm list",
+        });
+        yield* save("Bold", "Bold grid", { newVersion: true });
+
+        // Back to the first direction, unchanged and then fixed: neither costs the second one.
+        expect(yield* save("Calm", "Calm again")).toEqual(named);
+        expect(yield* versions).toEqual(["D1 Calm list", "D2 Bold grid"]);
+        yield* save("Calm, fixed", "Calm fixed");
+        expect(yield* versions).toEqual(["D1 Calm list", "D2 Bold grid", "D3 Calm fixed"]);
+
+        // A later turn that changes nothing adds nothing and renames nothing.
+        const later = yield* save("Calm, fixed", "Final", { runId: "run-2" });
+        expect(later).toMatchObject({ number: 3, name: "Calm fixed" });
+        expect(yield* versions).toHaveLength(3);
+      }),
+    ),
   );
 
   it.effect("protects the latest completed build, pending builds and current reference", () =>

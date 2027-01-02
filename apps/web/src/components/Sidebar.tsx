@@ -105,7 +105,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { createPortal, flushSync } from "react-dom";
+import { flushSync } from "react-dom";
 import {
   type AnyRouter,
   useParams,
@@ -361,7 +361,8 @@ import {
 } from "./sidebar/ProjectPostcard";
 import { PostcardRequest } from "./sidebar/PostcardRequest";
 import { openWorkTarget } from "./project/openWorkTarget";
-import { SidebarRailNav } from "./sidebar/SidebarRailNav";
+import { WorkspaceLinks } from "./sidebar/WorkspaceLinks";
+import { useProjectNewChat } from "./sidebar/ProjectNewChat";
 import { useResultsDrawer } from "./sidebar/useResultsDrawer";
 import { sidebarFolderRowId } from "./sidebar/SidebarProjectFolderHeader";
 import {
@@ -1372,20 +1373,12 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 const IllustrationDialog = lazy(() => import("./sidebar/IllustrationDialog"));
 const ProjectRemovalReview = lazy(() => import("./settings/ProjectRemovalReview"));
 
-export default function Sidebar({
-  routeReveal,
-  railHost = null,
-}: {
-  routeReveal: SidebarRouteReveal;
-  /** The desktop rail stays mounted when the conversation list opens. */
-  railHost?: HTMLElement | null;
-}) {
+export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const { isMobile, setOpen, setOpenMobile } = useSidebar();
   const { shownTarget } = useShownThreadRouteTarget();
   return (
     <SidebarContents
       routeReveal={routeReveal}
-      railHost={railHost}
       routeTarget={shownTarget}
       isMobile={isMobile}
       setOpen={setOpen}
@@ -1394,18 +1387,16 @@ export default function Sidebar({
   );
 }
 
-// Compact and modal pages can change the rail without changing the list. Rebuilding
+// The sidebar can open, close or sit behind a modal page without changing the list. Rebuilding
 // the sortable context makes every mounted row look up its index again.
 const SidebarContents = memo(function SidebarContents({
   routeReveal,
-  railHost,
   routeTarget,
   isMobile,
   setOpen,
   setOpenMobile,
 }: Pick<ReturnType<typeof useSidebar>, "isMobile" | "setOpen" | "setOpenMobile"> & {
   routeReveal: SidebarRouteReveal;
-  railHost: HTMLElement | null;
   routeTarget: ThreadRouteTarget | null;
 }) {
   const gt = useGT();
@@ -4511,33 +4502,19 @@ const SidebarContents = memo(function SidebarContents({
   ]);
 
   const viewed = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
-  const teamRef = useRef<HTMLDivElement>(null);
-  const teamProject = viewed
-    ? projectByKey.get(`${viewed.environmentId}:${viewed.projectId}`)
-    : (projectGroups.find((group) => projectKeyToPath(group.projectKey) === overviewProject) ??
-      (scopedProjectGroups.length === 1 ? scopedProjectGroups[0] : undefined));
-  const teamKey =
-    teamProject && scopedProjectKey(scopeProjectRef(teamProject.environmentId, teamProject.id));
-  const teamFolder =
-    showTeams && teamKey && teams.available.has(teamKey)
-      ? projectFolders?.find(({ group }) =>
-          group.memberProjectRefs.some((ref) => scopedProjectKey(ref) === teamKey),
-        )
-      : undefined;
   const hasTeam = (member: { environmentId: EnvironmentId; id: ProjectId }) =>
     teams.available.has(scopedProjectKey(scopeProjectRef(member.environmentId, member.id)));
-  const showTeam = useStableCallback(() => {
-    if (teamFolder?.collapsed) onToggleProject(teamFolder.group);
-    requestAnimationFrame(() => {
-      teamRef.current?.scrollIntoView({ block: "nearest" });
-      teamRef.current?.querySelector("button")?.focus({ preventScroll: true });
-    });
-  });
   const canReuseCurrentProject = shouldCreateNewThreadInCurrentProject(
     hasEnvironmentFilter,
     scopeGroups.length,
     projectGroups.length,
     Boolean(viewed),
+  );
+  const newChatIn = useProjectNewChat(
+    useStableCallback((group: SidebarProjectSnapshot) => {
+      if (isMobile) setOpenMobile(false);
+      void handleNewThread(readNewThreadProjectRef(scopeProjectRef(group.environmentId, group.id)));
+    }),
   );
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
@@ -4980,12 +4957,39 @@ const SidebarContents = memo(function SidebarContents({
       />
     );
   const drafts = renderDrafts(listedDraftIds);
-  const listHeading = projectGroups.length > 0 && (
+  const listHeading = (
     <SidebarListHeading
+      projectScope={projectGroups.length > 0 || hasEnvironmentFilter ? projectScope : null}
+      projectScopeLabel={[
+        scopedProjectGroups.map((project) => project.displayName).join(", "),
+        environmentFilter.active ? environmentFilter.label : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")}
       filter={filter}
       attentionCount={activity.count}
       workingCount={activity.working.length}
       onFilter={changeFilter}
+      onExpandProjects={
+        projectFolders
+          ? (open) => {
+              if (!open) clearSelection();
+              for (const folder of projectFolders) {
+                if (folder.collapsed === open) toggleProjectFolder(folder.group);
+              }
+            }
+          : undefined
+      }
+      // A filtered list or a project with no recent chats may have no visible New chat row.
+      onNewChat={
+        filter === "all" && projectFolders?.some((folder) => !folder.collapsed)
+          ? undefined
+          : handleNewThreadClick
+      }
+      newChatShortcutLabel={newThreadShortcutLabel}
+      newChatInProjectShortcutLabel={newThreadInProjectShortcutLabel}
+      showNewChatInProjectHint={!canReuseCurrentProject}
+      onAddProject={showAddProject}
       selectionMode={selectionMode}
       canSelect={!isSearchingThreads && orderedThreadKeys.length > 0}
       onSelect={() => {
@@ -4997,20 +5001,7 @@ const SidebarContents = memo(function SidebarContents({
   );
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader
-        isElectron={isElectron}
-        onNewThread={handleNewThreadClick}
-        newThreadShortcutLabel={newThreadShortcutLabel}
-        newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
-        showNewThreadInProjectHint={!canReuseCurrentProject}
-        projectScope={projectGroups.length > 0 || hasEnvironmentFilter ? projectScope : null}
-        projectScopeLabel={[
-          scopedProjectGroups.map((project) => project.displayName).join(", "),
-          environmentFilter.active ? environmentFilter.label : "",
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      />
+      <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
         ref={sidebarContentRef}
         className={cn(
@@ -5039,18 +5030,6 @@ const SidebarContents = memo(function SidebarContents({
           >
             <SidebarThreadHeader
               searchButtonRef={threadSearchButtonRef}
-              filter={filter}
-              onFilter={changeFilter}
-              onExpandProjects={
-                projectFolders
-                  ? (open) => {
-                      if (!open) clearSelection();
-                      for (const folder of projectFolders) {
-                        if (folder.collapsed === open) toggleProjectFolder(folder.group);
-                      }
-                    }
-                  : undefined
-              }
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={(value) => {
@@ -5065,6 +5044,7 @@ const SidebarContents = memo(function SidebarContents({
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
+            <WorkspaceLinks />
             {listHeading}
           </SidebarGroup>
         }
@@ -5424,6 +5404,25 @@ const SidebarContents = memo(function SidebarContents({
                           const deferredFrom = largeList
                             ? folder.threads.findIndex((t) => !eagerRows.has(threadShellKey(t)))
                             : -1;
+                          const folderDrafts = renderDrafts(
+                            folderDraftIds.get(group.projectKey) ?? EMPTY_DRAFT_IDS,
+                          );
+                          const newChat =
+                            filter === "all" &&
+                            !selectionMode &&
+                            !folder.collapsed &&
+                            newChatIn(group);
+                          // A bare element while there are no drafts: a new fragment on each render
+                          // would redraw every card.
+                          const folderChildren =
+                            folderDrafts && newChat ? (
+                              <>
+                                {newChat}
+                                {folderDrafts}
+                              </>
+                            ) : (
+                              folderDrafts || newChat
+                            );
                           items.push(
                             <ProjectPostcard
                               key={parent}
@@ -5443,7 +5442,7 @@ const SidebarContents = memo(function SidebarContents({
                                         scopeProjectRef(member.environmentId, member.id),
                                       );
                                       return (
-                                        <div key={key} ref={key === teamKey ? teamRef : undefined}>
+                                        <div key={key}>
                                           <TeamRoster
                                             sidebar
                                             environmentId={member.environmentId}
@@ -5486,9 +5485,7 @@ const SidebarContents = memo(function SidebarContents({
                               onOpenOverview={openProjectOverview}
                               onContextMenu={handleProjectFolderContextMenu}
                             >
-                              {renderDrafts(
-                                folderDraftIds.get(group.projectKey) ?? EMPTY_DRAFT_IDS,
-                              )}
+                              {folderChildren}
                             </ProjectPostcard>,
                           );
                         }
@@ -5678,11 +5675,7 @@ const SidebarContents = memo(function SidebarContents({
             }
           />
         ))}
-      <SidebarChromeFooter
-        isElectron={isElectron}
-        onNewProject={showAddProject}
-        onShowTeam={teamFolder ? showTeam : undefined}
-      />
+      <SidebarChromeFooter isElectron={isElectron} />
       {actionsDialog}
       {illustratingProject && (
         <Suspense fallback={null}>
@@ -5767,9 +5760,6 @@ const SidebarContents = memo(function SidebarContents({
           }}
         />
       )}
-      {railHost !== null && !isMobile
-        ? createPortal(<SidebarRailNav threads={threads} isElectron={isElectron} />, railHost)
-        : null}
     </SidebarFolderDrop>
   );
 });

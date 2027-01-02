@@ -63,6 +63,7 @@ import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   PullRequestActorLabel,
+  PullRequestCommentHeader,
   PullRequestLabelChip,
   PullRequestReviewOutcomeBadge,
   pullRequestReviewOutcomeLabel,
@@ -134,7 +135,7 @@ function CommentIdentity({
     ? sourceControlClients.get(detail.provider).authorProfileUrl(actor, detail.url)
     : null;
   return (
-    <h2 className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
+    <h2 className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
       <PullRequestActorLabel
         actor={actor}
         profileUrl={profileUrl}
@@ -343,19 +344,25 @@ function CollapsedComment({
     <Collapsible open={open} onOpenChange={setOpen}>
       <article className="group rounded-lg border border-border/60 [contain-intrinsic-block-size:44px] [content-visibility:auto]">
         <div className="p-3">
-          <div className="flex flex-wrap items-baseline gap-2">
-            <CommentIdentity comment={comment} detail={detail} threadRef={editing.threadRef} />
-            {replyCount > 0 ? (
-              <span className="shrink-0 py-1 text-xs text-muted-foreground">
-                {gt`${plural(
-                  { count: replyCount },
-                  {
-                    one: part`${{ count: replyCount }} reply`,
-                    other: part`${{ count: replyCount }} replies`,
-                  },
-                )}`}
-              </span>
-            ) : null}
+          <PullRequestCommentHeader
+            align="baseline"
+            identity={
+              <div className="flex flex-wrap items-baseline gap-2">
+                <CommentIdentity comment={comment} detail={detail} threadRef={editing.threadRef} />
+                {replyCount > 0 ? (
+                  <span className="text-xs text-muted-foreground">
+                    {gt`${plural(
+                      { count: replyCount },
+                      {
+                        one: part`${{ count: replyCount }} reply`,
+                        other: part`${{ count: replyCount }} replies`,
+                      },
+                    )}`}
+                  </span>
+                ) : null}
+              </div>
+            }
+          >
             {/* Collapsed, the status label already says "Resolved". It goes before the
                 trigger so opening doesn't shift the trigger out from under the cursor. */}
             {open ? (
@@ -374,7 +381,7 @@ function CollapsedComment({
             </CollapsibleTrigger>
             {onAddToChat ? <AddToChatButton onClick={onAddToChat} /> : null}
             {reactionBar}
-          </div>
+          </PullRequestCommentHeader>
           <CommentLocation comment={comment} thread={thread} />
           {!open && body ? (
             <CollapsibleTrigger
@@ -489,7 +496,7 @@ export function PullRequestSection({
         ref={headingRef}
         className="sticky top-0 z-10 flex w-full items-center bg-background pr-4"
       >
-        <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1.5 px-4 py-3 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
+        <CollapsibleTrigger className="flex min-w-0 flex-auto items-center gap-1.5 px-4 py-3 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
           <span>{title}</span>
           <ChevronRightIcon
             aria-hidden
@@ -814,7 +821,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
 
   const reactionBarFor = (comment: PullRequestComment) => (
     <PullRequestReactionBar
-      className="ml-auto justify-end"
+      className="justify-end"
       reactions={comment.reactions ?? []}
       canReact={canReactPullRequestComment(detail, comment)}
       subjectId={comment.id}
@@ -849,15 +856,20 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         key={`${detail.url}:${comment.id}`}
         className="group rounded-lg border border-border/60 bg-background [contain-intrinsic-block-size:160px] [content-visibility:auto]"
       >
-        <div className="flex flex-wrap items-baseline gap-2 rounded-t-lg bg-muted/25 px-3 py-2.5">
-          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
-            <CommentIdentity comment={comment} detail={detail} threadRef={threadRef} />
-            {outcome ? (
-              <PullRequestReviewOutcomeBadge outcome={outcome} />
-            ) : comment.reviewState ? (
-              <span>{reviewStateLabel(comment.reviewState, resolve)}</span>
-            ) : null}
-          </div>
+        <PullRequestCommentHeader
+          align="baseline"
+          className="rounded-t-lg bg-muted/25 px-3 py-2.5"
+          identity={
+            <div className="flex flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
+              <CommentIdentity comment={comment} detail={detail} threadRef={threadRef} />
+              {outcome ? (
+                <PullRequestReviewOutcomeBadge outcome={outcome} />
+              ) : comment.reviewState ? (
+                <span>{reviewStateLabel(comment.reviewState, resolve)}</span>
+              ) : null}
+            </div>
+          }
+        >
           {outcome !== "approved" ? (
             <ReviewFixButton comment={comment} thread={thread?.path ? thread : undefined} />
           ) : null}
@@ -866,7 +878,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             <AddToChatButton onClick={() => onAddToChat(chat)} />
           ) : null}
           {reactionBarFor(comment)}
-        </div>
+        </PullRequestCommentHeader>
         {reply ? null : (
           <div className="px-3">
             <CommentLocation comment={comment} thread={thread} />
@@ -1132,7 +1144,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             openKey={`${viewKey}:comments`}
             title={gt`Comments (${{ count: activityPending ? "…" : detail.commentCount }})`}
             actions={
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="ml-auto flex shrink-0 items-center gap-1">
                 <Menu>
                   <MenuTrigger
                     render={<Button size="xs" variant="ghost-muted" />}

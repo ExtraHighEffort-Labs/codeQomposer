@@ -3,6 +3,9 @@ import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
 
+// Only an open page's tab has a close control. The others offer to open their tool and never move.
+const PAGE_TABS = "[data-right-panel-tab-list] [data-active-tab]:has([data-panel-tab-close])";
+
 test(
   "Dragging a side-panel tab cannot reorder the tabs in another thread",
   WEB,
@@ -17,21 +20,20 @@ test(
       await screen.getByRole("button", "Files F", { exact: true }).tap();
       await screen.getByRole("button", "Add panel surface").tap();
       await screen.getByRole("menuitem", /^Diff/).tap();
-      await screen.getByRole("button", "Close Diff", { exact: true }).waitFor();
+      await screen.getByRole("tab", { name: "Diff", selected: true }).waitFor();
     };
     await openTabs();
     await browser.locator(`[data-sidebar-row$=":${second.threadId}"]`).click();
     await openTabs();
 
     const tabs = () =>
-      browser.evaluate(() =>
-        Array.from(
-          document.querySelectorAll("[data-right-panel-tab-list] [data-active-tab]"),
-          (tab) => {
+      browser.evaluate(
+        (selector) =>
+          Array.from(document.querySelectorAll(selector), (tab) => {
             const { left, top, width, height } = tab.getBoundingClientRect();
             return { x: left + width / 2, y: top + height / 2, label: tab.textContent };
-          },
-        ),
+          }),
+        PAGE_TABS,
       );
     const [files, diff] = await tabs();
     if (files?.label !== "Files" || diff?.label !== "Diff")
@@ -44,7 +46,7 @@ test(
     await expect.poll(async () => (await tabs())[1]?.x ?? diff.x).toBeLessThan(diff.x - 5);
     await browser.keyboard.press("ControlOrMeta+[");
     await browser.waitForURL(new RegExp(first.threadId.split(":")[1]!));
-    await screen.getByRole("button", "Close Files", { exact: true }).waitFor();
+    await browser.locator(PAGE_TABS).filter({ hasText: "Files" }).waitFor();
     const beforeDrop = (await tabs()).map((tab) => tab.label).join(", ");
     if (beforeDrop !== "Files, Diff") throw new Error("The first thread's tabs did not load");
     await browser.mouse.up();

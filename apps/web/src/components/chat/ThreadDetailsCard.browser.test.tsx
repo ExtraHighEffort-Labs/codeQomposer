@@ -39,11 +39,13 @@ function Card({
   threadRef,
   inline,
   covered = false,
+  docked = false,
   fixture,
 }: {
   threadRef: ScopedThreadRef;
   inline: boolean;
   covered?: boolean;
+  docked?: boolean;
   fixture: ReturnType<typeof setup>;
 }) {
   return (
@@ -66,6 +68,7 @@ function Card({
           anchor={fixture.anchor}
           handle={fixture.handle}
           covered={covered}
+          docked={docked}
         >
           <p>Details for {threadRef.threadId}</p>
         </ThreadDetailsCard>
@@ -94,5 +97,26 @@ it("reopens after a normal close", async () => {
   // Closed while floating, it stays closed where there is room to pin it.
   await page.getByRole("button", { name: "Close thread details" }).click();
   await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} />);
+  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
+});
+
+it("docks without a card to move and puts its popover away on a press in the chat", async () => {
+  using fixture = setup();
+  const view = (inline: boolean) => (
+    <>
+      <button type="button">In the chat</button>
+      <Card threadRef={threadB} inline={inline} docked fixture={fixture} />
+    </>
+  );
+  await using screen = await render(view(true));
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, true));
+  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: /^Move thread details/ }))
+    .not.toBeInTheDocument();
+
+  await screen.rerender(view(false));
+  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+  await page.getByRole("button", { name: "In the chat" }).click();
   await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
 });
